@@ -425,6 +425,25 @@ test('while the list of agents cannot be read, what he sent is told as sent and 
   assert.equal(mayFollow({ ...boards, agents_read: true }, row, sent), true);
 });
 
+test('a row that keeps its place while he looks says what the newest read says of its question', async () => {
+  const { questions, boards, standsOf: sent } = recordsOf(['an option']);
+  const shown = await rowsOf([]);
+  shown.become(boards, sent);
+  shown.page(true);
+  const answer = { choice: 'A', words: null, by: agent, at: at(2) };
+  const over = { ...questions[0], waits: false, answer };
+  const given = sent(questions[0]).given;
+  const reach = (row: Question): Stands => ({ given, reach: reaches.reachIn(workOf(), row, given) });
+  // The agent noted his answer and left.
+  shown.become({ questions: [over], people: {} }, reach);
+  shown.page(true);
+  const list = shown('AsksView');
+  assert.deepEqual(
+    [list.includes('Q1'), list.includes('youSaid Why red?'), list.includes('sentGone')],
+    [true, true, false],
+  );
+});
+
 test('a group whose last question is on record while he looks keeps the row, and counts none', async () => {
   const shown = await rowsOf([]);
   const [first, second] = [recordsOf(['open', 'an option']), recordsOf(['open'])];

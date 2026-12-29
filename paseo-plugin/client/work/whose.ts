@@ -181,7 +181,8 @@ const partIn = (round: Parts, key: string) => groups.find(name => round[name].so
 // Where the rows stand while the order he sees is held, `before` being how they stood: each keeps its place, also one
 // that waits no more, and what is new in a group comes after those in it. A row changes group only when it comes to wait
 // for him, or when he answered it and it is open again.
-export function placed(now: Parts, before?: Parts): Round {
+// `asNow`: a row that waits no more, as the newest read has it.
+export function placed(now: Parts, before?: Parts, asNow = (row: Question) => row): Round {
   if (!before) return { ...now, live: now };
   const newest = new Map(groups.flatMap(name => now[name]).map(row => [row.key, row] as const));
   const partOf = ({ key }: Question) => {
@@ -190,7 +191,7 @@ export function placed(now: Parts, before?: Parts): Round {
     return comes ? part : (stood ?? part);
   };
   const rowsIn = (name: Part) => {
-    const stood = before[name].filter(row => partOf(row) === name).map(row => newest.get(row.key) ?? row);
+    const stood = before[name].filter(row => partOf(row) === name).map(row => newest.get(row.key) ?? asNow(row));
     const there = new Set(stood.map(({ key }) => key));
     const come = groups.flatMap(other => now[other]).filter(row => partOf(row) === name && !there.has(row.key));
     return [...stood, ...come];

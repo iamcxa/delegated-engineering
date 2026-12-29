@@ -14,7 +14,7 @@ import { isAnswered, isBack, isNoted, isSettled, isUnknown, type Noted, type Rea
 import { AllLine, Group, Small, rowStyle, type Bit } from './rows.tsx';
 import { useLeft } from './stack.tsx';
 import { belongsTo } from './view.ts';
-import { isGone, placed, roundOf, type Round } from './whose.ts';
+import { asItIs, isGone, placed, roundOf, type Round } from './whose.ts';
 import type { Say } from './words.ts';
 
 // `counted`: the questions whose answers counted down since the rows last folded.
@@ -70,7 +70,7 @@ export function RoundProvider({
   const counted = useRef(new Set<string>());
   counted.current = new Set(stays ? [...counted.current, ...counting.map(({ question }) => question.key)] : []);
   const busy = still || stays;
-  const round = placed(now, busy ? kept.current : undefined);
+  const round = placed(now, busy ? kept.current : undefined, row => asItIs(work, row));
   kept.current = busy ? round : undefined;
   return <RoundContext.Provider value={{ ...round, counted: counted.current }}>{children}</RoundContext.Provider>;
 }
