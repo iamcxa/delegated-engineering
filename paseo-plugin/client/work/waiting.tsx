@@ -11,7 +11,7 @@ import { ago, answerText, choiceOf, clock, inOwnWords, sayings, sending, whoOf }
 import { Letter, Options } from './options.tsx';
 import { Words, his, useScreen, type Pop } from './parts.tsx';
 import { Pictures } from './pictures.tsx';
-import { isAnswered, isHeard, isUnknown, type Reach } from './reach.ts';
+import { headOf, isAnswered, isHeard, isSettled, isUnknown, type Reach } from './reach.ts';
 import { Small } from './rows.tsx';
 import { useRound } from './waiting-list.tsx';
 import { nextIn, turnIn } from './whose.ts';
@@ -22,14 +22,14 @@ export const asPop = (question: Question): Pop => ({ kind: 'question', question 
 
 function useTurn(question: Question) {
   const reachOf = useReach();
-  return turnIn(useRound(), question.key, row => isAnswered(reachOf(row).reach));
+  return turnIn(useRound(), question.key, row => isSettled(reachOf(row).reach));
 }
 // After he sent one: the next that still waits comes by itself, and with none the pop-up closes. What he came from is
 // behind him then, so there is no way back to it.
 function useGoOn(question: Question) {
   const { open } = useScreen();
   const reachOf = useReach();
-  const next = nextIn(useRound(), question.key, row => isAnswered(reachOf(row).reach));
+  const next = nextIn(useRound(), question.key, row => isSettled(reachOf(row).reach));
   return () => {
     open(null);
     if (next) open(asPop(next));
@@ -220,7 +220,7 @@ function After({ question, given, reach }: { question: Question; given: Given; r
       style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 10 }}
     >
       <Words as="small" tone="muted">
-        {say(reach === 'before' || given.state === 'closed' ? 'unsent' : 'youSent')}
+        {say(reach === 'before' || given.state === 'closed' ? 'unsent' : headOf(given))}
       </Words>
       {[given.said, given.words].map(
         text =>

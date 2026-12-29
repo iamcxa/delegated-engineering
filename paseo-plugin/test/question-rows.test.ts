@@ -29,6 +29,7 @@ const twin = question({ id: 'Q41', key: 'roof#Q41', board: 'roof', by: other, ti
 const nothing = () => null;
 
 type Stands = { reach: reaches.Reach; given?: Given };
+type StandsOf = (question: Question) => Stands;
 const everywhere: Place = { kind: 'all', missing: false };
 async function rowsOf(
   questions: Question[],
@@ -36,10 +37,12 @@ async function rowsOf(
   stands: Stands = { reach: 'open' },
   there: Parameters<typeof workOf>[0] = {},
 ) {
-  let round: object = { waits: questions, elsewhere: [], idle: [], gone: [], sent: [] };
+  const parts = { waits: questions, elsewhere: [], idle: [], gone: [], sent: [] };
+  let round: whose.Round = { ...parts, live: parts };
   const order: { current?: object } = {};
   const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
-  const work = workOf({ questions, people, ...there });
+  let work = workOf({ questions, people, ...there });
+  let standsOf: StandsOf = () => stands;
   const shared = {
     react: {
       createContext: () => ({}),
@@ -61,7 +64,7 @@ async function rowsOf(
     './view.ts': view,
     './whose.ts': whose,
     './answering.tsx': {
-      useReach: () => () => stands,
+      useReach: () => (question: Question) => standsOf(question),
       useOwnWords: () => nothing,
       useAnswering: () => ({ draftOf: () => '', pickOf: () => '', lostOf: () => false }),
     },
@@ -82,14 +85,24 @@ async function rowsOf(
   const shown = (view: string, props: object = {}) => read(views[view](props));
   // The page as the panel itself sorts the questions.
   const page = (still = false) => {
-    const { RoundProvider } = waiting as { RoundProvider: (props: object) => { props: { value: object } } };
+    const { RoundProvider } = waiting as { RoundProvider: (props: object) => { props: { value: whose.Round } } };
     round = RoundProvider({ still }).props.value;
     return shown('WaitingCard');
   };
   const answered = () => {
     for (const one of work.boards.questions) one.waits = false;
   };
-  return Object.assign(shown, { page, answered, asked: () => (waiting as { useAsked: () => view.Asked }).useAsked() });
+  // What the next read brings, and how his answers stand then.
+  const become = (boards: Parameters<typeof workOf>[0], next: StandsOf) => {
+    work = workOf({ people, ...boards });
+    standsOf = next;
+  };
+  return Object.assign(shown, {
+    ...{ page, answered, become },
+    asked: () => (waiting as { useAsked: () => view.Asked }).useAsked(),
+    states: (asked: view.Asked) => view.piecesOf(work, everywhere, asked).map(({ state }) => state),
+    round: () => round,
+  });
 }
 
 test('a waiting question stands by its own number alone, on the page and in the list of all, where the first is the one to answer', async () => {
@@ -178,6 +191,144 @@ test('the line to all counts what waits now, not the rows that keep their place 
   shown.answered();
   const page = shown.page(true);
   assert.deepEqual([page[0], page.filter(line => line.startsWith('asksAll'))], ['allAnswered', []]);
+});
+
+// Every state an open question can be in: what its record says, what he sent, and what the panel knows of that.
+type State = { more?: Partial<Question>; given?: Partial<Given>; atWork?: boolean; pressed?: reaches.Reach };
+const long = { asked: at(-5000), holds: [] };
+const states: Record<string, State> = {
+  open: {},
+  taking: { pressed: 'taking' },
+  unheard: { pressed: 'unheard' },
+  held: { given: { state: 'held' } },
+  going: { given: { state: 'sending' } },
+  grey: { given: {}, atWork: true },
+  back: { given: {} },
+  unsure: { given: { unsure: true } },
+  failed: { given: { state: 'failed' } },
+  'an option': { given: { choice: 'A' } },
+  'an option nobody got': { given: { choice: 'A', state: 'gone' } },
+  old: { more: long },
+  'old, back': { more: long, given: {} },
+  gone: { more: { by: 'nobody here' } },
+  'gone, back': { more: { by: 'nobody here' }, given: {} },
+};
+// These questions, Q1 on, each with a step that waits for it alone.
+function recordsOf(names: string[]) {
+  const questions = names.map((name, at) => {
+    const id = `Q${at + 1}`;
+    return question({ id, key: `shed#${id}`, ...states[name].more });
+  });
+  const purposes = questions.map(({ id, key, asked }) =>
+    purposeOf(id, [stepOf('waiting', { questions: [key], updated: asked })]),
+  );
+  const standsOf = (row: Question): Stands => {
+    const { given: more, atWork, pressed } = states[names[questions.findIndex(({ key }) => key === row.key)]];
+    if (pressed) return { reach: pressed };
+    const words = { key: row.key, asked: row.asked, said: 'Why red?', choice: null, words: null, to: null };
+    const given: Given | undefined = more && { ...words, at: at(1), due: Date.parse(at(1)), state: 'sent', ...more };
+    return { given, reach: reaches.reachIn(workOf({ people }), row, given, atWork) };
+  };
+  return { questions, boards: { questions, purposes }, standsOf };
+}
+const linesOf = (texts: string[]) => texts.flatMap(text => text.split(' · '));
+const numberIn = (lines: string[], word: string) => lines.find(line => line.startsWith(`${word} `))?.split(' ')[1];
+const isLink = (line: string) => /^asks(All|See|Also|Elsewhere|Idle|Gone|Sent)/.test(line);
+
+test('whatever state his questions are in, the numbers are those of the work, and each can be reached from the card', async () => {
+  const first = purposeOf('Q1', [stepOf('waiting', { questions: ['shed#Q1'] })]);
+  const [unit] = model.everyUnit(workOf({ purposes: [first] }));
+  const shown = await rowsOf([]);
+  const alone = await rowsOf([], { kind: 'work', unit });
+  const check = (names: string[], still: boolean, told: string) => {
+    const { questions, boards, standsOf } = recordsOf(names);
+    alone.become(boards, standsOf);
+    const card = linesOf(alone.page(still));
+    const all = card.some(isLink) ? alone('AsksView') : [];
+    for (const { id } of questions) assert.ok(card.includes(id) || all.includes(id), `${told}: ${id}, one work alone`);
+    shown.become(boards, standsOf);
+    const page = linesOf(shown.page(still));
+    const count = Number(numberIn(page, 'asksWaiting') ?? 0);
+    const quiet = names.filter(name => name === 'old').length;
+    // One he never wrote on and that nothing waits for has a number of its own.
+    assert.equal(count, shown.states(shown.asked()).filter(state => state === 'his').length - quiet, told);
+    assert.equal(Number(numberIn(page, 'asksAll') ?? count), count, `${told}: the line to all`);
+    assert.equal(Number(numberIn(page, 'asksIdle') ?? quiet), quiet, `${told}: the idle ones`);
+    const list = page.some(isLink) ? shown('AsksView') : [];
+    for (const { id } of questions) assert.ok(page.includes(id) || list.includes(id), `${told}: ${id} is out of reach`);
+    const { live, ...parts } = shown.round();
+    const his = live.waits.filter(row => !reaches.isSettled(standsOf(row).reach));
+    for (const { key } of his)
+      assert.equal(
+        whose.turnIn({ ...parts, live }, key, row => reaches.isSettled(standsOf(row).reach))?.rows.length,
+        count,
+        `${told}: the number over it`,
+      );
+  };
+  const names = Object.keys(states);
+  for (let many = 0; many <= 6; many++)
+    for (const before of names)
+      for (const now of names) {
+        const mixed = Array.from({ length: many }, (_, at) => (at % 2 ? before : now));
+        check(mixed, false, `${many} ${before}, ${now}`);
+        const old = Math.ceil(many / 2);
+        check([], false, 'nothing');
+        check(Array(old).fill(before), true, `${old} ${before}`);
+        check(mixed, true, `${old} ${before}, then ${many} with ${now}, while he looks`);
+      }
+});
+
+test('the line to all is there while everything he wrote is on its way', async () => {
+  const shown = await rowsOf([]);
+  const { boards, standsOf } = recordsOf(['going', 'going', 'going', 'going']);
+  shown.become(boards, standsOf);
+  assert.deepEqual(shown.page().slice(-1), ['asksSee']);
+  assert.ok(shown('AsksView').includes('Q4'));
+});
+
+test('a question that begins to count while he looks counts at once, behind those that stand there', async () => {
+  const idsIn = (texts: string[]) => texts.filter(text => /^Q\d$/.test(text));
+  const four = ['open', 'open', 'open', 'open'];
+  for (const [before, now, order, count] of [
+    [four, [...four, 'open'], ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'], 5],
+    [['old', ...four], ['old, back', ...four], ['Q2', 'Q3', 'Q4', 'Q5', 'Q1'], 5],
+    [['old'], ['old, back'], ['Q1'], 1],
+    [['old'], ['gone, back'], ['Q1'], 1],
+  ] as const) {
+    const shown = await rowsOf([]);
+    const [first, then] = [recordsOf([...before]), recordsOf([...now])];
+    shown.become(first.boards, first.standsOf);
+    shown.page(true);
+    shown.become(then.boards, then.standsOf);
+    const page = linesOf(shown.page(true));
+    assert.deepEqual([numberIn(page, 'asksWaiting'), idsIn(shown('AsksView'))], [`${count}`, order], now.join());
+    if (count > 3) assert.equal(numberIn(page, 'asksAll'), `${count}`);
+  }
+});
+
+test('one of his own that comes while he looks stands behind those of others, so that no row moves', async () => {
+  const [mine, others] = [question({ id: 'Q1', key: 'shed#Q1' }), question({ id: 'Q2', key: 'roof#Q2', by: other })];
+  const place = { kind: 'mine', missing: false, whose: { id: agent, hung: new Set() } } as unknown as Place;
+  const shown = await rowsOf([mine, others], place);
+  shown.page(true);
+  shown.become({ questions: [mine, others, question({ id: 'Q3', key: 'shed#Q3' })] }, () => ({ reach: 'open' }));
+  shown.page(true);
+  const heads = shown('AsksView').filter(text => /^(Q\d|asks(Others|More).*)$/.test(text));
+  assert.deepEqual(heads, ['Q1', 'asksOthers 1', 'Q2', 'asksMore 1', 'Q3']);
+});
+
+test('a group whose last question is on record while he looks keeps the row, and counts none', async () => {
+  const shown = await rowsOf([]);
+  const [first, second] = [recordsOf(['open', 'an option']), recordsOf(['open'])];
+  shown.become(first.boards, first.standsOf);
+  shown.page(true);
+  assert.ok(shown('AsksView').includes('asksSent 1'));
+  const { questions, purposes } = second.boards;
+  const over = { ...first.boards.questions[1], waits: false };
+  shown.become({ questions: [...questions, over], purposes }, first.standsOf);
+  shown.page(true);
+  const list = shown('AsksView');
+  assert.deepEqual([list.includes('asksWere'), list.includes('Q2')], [true, true]);
 });
 
 test('words of which nobody knows whether they arrived stand on the row beside that', async () => {

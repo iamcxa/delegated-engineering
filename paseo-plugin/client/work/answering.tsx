@@ -6,6 +6,7 @@ import {
   idIn,
   draftAnswer,
   giveAnswer,
+  guessFor,
   lookAtWork,
   lookForAnswer,
   optionOf,
@@ -193,17 +194,30 @@ export async function timed<Data>(call: () => Promise<Data>) {
 }
 export type Timed<Data> = Data & { since: number };
 
-// Whether the agents he wrote back to seem to be at that, by the box of the question; nothing while Paseo has not said.
-// One that it cannot tell of is not.
-function useAtWork(hostId: string, given: Given[]) {
+// Whether the agent he wrote back to at `due` seems to be at that. What Paseo said of it counts, and before it said
+// anything the first seconds do; either for a while only, however late a reply comes. One that it cannot tell of is not.
+function useAtWork(hostId: string, given: Given[], leftOf: (due: number) => number) {
   const { work } = useScreen();
   const look = useRpc(lookAtWork);
+  const may = (due: number) => leftOf(due) + guessFor >= 0;
   const rows = work.boards.questions.flatMap(question => {
     const box = nameOf(question);
     const row = given.find(one => nameOf(one) === box);
     const agent = row?.to ?? question.by;
-    return row && agent && row.state === 'sent' && isBack(question, row) ? [{ box, agent, since: row.due }] : [];
+    return row && agent && row.state === 'sent' && isBack(question, row) && may(row.due)
+      ? [{ box, agent, since: row.due }]
+      : [];
   });
+  // It ends at its moment, whether anything is read then or not.
+  const next = rows.length ? Math.min(...rows.map(({ since }) => since)) : undefined;
+  const [ended, setEnded] = useState(0);
+  const left = useRef(leftOf);
+  left.current = leftOf;
+  useEffect(() => {
+    if (next === undefined) return;
+    const timer = setTimeout(() => setEnded(ended + 1), left.current(next) + guessFor + 1);
+    return () => clearTimeout(timer);
+  }, [next, ended]);
   const query = useQuery({
     queryKey: ['work-at-work', hostId, rows],
     queryFn: async () => {
@@ -215,7 +229,8 @@ function useAtWork(hostId: string, given: Given[]) {
     retry: false,
     refetchInterval: 5000,
   });
-  return (box: string, due: number) => (query.isError ? false : query.data?.[`${box} ${due}`]);
+  return (box: string, due: number) =>
+    may(due) && !query.isError && (query.data?.[`${box} ${due}`] ?? leftOf(due) > -settling);
 }
 
 export function AnsweringProvider({
@@ -254,7 +269,8 @@ export function AnsweringProvider({
       state.state.data?.given.some(row => row.state === 'held' || row.state === 'sending') ? 1000 : 5000,
   });
   const kept = query.data;
-  const atWork = useAtWork(hostId, kept?.given ?? []);
+  const leftOf = (due: number) => leftBy(due, kept?.now, kept?.since);
+  const atWork = useAtWork(hostId, kept?.given ?? [], leftOf);
   const { typed, of, type, show, boxOf, forget, flush } = useTyped(
     (box, text) => timed(() => draftCall({ box, text })).then(take),
     kept?.drafts,
@@ -264,14 +280,13 @@ export function AnsweringProvider({
     kept,
     ({ given }, box) => given.filter(row => nameOf(row) === box).map(row => idIn(box, row))[0],
   );
-  const leftOf = (due: number) => leftBy(due, kept?.now, kept?.since);
   const givenTo = (question: Question) =>
     kept?.given.find(row => row.key === question.key && row.asked === question.asked);
   const answering: Answering = {
     of: givenTo,
     isAtWork: question => {
       const due = givenTo(question)?.due;
-      return due !== undefined && (atWork(nameOf(question), due) ?? leftOf(due) > -settling);
+      return due !== undefined && atWork(nameOf(question), due);
     },
     draftOf: question => of(nameOf(question)),
     pickOf: question => of(optionOf(nameOf(question))),

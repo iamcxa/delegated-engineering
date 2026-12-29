@@ -9,12 +9,12 @@ import { Card, Head } from './card.tsx';
 import { PopView, useTurnTo } from './frame.tsx';
 import { ago, whoOf } from './model.ts';
 import { Arrow, Press, Words, useScreen, useSight } from './parts.tsx';
-import { isAnswered, isBack, isNoted, isUnknown, type Noted, type Reach } from './reach.ts';
+import { isAnswered, isBack, isNoted, isSettled, isUnknown, type Noted, type Reach } from './reach.ts';
 import { AllLine, Group, Small, rowStyle, type Bit } from './rows.tsx';
 import { useLeft } from './stack.tsx';
 import { belongsTo } from './view.ts';
 import { useWays } from './strips.tsx';
-import { isGone, roundOf, type Round } from './whose.ts';
+import { isGone, placed, roundOf, type Round } from './whose.ts';
 import type { Say } from './words.ts';
 
 const RoundContext = createContext<Round | null>(null);
@@ -25,8 +25,8 @@ export function useRound() {
   return round;
 }
 const away: Reach[] = ['sent', 'received', 'before'];
-// What waits for him now. While a pop-up is open, or something he sent can be taken back, it stays as it was, so that
-// the order does not change under his hands.
+// What waits for him now. While a pop-up is open, or something he sent can be taken back, the rows keep their places, so
+// that the order does not change under his hands.
 export function RoundProvider({ still, children }: { still: boolean; children: ReactNode }) {
   const { place, work } = useScreen();
   const reach = useReach();
@@ -38,8 +38,9 @@ export function RoundProvider({ still, children }: { still: boolean; children: R
   const now = roundOf(work, rows, sent, shown, place.kind === 'work', wrote);
   const ways = useWays();
   const busy = still || ways.some(({ way }) => way !== 'missed' && way !== 'unsure');
-  kept.current = busy ? (kept.current ?? now) : undefined;
-  return <RoundContext.Provider value={{ ...(kept.current ?? now), live: now }}>{children}</RoundContext.Provider>;
+  const round = placed(now, busy ? kept.current : undefined);
+  kept.current = busy ? round : undefined;
+  return <RoundContext.Provider value={round}>{children}</RoundContext.Provider>;
 }
 
 // The questions a step can wait for: each makes its step his to move, until he has answered it. An answer that did not
@@ -58,7 +59,7 @@ export function useAsked() {
     const { given, reach } = reachOf(row);
     if (isGone(work, row) && !isBack(row, given)) gone.add(row.key);
     if (isNoted(reach)) noted.set(row.key, reach);
-    else (isAnswered(reach) && reach !== 'nobody' ? told : asks).add(row.key);
+    else (isSettled(reach) ? told : asks).add(row.key);
   }
   const has = ({ questions }: Of, of: { has: (key: string) => boolean }) => questions.some(key => of.has(key));
   return {
@@ -248,37 +249,42 @@ function useAskers() {
   const { say, work } = useScreen();
   return (rows: Question[]) => [...new Set(rows.flatMap(row => whoOf(work, row.by) ?? []))].join(say('and'));
 }
-// The one line to all that waits. It says of what stands there and nowhere on the page.
+// The one line to all that waits, for as long as any of it stands there and not on the page.
 function AllAsks() {
   const { place, say } = useScreen();
-  const { waits, elsewhere, idle, gone, sent } = useRound();
+  const { waits, live } = useRound();
+  const { elsewhere, idle, gone, sent } = live;
   const { asks, noted } = useAsked();
   const askers = useAskers();
-  const rest = waits.slice(few);
-  const left = waits.filter(row => asks.has(row.key)).length;
-  const asking = waits.filter(row => noted.get(row.key) === 'asking').length;
+  const here = new Set(waits.slice(0, few).map(row => row.key));
+  const rest = live.waits.filter(row => !here.has(row.key));
+  if (![...rest, ...elsewhere, ...idle, ...gone, ...sent].some(row => !here.has(row.key))) return null;
+  const left = live.waits.filter(row => asks.has(row.key)).length;
+  const asking = live.waits.filter(row => noted.get(row.key) === 'asking').length;
   const others = askers(rest.filter(row => !belongsTo(place)(row)));
   const parts = [
-    rest.length > 0 && left > 0 && say('asksAll', { count: left }),
+    rest.length > 0 && (left > 0 ? say('asksAll', { count: left }) : say('asksSee')),
     rest.length > 0 && asking > 0 && say('asksAsking', { count: asking }),
     others && say('asksAlso', { names: others }),
     elsewhere.length > 0 && say('asksElsewhere', { count: elsewhere.length }),
     idle.length > 0 && say('asksIdle', { count: idle.length }),
     gone.length > 0 && say('asksGone', { count: gone.length }),
     sent.length > 0 && say('asksSent', { count: sent.length }),
-  ].filter(part => part !== false && part !== '');
-  const [text, ...notes] = parts;
-  if (!text) return null;
+  ].filter((part): part is string => !!part);
+  const [text = '', ...notes] = parts;
   return <AllLine testID="work-asks-all" text={text} note={notes.join(' · ') || undefined} pop={{ kind: 'asks' }} />;
 }
 
 // What waits for him, whoever asked: the first of it with the one button of the page, and one line to all of it.
 export function WaitingCard() {
   const { say } = useScreen();
-  const { waits } = useRound();
+  const { waits, live } = useRound();
   const { asks, noted } = useAsked();
-  const left = waits.filter(row => asks.has(row.key));
-  const [going] = waits.flatMap(row => noted.get(row.key) ?? []);
+  const left = live.waits.filter(row => asks.has(row.key));
+  const [going] = live.waits.flatMap(row => noted.get(row.key) ?? []);
+  // A row that keeps its place may be one that he need not answer any more, and did not.
+  const quiet = waits.some(row => [...live.idle, ...live.gone].some(({ key }) => key === row.key));
+  const first = waits.find(row => left.includes(row));
   if (!waits.length) {
     return (
       <View testID="work-waits">
@@ -291,9 +297,14 @@ export function WaitingCard() {
   }
   return (
     <Card testID="work-waits" first>
-      <Head name={left.length ? say('asksWaiting', { count: left.length }) : say(going ?? 'allAnswered')} large />
+      <Head
+        name={
+          left.length ? say('asksWaiting', { count: left.length }) : say(going ?? (quiet ? 'asksNone' : 'allAnswered'))
+        }
+        large
+      />
       {waits.slice(0, few).map(row => (
-        <WaitingRow key={row.key} question={row} lead={row === left[0]} />
+        <WaitingRow key={row.key} question={row} lead={row === first} />
       ))}
       <AllAsks />
     </Card>
@@ -304,26 +315,32 @@ export function AsksView() {
   const { place, say } = useScreen();
   const { asks } = useAsked();
   const turnTo = useTurnTo();
-  const { waits, elsewhere, idle, gone, sent } = useRound();
-  const own = waits.filter(belongsTo(place));
+  const { waits, elsewhere, idle, gone, sent, live } = useRound();
+  const shown = belongsTo(place);
   const go = (question: Question) => turnTo({ kind: 'question', question });
-  const first = waits.find(row => asks.has(row.key));
+  const first = waits.find(row => asks.has(row.key) && live.waits.includes(row));
   const rows = (questions: Question[]) =>
     questions.map(row => <WaitingRow key={row.key} question={row} lead={row === first} onPress={() => go(row)} />);
+  // His own come before those of others. One that came to wait while he looks stands behind both, with what came after it.
+  const others = [...waits.map(row => !shown(row)), true].indexOf(true);
+  const came = waits.findIndex((row, at) => at > others && shown(row));
+  const end = came < 0 ? waits.length : came;
+  const now = (questions: Question[]) => questions.filter(row => live.waits.includes(row));
   const parts = [
-    ['asksOthers', waits.filter(row => !own.includes(row))],
-    ['asksElsewhere', elsewhere],
-    ['asksIdle', idle],
-    ['asksGone', gone],
-    ['asksSent', sent],
+    ['asksOthers', waits.slice(others, end), now(waits.slice(others, end))],
+    ['asksMore', waits.slice(end), now(waits.slice(end))],
+    ['asksElsewhere', elsewhere, live.elsewhere],
+    ['asksIdle', idle, live.idle],
+    ['asksGone', gone, live.gone],
+    ['asksSent', sent, live.sent],
   ] as const;
   return (
     <PopView title={say('asksTitle')} bits={[say(waits.length ? 'asksHint' : 'asksNone')]}>
-      {rows(own)}
+      {rows(waits.slice(0, others))}
       {parts.map(
-        ([word, questions]) =>
+        ([word, questions, left]) =>
           questions.length > 0 && (
-            <Group key={word} text={say(word, { count: questions.length })}>
+            <Group key={word} text={left.length ? say(word, { count: left.length }) : say('asksWere')}>
               {rows(questions)}
             </Group>
           ),

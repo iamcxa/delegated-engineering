@@ -47,9 +47,9 @@ export const mayFollow = (people: Work['boards']['people'], question: Question, 
 // Whether an agent seems to be at what was sent to it at `since`: it runs, waits for no permission, and its turn did not
 // begin much later. That is a guess, so it holds for a while only.
 export async function isAtWork(paseo: Paseo, id: string, since: number) {
-  if (Date.now() > since + guessFor) return false;
   const agent = paseo.agents.ref(id);
   if (!(await agent.refresh()) || agent.archivedAt) return false;
+  if (Date.now() > since + guessFor) return false;
   if (agent.status !== 'running' || agent.pendingPermissions?.length) return false;
   return Date.parse(agent.activeTurn?.startedAt ?? '') <= since + settling;
 }

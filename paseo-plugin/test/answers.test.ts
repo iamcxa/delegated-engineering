@@ -414,7 +414,9 @@ test('an agent is taken to be at what he sent while it runs in a turn that may h
   const long = paseoWith(turn(at(1))).paseo;
   t.mock.timers.setTime(Date.parse(at(15)));
   assert.equal(await isAtWork(long, agent, since), true);
+  const slow = isAtWork(long, agent, since);
   t.mock.timers.setTime(Date.parse(at(15)) + 1);
+  assert.equal(await slow, false, 'Paseo took long to say so');
   assert.equal(await isAtWork(long, agent, since), false, 'still in the same turn');
 });
 
