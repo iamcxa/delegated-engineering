@@ -1898,7 +1898,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
       aria-controls={add.expanded ? 'product-map-create' : undefined}
       disabled={add.unavailable}
       onClick={add.open}
-     ><span>{add.what}</span></MapButton>
+     ><span className="map-shelf-word">{add.what}</span></MapButton>
     )}
     <MapButton
      icon="select"

@@ -35,15 +35,16 @@ import { ProductMapMilestoneFrames, ProductMapMindMap, syncProjectFrames, type L
 import { ProductMapOutline, type OutlineCreate } from './ProductMapOutline'
 import { BesideColumns } from './BesideColumns'
 import { AddButton, AddLine, short, type Adding } from './AddLine'
-import { addBoard, columnOf, columnsOf, takesLine } from './columns'
+import { addBoard, columnOf, columnsOf, takesLine, type Refused } from './columns'
 import { cardDoors } from './CardFace'
 import { GoalsBet } from './GoalsBet'
 import { guardCards, waitWithReplays } from './cards'
-import { choosePages, joinLevels, levelsOf, linked, onReplayBeside, showBox, showColumn, takeWay, workOn, type On } from './levels'
+import { choosePages, isDrawing, joinLevels, levelsOf, linked, onReplayBeside, showBox, showColumn, takeWay, workOn, type On } from './levels'
 import { LevelHeading } from './LevelHeading'
+import { GoneLine, HeldNote, type Taking } from './TakenAway'
 import { MapButton, MapInput, MapLocaleProvider, MapPanel, type MapIconName } from './ProductMapUI'
 import { useGoalsRecord } from './goals-record'
-import { ProductMapRequestError, mapRequest, type SavedRevision } from './product-map-api'
+import { ProductMapRequestError, forgetTaken, mapRequest, type SavedRevision } from './product-map-api'
 import './product-map.css'
 import './tech-tree.css'
 import './blueprint-list.css'
@@ -303,7 +304,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  listCreateRef.current = listCreate
  const typed = () => Boolean(createFormRef.current?.card.text.trim())
  const line = useValue('line of the new card', () => columnsOf(editor).line.get()?.board, [editor])
- const left = () => typed() || Object.values(columnsOf(editor).drafts.get()).some(text => text.trim())
+ const left = () => typed() || Object.entries(columnsOf(editor).drafts.get()).some(([board, text]) => text.trim() && editor.getPage(pageId(board) as TLPageId))
  const sentForm = () => { const form = createFormRef.current; return form && !listCreateRef.current && (form.pending || form.failure) ? form : undefined }
  const sentTo = sentForm()?.card.board
  useLayoutEffect(() => { columnsOf(editor).sent.set(sentTo) }, [editor, sentTo])
@@ -765,8 +766,14 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   return () => window.removeEventListener('pointerdown', press, true)
  }, [editor, line, levels.join()])
 
- // Takes back the card he added last, and shows again what he saw before it.
  const before = useRef<BoardPath>([])
+ const showAgain = () => {
+  const next = wayFrom(before.current)
+  if (!levelsOf(editor).levels().length || next.join() === levelsOf(editor).way.get().join()) return
+  choosePages(editor, next)
+  writeHistory(pathRef.current, 'replace', next)
+ }
+ // Takes back the card he added last, and shows again what he saw before it.
  async function undoAdd(card: string) {
   const found = liveMeta(card)
   if (!found || locked || busy.current) return
@@ -777,17 +784,74 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    await waitForProjection(editor, () => !editor.getPage(pageId(card) as TLPageId), mt('board.syncTimeout'))
    columnsOf(editor).added.set(undefined)
    write(card)
-   const next = wayFrom(before.current)
-   if (levels.length && next.join() !== levelsOf(editor).way.get().join()) {
-    choosePages(editor, next)
-    writeHistory(pathRef.current, 'replace', next)
-   }
+   showAgain()
   } catch (error) {
    setFeedback({ kind: 'error', text: error instanceof ProductMapRequestError ? error.localizedMessage(userLocale) : mt('board.saveFailed') })
   } finally {
    setBusy(false)
   }
  }
+
+ async function takeCard(id: TLShapeId) {
+  const info = projectedNoteMeta(editor.getShape(id))
+  if (!info?.placement || locked || switching || busy.current) return
+  const { card, board, renderedText: name, revision } = info, own = pageId(card) as TLPageId
+  if (detailRef.current?.card === card && detailDirtyRef.current) {
+   setPendingSwitch(() => () => { closeDetail(); void takeCard(id) })
+   return
+  }
+  const { items } = columnOf(editor, board), at = items.findIndex(item => item.card === card), was = levelsOf(editor).way.get()
+  const drew = editor.getSortedChildIdsForParent(own).some(child => isDrawing(editor, child))
+  const last = lastBelow.current.get(root)
+  setFeedback(null)
+  setBusy(true)
+  // With the goal he looks at gone, he looks at the one beside it.
+  if (was[1] === own) lastBelow.current.set(root, (items[at + 1] ?? items[at - 1])?.card ?? '')
+  try {
+   const { back } = await mapRequest('take-away', { card, revision })
+   before.current = was
+   columnsOf(editor).added.set(undefined)
+   columnsOf(editor).gone.set({ card, name, board, at, back })
+   if (detailRef.current?.card === card) closeDetail()
+   await waitForProjection(editor, () => !editor.getPage(own), mt('board.syncTimeout'))
+   syncProjectFrames(editor, board)
+   // What he drew on its board stands on another now. An older step would put it back on a board that is gone.
+   if (drew) editor.clearHistory()
+  } catch (error) {
+   if (last) lastBelow.current.set(root, last)
+   const refusal = error instanceof ProductMapRequestError ? error : undefined
+   if (refusal?.code === 'held') columnsOf(editor).refused.set({ card, board, key: refusal.messageCode!, text: refusal.localizedMessage(userLocale), to: refusal.to })
+   else setFeedback({ kind: 'error', text: refusal?.localizedMessage(userLocale) ?? mt('board.saveFailed') })
+  } finally {
+   setBusy(false)
+  }
+ }
+
+ async function bringBack() {
+  const taken = columnsOf(editor).gone.get()
+  if (!taken || locked || switching || busy.current) return
+  setFeedback(null)
+  setBusy(true)
+  try {
+   await mapRequest('bring-back', { back: taken.back })
+   columnsOf(editor).gone.set(undefined)
+   await waitForProjection(editor, () => Boolean(editor.getPage(pageId(taken.card) as TLPageId) && editor.getShape(shapeId(placementId(taken.board, taken.card)) as TLShapeId)), mt('board.syncTimeout'))
+   syncProjectFrames(editor, taken.board)
+   showAgain()
+   if (editor.getSortedChildIdsForParent(pageId(taken.card) as TLPageId).some(child => isDrawing(editor, child))) editor.clearHistory()
+  } catch (error) {
+   const refusal = error instanceof ProductMapRequestError ? error : undefined
+   if (refusal?.messageCode?.startsWith('back-')) columnsOf(editor).gone.set(undefined)
+   setFeedback({ kind: 'error', text: refusal?.localizedMessage(userLocale) ?? mt('board.saveFailed') })
+  } finally {
+   setBusy(false)
+  }
+ }
+ useEffect(() => {
+  const close = () => { const taken = columnsOf(editor).gone.get(); if (taken) forgetTaken(taken.back) }
+  window.addEventListener('pagehide', close)
+  return () => window.removeEventListener('pagehide', close)
+ }, [editor])
 
  async function createCard(card: NewCard, column = false) {
   if (locked || switching || editor.getIsReadonly() || busy.current || !card.text.trim()) return
@@ -803,6 +867,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     projectedNoteMeta(editor.getShape(createdShape))?.placement === placement), mt('board.syncTimeout'))
    syncProjectFrames(editor, card.board)
    columnsOf(editor).added.set(card.id)
+   columnsOf(editor).gone.set(undefined)
    before.current = levelsOf(editor).way.get()
    if (column) {
     closeLine(card.board)
@@ -1061,7 +1126,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     } : undefined,
    },
   ]
-  return viewRef.current === 'tree' ? actions.filter(action => action.id !== 'add-child') : actions
+  actions.push({ id: 'take-away', label: mt('menu.takeAway'), icon: 'delete', apart: true, disabled: locked, run: locked ? undefined : () => void takeCard(shapeTarget) })
+  return viewRef.current === 'tree' ? actions.filter(action => !['add-child', 'take-away'].includes(action.id)) : actions
  }
 
  useEffect(() => {
@@ -1860,6 +1926,29 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   })
  }, [])
 
+ const taking: Taking = {
+  undo: () => void bringBack(),
+  lead: ({ card, board, key, to }: Refused) => {
+   const name = short(storeGraph.cards.get(to[0])?.text ?? ''), own = shapeId(placementId(board, card)) as TLShapeId
+   if (/^held-(bet|piece)/.test(key)) {
+    const trail = pageTrailForBoard(card), ids = to.map(id => shapeId(placementId(card, id)) as TLShapeId)
+    return to.length === 1 ? { label: mt('gone.see', { name }), run: () => goToCard(trail, ids[0]) }
+     : { label: mt(key.startsWith('held-bet') ? 'gone.seeBets' : 'gone.seePieces', { n: to.length }), run: () => showShapes(trail, trail, ids) }
+   }
+   if (/^held-(taken|agreed)/.test(key)) return { label: mt('card.agreed'), run: by => setAgreed({ bet: to[0], by }) }
+   if (key === 'held-days') return { label: mt('menu.editRange'), run: () => openDetail(own, 'range') }
+   if (key === 'held-shared' && storeGraph.types.get(card) === 'bet') return { label: mt('menu.parentOutcomes'), run: () => openDetail(own, 'parents') }
+   const other = key === 'held-link' ? placementOf(to[0]) : undefined
+   return other?.placement ? { label: mt('gone.see', { name }), run: () => goToCard(pageTrailForBoard(other.board), shapeId(other.placement!) as TLShapeId) } : { label: mt('gone.known') }
+  },
+ }
+ // Said in its column; where that is not on the screen, with the other notices.
+ const outOfSight = useValue('taken or kept card out of sight', () => {
+  const { gone, refused } = columnsOf(editor)
+  const here = (at?: { board: string; card: string }) => view === 'board' && at !== undefined && (levels.length ? levels.includes(pageId(at.board) as TLPageId) : at.board === board) && !projected.find(info => info.card === at.board)?.milestones?.length
+  return { gone: Boolean(gone.get()) && !here(gone.get()), refused: Boolean(refused.get()) && !here(refused.get()) }
+ }, [editor, view, levels, board, storeGraph])
+
  const metaWarningText = formatWarningInfo(meta?.warning, userLocale)
 
  return <MapLocaleProvider locale={userLocale}>
@@ -1877,6 +1966,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
      onReorder={handleBoardReorder}
      onClearFeedback={clearFeedbackCallback}
      onDragPreview={updateLiveCanvasDrag}
+     gone={<GoneLine editor={editor} taking={taking} />}
+     held={<HeldNote editor={editor} taking={taking} />}
      add={level && !locked && <AddLine editor={editor} board={level} name={storeGraph.cards.get(level)?.text ?? ''} adding={adding} />}
     />
     <ProductMapMilestoneFrames
@@ -2055,6 +2146,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     <MapButton size="sm" disabled={createForm.pending} onClick={closeCreateForm}>{mt('outline.cancel')}</MapButton>
     {createForm.failure && <div role="alert" className="product-map-feedback error">{createForm.failure.text}</div>}
    </form>}
+   {outOfSight.gone && <GoneLine editor={editor} taking={taking} />}
+   {outOfSight.refused && <HeldNote editor={editor} taking={taking} />}
    {feedback && <span key={`${feedback.kind}:${feedback.text}`} role={feedback.kind === 'error' ? 'alert' : 'status'} className={`product-map-feedback map-toast ${feedback.kind}`}>{feedback.text}{feedback.kind !== 'saving' && <span className="map-toast-countdown" />}</span>}
    {intent && <div role="dialog" aria-modal="false" aria-label={mt('board.leaveDialogAria')} className="product-map-edit">
     <span>{committedMapRef.current.size > 0 ? mt('board.leavePendingPublishPrompt') : mt('board.leaveUnsavedPrompt')}</span>

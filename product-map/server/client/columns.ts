@@ -7,12 +7,16 @@ import { levelsOf } from './levels.ts'
 type Item = { id: TLShapeId; card: string; rank: number; x: number; y: number; slot: number; second: boolean }
 // The cards of a board from the top down. The goals that run stand first and the others are folded away under a line;
 // of the bets the older ones, which were worked on without being taken, stand under a line of their own.
-export type Column = { items: Item[]; folded: Item[]; ordered: string[]; line?: { kind: 'goals' | 'bets'; y: number; n: number; open: boolean }; add?: number; end: number }
+export type Column = { items: Item[]; folded: Item[]; ordered: string[]; line?: { kind: 'goals' | 'bets'; y: number; n: number; open: boolean }; add?: number; gone?: number; end: number }
+// A card he took away: the number of cards that stood above it, and the key that brings it back.
+export type Gone = { card: string; name: string; board: string; at: number; back: string }
+// A card that stays, and what keeps it: the words, and the cards a press leads to.
+export type Refused = { card: string; board: string; key: string; text: string; to: string[] }
 
 const LINE = 34
 const GAP = 12
 
-type Own = { sent: Atom<string | undefined>; line: Atom<{ board: string; height: number } | undefined>; drafts: Atom<Record<string, string>>; added: Atom<string | undefined>; faces: Atom<Record<string, Face>>; open: Atom<boolean>; seek: Atom<boolean>; goals: Computed<Column>; hidden: Computed<ReadonlySet<TLShapeId>> }
+type Own = { sent: Atom<string | undefined>; line: Atom<{ board: string; height: number } | undefined>; drafts: Atom<Record<string, string>>; added: Atom<string | undefined>; gone: Atom<Gone | undefined>; refused: Atom<Refused | undefined>; faces: Atom<Record<string, Face>>; open: Atom<boolean>; seek: Atom<boolean>; goals: Computed<Column>; hidden: Computed<ReadonlySet<TLShapeId>> }
 const byEditor = new WeakMap<Editor, Own>()
 export function columnsOf(editor: Editor): Own {
  let own = byEditor.get(editor)
@@ -26,6 +30,8 @@ export function columnsOf(editor: Editor): Own {
    drafts: atom<Record<string, string>>('words of new cards', {}),
    // The card he added last, as long as it can be taken back on the card itself.
    added: atom<string | undefined>('card just added', undefined),
+   gone: atom<Gone | undefined>('card taken away', undefined),
+   refused: atom<Refused | undefined>('card that stays', undefined),
    // What each goal, bet and waiting piece says on its card, as the timeline reads it.
    faces: atom<Record<string, Face>>('card faces', {}),
    open: atom('the other goals are unfolded', false),
@@ -50,7 +56,7 @@ export const takesLine = (editor: Editor, board: string) => {
 export const isFolded = (editor: Editor, id: TLShapeId) => columnsOf(editor).hidden.get().has(id)
 
 export function columnOf(editor: Editor, board: string): Column {
- const { faces, open, seek, line } = columnsOf(editor)
+ const { faces, open, seek, line, gone } = columnsOf(editor)
  const known = faces.get(), page = pageId(board) as TLPageId
  const cards = editor.getSortedChildIdsForParent(page).flatMap(id => {
   const shape = editor.getShape(id)!, meta = projectedNoteMeta(shape)
@@ -66,16 +72,18 @@ export function columnOf(editor: Editor, board: string): Column {
  const kept = (item: Item) => levelsOf(editor).way.get()[1] === pageId(item.card) || editor.getSelectedShapeIds().includes(item.id)
  const unfolded = board !== star || !lined || open.get() || seek.get()
  const [seen, folded] = [second.filter(item => unfolded || kept(item)), second.filter(item => !unfolded && !kept(item))]
- const add = first.length * stride, written = line.get()?.board === board ? line.get()!.height + GAP : undefined
+ const left = gone.get()?.board === board && gone.get()!.at >= 0 ? Math.min(gone.get()!.at, first.length) : undefined
+ const add = first.length * stride + (left === undefined ? 0 : LINE), written = line.get()?.board === board ? line.get()!.height + GAP : undefined
  const row = !takesLine(editor, board) ? 0 : written ?? (board === star ? 0 : LINE)
  const under = add + row + (lined ? LINE : 0)
  const items = [...first, ...seen], all = [...items, ...folded]
- all.forEach((item, at) => { item.slot = at < first.length ? at * stride : under + (at - first.length) * stride })
+ all.forEach((item, at) => { item.slot = at < first.length ? at * stride + (left !== undefined && at >= left ? LINE : 0) : under + (at - first.length) * stride })
  return {
   items, folded, ordered,
   ...(lined ? { line: { kind: board === star ? 'goals' : 'bets', y: add + row, n: second.length, open: open.get() } } : {}),
   ...(row ? { add } : {}),
-  end: Math.max(items.length ? items.at(-1)!.slot + height : 0, row ? add + row - GAP : 0),
+  ...(left === undefined ? {} : { gone: left * stride }),
+  end: Math.max(items.length ? items.at(-1)!.slot + height : 0, row ? add + row - GAP : 0, left === undefined ? 0 : left * stride + LINE - GAP),
  }
 }
 

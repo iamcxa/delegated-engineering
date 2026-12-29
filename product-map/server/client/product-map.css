@@ -395,6 +395,12 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 .add-line textarea::placeholder { color: var(--ia-muted); font-weight: 400; opacity: 1; }
 .add-line p { margin: 6px 0 0; overflow-wrap: anywhere; }
 .add-line p[role="alert"] { color: var(--ia-red); }
+.card-gone { display: flex; align-items: center; height: 22px; margin: 0; background: var(--ia-surface); color: var(--ia-muted); font: 400 12px/18px system-ui, -apple-system, sans-serif; white-space: nowrap; }
+.card-gone i { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-style: normal; }
+.card-gone .card-door { margin-left: 10px; color: var(--ia-accent); }
+.card-held { box-sizing: border-box; width: 250px; padding: 9px 12px 11px; border-radius: 9px; font: 400 13px/19px system-ui, -apple-system, sans-serif; pointer-events: auto; }
+.card-held p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.card-held .map-control { max-width: 100%; border-color: var(--ia-accent); color: var(--ia-accent); font-weight: 600; white-space: normal; text-align: left; }
 .add-line-foot { display: flex; gap: 6px; margin-top: 8px; }
 .add-line-foot .map-control { min-height: 28px; }
 .ia-canvas-card:not([data-look="taken"]) .card-door { color: var(--ia-accent); }
@@ -925,7 +931,7 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
  .map-header-spacer { display: none; }
  .map-tool-shelf { bottom: 60px; }
  .map-shelf-add { padding: 0; }
- .map-shelf-add span { display: none; }
+ .map-shelf-word { display: none; }
  .product-map-notices { bottom: 120px; max-height: calc(100% - 188px); }
 
  .map-control:not(.map-canvas-header .map-control), .map-menu-item, .map-pill-interactive,

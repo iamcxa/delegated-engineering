@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { TLShapeId } from 'tldraw'
 import {
  normalizeCardType,
@@ -10,7 +10,7 @@ import {
 import { partsWords } from '../../lib/timeline.mjs'
 import { formatWorkloadDisplay, StatusBar, StatusRing, AppetiteBar } from './product-map-note-tools'
 import {
- MapButton, MapCount, MapDatePicker, MapDateRangePicker, MapEmpty, MapInput, MapMenu, MapMenuItem, MapPanel,
+ MapButton, MapCount, MapDatePicker, MapDateRangePicker, MapEmpty, MapInput, MapMenu, MapMenuDivider, MapMenuItem, MapPanel,
  MapPanelHeader, MapPill, MapPopover, MapRow, MapSlider, MapTag, MapTextArea, MapTypeIcon, useMapLocale, useMapT,
  type MapIconName,
 } from './ProductMapUI'
@@ -60,6 +60,8 @@ export type MenuAction = {
  label: string
  icon: MapIconName
  disabled?: boolean
+ // Stands below a line of its own.
+ apart?: boolean
  run?: () => void
 }
 
@@ -77,11 +79,11 @@ export function ProductMapMenu({ x, y, actions, close }: {
 }) {
  const mt = useMapT()
  return <MapMenu away x={x} y={y} aria-label={mt('outline.cardActions')} className="product-map-menu" onClose={close}>
-  {actions.map((action, index) => <MapMenuItem autoFocus={index === 0} key={action.id}
+  {actions.map((action, index) => <Fragment key={action.id}>{action.apart && <MapMenuDivider />}<MapMenuItem autoFocus={index === 0}
    data-action={action.id}
    icon={action.icon}
    disabled={action.disabled || !action.run}
-   onClick={() => { close(false); action.run?.() }}>{action.label}</MapMenuItem>)}
+   onClick={() => { close(false); action.run?.() }}>{action.label}</MapMenuItem></Fragment>)}
  </MapMenu>
 }
 
