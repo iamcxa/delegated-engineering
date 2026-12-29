@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
+import json
+import os
+import re
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -31,6 +35,47 @@ from de_design import draw, look, story
 from de_pages import pages_write
 from de_behind import check_behind
 from de_flow import EDIT_OPTIONS, new_edit, flow_apply, flow_add, flow_branch, flow_call, flow_check, flow_help, flow_io, flow_loop, flow_route, flow_set, flow_show, flow_stage_add
+
+
+def runs_code_check(source):
+    executable = rb"""(?:"(?:[^"\n]*/)?de"|'(?:[^'\n]*/)?de'|(?:[^"'\s]*/)?de)"""
+    step = rb"""(?m)^[ \t]*(?:-[ \t]*)?(?:run:[ \t]*["']?)?"""
+    return re.search(step + executable + rb"[ \t]+check[ \t]+code(?:[ \t]|$)", source) is not None
+
+
+def workflow_scripts(files, source):
+    npm = rb"""(?m)^[ \t]*(?:-[ \t]*)?(?:run:[ \t]*["']?)?npm[ \t]+"""
+    prefix = rb"""--prefix(?:[ \t]+|=)("[^"\n]+"|'[^'\n]+'|[^\s]+)"""
+    script = rb"""run[ \t]+["']?([\w:-]+)["']?"""
+    command = npm + rb"(?:" + prefix + rb"[ \t]+)?" + script + rb"(?:[ \t]+" + prefix + rb")?"
+    for before, name, after in re.findall(command, source):
+        package = Path(os.fsdecode(after or before).strip("\"'")) / "package.json"
+        try:
+            scripts = json.loads(files.get(str(package), b"{}")).get("scripts", {})
+        except (ValueError, AttributeError):
+            continue
+        if isinstance(scripts, dict) and isinstance(body := scripts.get(os.fsdecode(name)), str):
+            yield body.encode()
+
+
+def code_workflows(files):
+    for path, source in files.items():
+        if path.startswith(".github/workflows/"):
+            commands = b"\n".join((source, *workflow_scripts(files, source)))
+            yield path, source, commands, runs_code_check(commands)
+
+
+def code_ci_status(workflows, tool, configured, excluded):
+    if tool == "none":
+        return "no tool fits"
+    pattern = rb"(?:tsc|type-?check|check:types)" if tool == "tsc" else re.escape(tool.encode())
+    for path, _, commands, runs_check in workflows:
+        if (configured and runs_check or tool == "prettier" and b"biome check" in commands
+                or re.search(rb"(?m)^ *(?![ #]).*\b" + pattern + rb"\b", commands)):
+            if excluded:
+                return f"CI configuration ({path}), left out of de check code: {', '.join(excluded)}"
+            return f"in CI ({path})"
+    return None
 
 
 def renamed(old, new, command):
@@ -64,8 +109,8 @@ SUBCOMMANDS = {
     ("check", "docs"): check_docs,
     ("check", "tests"): check_tests,
     ("check", "code"): check_code,
-    ("code", "show"): show_code,
-    ("code", "install"): install_code,
+    ("code", "show"): partial(show_code, code_workflows, code_ci_status),
+    ("code", "install"): partial(install_code, code_workflows),
     ("check", "behind"): check_behind,
     ("check", "ia"): check_ia,
     ("design", "story"): story,

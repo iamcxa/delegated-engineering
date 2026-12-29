@@ -125,6 +125,69 @@ class CodeChecks(unittest.TestCase):
         self.write("c.py", sample)
         self.check(1, base, self.commit())
 
+    def show_rows(self):
+        result = self.de("code", "show")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [tuple(field.strip() for field in line.split("|")) for line in result.stdout.splitlines()]
+
+    def test_show_recognizes_generated_workflow_for_installed_tools(self):
+        self.write("entry.ts", "export const count = 1;\n")
+        self.write("entry.py", "print(1)\n")
+        self.write("entry.sh", "#!/bin/sh\necho ok\n")
+        self.commit()
+        install = self.de("code", "install")
+        self.assertEqual(install.returncode, 0, install.stderr)
+        checks = {(row[0], row[1]): row[2] for row in self.show_rows() if len(row) == 3}
+        for language in ("TypeScript", "Python", "Shell"):
+            for category in ("faults", "duplication"):
+                with self.subTest(language=language, category=category):
+                    self.assertEqual(checks[language, category],
+                                     "in CI (.github/workflows/code-checks.yml)")
+
+    def test_install_recognizes_existing_workflow_after_rename(self):
+        self.write("entry.ts", "export const count = 1;\n")
+        self.commit()
+        first = self.de("code", "install")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        workflows = self.repo / ".github/workflows"
+        (workflows / "code-checks.yml").rename(workflows / "quality.yaml")
+        self.commit()
+        second = self.de("code", "install")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(sorted(p.name for p in workflows.iterdir()), ["quality.yaml"])
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_show_marks_excluded_parts_and_language_coverage(self):
+        self.write("active/index.ts", "export const count = 1;\n")
+        self.write("archive/index.ts", "export const old = 1;\n")
+        self.write(".code-checks.json", settings("biome", leave={"archive": "migration pending"}))
+        self.write(".github/workflows/ci.yml", "jobs:\n  check:\n    steps:\n      - run: bin/de check code HEAD^..HEAD\n")
+        self.commit()
+        rows = self.show_rows()
+        archive = next(row for row in rows if row[0] == "archive")
+        self.assertEqual(archive[-1], "left out (migration pending)")
+        checks = {(row[0], row[1]): row[2] for row in rows if len(row) == 3}
+        for category in ("faults", "complexity"):
+            with self.subTest(category=category):
+                self.assertEqual(checks["TypeScript", category],
+                                 "CI configuration (.github/workflows/ci.yml), left out of de check code: archive")
+
+    def test_show_follows_prefixed_npm_script_for_format_coverage(self):
+        self.write("pkg/entry.ts", "export const count = 1;\n")
+        self.write("pkg/biome.json", "{}\n")
+        self.write("pkg/package.json", '{"scripts":{"check":"biome check ."}}')
+        self.write(".github/workflows/ci.yml", "jobs:\n  check:\n    steps:\n      - run: npm run check --prefix pkg\n")
+        self.commit()
+        row = next(row for row in self.show_rows() if row[:2] == ("TypeScript", "format"))
+        self.assertEqual(row[-1], "in CI (.github/workflows/ci.yml)")
+
+    def test_show_identifies_checks_without_a_tool(self):
+        self.write("entry.sh", "#!/bin/sh\necho ok\n")
+        self.commit()
+        rows = self.show_rows()
+        self.assertIn(("Shell", "complexity", "no tool fits"), rows)
+        self.assertIn(("Shell", "types", "no tool fits"), rows)
+
     def test_install_is_idempotent_and_preserves_typescript_config(self):
         self.write("index.ts", "export const value = 1;\n")
         self.write("biome.json", "{}\n")

@@ -187,10 +187,6 @@ def check_code(_plugin, args):
     print(f"Ignore marks added: {ignores}")
     return int(bool(faults))
 
-def tracked_files(root):
-    paths = set(map(os.fsdecode, git("ls-files", "--full-name", "-z", "--cached", "--others", "--exclude-standard", "--", ":/").split(b"\0")[:-1]))
-    return {path: (root / path).read_bytes() for path in paths
-            if (root / path).is_file() and not (root / path).is_symlink()}
 def part(path):
     return path.split("/", 1)[0] if "/" in path else "."
 def size_by_part(files):
@@ -202,28 +198,26 @@ def size_by_part(files):
 
 def inventory():
     root = Path(os.fsdecode(git("rev-parse", "--show-toplevel").strip()))
-    files = tracked_files(root)
+    paths = set(map(os.fsdecode, git("ls-files", "--full-name", "-z", "--cached", "--others", "--exclude-standard", "--", ":/").split(b"\0")[:-1]))
+    files = {path: (root / path).read_bytes() for path in paths
+            if (root / path).is_file() and not (root / path).is_symlink()}
     config = root / SETTINGS
     return root, files, load_settings(config.read_bytes()) if config.exists() else {"tools": {}, "leave": {}}
 def type_script(files):
     scripts = json.loads(files.get("package.json", b"{}")).get("scripts", {})
     return next((name for name in ("typecheck", "type-check", "check:types") if name in scripts), None)
 
-def coverage(files, config, language, category, tool):
-    workflows = {p: data for p, data in files.items() if p.startswith(".github/workflows/")}
-    use = next((p for p, data in workflows.items() if re.search(rb"(?m)^ *(?![ #]).*\b" + (rb"(?:tsc|type-?check|check:types)" if tool == "tsc" else re.escape(tool.encode())) + rb"\b", data)
-                or tool in config["tools"] and b"de check code " in data
-                or tool == "prettier" and b"biome check" in data), None)
-    hints = {"ruff": TOOLS["ruff"][3], "biome": TOOLS["biome"][3], "shellcheck": TOOLS["shellcheck"][3],
-             "jscpd": TOOLS["jscpd"][3], "prettier": (".prettierrc", "prettier.config.js", *TOOLS["biome"][3]),
+def coverage(files, config, language, category, tool, ci_status):
+    hints = {"prettier": (".prettierrc", "prettier.config.js", *TOOLS["biome"][3]),
              "tsc": ("tsconfig.json", "package.json") if type_script(files) else ("tsconfig.json",),
-             "mypy": ("mypy.ini", ".mypy.ini"), "knip": ("knip.json", "knip.config.ts"), "vulture": ()}
-    found = next((p for p in sorted(files) if Path(p).name in hints.get(tool, ()) and
-                  (Path(p).name != "pyproject.toml" or b"[tool.ruff" in files[p])), None)
-    status = f"in CI ({use})" if use else f"there, not in CI ({found or SETTINGS})" if found or tool in config["tools"] else f"missing ({tool})"
-    print(f"{language} | {category} | {status}")
+             "mypy": ("mypy.ini", ".mypy.ini"), "knip": ("knip.json", "knip.config.ts")}
+    locations = TOOLS[tool][3] if tool in TOOLS else hints.get(tool, ())
+    found = next((p for p in sorted(files) if Path(p).name in locations
+                  and (Path(p).name != "pyproject.toml" or b"[tool.ruff" in files[p])), None)
+    fallback = f"there, not in CI ({found or SETTINGS})" if found or tool in config["tools"] else f"missing ({tool})"
+    print(f"{language} | {category} | {ci_status or fallback}")
 
-def show_sizes(files, since):
+def show_sizes(files, since, leave):
     sizes, old = size_by_part(files), size_by_part(snapshot(since)) if since else {}
     lint = {"tools": {tool: TOOLS[tool][0] for tool in ("ruff", "biome")}, "leave": {}}
     configs = {path: CONFIGS[path].encode() for path in ("ruff.toml", "biome.json")}
@@ -233,14 +227,18 @@ def show_sizes(files, since):
                          if rule in ("C901", "lint/complexity/noExcessiveCognitiveComplexity"))
     for name in sorted(sizes.keys() | old.keys()):
         lines, before = sum(sizes[name].values()), sum(old.get(name, {}).values())
-        print(f"{name} | {', '.join(sorted(sizes[name])) or '-'} | {lines} lines | {lines - before:+d} | {counts[name]} over limit")
+        reason = leave.get(name) or leave.get(name + "/")
+        label = f" | left out ({reason})" if reason else ""
+        print(f"{name} | {', '.join(sorted(sizes[name])) or '-'} | {lines} lines | {lines - before:+d} | {counts[name]} over limit{label}")
 
-def show_code(_plugin, args):
+def show_code(workflow_sources, ci_status, _plugin, args):
     if args and (len(args) != 2 or args[0] != "--since"):
         raise ValueError("usage: de code show [--since <commit>]")
     _, files, config = inventory()
     since = git("rev-parse", "--verify", "--end-of-options", args[1] + "^{commit}") if args else git("log", "-1", "--before=7.days", "--format=%H")
-    show_sizes(files, since.decode().strip())
+    show_sizes(files, since.decode().strip(), config["leave"])
+    workflows = tuple(workflow_sources(files))
+    left = size_by_part({path: data for path, data in files.items() if leaving(path, config["leave"])})
     for language in sorted({kind(p, data) for p, data in files.items()} - {None}):
         lint = next(tool for tool, (_, _, kinds, _) in TOOLS.items() if language in kinds)
         js = lint == "biome"
@@ -248,8 +246,10 @@ def show_code(_plugin, args):
                   ("duplication", "jscpd"), ("format", "prettier" if js else "ruff format" if lint == "ruff" else "shfmt"),
                   ("types", "tsc" if js else "mypy" if lint == "ruff" else "none"),
                   ("unused code", "knip" if js else "vulture" if lint == "ruff" else "shellcheck"))
+        excluded = sorted(name for name, kinds in left.items() if language in kinds)
         for category, tool in checks:
-            coverage(files, config, language, category, tool)
+            status = ci_status(workflows, tool, tool in config["tools"], excluded)
+            coverage(files, config, language, category, tool, status)
     return 0
 
 def generated_workflow(script):
@@ -271,7 +271,7 @@ jobs:
         workflow += f"      - run: npm install --ignore-scripts\n      - run: npm run {script}\n"
     return workflow
 
-def install_code(_plugin, args):
+def install_code(workflow_sources, _plugin, args):
     if args:
         raise ValueError("usage: de code install")
     root, files, config = inventory()
@@ -282,10 +282,10 @@ def install_code(_plugin, args):
         locations = TOOLS[tool][3]
         if not any(path in files for path in locations if path != "pyproject.toml" or b"[tool.ruff" in files.get("pyproject.toml", b"")):
             wanted[locations[0]] = CONFIGS[locations[0]]
-    workflows = {p: data for p, data in files.items() if p.startswith(".github/workflows/")}
+    workflows = tuple(workflow_sources(files))
     script = type_script(files)
-    if not any(b"de check code " in data for data in workflows.values()):
-        if script and any(re.search(rb"npm run +" + script.encode() + rb"\b", data) for data in workflows.values()):
+    if not any(runs_check for _, _, _, runs_check in workflows):
+        if script and any(re.search(rb"npm run +" + script.encode() + rb"\b", data) for _, data, _, _ in workflows):
             script = None
         wanted[".github/workflows/code-checks.yml"] = generated_workflow(script)
     for path, content in wanted.items():
