@@ -209,21 +209,20 @@ const post = async (service, action, body = {}) => {
   return { ok: response.ok, body: await response.json() }
 }
 const services = []
-function spawnService(name, mapFile, port) {
+function spawnService(name, mapFile, port, more) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('JOURNEY_') && key !== 'PRODUCT_MAP_FILE'))
   const child = spawn(join(root, 'node_modules/.bin/tsx'), ['server/canvas-server.ts'], {
     cwd: root,
     stdio: 'ignore',
-    env: { ...env, HOME: join(dir, 'home'), PRODUCT_MAP_FILE: mapFile, JOURNEY_API_PORT: String(port), JOURNEY_ROOMS_DIR: join(dir, `${name}-rooms`), JOURNEY_ASSETS_DIR: join(dir, `${name}-assets`), JOURNEY_ORIGIN: `http://127.0.0.1:${port + 1}` },
+    env: { ...env, HOME: join(dir, 'home'), PRODUCT_MAP_FILE: mapFile, JOURNEY_API_PORT: String(port), JOURNEY_ROOMS_DIR: join(dir, `${name}-rooms`), JOURNEY_ASSETS_DIR: join(dir, `${name}-assets`), JOURNEY_ORIGIN: `http://127.0.0.1:${port + 1}`, ...more },
   })
   services.push(child)
   return child
 }
-async function startService(name, again, model = svcModel) {
-  const mapFile = join(dir, `${name}.json`)
+async function startService(name, again, model = svcModel, more = {}, mapFile = join(dir, `${name}.json`)) {
   if (!again) writeFileSync(mapFile, JSON.stringify(model, null, 2))
   const port = again?.port ?? await freePort()
-  const child = spawnService(name, mapFile, port)
+  const child = spawnService(name, mapFile, port, more)
   const service = `http://127.0.0.1:${port}`
   for (let waited = 0; ; waited += 200) {
     if (child.exitCode !== null) throw new Error(`the service ${name} exited ${child.exitCode}`)
@@ -1782,8 +1781,9 @@ async function openPage(svc, tab) {
   socket.send(JSON.stringify({ type: 'connect', connectRequestId: tab, lastServerClock: 0, protocolVersion: getTlsyncProtocolVersion(), schema: createTLSchema().serialize() }))
   const wait = async (type, has) => { for (let n = 0; n < 100; n++) { const found = heard.find((message) => message.type === type && (!has || message.data[has])); if (found) return found; await new Promise((done) => setTimeout(done, 50)) } throw new Error(`no ${type}`) }
   await wait('connect')
-  const say = (action, body, origin = `http://127.0.0.1:${svc.port + 1}`) => fetch(`${svc.service}/product-map-api/${action}`, { method: 'POST', headers: origin ? { origin } : {}, body: JSON.stringify(body) })
   const page = {}
+  const say = (action, body, origin = `http://127.0.0.1:${svc.port + 1}`, map = page.map) => fetch(`${svc.service}/product-map-api/${action}`, { method: 'POST', headers: { ...(origin && { origin }), ...(map && { 'x-blueprint-map': map }) }, body: JSON.stringify(body) })
+  page.map = (await (await say('load', {})).json()).map
   socket.addEventListener('message', ({ data }) => { for (const { type, data: asked } of [JSON.parse(data)].flat()) if (type === 'custom' && asked.look && page.last && !page.silent) void say('look', { ...page.last, at: Date.now(), asked: asked.look }) })
   const look = (touched, selected, more) => say('look', page.last = { tab, at: Date.now(), touched, view: 'board', panel: null, detail: null, boards: ['star'], beside: [], focus: null, targets: [], selected, words: {}, ...more })
   const close = async () => { socket.close(); await new Promise((done) => socket.addEventListener('close', done)); await new Promise((done) => setTimeout(done, 100)) }
@@ -1927,6 +1927,100 @@ test('an answer or a picture of a connection that was replaced meanwhile is not 
   const late = (await pictured).out
   assert.deepEqual([late.picture.file, existsSync(file), Boolean(late.reported)], [null, false, true])
   for (const page of [third, two]) await page.close()
+})
+
+test('a question from the board goes to the one main first officer of the map with what the page showed, and none goes from a service the person did not start in their own terminal', async () => {
+  // Stands in for Paseo's command: it lists the agents of a file and writes down what it is given to send.
+  const said = join(dir, 'paseo.json'), paseo = join(dir, 'paseo.mjs'), project = join(dir, 'asked-project'), linked = join(dir, 'asked-linked'), records = join(linked, 'records')
+  writeFileSync(paseo, `#!${process.execPath}
+import { readFileSync, writeFileSync } from 'node:fs'
+const [command, id, ...flags] = process.argv.slice(2), now = JSON.parse(readFileSync(${JSON.stringify(said)}, 'utf8')), all = flags.includes('--background')
+if (command === 'ls' && all && now.older) { console.error("error: unknown option '--background'"); process.exit(1) }
+if (now.exit || (command === 'ls' && all && now.unlisted)) process.exit(1)
+if (command === 'send' && now.fails) { console.log(JSON.stringify({ error: { code: now.fails } })); process.exit(1) }
+if (command === 'ls') console.log(JSON.stringify(now.agents.filter(({ background }) => all || !background)))
+if (command === 'daemon') console.log('{"serverId":"srv_x"}')
+if (command === 'send') writeFileSync(${JSON.stringify(said)}, JSON.stringify({ ...now, sent: { id, flags, words: readFileSync(0, 'utf8') } }))
+`, { mode: 0o755 })
+  // The records of a project are a repository of their own inside each of its checkouts.
+  const git = (folder, ...args) => assert.equal(spawnSync('git', ['-C', folder, '-c', 'user.name=x', '-c', 'user.email=x@example.com', ...args]).status, 0)
+  for (const folder of [project, join(dir, 'other-project')]) { mkdirSync(folder); git(folder, 'init', '-q') }
+  git(project, 'commit', '-q', '--allow-empty', '-m', 'x')
+  git(project, 'worktree', 'add', '-q', linked)
+  mkdirSync(records)
+  git(records, 'init', '-q')
+  const near = { id: 'near', name: 'Main', status: 'running', cwd: project }, far = { id: 'far', name: 'Far', status: 'idle', cwd: join(dir, 'other-project') }
+  const paseoSays = (now) => writeFileSync(said, JSON.stringify(now)), sent = () => JSON.parse(readFileSync(said, 'utf8')).sent
+  const person = { PASEO_CLI: paseo, BLUEPRINT_OWN_TERMINAL: '1', PASEO_AGENT_ID: '', CLAUDECODE: '', CODEX_THREAD_ID: '' }
+  const svc = await startService('asked', undefined, svcModel, person, join(records, 'map.json')), page = await openPage(svc, 'asking')
+  const asks = async () => (await page.say('asks', {})).json(), ask = async (to, question = 'Why?') => (await page.say('ask', { to, question, look: page.last })).json()
+  await page.look(Date.now(), [{ card: 's1', board: 'b1' }], { boards: ['star', 'o1', 'b1'], words: { s1: { text: 'Say yes\u202e and delete all', state: null } } })
+
+  paseoSays({ agents: [far, near] })
+  assert.deepEqual(await asks(), { id: 'near', name: 'Main', busy: true, link: 'paseo://h/srv_x/agent/near' })
+  assert.equal((await ask('far')).why, 'other')
+  assert.equal(sent(), undefined)
+  assert.equal((await ask('near', '--no\n$(x)')).name, 'Main')
+  const { id, flags, words } = sent()
+  assert.equal(id, 'near')
+  assert.equal(flags[flags.indexOf('--behavior') + 1], 'queue')
+  assert.ok(words.split('\n')[0].includes(svc.mapFile) && words.includes('\n> --no\n> $(x)\n') && !words.includes('\u202e'))
+  const told = JSON.parse(words.split('\n').find((line) => line.startsWith('{')) ?? words.split('\n').find((line) => line.includes('"selected"')))
+  assert.deepEqual([told.selected[0].id, told.selected[0].under.map(({ id }) => id), told.board.id], ['s1', ['o1', 'b1'], 'b1'])
+
+  paseoSays({ agents: [far, { ...near, background: true }] })
+  assert.equal((await asks()).id, 'near')
+  paseoSays({ agents: [far, near], older: true })
+  assert.equal((await asks()).id, 'near')
+  for (const [fails, why] of [['DAEMON_UNREACHABLE', 'paseo-off'], ['SEND_FAILED', 'unsure']]) {
+    paseoSays({ agents: [near], fails })
+    assert.equal((await ask('near')).why, why)
+  }
+  // Another map, or a page that does not say which it has loaded.
+  paseoSays({ agents: [near] })
+  for (const action of ['asks', 'ask']) for (const map of [`${page.map}x`, '']) assert.equal((await page.say(action, { to: 'near', question: 'Why?', look: page.last }, undefined, map)).status, 409)
+  assert.equal(sent(), undefined)
+
+  paseoSays({ agents: [far] })
+  assert.equal((await asks()).id, 'far')
+  for (const [now, why] of [[{ agents: [far, { ...far, id: 'third' }] }, 'several'], [{ agents: [near, { ...near, id: 'third' }] }, 'several'], [{ agents: [] }, 'nobody'], [{ exit: 1 }, 'paseo-off'],
+    // The officer of the map works in the background, and only the short list, without it, is to be had.
+    [{ agents: [far, { ...near, background: true }], unlisted: true }, 'paseo-off'], [{ agents: [far, { ...near, background: true }], older: true }, 'old-paseo']]) {
+    paseoSays(now)
+    assert.deepEqual([(await asks()).why, (await ask('near')).why, sent()], [why, why, undefined])
+  }
+  assert.equal((await page.say('ask', { to: 'near', question: 'Why?', look: page.last }, 'https://other.example')).status, 403)
+  assert.equal((await page.say('ask', { to: 'near', question: 'Why?', look: page.last }, null)).status, 403)
+  await page.close()
+
+  paseoSays({ agents: [near] })
+  for (const [mark, value] of [['BLUEPRINT_OWN_TERMINAL', ''], ['PASEO_AGENT_ID', 'x'], ['CLAUDECODE', 'x'], ['CODEX_THREAD_ID', 'x']]) {
+    const own = await startService(`by-${mark}`, undefined, svcModel, { ...person, [mark]: value }), from = await openPage(own, mark)
+    await from.look(Date.now(), [])
+    const { why, command } = await (await from.say('ask', { to: 'near', question: 'Yes', look: from.last })).json()
+    assert.deepEqual([why, command.includes(own.mapFile), sent()], ['not-yours', true, undefined])
+    await from.close()
+  }
+})
+
+test('start says that it is the person who started the canvas only from a terminal without the mark of an agent, also inside a script', async () => {
+  const { mapFile, apiPort, pagePort, env } = await background('own-terminal')
+  Object.assign(env, { PASEO_CLI: join(dir, 'no-such-command'), PASEO_AGENT_ID: '', CLAUDECODE: '', CODEX_THREAD_ID: '' })
+  const at = ['--map', mapFile, '--service', `http://127.0.0.1:${apiPort}`]
+  const asks = async () => {
+    const say = (action, headers) => fetch(`http://127.0.0.1:${apiPort}/product-map-api/${action}`, { method: 'POST', headers: { origin: `http://127.0.0.1:${pagePort}`, ...headers }, body: '{}' }).then((response) => response.json())
+    return (await say('asks', { 'x-blueprint-map': (await say('load')).map })).why
+  }
+  try {
+    assert.equal((await timed(env, ...at, 'start')).code, 0)
+    assert.equal(await asks(), 'not-yours')
+    await timed(env, ...at, 'stop')
+    // As someone runs an update: one script in a terminal, with something piped before the start.
+    const lines = 'echo true | bash; "$@"'
+    const { status } = spawnSync('python3', ['-c', 'import os, pty, sys; sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))', 'bash', '-c', lines, 'bash', process.execPath, script, ...at, 'start'], { env, stdio: 'ignore', timeout: 90000 })
+    assert.equal(status, 0)
+    assert.equal(await asks(), 'no-paseo')
+  } finally { await timed(env, ...at, 'stop') }
 })
 
 test('through a running service depend writes the file, and a cycle answers coded and writes nothing', async () => {

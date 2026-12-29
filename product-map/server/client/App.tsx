@@ -127,7 +127,7 @@ export default function App() {
   : <CanvasApp entry={entry} />}</HumanEntry>
 }
 
-type ProductMapLoad = { error: string; retry: () => void }
+type ProductMapLoad = { error: string; retry: () => void; map?: string }
 
 function ProductMapApp({ entry }: { entry: HumanCanvasEntry }) {
  const locale = getBrowserProductMapLocale()
@@ -135,11 +135,13 @@ function ProductMapApp({ entry }: { entry: HumanCanvasEntry }) {
  const [error, setError] = useState('')
  const [loading, setLoading] = useState(true)
  const pending = useRef<Promise<unknown> | null>(null)
+ // The first one stays: another map may stand at this address later, while this page is still open.
+ const map = useRef<string>(undefined)
  const retry = useCallback(() => {
   if (pending.current) return
   setLoading(true)
   setError('')
-  pending.current = mapRequest('load').catch(error => {
+  pending.current = mapRequest('load').then(loaded => { map.current ??= loaded.map }).catch(error => {
    const loc = getBrowserProductMapLocale()
    setError(error instanceof ProductMapRequestError ? error.localizedMessage(loc) : t('app.loadFailed', undefined, loc))
   }).finally(() => {
@@ -153,6 +155,7 @@ function ProductMapApp({ entry }: { entry: HumanCanvasEntry }) {
  return <CanvasApp entry={entry} productMap={{
   error: loading ? t('app.reopening', undefined, locale) : error,
   retry,
+  map: map.current,
  }} />
 }
 
@@ -414,7 +417,7 @@ function RoomCanvas({ session, frozen, switching, onConnection, onEditor, produc
 				}}
 			>
     {editor && productMap && <ProductMapBoard editor={editor} switching={switching}
-     loadError={productMap.error} reload={productMap.retry} bindRoomGuard={bindRoomGuard} />}
+     loadError={productMap.error} reload={productMap.retry} map={productMap.map} bindRoomGuard={bindRoomGuard} />}
    </Tldraw>
 	)
 	return (
