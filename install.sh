@@ -2,7 +2,7 @@
 # One line installs delegated-engineering for Claude Code and Codex (each that is on PATH), Blueprint (the blueprint command) and, when Paseo is here, its watcher panel:
 #   curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
 # Running it again updates what is installed. The default channel is de-next from stable. Set DE_CHANNEL=edge for de-edge from next.
-# DE_REF=<tag or branch> pins the plugin and the panel to that revision; a plugin registered at another source is removed and added again.
+# DE_REF=<tag or branch> pins the plugin and the panel to that revision. A Claude Code marketplace registered at another source is replaced; for Codex the commands to do it are printed.
 # DE_PROJECT=<path of a project that adopted the workflows> rewrites its five workflow pages from the installed plugin.
 set -euo pipefail
 
@@ -265,48 +265,23 @@ import json, sys
 print("yes" if any(e.get("pluginId") == sys.argv[2] and e.get("enabled") is False for e in json.loads(sys.argv[1])["installed"]) else "")
 ' "$list" "$1"
 }
-# The source and ref to put a marketplace back with, one line each; fails when a put-back would not keep what is recorded.
-codex_source() {
-  local list
-  list=$(codex plugin marketplace list --json) || return
-  python3 -I - "${CODEX_HOME:-$HOME/.codex}/config.toml" "$1" "$list" <<'PY'
-import json, re, sys
-path, name, listed = sys.argv[1:]
-
-def stop():
-    sys.exit(f"Codex was left as it is: {path} records the marketplace {name} in a way that putting it back would not keep. "
-             f"To replace it, run `codex plugin marketplace remove {name}` and then this installer again.")
-
-table = r'\s*\[\[?\s*marketplaces\s*\.\s*["\']?' + re.escape(name) + r'["\']?\s*'
-try:
-    with open(path) as f:
-        lines = f.read().splitlines()
-except OSError:
-    stop()
-starts = [i for i, line in enumerate(lines) if re.match(table + r'\]\s*$', line)]
-if len(starts) != 1 or any(re.match(table + r'\.', line) for line in lines):
-    stop()
-values = {}
-for line in lines[starts[0] + 1:]:
-    if line.lstrip().startswith("["):
-        break
-    if not line.strip() or line.lstrip().startswith("#"):
-        continue
-    found = re.match(r'\s*(source|ref|source_type|last_updated|last_revision)\s*=\s*(?:"([^"\\]*)"|\'([^\'\\]*)\')\s*$', line)
-    if not found:
-        stop()
-    values[found[1]] = found[2] if found[2] is not None else found[3]
-printed = next((m.get("marketplaceSource", {}).get("source") for m in json.loads(listed)["marketplaces"] if m["name"] == name), None)
-source = printed or values.get("source")
-if not source:
-    stop()
-print(source)
-print(values.get("ref", ""))
-PY
+# The installer command that repeats this run, from any folder and with the same settings.
+rerun_line() {
+  local settings= name value
+  for name in DE_CHANNEL DE_REF DE_PROJECT; do
+    value=${!name:-}
+    [ -n "$value" ] || continue
+    [ "$name" != DE_PROJECT ] || value=$(cd "$value" 2>/dev/null && pwd -P) || value=$DE_PROJECT
+    settings="$settings$name=$(printf '%q' "$value") "
+  done
+  if [ -f "${BASH_SOURCE[0]:-}" ]; then
+    printf '%sbash %q\n' "$settings" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
+  else
+    printf 'curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | %sbash\n' "$repo" "$settings"
+  fi
 }
 codex_side() {
   before= changed=
-  disabled=$(codex_disabled "$plugin")
   installed_before=$(codex_has "$plugin")
   [ -z "$installed_before" ] || before=$(tree_digest "${CODEX_HOME:-$HOME/.codex}/plugins/cache/$marketplace/delegated-engineering")
   if ! out=$(codex plugin marketplace add "$repo" --ref "$source_ref" --json 2>&1); then
@@ -314,16 +289,11 @@ codex_side() {
       printf '%s\n' "$out" >&2
       return 1
     fi
-    earlier=$(codex_source "$marketplace")
-    codex plugin marketplace remove "$marketplace"
-    changed=1
-    if ! codex plugin marketplace add "$repo" --ref "$source_ref" --json >/dev/null; then
-      earlier_ref=$(sed -n 2p <<< "$earlier")
-      codex plugin marketplace add "$(sed -n 1p <<< "$earlier")" ${earlier_ref:+--ref "$earlier_ref"} --json >/dev/null
-      echo "Codex: $source_ref could not be added, so the earlier source of $marketplace was put back." >&2
-      return 1
-    fi
+    echo "Codex was left as it is: the marketplace $marketplace is registered from another source or ref. To replace it, run these two lines; settings recorded for that marketplace go with the removal:" >&2
+    printf '  codex plugin marketplace remove %s\n  %s\n' "$marketplace" "$(rerun_line)" >&2
+    return 1
   fi
+  disabled=$(codex_disabled "$plugin")
   out=$(codex plugin marketplace upgrade "$marketplace" --json)
   if ! python3 -I -c 'import json, sys; sys.exit(1 if json.loads(sys.argv[1]).get("errors") else 0)' "$out"; then
     printf '%s\n' "$out" >&2

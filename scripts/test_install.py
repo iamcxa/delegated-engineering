@@ -57,13 +57,8 @@ FAKE_CODEX = textwrap.dedent("""\
         if [ -f "$state/$name.ref" ] && [ "$(cat "$state/$name.ref")" != "$6" ]; then
           echo "Error: marketplace '$name' is already added from a different source; remove it before adding this source" >&2; exit 1
         fi
-        [ -n "${FAIL_REF:-}" ] && [ "$6" = "$FAIL_REF" ] && { echo "Error: no network" >&2; exit 1; }
-        echo "$6" > "$state/$name.ref"
-        mkdir -p "${CODEX_HOME:-$HOME/.codex}"
-        printf '[marketplaces.%s]\\nsource = "%s"\\nref = "%s"\\n' "$name" "$4" "$6" > "${CODEX_HOME:-$HOME/.codex}/config.toml" ;;
+        echo "$6" > "$state/$name.ref" ;;
       "plugin marketplace remove") rm -f "$state/$4.ref" ;;
-      "plugin marketplace list")
-        printf '{"marketplaces": [{"name": "de-next", "marketplaceSource": {"source": "%s"}}]}\\n' "${LISTED_SOURCE:-iamcxa/delegated-engineering}" ;;
       "plugin marketplace upgrade") echo "{\\"errors\\": [${UPGRADE_ERROR:-}]}" ;;
       "plugin list --json")
         entries=; for f in "$state"/*.installed; do [ -f "$f" ] && entries="$entries${entries:+,}{\\"pluginId\\": \\"$(cat "$f")\\", \\"enabled\\": ${ENABLED:-true}}"; done
@@ -570,14 +565,20 @@ class Install(unittest.TestCase):
         self.assertIn("automatic", self.said(run, "Codex"))
         self.assertEqual(self.launch_agents(home), [])
 
-    def test_codex_replaces_a_marketplace_registered_at_another_ref(self):
+    def test_codex_at_another_ref_is_left_alone_and_the_printed_lines_replace_it(self):
         home = self.shared_home()
         self.run_script(claude=False, codex=True, home=home)
         run, _ = self.run_script(claude=False, codex=True, home=home, extra={"DE_REF": "v0.6.0"})
-        self.assertEqual(run.returncode, 0, run.stderr)
-        pinned = self.ADD.replace("stable", "v0.6.0")
-        self.assertEqual(self.codex_calls()[:3],
-                         [pinned, "codex plugin marketplace remove de-next", pinned])
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(self.failed(run), ["Codex"])
+        self.assertEqual(self.codex_calls(), [self.ADD.replace("stable", "v0.6.0")])
+        printed = [line.strip() for line in run.stderr.splitlines() if line.startswith("  ")]
+        self.assertEqual(printed[0].split(), "codex plugin marketplace remove de-next".split())
+        env = {name: value for name, value in self.env.items() if name != "DE_REF"}
+        for line in printed:
+            again = subprocess.run(["/bin/bash", "-c", line], env=env, cwd=home, capture_output=True, text=True)
+            self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertEqual((home / "fake-codex/de-next.ref").read_text().split(), ["v0.6.0"])
 
     def test_with_only_codex_the_pages_are_written_from_the_codex_install(self):
         folder = self.project()
@@ -630,47 +631,6 @@ class Install(unittest.TestCase):
                                  plugins=[{"id": "add-on@elsewhere", "scope": "project", "projectPath": "/x"}],
                                  markets=[{"name": "de-next", "repo": "iamcxa/delegated-engineering", "ref": "stable"}])
         self.assertEqual(run.returncode, 0, run.stderr)
-
-    def codex_repin(self, change=None, **extra):
-        """A second Codex run that has to replace the marketplace, after `change` edits what Codex recorded."""
-        home = self.shared_home()
-        self.run_script(claude=False, codex=True, home=home)
-        config = home / ".codex/config.toml"
-        if change:
-            config.write_text(change(config.read_text()))
-        run, _ = self.run_script(claude=False, codex=True, home=home, extra={"DE_REF": "v0.6.0", **extra})
-        return run, home
-
-    def test_the_put_back_uses_the_source_codex_prints(self):
-        run, _ = self.codex_repin(FAIL_REF="v0.6.0", LISTED_SOURCE="https://example.invalid/printed.git")
-        self.assertEqual(run.returncode, 1)
-        self.assertIn("codex plugin marketplace add https://example.invalid/printed.git --ref stable --json".split(),
-                      self.argv())
-
-    def test_a_record_a_put_back_would_not_keep_is_never_removed(self):
-        changes = {
-            "an escape": lambda text: text.replace('ref = "stable"', 'ref = "st\\u0061ble"'),
-            "a sparse path": lambda text: text + 'sparse_paths = [".claude-plugin"]\n',
-            "an option": lambda text: text + "auto_update = true\n",
-            "a table": lambda text: text + "[marketplaces.de-next.more]\nkey = 1\n",
-        }
-        for name, change in changes.items():
-            with self.subTest(name):
-                run, home = self.codex_repin(change)
-                self.assertEqual(run.returncode, 1)
-                self.assertNotIn("codex plugin marketplace remove de-next".split(), self.argv())
-                self.assertTrue((home / "fake-codex/de-next.ref").exists())
-
-    def test_the_times_of_the_last_update_do_not_stop_a_replacement(self):
-        run, _ = self.codex_repin(lambda text: text + 'last_updated = "2026-01-01T00:00:00Z"\nlast_revision = "abc"\n')
-        self.assertEqual(run.returncode, 0, run.stderr)
-
-    def test_a_failed_codex_replacement_puts_the_earlier_source_back(self):
-        home = self.shared_home()
-        self.run_script(claude=False, codex=True, home=home)
-        run, _ = self.run_script(claude=False, codex=True, home=home, extra={"DE_REF": "v0.6.0", "FAIL_REF": "v0.6.0"})
-        self.assertEqual(run.returncode, 1)
-        self.assertEqual((home / "fake-codex/de-next.ref").read_text(), "stable\n")
 
     def test_a_cut_off_script_does_nothing(self):
         text = SCRIPT.read_text()
