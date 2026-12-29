@@ -154,6 +154,15 @@ export function showColumn(editor: Editor, page: TLPageId) {
  if (x || y) { const camera = editor.getCamera(); editor.setCamera({ ...camera, x: camera.x - x, y: camera.y - y }) }
 }
 
+// The same for one piece of a column, such as a card he has just added.
+export function showBox(editor: Editor, page: TLPageId, y: number, height: number) {
+ const view = editor.getViewportPageBounds(), zoom = editor.getZoomLevel(), { width } = spaceOf(editor, page)
+ const top = view.y + 72 / zoom, bottom = view.maxY - 84 / zoom, left = MINDMAP_CARD_X + levelShift(editor, page) - 24 / zoom, right = left + width + 48 / zoom
+ const down = y + height > bottom ? Math.min(y + height - bottom, y - top) : y < top ? y - top : 0
+ const along = right > view.maxX ? Math.min(right - view.maxX, left - view.x) : left < view.x ? left - view.x : 0
+ if (down || along) { const camera = editor.getCamera(); editor.setCamera({ ...camera, x: camera.x - along, y: camera.y - down }) }
+}
+
 export function workOn(editor: Editor, page: TLPageId) {
  if (page === editor.getCurrentPageId()) return
  editor.complete()

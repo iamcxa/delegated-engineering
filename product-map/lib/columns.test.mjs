@@ -7,7 +7,7 @@ import { testEditor } from './test-editor.mjs'
 const goals = ['old-a', 'run-a', 'old-b', 'run-b', 'old-c']
 const model = {
   title: 'Sample', schema_version: 2,
-  cards: [...goals.map((id) => ({ id, text: id, state: null, ...(id.startsWith('run') ? { goal: { run: 'running' } } : {}) })), { id: 'loose', text: 'loose', state: null }],
+  cards: [...goals.map((id) => ({ id, text: id, state: null, goal: { run: id.startsWith('run') ? 'running' : 'aside' } })), { id: 'loose', text: 'loose', state: null }],
   placements: goals.map((card, at) => ({ board: star, card, rank: at + 1 })),
 }
 const shape = (card) => shapeId(placementId(star, card))
@@ -67,4 +67,33 @@ test('the older bets of a goal stand under their line, also when it has no other
   assert.equal(line({ 'bet-a': 'older', 'bet-b': 'older' })?.y, 0)
   assert.ok(line({ 'bet-a': 'open', 'bet-b': 'older' }).y > 0)
   assert.equal(line({ 'bet-a': 'open', 'bet-b': 'open' }), undefined)
+})
+
+test('a goal stays in sight until something under it was taken or worked on, or he set it aside', async () => {
+  const under = (id, extra) => ({ cards: [{ id, text: id, state: null }, { id: `${id}-bet`, text: 'Bet', state: 'not-started', ...extra }], placements: [{ board: star, card: id }, { board: id, card: `${id}-bet` }] })
+  const parts = [under('begun', { state: 'in-progress' }), under('done', { state: 'done' }), under('new'), { cards: [{ id: 'empty', text: 'empty', state: null }, { id: 'aside', text: 'aside', state: null, goal: { run: 'aside' } }], placements: ['empty', 'aside'].map((card) => ({ board: star, card })) }]
+  const model = { title: 'Sample', schema_version: 2, cards: parts.flatMap(({ cards }) => cards), placements: parts.flatMap(({ placements }) => placements) }
+  const seen = faces(readRecord(model), '2030-01-01')
+  assert.deepEqual(['begun', 'done', 'new', 'empty', 'aside'].filter((goal) => seen[goal].inSight), ['new', 'empty'])
+})
+
+test('the line he writes on has room of its own between the bets and the older ones, and its row stays when it closes', async () => {
+  const { columns, own, editor } = await board()
+  const { levelsOf } = await import('../server/client/levels.ts')
+  const bets = { title: 'Sample', schema_version: 2, cards: ['run-a', 'bet-a', 'bet-b'].map((id) => ({ id, text: id, state: null })), placements: [[star, 'run-a'], ['run-a', 'bet-a'], ['run-a', 'bet-b']].map(([board, card]) => ({ board, card })) }
+  editor.store.mergeRemoteChanges(() => editor.store.put(project(bets, new Map())))
+  own.faces.set({ 'bet-a': { look: 'open', lines: [] }, 'bet-b': { look: 'older', lines: [] } })
+  const at = () => { const { add, line, items } = columns.columnOf(editor, 'run-a'); return [add, line.y, items[1].slot] }
+  assert.equal(at()[0], undefined)
+  const { way, shown } = levelsOf(editor)
+  way.set([pageId(star), pageId('run-a')])
+  shown.set(levelsOf(editor).laid.get())
+  const [add, line, older] = at()
+  assert.ok(add >= 100 && line > add && older > line)
+  const under = (card) => columns.lineUnder(editor, shapeId(placementId('run-a', card)))
+  assert.deepEqual([under('bet-a'), under('bet-b')], ['first', undefined])
+  own.line.set({ board: 'run-a', height: 120 })
+  const open = at()
+  assert.equal(open[0], add)
+  assert.ok(open[1] >= add + 120 && open[2] - open[1] === older - line)
 })

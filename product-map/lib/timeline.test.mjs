@@ -15,6 +15,11 @@ const made = (bets, extra = {}) => ({
 const taken = (start, end) => ({ bet: { reached: 'Ten loans', taken: { day: start, by: 'terminal' } }, plan: { start, target_day: end } })
 const at = (model, today) => timeline(readRecord(model), today)
 
+test('a goal that runs says that nobody took a bet of it, until somebody did', () => {
+  const none = (bets) => { const model = made(bets); model.cards[0].goal = { run: 'running' }; return at(model, '2030-03-01').running[0].noneTaken }
+  assert.deepEqual([none({}), none({ shelf: { state: 'in-progress' } }), none({ shelf: taken('2030-02-27', '2030-03-04'), door: {} }), none({ shelf: { ...taken('2030-02-20', '2030-02-25'), state: 'done' } })], [true, true, false, false])
+})
+
 test('a map without the new fields shows its goals and bets, and nothing runs', () => {
   const { running, other } = at(made({ shelf: { plan: { start: '2030-02-27', target_day: '2030-03-04' } } }), '2030-03-01')
   assert.deepEqual(running, [])
@@ -181,7 +186,7 @@ test('a finished bet, taken or not, is done in its row, on its card and on its o
   const { renderToStaticMarkup } = await import('react-dom/server')
   const { GoalsBet } = await import('../server/client/GoalsBet.tsx')
   const { PlainBet } = await import('../server/client/GoalsTimeline.tsx')
-  const model = made({ was: { ...taken('2030-02-20', '2030-02-25'), state: 'done' }, never: { state: 'done' }, agreed: { state: 'done', bet: { time_up: 'keep-half' } }, runs: taken('2030-02-26', '2030-03-04') })
+  const model = made({ was: { ...taken('2030-02-20', '2030-02-25'), state: 'done' }, never: { state: 'done' }, dated: { state: 'done', plan: { start: '2030-02-20', target_day: '2030-02-25' } }, begun: { state: 'in-progress', plan: { start: '2030-02-26', target_day: '2030-03-02' } }, agreed: { state: 'done', bet: { time_up: 'keep-half' } }, runs: taken('2030-02-26', '2030-03-04') })
   const record = readRecord(model), seen = faces(record, '2030-03-01'), rows = at(model, '2030-03-01')
   const keys = (key) => key
   const page = (id) => renderToStaticMarkup(createElement(GoalsBet, { bet: record.bets.find((bet) => bet.id === id), goals: [], mt: keys, main: {}, opener: {}, onClose() {} }))
@@ -189,9 +194,11 @@ test('a finished bet, taken or not, is done in its row, on its card and on its o
   const row = (id) => { const { bet, state } = [...rows.running, ...rows.other].flatMap(({ others }) => others).find((item) => item.bet.id === id); return renderToStaticMarkup(createElement(PlainBet, { bet, state, words: { mt: keys } })) }
   for (const id of ['was', 'never']) {
     assert.deepEqual([state(page(id)), seen[id].look, seen[id].more], ['status.done', 'older', [['status.done', {}]]])
-    assert.ok(row(id).includes('<span>status.done</span>'))
     assert.ok(!page(id).includes('bet.time_up'))
   }
+  // Without a day of its own a bet says so, and only one that somebody took stops on its last day.
+  const says = (id) => /<span>(.*?)<\/span>/.exec(row(id))[1]
+  assert.deepEqual(['was', 'dated', 'never', 'begun'].map(says), ['status.done', 'status.done', 'time.noDaysKept', 'time.planned'])
   assert.ok(page('was').includes('time.takenOn'))
   assert.ok(page('agreed').includes('keep-half'))
   assert.equal(state(page('runs')), 'time.takenOn')

@@ -1,4 +1,4 @@
-// The Blueprint service on a generated 335-card map in a new run directory, shared by the list's browser checks.
+// The Blueprint service on a generated map (335 cards unless one is given) in a new run directory, shared by the list's browser checks.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createWriteStream, readFileSync } from 'node:fs'
@@ -41,11 +41,10 @@ const until = async (name, test, ms = 15000) => {
   while (Date.now() < end) { if (await test()) return; await pause(100) }
   throw new Error(`Timed out: ${name}`)
 }
-export async function listService(runDir) {
+export async function listService(runDir, model = listFixture()) {
   const runtime = resolve(runDir)
   await mkdir(runtime)
   const canonicalFile = resolve(runtime, 'product-map.json')
-  const model = listFixture()
   writeProductMap(canonicalFile, model, { create: true })
   const stored = () => Object.fromEntries(JSON.parse(readFileSync(canonicalFile, 'utf8')).cards.map(card => [card.id, card]))
   const stateOf = id => stored()[id].state

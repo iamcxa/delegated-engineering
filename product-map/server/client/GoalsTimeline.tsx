@@ -9,8 +9,8 @@ import type { Read } from './goals-record'
 import { ProductMapRequestError } from './product-map-api'
 
 // What the page keeps while he is on the whiteboard, so that coming back shows the same place.
-// `pressed` is the bet he left by and the goal it stood under: one bet can stand under two.
-export type TimelinePlace = { page: 'goals' | 'ideas'; scroll: { goals: number; ideas: number }; fold?: boolean; gone?: boolean; pressed?: { bet: string; goal?: string } }
+// `pressed` is the bet he left by and the goal it stood under: one bet can stand under two. `ideas` are those he comes to see.
+export type TimelinePlace = { ideas?: string[]; page: 'goals' | 'ideas'; scroll: { goals: number; ideas: number }; fold?: boolean; gone?: boolean; pressed?: { bet: string; goal?: string } }
 
 type Props = {
  target: Element
@@ -52,6 +52,9 @@ export function GoalsTimeline({ target, read: { record, error, day, readAt }, lo
  // The rows have their final height only once the bars know their width; the place is restored after that.
  const settled = Boolean(rows && (page === 'ideas' || width || !rows.running.length))
  const arrived = useRef(false)
+ const asked = useRef(place.ideas).current
+ useEffect(() => { place.ideas = undefined }, [])
+ const idea = record?.ideas.find(({ id }) => id === asked?.[0])?.id
 
  useLayoutEffect(() => {
   if (!track.current) return
@@ -68,6 +71,7 @@ export function GoalsTimeline({ target, read: { record, error, day, readAt }, lo
   // Left by a line that is no row, he is back at that line already.
   if (ringed && (!left || left.goal)) scroller.current.querySelector(`${left ? `[data-goal="${CSS.escape(left.goal!)}"] ` : ''}[data-bet="${CSS.escape(ringed)}"]`)?.scrollIntoView({ block: 'nearest' })
  }, [settled, page])
+ useLayoutEffect(() => { if (idea) scroller.current!.querySelector(`[data-idea="${CSS.escape(idea)}"]`)?.scrollIntoView({ block: 'center' }) }, [idea])
  // The address may serve another map by now, and the same id is another bet there.
  useLayoutEffect(() => setOpened(null), [record?.map])
 
@@ -98,7 +102,7 @@ export function GoalsTimeline({ target, read: { record, error, day, readAt }, lo
   </nav>
   <main key={page} className="gt-main" ref={scroller} data-page={page} onScroll={event => { place.scroll[page] = event.currentTarget.scrollTop }}>
    {error !== null && <p className="gt-error" role="alert">{[error instanceof ProductMapRequestError ? error.localizedMessage(locale) : !readAt && mt('error.unavailable'), readAt && mt('time.readAt', { when: clockText(readAt, day) })].filter(Boolean).join(' ')}</p>}
-   {rows && page === 'ideas' && <GoalsIdeas groups={rows.ideas} gone={rows.gone} record={record!} place={place} mt={mt} onOpen={openSheet} />}
+   {rows && page === 'ideas' && <GoalsIdeas groups={rows.ideas} gone={rows.gone} record={record!} place={place} asked={asked} mt={mt} onOpen={openSheet} />}
    {rows && page === 'goals' && <>
    <GoalsYours yours={rows.yours} cards={record!.toConfirm} mt={mt} onOpen={openSheet} onCards={() => onList('waiting')}
     onGoal={goal => scroller.current?.querySelector(`[data-goal="${CSS.escape(goal)}"]`)?.scrollIntoView({ block: 'center' })} />
@@ -209,7 +213,7 @@ export function PlainBet({ bet, state, words }: { bet: RecordBet; state: 'open' 
  const { mt } = words
  return <li className="gt-plain" data-bet={bet.id} data-state={state} data-ringed={words.ringed === bet.id || undefined}>
   <Opens bet={bet} words={words} className="gt-name">{bet.text}</Opens>
-  <span>{standing(bet) === 'older' ? mt('column.older') : state === 'open' ? bet.days ? mt('time.days', { n: bet.days }) : mt('time.noDays') : state === 'done' ? mt('status.done') : bet.end ? mt('time.until', { day: monthDay(bet.end) }) : mt('time.noEnd')}</span>
+  <span>{!bet.taken && bet.status !== 'not-started' ? !bet.start && !bet.end ? mt('time.noDaysKept') : state === 'done' ? mt('status.done') : bet.end ? mt('time.planned', { day: monthDay(bet.end) }) : mt('time.noEnd') : state === 'open' ? bet.days ? mt('time.days', { n: bet.days }) : mt('time.noDays') : state === 'done' ? mt('status.done') : bet.end ? mt('time.until', { day: monthDay(bet.end) }) : mt('time.noEnd')}</span>
   {state !== 'done' && <Waiting bet={bet} words={words} />}
   <Inside bet={bet} words={words} />
  </li>
@@ -217,6 +221,8 @@ export function PlainBet({ bet, state, words }: { bet: RecordBet; state: 'open' 
 
 function OtherBets({ row, words }: { row: Row; words: RowWords }) {
  const bets = [...(row.goal.run === 'aside' ? row.bars.map(({ bet }) => ({ bet, state: 'taken' as const })) : []), ...row.others]
- if (!bets.length) return row.bars.length ? null : <p className="gt-none">{words.mt('time.noBets')}</p>
- return <ul className="gt-bets">{bets.map(({ bet, state }) => <PlainBet key={bet.id} bet={bet} state={state} words={words} />)}</ul>
+ return <>
+  {row.noneTaken ? <p className="gt-none" data-testid="goals-timeline.none-taken">{words.mt('time.noneTaken')}</p> : !bets.length && !row.bars.length && <p className="gt-none">{words.mt('time.noBets')}</p>}
+  {bets.length > 0 && <ul className="gt-bets">{bets.map(({ bet, state }) => <PlainBet key={bet.id} bet={bet} state={state} words={words} />)}</ul>}
+ </>
 }

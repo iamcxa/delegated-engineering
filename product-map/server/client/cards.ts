@@ -15,7 +15,8 @@ function kindsOf(editor: Editor) {
  })), { isEqual: (a, b) => a instanceof Map && a.size === b.size && [...a].every(([page, kind]) => b.get(page) === kind) }))
  return kinds
 }
-export const spaceOf = (editor: Editor, page: TLParentId) => page === pageId(star) ? cardSpace(star) : cardSpace(page, kindsOf(editor).get().get(page as TLPageId))
+export const kindOf = (editor: Editor, page: TLParentId) => kindsOf(editor).get().get(page as TLPageId)
+export const spaceOf = (editor: Editor, page: TLParentId) => page === pageId(star) ? cardSpace(star) : cardSpace(page, kindOf(editor, page))
 
 const laying = new WeakSet<Editor>()
 const dragged = new WeakMap<Editor, Set<TLShapeId>>()

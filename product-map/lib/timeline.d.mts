@@ -16,14 +16,14 @@ export type Idea = { id: string; revision: number; words: string; day: string; p
 export type Yours = { kind: 'goal'; goal: RecordGoal } | { bet: RecordBet; day: string } & ({ kind: 'over' } | { kind: 'trade'; trade: Trade } | { kind: 'wait'; name: string })
 export type GoalsRecord = { rules: string[]; goals: RecordGoal[]; bets: RecordBet[]; ideas: Idea[]; toConfirm: number }
 export type Bar = { bet: RecordBet; state: 'running' | 'next' | 'over'; start: string; from?: number; to?: number; before: boolean; after: boolean; left: number | null; stuck: boolean }
-export type Row = { goal: RecordGoal; bars: Bar[]; others: { bet: RecordBet; state: 'open' | 'done' | 'taken' }[] }
+export type Row = { goal: RecordGoal; bars: Bar[]; others: { bet: RecordBet; state: 'open' | 'done' | 'taken' }[]; noneTaken?: boolean }
 export const NEW_GOAL: 'new-goal'
 export function today(): string
 export function readRecord(model: any): GoalsRecord
 export function timeline(record: GoalsRecord, today: string): { days: string[]; today: number; running: Row[]; other: Row[]; yours: Yours[]; ideas: { place: 'into' | 'bet' | 'goal' | 'unsaid'; ideas: Idea[] }[]; gone: Idea[] }
 export type FaceLine = [key: string, values?: Record<string, string | number>, tone?: 'blank' | 'owner' | 'stuck']
 // `moves`: work on the bet should go on now, so that whatever holds it up is said in red.
-export type Face = { look: 'goal' | 'taken' | 'open' | 'older' | 'piece'; runs?: boolean; lines: FaceLine[]; more?: FaceLine[]; moves?: boolean }
+export type Face = { look: 'goal' | 'taken' | 'open' | 'older' | 'piece'; inSight?: boolean; lines: FaceLine[]; more?: FaceLine[]; moves?: boolean }
 export function standing(bet: RecordBet): 'taken' | 'done' | 'older' | 'open'
 export function lacks(bet: RecordBet): { id: string; for: string; line: FaceLine }[]
 export function partsWords(statuses: string[]): FaceLine

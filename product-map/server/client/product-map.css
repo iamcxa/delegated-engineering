@@ -282,6 +282,7 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 
 .map-tool-shelf { bottom: 18px; align-items: center; gap: 4px; padding: 4px; }
 .map-shelf-icon-btn { min-width: 38px; min-height: 36px; padding: 0; }
+.map-shelf-add { min-height: 36px; padding: 0 12px 0 10px; font-weight: 600; white-space: nowrap; }
 .map-legend-popover {
  top: auto; bottom: calc(100% + 8px); left: 50%; right: auto; transform: translateX(-50%);
  width: min(440px, calc(100vw - 24px)); position: absolute;
@@ -374,6 +375,38 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 .card-space[data-open] .card-door { float: right; }
 .column-line { position: absolute; display: flex; align-items: center; height: 22px; font: 400 12px/18px system-ui, -apple-system, sans-serif; color: var(--ia-muted); white-space: nowrap; }
 .column-line button { padding: 0; border: 0; background: none; color: var(--ia-accent); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; pointer-events: auto; }
+.column-add { position: absolute; }
+.add-card {
+ height: 22px; max-width: 100%; padding: 0 7px; border: 0; border-radius: 6px; background: none; color: var(--ia-accent);
+ font: 600 12px/22px system-ui, -apple-system, sans-serif; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; pointer-events: auto;
+}
+.add-card:is(:hover, [data-next]) { background: var(--ia-accent-bg); }
+.add-card[data-half] { font-weight: 500; line-height: 20px; border: 1px dashed var(--ia-accent); background: var(--ia-panel); }
+.level-heading-row .add-card { flex: 0 1 auto; min-width: 0; margin: 0 0 -1px auto; }
+.level-heading-row .beside-columns + .add-card { margin-left: 0; }
+.add-line {
+ box-sizing: border-box; padding: 9px 11px 10px; border: 2px solid var(--ia-accent); border-radius: 11px; background: var(--ia-panel); box-shadow: var(--ia-shadow);
+ color: var(--ia-muted); font: 400 12px/17px system-ui, -apple-system, sans-serif; pointer-events: auto;
+}
+.add-line textarea {
+ display: block; box-sizing: border-box; width: 100%; padding: 0 0 4px; border: 0; border-bottom: 1.5px solid var(--ia-accent); border-radius: 0; outline: 0; resize: none; overflow: hidden;
+ background: none; color: var(--ia-ink); font: 600 14px/20px system-ui, -apple-system, sans-serif;
+}
+/* The line under the words shows the focus. */
+.add-line textarea:focus-visible { outline: 0; }
+.add-line textarea::placeholder { color: var(--ia-muted); font-weight: 400; opacity: 1; }
+.add-line p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.add-line p[role="alert"] { color: var(--ia-red); }
+.card-gone { display: flex; align-items: center; height: 22px; margin: 0; background: var(--ia-surface); color: var(--ia-muted); font: 400 12px/18px system-ui, -apple-system, sans-serif; white-space: nowrap; }
+.card-gone i { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-style: normal; }
+.card-gone .card-door { margin-left: 10px; color: var(--ia-accent); }
+.card-held { box-sizing: border-box; width: 250px; padding: 9px 12px 11px; border-radius: 9px; font: 400 13px/19px system-ui, -apple-system, sans-serif; pointer-events: auto; }
+.card-held p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.card-held .map-control { max-width: 100%; border-color: var(--ia-accent); color: var(--ia-accent); font-weight: 600; white-space: normal; text-align: left; }
+.card-held .map-control + .map-control { margin-left: 8px; }
+.add-line-foot { display: flex; gap: 6px; margin-top: 8px; }
+.add-line-foot .map-control { min-height: 28px; }
+.ia-canvas-card:not([data-look="taken"]) .card-door { color: var(--ia-accent); }
 .product-map-canvas[data-opening] :is(.tl-shapes, .ia-canvas-scene) { visibility: hidden; }
 .level-heading-row { position: absolute; left: 0; bottom: 8px; display: flex; align-items: flex-end; gap: 8px; }
 .level-count { flex: none; font: 400 12px/18px system-ui, -apple-system, sans-serif; color: var(--ia-muted); border-bottom: 2px solid transparent; white-space: nowrap; }
@@ -900,6 +933,8 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
  }
  .map-header-spacer { display: none; }
  .map-tool-shelf { bottom: 60px; }
+ .map-shelf-add { padding: 0; }
+ .map-shelf-word { display: none; }
  .product-map-notices { bottom: 120px; max-height: calc(100% - 188px); }
 
  .map-control:not(.map-canvas-header .map-control), .map-menu-item, .map-pill-interactive,

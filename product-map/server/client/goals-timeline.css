@@ -63,6 +63,7 @@
 .gt-plain[data-state="done"] .gt-name { color: inherit; }
 .gt [data-ringed] { outline: 2px solid var(--ia-accent); outline-offset: 3px; }
 .gt .gt-none { padding: 12px 0; color: var(--ia-muted); }
+.gt .gt-none + .gt-bets { padding-top: 0; }
 .gt-other summary { padding: 14px 0; cursor: pointer; }
 .gt-other summary span { margin-left: 10px; color: var(--ia-muted); }
 .gt-other h3 { font-size: 13px; }

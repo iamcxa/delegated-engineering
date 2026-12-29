@@ -61,6 +61,7 @@ import {
  useMapLocale,
  useMapT,
 } from './ProductMapUI'
+import { columnsOf, lineUnder } from './columns'
 import { canMoveTo, levelsBounds, levelsOf } from './levels'
 import { ProductMapRoomMenu, useRoomInventory } from './RoomSelector'
 import { SaveButton } from './SaveButton'
@@ -106,7 +107,7 @@ export type CommandPaletteCommandItem = {
 export type CommandPaletteCardAction = { label: (card: string) => string; run: (card: CommandPaletteCardItem) => void }
 
 type BoardControls = {
- add?: { where: string; unavailable: boolean; full: boolean; expanded: boolean; open: () => void }
+ add?: { where: string; what: string; unavailable: boolean; full: boolean; expanded: boolean; open: () => void }
  card?: CardActions
  back?: { name: string; run: () => void }
  breadcrumbs?: BreadcrumbSegment[]
@@ -1886,19 +1887,19 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
    >
     {add && !treeOpen && (
      <MapButton
-      variant="primary"
+      variant={add.expanded ? undefined : 'primary'}
       icon="add"
-      className="map-shelf-icon-btn"
+      className="map-shelf-add"
       tooltip={mt('chrome.addIn', { where: add.where })}
       data-testid="product-map.add"
-      aria-label={mt('chrome.addCardAria')}
+      aria-label={`＋ ${add.what}`}
       aria-disabled={add.unavailable || undefined}
       aria-describedby={add.full ? 'product-map-full' : undefined}
       aria-expanded={add.expanded}
       aria-controls={add.expanded ? 'product-map-create' : undefined}
       disabled={add.unavailable}
       onClick={add.open}
-     />
+     ><span className="map-shelf-word">{add.what}</span></MapButton>
     )}
     <MapButton
      icon="select"
@@ -2411,7 +2412,7 @@ export function ProductMapCardSelection() {
  const mt = useMapT()
  const { card } = useBoardControls()
  const anchor = useValue('selected card control position', () => {
-  if (!card || editor.getOnlySelectedShapeId() !== card.id || !editor.isIn('select.idle')) return null
+  if (!card || editor.getOnlySelectedShapeId() !== card.id || !editor.isIn('select.idle') || columnsOf(editor).refused.get()) return null
   const bounds = editor.getShapePageBounds(card.id)
   if (!bounds) return null
   const topLeft = editor.pageToViewport({ x: bounds.minX, y: bounds.minY })
@@ -2422,9 +2423,11 @@ export function ProductMapCardSelection() {
   const halfWidth = card.summary && width <= 600 ? 124 : card.open && card.detail ? 104 : 60
   // Beside the last column there is room; between the columns it would cover what the card leads to.
   const beside = levelsOf(editor).levels().at(-1)?.page === editor.getCurrentPageId() && bottomRight.x + 2 * halfWidth + 8 <= width
+  // A line to press under the card stays free: the bar goes over the empty end of the card before, or of this one.
+  const line = beside ? undefined : lineUnder(editor, card.id), under = line ? line === 'first' ? bottomRight.y - 40 : topLeft.y - 34 : bottomRight.y - 3
   return {
    left: beside ? bottomRight.x + 8 + halfWidth : Math.max(halfWidth, Math.min(center, width - halfWidth)),
-   top: Math.max(64, Math.min(beside ? topLeft.y : bottomRight.y - 3, height - 114)),
+   top: Math.max(64, Math.min(beside ? topLeft.y : under, height - 114)),
   }
  }, [editor, card])
  if (!anchor || (!card?.open && !card?.detail && !card?.more)) return null

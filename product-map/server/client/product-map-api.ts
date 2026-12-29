@@ -10,6 +10,7 @@ export class ProductMapRequestError extends Error {
   public code: string,
   public messageCode?: string,
   public params?: Record<string, string | number>,
+  public to: string[] = [],
  ) {
   super(message)
  }
@@ -20,7 +21,9 @@ export class ProductMapRequestError extends Error {
 }
 
 export function mapRequest(action: 'goals'): Promise<GoalsRecord & { map: string }>
-export function mapRequest(action: 'create', body: object): Promise<{ card: string }>
+export function mapRequest(action: 'create', body: object): Promise<{ card: string; seen: string }>
+export function mapRequest(action: 'take-away', body: { card: string; seen: string }): Promise<{ card: string; board?: string; back: string }>
+export function mapRequest(action: 'bring-back', body: { back: string }): Promise<{ card: string; board?: string }>
 export function mapRequest(action: 'reorder', body: { board: string; ordered: string[] }): Promise<{ board: string }>
 export function mapRequest(action: 'project-parent', body: { card: string; board: string; linked: boolean }): Promise<{ card: string; board: string; linked: boolean }>
 export function mapRequest(action: 'batch-settings', body: BatchSettings): Promise<{ batch_settings: BatchSettings }>
@@ -34,6 +37,9 @@ export async function mapRequest(action: string, body?: object) {
   signal: AbortSignal.timeout(8000),
  })
  const result = await response.json()
- if (!response.ok) throw new ProductMapRequestError(result.error, result.code, result.messageCode, result.params)
+ if (!response.ok) throw new ProductMapRequestError(result.error, result.code, result.messageCode, result.params, result.to)
  return result
 }
+
+// The page closes: the card he took away can no longer be brought back.
+export const forgetTaken = (back: string) => { void fetch('/product-map-api/forget', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ back }), keepalive: true }) }
