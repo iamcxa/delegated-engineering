@@ -33,7 +33,7 @@ function EntryTime({ at, next, step }: { at: string; next?: string; step?: Step 
   const { say } = useScreen();
   if (step?.state === 'queued' || step?.state === 'todo') return null;
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', maxWidth: '100%' }}>
       <Moment at={at} />
       {next && (
         <Words as="small" tone="muted">
