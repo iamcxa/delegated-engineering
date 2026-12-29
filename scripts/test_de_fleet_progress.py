@@ -128,6 +128,12 @@ class FleetProgress(unittest.TestCase):
             AGENT: {"name": "one", **nothing},
             WORKER: {"name": "two", "seat": "helper", "workspaceId": WS, "created": "2026-01-02T03:00:00Z", "parent": AGENT, "task": "roof", "ticket": "T01"}})
 
+    def test_the_dash_that_stands_for_no_title_is_no_name(self):
+        self.agents({"id": AGENT, "name": "-", "status": "idle"}, {"id": WORKER, "name": "a - b", "status": "idle"})
+        self.board(event("run.start", 90, title="Paint the shed"), ticket("T01", by=AGENT))
+        boards = self.boards()
+        self.assertEqual([boards["agents"][key]["name"] for key in (AGENT, WORKER)] + [boards["people"][AGENT]["name"]], [None, "a - b", None])
+
     def test_an_agent_that_cannot_be_used_is_named_and_the_boards_are_still_read(self):
         self.agents({"id": AGENT, "name": "one", "status": "idle"}, {"id": WORKER, "status": "running", "labels": {"paseo.parent-agent-id": [AGENT]}})
         self.board(event("run.start", 90, title="Paint the shed"), ticket("T01"))

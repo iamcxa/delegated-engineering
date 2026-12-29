@@ -26,12 +26,13 @@ function useTurn(question: Question) {
   const reachOf = useReach();
   return turnIn(useRound(), question.key, row => isSettled(reachOf(row).reach));
 }
-// After he sent one the next that still waits comes by itself; with none he is back where he came from.
+// After he sent one the next of its group that still waits comes by itself; with none he is back where he came from.
 function useGoOn(question: Question) {
   const goOnTo = useGoOnTo();
   const reachOf = useReach();
-  const next = nextIn(useRound(), question.key, row => isSettled(reachOf(row).reach));
-  return () => goOnTo(next ? asPop(next) : null);
+  const round = useRound();
+  const next = nextIn(round, question.key, row => isSettled(reachOf(row).reach));
+  return () => goOnTo(next ? asPop(next) : null, othersIn(round, question.key));
 }
 
 // How it stands with what he sent, and what he can do about it.
@@ -334,16 +335,13 @@ function Sent({ question, given, reach }: { question: Question; given: Given; re
   );
 }
 
-// The way to all of them, unless he came from there: then the way back leads to it. Its number is that of the card, also
-// when the question he has open is not in it any more.
+// The way to all of them, unless he came from there: then the way back leads to it. Its number is that of the rows there.
 function ToList({ question }: { question: Question }) {
   const { open, say } = useScreen();
-  const { live } = useRound();
-  const reachOf = useReach();
+  const round = useRound();
   const fromList = useStoodOn() === 'asks';
-  const count = live.waits.filter(row => !isSettled(reachOf(row).reach)).length;
-  const word = count ? say('asksAll', { count }) : say('asksSee');
-  if (fromList || !othersIn(live, question.key)) return null;
+  const word = say('asksAll', { count: round.waits.length + round.others.length });
+  if (fromList || !othersIn(round, question.key)) return null;
   const go = () => open({ kind: 'asks' });
   return <IconButton act="list" look="small" testID="work-turn-list" word={word} short={word} onPress={go} />;
 }

@@ -6,8 +6,9 @@ import { IconButton } from './acts.tsx';
 import { useAnswering, type Pressed } from './answering.tsx';
 import { useCalm } from './calm.ts';
 import { useShow } from './frame.tsx';
+import { calledOf } from './model.ts';
 import { Press, Words, faded, softGround, useScreen, type Tone } from './parts.tsx';
-import { Small, rowStyle, type Bit } from './rows.tsx';
+import { Numeral, Small, rowStyle, type Bit } from './rows.tsx';
 import { useStand } from './sight.tsx';
 import { asItIs } from './whose.ts';
 
@@ -62,7 +63,7 @@ export function Counting({
   counts?: Counts;
   // By which the page knows whether he sees it.
   name: string;
-  line: (soon?: string) => ReactNode;
+  line: (soon: Bit) => ReactNode;
   back: { word: string; press: () => void };
   // Stands above it, and the button with it.
   over?: string;
@@ -73,7 +74,7 @@ export function Counting({
   const { colors, say } = useScreen();
   const stand = useStand(name);
   const calm = useCalm();
-  const soon = say('inSeconds', { count: holdFor / 1000 });
+  const soon = { text: say('inSeconds', { count: holdFor / 1000 }), tone: 'plain' as const };
   const { until, over } = useEnd(counts ?? { left: 0 });
   const running = !!counts && !over;
   const button = running && (
@@ -99,7 +100,7 @@ export function Counting({
       }}
     >
       {running && !calm && <Drain key={until} left={until - Date.now()} />}
-      {line(running && calm ? soon : undefined)}
+      {line(running ? soon : undefined)}
       {!above && button && <View style={{ marginRight: 8 }}>{button}</View>}
       {children}
     </View>
@@ -109,7 +110,7 @@ export function Counting({
     <View>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 4, minHeight: 32 }}>
         <Words as="small" tone="muted">
-          {running && calm ? `${above} · ${soon}` : above}
+          {running ? `${above} · ${soon.text}` : above}
         </Words>
         {button}
       </View>
@@ -177,7 +178,7 @@ function useTold() {
 // The row of a question while something is to be said of the answer he gave: the same in every list, on the page of the
 // question (`alone`) and at the foot.
 export function AnswerRow({ question, alone, onPress }: { question: Question; alone?: boolean; onPress?: () => void }) {
-  const { popped, say } = useScreen();
+  const { popped, say, work } = useScreen();
   const { leftOf, takeBack } = useAnswering();
   const { given, ways } = useWayOf()(question);
   const told = useTold();
@@ -186,12 +187,13 @@ export function AnswerRow({ question, alone, onPress }: { question: Question; al
   const held = ways.includes('held') && given;
   const over = ways.includes('missed') || ways.includes('unsure');
   const red = (word: 'missedRow' | 'unsureRow'): Bit => ({ text: say(word), tone: 'danger' });
-  const bits = (soon?: string): Bit[] => [
+  const bits = (soon: Bit): Bit[] => [
     ways.includes('missed') && red('missedRow'),
     ways.includes('unsure') && red('unsureRow'),
     ways.includes('taking') && say('taking'),
     ways.includes('unheard') && say('unheard'),
     soon,
+    !alone && calledOf(work, question.by, say),
     held && told(held),
   ];
   const { id, title, question: text } = question;
@@ -256,23 +258,11 @@ export function NumberedLine({
     <Press onPress={onPress} hover="transparent" style={{ ...rowStyle, flex: 1, minWidth: 0, marginHorizontal: 0 }}>
       {id && <Numeral id={id} tone={tone} />}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Words as="title" lines={lines} style={{ fontWeight: '600' }}>
+        <Words bold lines={lines}>
           {title}
         </Words>
         {children}
       </View>
     </Press>
-  );
-}
-export function Numeral({ id, tone }: { id: string; tone: Tone }) {
-  return (
-    <Words
-      as="note"
-      bold
-      tone={tone}
-      style={{ width: 38, flexShrink: 0, lineHeight: 23, fontVariant: ['tabular-nums'] }}
-    >
-      {id}
-    </Words>
   );
 }

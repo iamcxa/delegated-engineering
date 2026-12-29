@@ -113,125 +113,85 @@ export function asItIs({ boards, failed }: Work, opened: Question): Question {
   return now;
 }
 
-// Why nothing presses about a question: its asker is gone or not recorded, or nothing waits for it and nothing about it
-// moved for two days.
-export type Aside = 'gone' | 'idle';
-export type InTurn = { row: Question; aside?: Aside };
-const idleDays = 2;
 // A read that could not read the question's board does not know its asker either.
 export const isGone = ({ boards, failed }: Work, question: Question) =>
   isAway(boards, question) && (!failed.length || boards.questions.some(({ key }) => key === question.key));
 
-// The waiting questions as he should meet them: the one that frees most steps first, then the oldest; those nothing presses
-// about come after them, and the ones whose asker is gone last. `wrote`: those he wrote back on; they wait for him
-// however old they are, and also when nobody is there any more.
-export function inOrder(work: Work, rows: Question[], wrote = new Set<string>()): InTurn[] {
+const idleDays = 2;
+// The open questions as he should meet them: the one that frees most steps first, then the oldest. Those that nothing
+// presses about stand behind them: nothing waits for them and nothing about them moved for two days, and last the ones
+// whose asker is gone. `wrote`: those he wrote back on, which press however old they are. The order is all that this
+// says: none of them counts less.
+export function inOrder(work: Work, rows: Question[], wrote = new Set<string>()): Question[] {
   const steps = placedSteps(work);
   const facts = rows.map(row => {
     const step = steps.find(placed => placed.step.questions.includes(row.key))?.step;
     const moved = step && Date.parse(step.updated) > Date.parse(row.asked) ? step.updated : row.asked;
     const idle = !row.big && row.holds?.length === 0 && daysBetween(moved, work.at) >= idleDays;
-    const aside: Aside | undefined = isGone(work, row) ? 'gone' : idle ? 'idle' : undefined;
-    return { row, holds: row.holds?.length ?? 0, aside: wrote.has(row.key) ? undefined : aside };
+    const late = wrote.has(row.key) ? 0 : isGone(work, row) ? 2 : Number(idle);
+    return { row, holds: row.holds?.length ?? 0, late };
   });
-  const rank = [undefined, 'idle', 'gone'];
   return facts
-    .sort(
-      (a, b) =>
-        rank.indexOf(a.aside) - rank.indexOf(b.aside) ||
-        b.holds - a.holds ||
-        Date.parse(a.row.asked) - Date.parse(b.row.asked),
-    )
-    .map(({ row, aside }) => ({ row, aside }));
+    .sort((a, b) => a.late - b.late || b.holds - a.holds || Date.parse(a.row.asked) - Date.parse(b.row.asked))
+    .map(({ row }) => row);
 }
 
-// What waits for him, as he goes through it. `waits`: what the panel counts, the questions of what it shows first and
-// then those of other agents. Outside of that number stand those of `elsewhere`, while it shows one piece of work alone;
-// the `idle` ones; those whose asker is `gone`; and `sent`: he answered it here, and no record of that has come yet.
-const groups = ['waits', 'elsewhere', 'idle', 'gone', 'sent'] as const;
-type Part = (typeof groups)[number];
-type Parts = Record<Part, Question[]>;
-// `live`: the same by the newest read, from which the numbers come; the rest says only where a row stands.
-export type Round = Parts & { live: Parts };
+// Every open question, in one of two groups: those of what the panel shows, and those of `others`. `sent`: he answered
+// it here and no record of that has come yet, so it is open no more.
+const groups = ['waits', 'others'] as const;
+export type Round = Record<(typeof groups)[number] | 'sent', Question[]>;
 export function roundOf(
   work: Work,
   rows: Question[],
   sent: Set<string>,
   shown: (row: Question) => boolean,
-  alone = false,
   wrote?: Set<string>,
-): Parts {
+): Round {
   const open = inOrder(
     work,
     rows.filter(({ key }) => !sent.has(key)),
     wrote,
   );
-  const part = (of?: Aside) => open.flatMap(({ row, aside }) => (aside === of ? [row] : []));
-  const [own, others] = [part().filter(shown), part().filter(row => !shown(row))];
   return {
-    waits: alone ? own : [...own, ...others],
-    elsewhere: alone ? others : [],
-    idle: part('idle'),
-    gone: part('gone'),
+    waits: open.filter(shown),
+    others: open.filter(row => !shown(row)),
     sent: rows.filter(({ key }) => sent.has(key)),
   };
 }
 
-const partIn = (round: Parts, key: string) => groups.find(name => round[name].some(row => row.key === key));
-// Where the rows stand while the order he sees is held, `before` being how they stood: each keeps its place, also one
-// that waits no more, and what is new in a group comes after those in it. A row changes group only when it comes to wait
-// for him, or when he answered it and it is open again.
-// `asNow`: a row that waits no more, as the newest read has it.
-export function placed(now: Parts, before?: Parts, asNow = (row: Question) => row): Round {
-  if (!before) return { ...now, live: now };
-  const newest = new Map(groups.flatMap(name => now[name]).map(row => [row.key, row] as const));
-  const partOf = ({ key }: Question) => {
-    const [part, stood] = [partIn(now, key), partIn(before, key)];
-    const comes = part === 'waits' || part === 'elsewhere' || (part && stood === 'sent');
-    return comes ? part : (stood ?? part);
-  };
-  const rowsIn = (name: Part) => {
+const partIn = (round: Round, key: string) => groups.find(name => round[name].some(row => row.key === key));
+// Where the rows stand while the order he sees is held, `before` being how they stood: each keeps its place, and what is
+// new in a group comes after those in it. One that is open no more leaves, unless it `stays` a moment longer;
+// then `asNow` gives it as the newest read has it.
+export function placed(now: Round, before?: Round, stays = new Set<string>(), asNow = (row: Question) => row): Round {
+  if (!before) return now;
+  const newest = new Map([...now.waits, ...now.others, ...now.sent].map(row => [row.key, row] as const));
+  const partOf = ({ key }: Question) => partIn(now, key) ?? (stays.has(key) ? partIn(before, key) : undefined);
+  const rowsIn = (name: (typeof groups)[number]) => {
     const stood = before[name].filter(row => partOf(row) === name).map(row => newest.get(row.key) ?? asNow(row));
     const there = new Set(stood.map(({ key }) => key));
-    const come = groups.flatMap(other => now[other]).filter(row => partOf(row) === name && !there.has(row.key));
-    return [...stood, ...come];
+    return [...stood, ...now[name].filter(row => !there.has(row.key))];
   };
-  const [waits, elsewhere, idle, gone, sent] = groups.map(rowsIn);
-  return { waits, elsewhere, idle, gone, sent, live: now };
+  return { waits: rowsIn('waits'), others: rowsIn('others'), sent: now.sent.filter(row => !partOf(row)) };
 }
 
 // Whether another question than this one is open, whatever group it is in.
-export const othersIn = ({ waits, elsewhere, idle, gone }: Parts, key: string) =>
-  [...waits, ...elsewhere, ...idle, ...gone].some(row => row.key !== key);
+export const othersIn = ({ waits, others }: Round, key: string) => [...waits, ...others].some(row => row.key !== key);
 
 // The group a question stands in, with those of it that still are his to answer.
 export function turnIn(round: Round, key: string, answered: (row: Question) => boolean) {
   const part = partIn(round, key);
-  if (!part || part === 'sent') return undefined;
-  const live = new Set(round.live[part].map(row => row.key));
-  const rows = round[part].filter(row => row.key === key || (live.has(row.key) && !answered(row)));
+  if (!part) return undefined;
+  const rows = round[part].filter(row => row.key === key || !answered(row));
   return { part, rows, at: rows.findIndex(row => row.key === key) };
 }
 export type Turn = NonNullable<ReturnType<typeof turnIn>>;
 
-// The one he goes on with after this one: on through its part and around to those he passed, then the other parts. The
-// order is that of the list he sees; whether one waits, the newest read says.
-// One whose asker is gone needs no answer, so only from another such one he comes to it.
+// The one he goes on with after this one: on through its group and around to those he passed there. The other group is
+// another agent's or other work, so none of it opens by itself.
 export function nextIn(round: Round, key: string, answered: (row: Question) => boolean) {
-  const { live } = round;
   const part = partIn(round, key);
-  const nobody = (partIn(live, key) ?? part) === 'gone';
-  const waiting = new Set(
-    [...live.waits, ...live.elsewhere, ...live.idle, ...(nobody ? live.gone : [])].map(row => row.key),
-  );
-  const here = part && part !== 'sent' ? round[part] : [];
-  const at = here.findIndex(row => row.key === key);
-  const way = [
-    ...here.slice(at + 1),
-    ...here.slice(0, Math.max(0, at)),
-    ...round.waits,
-    ...round.elsewhere,
-    ...round.idle,
-  ];
-  return way.find(row => row.key !== key && waiting.has(row.key) && !answered(row));
+  const rows = part ? round[part] : [];
+  const at = rows.findIndex(row => row.key === key);
+  return [...rows.slice(at + 1), ...rows.slice(0, Math.max(0, at))].find(row => !answered(row));
 }

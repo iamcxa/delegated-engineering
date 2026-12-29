@@ -24,6 +24,7 @@ export const icons = {
   only: 'Funnel',
   open: 'ChevronRight',
   previous: 'CircleChevronLeft',
+  reply: 'Reply',
   send: 'Send',
   step: 'Footprints',
   talk: 'MessageSquare',
@@ -44,21 +45,23 @@ export const takeFocus = (view: object | null) => {
 };
 
 const middle = { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' } as const;
-// `main` sends what he answers or asks and `lead` goes to the question to begin with: they alone have his colour. `row`
-// stands on the row of what he sent, `small` in a line of words.
-type Look = 'plain' | 'small' | 'main' | 'lead' | 'row';
+// `main` sends what he answers or asks and `lead` goes to the question to begin with: they alone have his colour. `end`
+// stands at the end of any other row, `row` on the row of what he sent, `small` in a line of words.
+type Look = 'plain' | 'small' | 'main' | 'lead' | 'end' | 'row';
 const wide = {
   plain: { height: 36, paddingHorizontal: 8, gap: 6, borderRadius: 9 },
   small: { height: 32, paddingHorizontal: 8, gap: 6, borderRadius: 9 },
   main: { height: 38, paddingHorizontal: 16, gap: 8, borderRadius: 9 },
-  lead: { height: 32, paddingLeft: 8, paddingRight: 12, gap: 4, borderRadius: 9 },
+  lead: { height: 32, paddingHorizontal: 10, gap: 6, borderRadius: 9 },
+  end: { height: 32, paddingHorizontal: 10, gap: 6, borderRadius: 9 },
   row: { height: 32, paddingHorizontal: 8, gap: 6, borderRadius: 8 },
 } as const satisfies Record<Look, ViewStyle>;
 const onPhone = {
   plain: { minWidth: 44, height: 44, paddingHorizontal: 5, gap: 4, borderRadius: 9 },
   small: { minWidth: 44, height: 44, paddingHorizontal: 6, gap: 4, borderRadius: 9 },
   main: { height: 44, paddingHorizontal: 12, gap: 6, borderRadius: 9 },
-  lead: { height: 36, paddingHorizontal: 10, gap: 4, borderRadius: 9 },
+  lead: { height: 44, paddingHorizontal: 12, gap: 6, borderRadius: 9 },
+  end: { height: 44, paddingHorizontal: 12, gap: 6, borderRadius: 9 },
   row: { minWidth: 44, height: 44, paddingHorizontal: 8, gap: 6, borderRadius: 8 },
 } as const satisfies Record<Look, ViewStyle>;
 const isHis = (look: Look) => look === 'main' || look === 'lead';
@@ -70,6 +73,7 @@ function useGround(look: Look, off?: boolean): ViewStyle {
     ...(phone ? onPhone : wide)[look],
     ...(isHis(look) && { backgroundColor: off ? softGround(colors) : his.fill }),
     ...(look === 'row' && { backgroundColor: colors.surface0 }),
+    ...(look === 'end' && { backgroundColor: colors.surface2 }),
   };
 }
 
@@ -84,14 +88,18 @@ function Face(props: { act?: Act; look: Look; short: string; tone?: Tone; alone?
     <>
       {act && (
         <View style={own && off && { opacity: 0.6 }}>
-          <Icon name={icons[act]} size={look === 'small' ? 16 : 18} color={color} />
+          <Icon
+            name={icons[act]}
+            size={look === 'small' || look === 'lead' || look === 'end' ? 16 : 18}
+            color={color}
+          />
         </View>
       )}
       {!alone && (
         <Words
-          as={own ? 'body' : 'note'}
+          as={look === 'main' ? 'body' : 'note'}
           tone={tone ?? 'soft'}
-          bold={own || look === 'row'}
+          bold={own || look === 'row' || look === 'end'}
           lines={1}
           style={{ flexShrink: 1, ...(own && !off && { color, opacity: 1 }) }}
         >
@@ -176,9 +184,8 @@ export function IconButton({
 
 // Looks like a button and is a part of one: the whole row takes the press.
 export function IconSign({ act, word, short, look }: { act: Act; word: string; short: string; look: Look }) {
-  const { phone, popped, wide } = useScreen();
+  const { phone } = useScreen();
   const { ref, onHoverIn, onHoverOut } = useHint({ word: phone ? undefined : word, side: 'left' });
-  const narrow = !wide && !popped && !phone && ({ height: 24, paddingHorizontal: 9, borderRadius: 7 } as const);
   return (
     <View
       ref={ref}
@@ -187,9 +194,9 @@ export function IconSign({ act, word, short, look }: { act: Act; word: string; s
       accessibilityLabel={word}
       onPointerEnter={onHoverIn}
       onPointerLeave={onHoverOut}
-      style={{ flexShrink: 0, alignSelf: narrow ? 'flex-end' : 'center', ...useGround(look), ...narrow }}
+      style={{ flexShrink: 0, ...useGround(look) }}
     >
-      <Face act={narrow ? undefined : act} look={look} short={short} />
+      <Face act={act} look={look} short={short} />
     </View>
   );
 }

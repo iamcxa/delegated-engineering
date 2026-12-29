@@ -78,14 +78,16 @@ export function FileRow({
   about,
   bits = [],
   from,
-  lead,
+  id,
+  under,
   testID,
 }: {
   place: FilePlace;
   name: string;
   about: FileOf;
-  lead?: ReactNode;
+  id?: string;
   bits?: Bit[];
+  under?: string[];
   from?: string;
   testID: string;
 }) {
@@ -100,9 +102,10 @@ export function FileRow({
     <Row
       testID={testID}
       mark={place.open ? rowOf(place.open) : undefined}
-      lead={lead}
+      id={id}
+      under={under}
       title={name}
-      bits={[isOpen(place) && { text: say('fileOpen'), tone: 'success' }, trouble && say(trouble), ...bits]}
+      bits={[...bits, isOpen(place) && { text: say('fileOpen'), tone: 'success' }, trouble && say(trouble)]}
       lit={inFront(place) && lit}
       does={trouble ? trouble === 'fileTooBig' && say('seePlace') : say(url ? 'outside' : 'pictureTabShort')}
       {...(trouble ? { pop } : { onPress: go, to: url ? 'outside' : 'beside' })}

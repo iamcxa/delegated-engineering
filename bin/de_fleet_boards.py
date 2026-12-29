@@ -115,7 +115,9 @@ def read_agents(w, flags, failed):
 
     def take(row):
         check(row, AGENT, "id")
-        return row["id"], {**row, "cwd": os.path.realpath(os.path.expanduser(row["cwd"])) if row.get("cwd") else None, "labels": row.get("labels") or {}}
+        # Paseo prints a dash for an agent without a title.
+        name = None if row.get("name") == "-" else row.get("name")
+        return row["id"], {**row, "name": name, "cwd": os.path.realpath(os.path.expanduser(row["cwd"])) if row.get("cwd") else None, "labels": row.get("labels") or {}}
 
     rows = rows["agents"] if isinstance(rows, dict) else rows
     agents = dict(each((("agent %d" % at, row) for at, row in enumerate(rows, 1)), take, wrong))

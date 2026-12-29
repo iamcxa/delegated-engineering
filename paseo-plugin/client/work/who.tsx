@@ -108,7 +108,7 @@ export function Who({ by, gone, as, style }: { by: string | null; gone: string; 
   const { openAgent } = useAnswering();
   const found = whoOf(work, by);
   if (!by || !work.boards.agents[by]) return <Absent by={by} gone={gone} />;
-  const name = found ?? say(as ? 'anAgent' : 'unnamed');
+  const name = found ?? say(as === 'askedByName' ? 'anAgent' : 'unnamed');
   const [before, after] = (as ? say(as, { name: hole }) : hole).split(hole);
   const titled = isTitled(work, by);
   const [open, close] = titled ? say('titled', { name: hole }).split(hole) : ['', ''];

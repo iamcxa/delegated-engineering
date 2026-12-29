@@ -35,6 +35,10 @@ export function long(minutes: number, say: Say) {
   if (minutes < 1) return say('now');
   if (minutes < 60) return say('minutes', { count: minutes });
   const hours = Math.floor(minutes / 60);
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    return hours % 24 ? say('daysHours', { days, hours: hours % 24 }) : say('days', { count: days });
+  }
   return minutes % 60 ? say('hoursMinutes', { hours, minutes: minutes % 60 }) : say('hours', { count: hours });
 }
 // How long ago, in the largest unit alone.
@@ -49,6 +53,13 @@ export function ago(from: string, to: string, say: Say) {
 export function whenOf(at: string, now: string, say: Say) {
   if (daysBetween(at, now) >= 7) return clock(at);
   return minutesBetween(at, now) < 1 ? say('justNow') : say('ago', { time: ago(at, now, say) });
+}
+const midnight = (value: string) => new Date(value).setHours(0, 0, 0, 0);
+// The day and the hour of something, the two nearest days by their names.
+export function dayTime(at: string, now: string, say: Say) {
+  const days = Math.round((midnight(now) - midnight(at)) / 86_400_000);
+  const word = (['today', 'yesterday'] as const)[days];
+  return word ? say(word, { time: timeOf(at) }) : clock(at);
 }
 export const lasted = (from: string, to: string, say: Say) => long(minutesBetween(from, to), say);
 
@@ -156,6 +167,12 @@ export const unitWord = (unit: Unit): Word =>
 // How a piece of work that is over ended.
 export const overWord = ({ state }: Unit): Word =>
   state === 'skipped' ? 'notDoing' : state === 'unfinished' ? 'unfinished' : 'done';
+// When a piece of work was done; nothing for one that ended without being done.
+export function doneAt(unit: Unit): string | undefined {
+  if (overWord(unit) !== 'done' || !isOver(unit.state)) return undefined;
+  const ends = stepsIn(unit).flatMap(({ ended }) => ended ?? []);
+  return ends.sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+}
 // The cards under no outcome that no board row already tells.
 export function cardsOff(work: Work) {
   const told = new Set([

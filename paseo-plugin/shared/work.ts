@@ -6,13 +6,15 @@ const time = z.string();
 const why = z.object({ why: z.string(), said: text, where: text }).nullable().default(null);
 const name = text.default(null);
 
-export const activity = z.object({ id: z.string(), at: time, text, ticket: text.optional() });
+// `by`: the agent that signed it, where one did.
+const by = text.default(null);
+export const activity = z.object({ id: z.string(), at: time, by, text, ticket: text.optional() });
 // The address comes from an agent's record, so only a web address may become a link.
 const webAddress = text.transform(value => (value && /^https?:\/\//i.test(value) ? value : null));
 // `open` is the full path while the file is there; `gone` says nothing is at the recorded path any more; `too_big`
 // says Paseo's preview of the page would stay blank.
 const attached = { path: text, url: webAddress, open: text, gone: z.boolean(), too_big: z.boolean().default(false) };
-export const deliverable = z.object({ id: z.string(), at: time, title: text, ticket: text, ...attached });
+export const deliverable = z.object({ id: z.string(), at: time, by, title: text, ticket: text, ...attached });
 export const step = z.object({
   id: z.string(),
   title: z.string(),
@@ -30,13 +32,17 @@ export const step = z.object({
   ]),
   // Since when it is so; null for what has not begun.
   state_since: text,
+  // What it needs of him while nobody has asked him, in the words of its agent.
+  needs: z.object({ what: text, since: time }).nullable().default(null),
   stage: text,
   since: time,
   started: text,
   ended: text,
   note: text,
   estimate: z.number().nullable(),
-  line: z.array(z.object({ at: time, stage: z.string(), notes: z.array(z.object({ at: time, text: z.string() })) })),
+  line: z.array(
+    z.object({ at: time, by, stage: z.string(), notes: z.array(z.object({ at: time, text: z.string() })) }),
+  ),
   updated: time,
   by: text,
   waits_for: text,

@@ -158,6 +158,7 @@ test('an answered question shows what he sent beside what the agent noted, when 
     });
     const { AskedView } = (await compiled('question.tsx', {
       ...{ react: { useEffect: () => {} }, 'react/jsx-runtime': jsx, './parts.tsx': parts, './model.ts': model },
+      ...{ '../../shared/answer.ts': shapes, './whose.ts': whose },
       './reach.ts': reaches,
       './answering.tsx': {
         useReach: () => reachOf,
@@ -226,7 +227,7 @@ async function popUpOf(
     ...{ './earlier.tsx': { Earlier: nothing } },
     './waiting-list.tsx': {
       useAsker: () => () => 'agent',
-      useRound: () => whose.placed({ waits: [], elsewhere: [], idle: [], gone: [], sent: [] }),
+      useRound: () => ({ waits: [], others: [], sent: [] }),
     },
     ...{ './asked.tsx': { useAskedOf: nothing }, './stack.tsx': { useKept: () => [20, nothing] } },
   };
@@ -587,7 +588,7 @@ test('after he sent an answer the next question comes by itself, and with none l
       },
       './waiting-list.tsx': {
         useAsker: () => () => 'agent',
-        useRound: () => whose.placed({ waits: [...rows], elsewhere: [], idle: [], gone: [], sent: [] }),
+        useRound: () => ({ waits: [...rows], others: [], sent: [] }),
       },
     })) as { WaitingView: (props: object) => { props: { foot: { act: Pressable } } } };
     WaitingView({ question: first }).props.foot.act.props.onPress();
@@ -595,7 +596,7 @@ test('after he sent an answer the next question comes by itself, and with none l
   }
 });
 
-test('the next question is the first that still waits by the newest read, in the order he sees, the idle ones too', async () => {
+test('the next question is the first that still waits by the newest read, in the order he sees, old ones too', async () => {
   const wait = (id: string, more: Partial<Question> = {}) => question({ id, key: `project:w#${id}`, ...more });
   const [first, second, third, late] = ['Q1', 'Q2', 'Q3', 'Q4'].map((id, minute) => wait(id, { asked: at(minute) }));
   const idle = wait('Q5', { asked: at(-5000), holds: [] });
@@ -651,8 +652,9 @@ test('the next question is the first that still waits by the newest read, in the
   const seen = [first, second, third, idle];
   assert.deepEqual(await after(first, seen, seen), ['Q2']);
   assert.deepEqual(await after(first, seen, [first, over(second), third, idle]), ['Q3'], 'answered elsewhere');
-  assert.deepEqual(await after(third, seen, [over(first), over(second), third, late, idle]), ['Q4'], 'asked since');
-  assert.deepEqual(await after(third, seen, [over(first), over(second), third, idle]), ['Q5'], 'the older group');
+  const since = [over(first), over(second), third, late, idle];
+  assert.deepEqual([await after(third, seen, since), await after(idle, seen, since)], [['Q5'], ['Q4']], 'asked since');
+  assert.deepEqual(await after(third, seen, [over(first), over(second), third, idle]), ['Q5'], 'the oldest too');
   assert.deepEqual(await after(third, seen, [over(first), over(second), third, over(idle)]), []);
 });
 type Pressable = { props: { onPress: () => void } };

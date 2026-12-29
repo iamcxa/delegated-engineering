@@ -34,9 +34,9 @@ export function opened(entries: Entry[], pop: Pop, y = 0): Entry[] {
 export const turnedTo = (entries: Entry[], pop: Pop): Entry[] =>
   backTo(entries, pop) ?? change(entries, last => ({ ...last, pop, kept: {} }));
 // He is done with this one: the next takes its place, and what it stood on stays. Without a next one he is back there;
-// the list of what waits has nothing more to show then.
-export const wentOn = (entries: Entry[], pop: Pop | null): Entry[] =>
-  pop ? turnedTo(entries, pop) : entries.slice(0, -1).filter(entry => entry.pop.kind !== 'asks');
+// the list of what waits stands there only while it has something to show (`left`).
+export const wentOn = (entries: Entry[], pop: Pop | null, left = false): Entry[] =>
+  pop ? turnedTo(entries, pop) : entries.slice(0, -1).filter(entry => left || entry.pop.kind !== 'asks');
 
 // The pop-ups of one turn; a new turn begins with none. Something that comes to the front beside the pane would lie
 // under them, so they step `aside` and wait there until he comes back to them, opens another page or puts them away.
@@ -68,7 +68,7 @@ export function useStack(turn: number, scrolled: RefObject<number>) {
     putAway: () => setAside(none),
     turnTo: (pop: Pop) => setStack(entries => turnedTo(entries, pop)),
     back: () => setStack(entries => entries.slice(0, -1)),
-    goOn: (pop: Pop | null) => setStack(entries => wentOn(entries, pop)),
+    goOn: (pop: Pop | null, left: boolean) => setStack(entries => wentOn(entries, pop, left)),
     keep: ((name, value) =>
       setStack(entries =>
         change(entries, last => ({ ...last, kept: { ...last.kept, [name]: value } })),

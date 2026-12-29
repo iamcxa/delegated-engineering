@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { View, type ViewStyle } from 'react-native';
 import type { Question } from '../../shared/work.ts';
 import { Arrow, Press, Words, keyOf, useScreen, useSight, type Pop, type Tone } from './parts.tsx';
@@ -12,9 +12,6 @@ export const rowStyle = {
   paddingVertical: 8,
   borderRadius: 9,
 } as const satisfies ViewStyle;
-
-// How high a row with one line of title is.
-export const rowHeight = 55;
 
 // A part of a small line; what is not there leaves no gap.
 export type Bit = string | false | null | undefined | { text: string; tone: Tone };
@@ -45,14 +42,44 @@ export function Small({
   );
 }
 
-// The one row of every list: a title and one small line. A press opens the pop-up, or what `onPress` says.
+// The number a thing is known by, in one column wherever such things stand. Something without one leaves its room.
+const column = { width: 40, flexShrink: 0, alignSelf: 'flex-start' } as const;
+// `broad`: a word stands before it.
+export function Numeral({ id, tone = 'muted', broad }: { id: string; tone?: Tone; broad?: boolean }) {
+  return (
+    <Words
+      as="note"
+      bold
+      tone={tone}
+      style={{ ...column, width: broad ? 66 : column.width, lineHeight: 21, fontVariant: ['tabular-nums'] }}
+    >
+      {id}
+    </Words>
+  );
+}
+// What happened has no number: a dot marks its place.
+export function Dot() {
+  const { colors } = useScreen();
+  return (
+    <View aria-hidden style={{ ...column, height: 21, justifyContent: 'center' }}>
+      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors.foregroundMuted }} />
+    </View>
+  );
+}
+
+// The one row of every list: the number, the name of the thing itself, a small line with its state, who and when, and at
+// the right end one thing to do. A press opens the pop-up, or does what `onPress` says.
 export function Row({
+  id,
+  tone,
+  broad,
   title,
   bits = [],
+  under = [],
   lead,
   sign,
   mark,
-  trail,
+  act,
   does,
   pop,
   onPress,
@@ -60,15 +87,23 @@ export function Row({
   lit,
   testID,
 }: {
+  id?: string;
+  // The colour of the number.
+  tone?: Tone;
+  broad?: boolean;
   title: string;
   bits?: Bit[];
+  // One line each, under the small one.
+  under?: (string | false | null | undefined)[];
+  // In the place of a number.
   lead?: ReactNode;
   // Stands before the small line.
   sign?: ReactNode;
   // By what the way back finds it, where it opens no pop-up.
   mark?: string;
-  trail?: ReactNode;
-  // What a press does, where that is not simply to open what the title says.
+  // The thing to do, where that is not simply to open what the title says.
+  act?: ReactNode;
+  // The same in words, for what opens elsewhere.
   does?: string | false;
   pop?: Pop;
   onPress?: () => void;
@@ -77,33 +112,26 @@ export function Row({
   lit?: ViewStyle | false;
   testID?: string;
 }) {
-  const { colors, open, popped, wide } = useScreen();
+  const { colors, open, phone, popped, wide } = useScreen();
   const left = useLeft();
   const see = useSight(left !== null && left === (pop ? keyOf(pop) : mark));
   const press = onPress ?? (pop && (() => open(pop)));
-  const style = [rowStyle, { alignItems: wide ? 'center' : 'flex-start' } as const, lit];
-  const roomy = popped || wide;
+  const style = [rowStyle, lit];
+  const goes = press && (does ? <Elsewhere does={does} to={to} /> : <Arrow to={to} />);
+  const end = act || goes;
+  // Words at the end take the room of the title in a narrow pane, so they stand under it there.
+  const below = !popped && !wide && !phone && !!(act || does);
   const body = (
     <>
-      {lead}
+      {lead ?? (id !== undefined && <Numeral id={id} tone={tone} broad={broad} />)}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Words tone="soft" lines={popped ? undefined : wide ? 1 : 2} style={{ fontWeight: '500' }}>
+        <Words bold lines={popped ? undefined : 3}>
           {title}
         </Words>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          {sign}
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Small bits={roomy ? bits : [does, ...bits]} lines={popped || !wide ? 2 : 1} />
-          </View>
-        </View>
+        <Lines bits={bits} sign={sign} under={under} />
+        {below && <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>{end}</View>}
       </View>
-      {trail}
-      {roomy && does && (
-        <Words as="small" tone="muted">
-          {does}
-        </Words>
-      )}
-      {press && <Arrow to={to} />}
+      {!below && end && <View style={{ alignSelf: 'center' }}>{end}</View>}
     </>
   );
   return (
@@ -120,19 +148,34 @@ export function Row({
     </View>
   );
 }
-
-// The number a thing is known by, in one column wherever such things stand; under it the day of one from an earlier run.
-export function Numbered({ id, day }: { id: string; day?: string }) {
+// The small lines under the title of a row.
+function Lines({ bits, sign, under }: { bits: Bit[]; sign?: ReactNode; under: (string | false | null | undefined)[] }) {
   return (
-    <View style={{ minWidth: 38, flexShrink: 0, alignSelf: 'flex-start' }}>
-      <Words as="note" bold tone="muted" style={{ lineHeight: 21, fontVariant: ['tabular-nums'] }}>
-        {id}
-      </Words>
-      {day && (
-        <Words as="small" tone="muted" style={{ fontSize: 11, lineHeight: 14, fontVariant: ['tabular-nums'] }}>
-          {day}
-        </Words>
+    <>
+      <View style={{ flexDirection: 'row', gap: 6 }}>
+        {sign && <View style={{ height: 18, justifyContent: 'center' }}>{sign}</View>}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Small bits={bits} lines={2} />
+        </View>
+      </View>
+      {under.map(
+        text =>
+          text && (
+            <Words key={text} as="small" tone="muted" lines={1}>
+              {text}
+            </Words>
+          ),
       )}
+    </>
+  );
+}
+function Elsewhere({ does, to }: { does: string; to: 'right' | 'beside' | 'outside' }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+      <Arrow to={to} />
+      <Words as="small" tone="soft">
+        {does}
+      </Words>
     </View>
   );
 }
@@ -146,47 +189,38 @@ export function QuestionRow({
   return (
     <Row
       testID={`work-question-${id}`}
+      id={id}
       title={title ?? text ?? id}
-      lead={<Numbered id={id} />}
       pop={{ kind: 'question', question }}
       {...row}
     />
   );
 }
 
-// The one line of a block to all of what it counts; `note` says what of it does not stand above. `to`: it shows more in
-// its place, or less.
+// The one line of a part to all of what it counts, in a list of its own; or, with `to`, to more of it in its place, or
+// less.
 export function AllLine({
   text,
-  note,
   to,
   pop,
   onPress,
   testID,
-}: { text: string; note?: string; to?: 'down' | 'up'; testID: string } & (
+}: { text: string; to?: 'down' | 'up'; testID: string } & (
   | { pop: Pop; onPress?: undefined }
   | { pop?: undefined; onPress: () => void }
 )) {
-  const { colors, open, wide } = useScreen();
+  const { colors, open } = useScreen();
   return (
     <Press
       testID={testID}
       onPress={onPress ?? (() => open(pop))}
       hover={colors.surface2}
-      style={{ ...rowStyle, gap: to ? 6 : 12, ...(!wide && !to && { flexDirection: 'column', gap: 0 }) }}
+      style={{ ...rowStyle, gap: 6, alignSelf: 'flex-start' }}
     >
-      {to && <Arrow to={to} style={{ height: 20 }} />}
-      <View style={{ flexDirection: 'row', gap: 8, flexShrink: note && wide ? 0 : 1 }}>
-        <Words as="note" tone="soft" style={{ flexShrink: 1 }}>
-          {text}
-        </Words>
-        {!to && <Arrow to="right" style={{ height: 20 }} />}
-      </View>
-      {note && (
-        <Words as="small" tone="muted" lines={wide ? 1 : undefined} style={{ flexShrink: 1, lineHeight: 20 }}>
-          {note}
-        </Words>
-      )}
+      <Arrow to={to ?? 'list'} style={{ height: 20 }} />
+      <Words as="note" tone="soft" style={{ flexShrink: 1 }}>
+        {text}
+      </Words>
     </Press>
   );
 }
@@ -220,39 +254,6 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
       <View style={{ flex: 1, minWidth: 0 }}>
         {typeof children === 'string' ? <Words as="note">{children}</Words> : children}
       </View>
-    </View>
-  );
-}
-
-const foldLine = {
-  paddingVertical: 6,
-  paddingRight: 8,
-  flexDirection: 'row',
-  gap: 6,
-  alignSelf: 'flex-start',
-} as const;
-// Something he may want to look up: only its name, until he presses it.
-export function Folded({
-  label,
-  open = false,
-  testID,
-  children,
-}: {
-  label: string;
-  open?: boolean;
-  testID?: string;
-  children: ReactNode;
-}) {
-  const [shown, setShown] = useState(open);
-  return (
-    <View>
-      <Press testID={testID} open={shown} onPress={() => setShown(!shown)} hover="transparent" style={foldLine}>
-        <Arrow to={shown ? 'up' : 'down'} style={{ height: 20, marginLeft: -4 }} />
-        <Words as="note" tone="soft">
-          {label}
-        </Words>
-      </Press>
-      {shown && <View style={{ paddingBottom: 8, paddingLeft: 18 }}>{children}</View>}
     </View>
   );
 }
