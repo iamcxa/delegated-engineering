@@ -17,6 +17,14 @@ TOOLS = {
     "shellcheck": ("0.12.0.1", "shellcheck-py", ("Shell",), (".shellcheckrc",)),
     "jscpd": ("5.5.0", "jscpd", tuple(SUFFIXES), (".jscpd.json",)),
 }
+CHECK_KINDS = ("faults", "complexity", "duplication", "format", "types", "unused code")
+WEB_CHECKS = ("biome", "biome", "jscpd", "prettier", "tsc", "knip")
+CHECKS = {
+    "Python": ("ruff", "ruff", "jscpd", "ruff format", "mypy", "vulture"),
+    "Shell": ("shellcheck", None, "jscpd", "shfmt", None, "shellcheck"),
+    "JavaScript": WEB_CHECKS,
+    "TypeScript": WEB_CHECKS,
+}
 RUFF = '[lint]\nselect = ["F", "E9", "B", "C901"]\n\n[lint.mccabe]\nmax-complexity = 10\n'
 BIOME = {"linter": {"rules": {"preset": "recommended", "complexity": {
     "noExcessiveCognitiveComplexity": {"level": "error", "options": {"maxAllowedComplexity": 15}}
@@ -66,12 +74,6 @@ def snapshot(revision, paths=None, leave=()):
         files[path] = objects[end + 1:end + 1 + size]
         offset = end + size + 2
     return files
-
-def materialize(root, files):
-    for name, data in files.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
 
 def launch(name, version, flags, root, statuses=(0, 1)):
     package = TOOLS[name][1]
@@ -126,7 +128,10 @@ def read_rows(name, version, root, paths, configs):
     return copy_rows(json.loads((root / ".de-report/jscpd-report.json").read_bytes()))
 
 def diagnostics(root, files, settings, configs, changed):
-    materialize(root, {p: data for p, data in files.items() if kind(p, data)} | configs)
+    for name, data in ({p: data for p, data in files.items() if kind(p, data)} | configs).items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
     for name, version in settings["tools"].items():
         paths = [path for path, data in files.items() if kind(path, data) in TOOLS[name][2]]
         if name != "jscpd":
@@ -156,10 +161,14 @@ def revisions(args):
                   for ref in args[0].split("..", 1))
     return git("merge-base", base, head).decode().strip(), head
 
+def config_file(files, candidates):
+    return next((path for path in candidates if path in files
+                 and (Path(path).name != "pyproject.toml" or b"[tool.ruff" in files[path])), None)
+
 def head_configs(head):
     names = {path for tool in TOOLS.values() for path in tool[3]} | {SETTINGS}
     configs = snapshot(head, names)
-    if b"[tool.ruff" not in configs.get("pyproject.toml", b""):
+    if not config_file(configs, ("pyproject.toml",)):
         configs.pop("pyproject.toml", None)
     return configs, {name: data.encode() for name, data in CONFIGS.items() if name != "biome.json" or "biome.jsonc" not in configs}
 
@@ -207,15 +216,47 @@ def type_script(files):
     scripts = json.loads(files.get("package.json", b"{}")).get("scripts", {})
     return next((name for name in ("typecheck", "type-check", "check:types") if name in scripts), None)
 
-def coverage(files, config, language, category, tool, ci_status):
+def runs_code_check(source):
+    return re.search(rb"""(?m)^[ \t]*(?![ \t#]).*\bde["']?[ \t]+check[ \t]+code\b""", source) is not None
+
+NPM_SCRIPT = re.compile(
+    rb"(?m)^[ \t]*(?![ \t#])[^\r\n]*?\bnpm[ \t]+(?:--prefix[ \t]+\S+[ \t]+)?"
+    rb"(?:run[ \t]+|(?=test\b))([\w:-]+)[^\r\n]*"
+)
+NPM_PREFIX = re.compile(rb"[ \t]--prefix[ \t]+(\S+)")
+
+def workflow_texts(files):
+    workflows = {}
+    for path, data in files.items():
+        if not path.startswith(".github/workflows/"):
+            continue
+        commands = [data]
+        for match in NPM_SCRIPT.finditer(data):
+            prefix = NPM_PREFIX.search(match[0])
+            package = Path(os.fsdecode(prefix[1]) if prefix else "") / "package.json"
+            scripts = json.loads(files.get(str(package), b"{}")).get("scripts", {})
+            commands.append(scripts.get(os.fsdecode(match[1]), "").encode())
+        workflows[path] = b"\n".join(commands)
+    return workflows
+
+def coverage(files, config, language, category, tool, workflows, excluded):
+    if tool is None:
+        print(f"{language} | {category} | no tool fits")
+        return
+    code_ci = next((p for p, data in workflows.items() if runs_code_check(data)), None) if tool in config["tools"] else None
+    pattern = rb"(?:tsc|type-?check|check:types)" if tool == "tsc" else re.escape(tool.encode())
+    use = code_ci or next((p for p, data in workflows.items()
+                           if re.search(rb"(?m)^ *(?![ #]).*\b" + pattern + rb"\b", data)
+                           or tool == "prettier" and b"biome check" in data), None)
     hints = {"prettier": (".prettierrc", "prettier.config.js", *TOOLS["biome"][3]),
              "tsc": ("tsconfig.json", "package.json") if type_script(files) else ("tsconfig.json",),
              "mypy": ("mypy.ini", ".mypy.ini"), "knip": ("knip.json", "knip.config.ts")}
     locations = TOOLS[tool][3] if tool in TOOLS else hints.get(tool, ())
-    found = next((p for p in sorted(files) if Path(p).name in locations
-                  and (Path(p).name != "pyproject.toml" or b"[tool.ruff" in files[p])), None)
-    fallback = f"there, not in CI ({found or SETTINGS})" if found or tool in config["tools"] else f"missing ({tool})"
-    print(f"{language} | {category} | {ci_status or fallback}")
+    found = config_file(files, (p for p in sorted(files) if Path(p).name in locations))
+    status = f"in CI ({use})" if use else f"there, not in CI ({found or SETTINGS})" if found or tool in config["tools"] else f"missing ({tool})"
+    if code_ci and excluded:
+        status += f"; de check code leaves out: {', '.join(excluded)}"
+    print(f"{language} | {category} | {status}")
 
 def show_sizes(files, since, leave):
     sizes, old = size_by_part(files), size_by_part(snapshot(since)) if since else {}
@@ -231,29 +272,21 @@ def show_sizes(files, since, leave):
         label = f" | left out ({reason})" if reason else ""
         print(f"{name} | {', '.join(sorted(sizes[name])) or '-'} | {lines} lines | {lines - before:+d} | {counts[name]} over limit{label}")
 
-def show_code(workflow_sources, ci_status, _plugin, args):
+def show_code(_plugin, args):
     if args and (len(args) != 2 or args[0] != "--since"):
         raise ValueError("usage: de code show [--since <commit>]")
     _, files, config = inventory()
     since = git("rev-parse", "--verify", "--end-of-options", args[1] + "^{commit}") if args else git("log", "-1", "--before=7.days", "--format=%H")
     show_sizes(files, since.decode().strip(), config["leave"])
-    workflows = tuple(workflow_sources(files))
+    workflows = workflow_texts(files)
     left = size_by_part({path: data for path, data in files.items() if leaving(path, config["leave"])})
     for language in sorted({kind(p, data) for p, data in files.items()} - {None}):
-        lint = next(tool for tool, (_, _, kinds, _) in TOOLS.items() if language in kinds)
-        js = lint == "biome"
-        checks = (("faults", lint), ("complexity", lint if lint != "shellcheck" else "none"),
-                  ("duplication", "jscpd"), ("format", "prettier" if js else "ruff format" if lint == "ruff" else "shfmt"),
-                  ("types", "tsc" if js else "mypy" if lint == "ruff" else "none"),
-                  ("unused code", "knip" if js else "vulture" if lint == "ruff" else "shellcheck"))
         excluded = sorted(name for name, kinds in left.items() if language in kinds)
-        for category, tool in checks:
-            status = ci_status(workflows, tool, tool in config["tools"], excluded)
-            coverage(files, config, language, category, tool, status)
+        for category, tool in zip(CHECK_KINDS, CHECKS[language], strict=True):
+            coverage(files, config, language, category, tool, workflows, excluded)
     return 0
 
-def generated_workflow(script):
-    workflow = """name: Code checks
+CODE_WORKFLOW = """name: Code checks
 on: [pull_request]
 permissions: {contents: read}
 jobs:
@@ -267,11 +300,8 @@ jobs:
           git clone --depth 1 --branch next https://github.com/iamcxa/delegated-engineering.git "$RUNNER_TEMP/de"
           "$RUNNER_TEMP/de/bin/de" check code "$BASE..$HEAD"
 """
-    if script:
-        workflow += f"      - run: npm install --ignore-scripts\n      - run: npm run {script}\n"
-    return workflow
 
-def install_code(workflow_sources, _plugin, args):
+def install_code(_plugin, args):
     if args:
         raise ValueError("usage: de code install")
     root, files, config = inventory()
@@ -280,21 +310,20 @@ def install_code(workflow_sources, _plugin, args):
     wanted = {SETTINGS: json.dumps({"tools": tools, "leave": {}}, indent=2) + "\n"}
     for tool in tools:
         locations = TOOLS[tool][3]
-        if not any(path in files for path in locations if path != "pyproject.toml" or b"[tool.ruff" in files.get("pyproject.toml", b"")):
+        if not config_file(files, locations):
             wanted[locations[0]] = CONFIGS[locations[0]]
-    workflows = tuple(workflow_sources(files))
+    workflows = workflow_texts(files)
     script = type_script(files)
-    if not any(runs_check for _, _, _, runs_check in workflows):
-        if script and any(re.search(rb"npm run +" + script.encode() + rb"\b", data) for _, data, _, _ in workflows):
-            script = None
-        wanted[".github/workflows/code-checks.yml"] = generated_workflow(script)
+    if not any(map(runs_code_check, workflows.values())):
+        workflow = CODE_WORKFLOW
+        if script and not any(re.search(rb"npm run +" + script.encode() + rb"\b", data) for data in workflows.values()):
+            workflow += f"      - run: npm install --ignore-scripts\n      - run: npm run {script}\n"
+        wanted[".github/workflows/code-checks.yml"] = workflow
     for path, content in wanted.items():
         target = root / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with target.open("x") as output:
-                output.write(content)
-        except FileExistsError:
+        if os.path.lexists(target):
             continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
         print(f"Wrote {path}")
     return 0

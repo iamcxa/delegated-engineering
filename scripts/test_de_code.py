@@ -161,7 +161,10 @@ class CodeChecks(unittest.TestCase):
         self.write("active/index.ts", "export const count = 1;\n")
         self.write("archive/index.ts", "export const old = 1;\n")
         self.write(".code-checks.json", settings("biome", leave={"archive": "migration pending"}))
-        self.write(".github/workflows/ci.yml", "jobs:\n  check:\n    steps:\n      - run: bin/de check code HEAD^..HEAD\n")
+        self.write(".github/workflows/ci.yml", "jobs:\n  check:\n    steps:\n"
+                   "      - run: bin/de check code HEAD^..HEAD\n"
+                   "      - run: biome check .\n"
+                   "      - run: npm run typecheck\n")
         self.commit()
         rows = self.show_rows()
         archive = next(row for row in rows if row[0] == "archive")
@@ -170,16 +173,21 @@ class CodeChecks(unittest.TestCase):
         for category in ("faults", "complexity"):
             with self.subTest(category=category):
                 self.assertEqual(checks["TypeScript", category],
-                                 "CI configuration (.github/workflows/ci.yml), left out of de check code: archive")
+                                 "in CI (.github/workflows/ci.yml); de check code leaves out: archive")
+        for category in ("format", "types"):
+            with self.subTest(category=category):
+                self.assertEqual(checks["TypeScript", category], "in CI (.github/workflows/ci.yml)")
 
     def test_show_follows_prefixed_npm_script_for_format_coverage(self):
         self.write("pkg/entry.ts", "export const count = 1;\n")
         self.write("pkg/biome.json", "{}\n")
-        self.write("pkg/package.json", '{"scripts":{"check":"biome check ."}}')
-        self.write(".github/workflows/ci.yml", "jobs:\n  check:\n    steps:\n      - run: npm run check --prefix pkg\n")
+        self.write("pkg/package.json", '{"scripts":{"check":"biome check .","test":"biome check ."}}')
         self.commit()
-        row = next(row for row in self.show_rows() if row[:2] == ("TypeScript", "format"))
-        self.assertEqual(row[-1], "in CI (.github/workflows/ci.yml)")
+        for command in ("npm run check --prefix pkg", "npm --prefix pkg test", "npm test --prefix pkg"):
+            with self.subTest(command=command):
+                self.write(".github/workflows/ci.yml", f"jobs:\n  check:\n    steps:\n      - run: {command}\n")
+                row = next(row for row in self.show_rows() if row[:2] == ("TypeScript", "format"))
+                self.assertEqual(row[-1], "in CI (.github/workflows/ci.yml)")
 
     def test_show_identifies_checks_without_a_tool(self):
         self.write("entry.sh", "#!/bin/sh\necho ok\n")
