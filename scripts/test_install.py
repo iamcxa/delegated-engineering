@@ -580,6 +580,17 @@ class Install(unittest.TestCase):
             self.assertEqual(again.returncode, 0, again.stderr)
         self.assertEqual((home / "fake-codex/de-next.ref").read_text().split(), ["v0.6.0"])
 
+    def test_a_piped_script_never_prints_a_local_file_to_run(self):
+        home = self.shared_home()
+        (home / "main").write_text("")
+        self.run_script(claude=False, codex=True, home=home)
+        env = {**self.env, "DE_REF": "v0.6.0"}
+        for bash in sorted({"/bin/bash", shutil.which("bash")}):
+            with self.subTest(bash=bash):
+                run = subprocess.run([bash], input=SCRIPT.read_text(), env=env, cwd=home, capture_output=True, text=True)
+                printed = [line.split() for line in run.stderr.splitlines() if line.startswith("  ")]
+                self.assertEqual([words[0] for words in printed], ["codex", "curl"], run.stderr)
+
     def test_with_only_codex_the_pages_are_written_from_the_codex_install(self):
         folder = self.project()
         run, _ = self.run_script(claude=False, codex=True, extra={"DE_PROJECT": str(folder)})

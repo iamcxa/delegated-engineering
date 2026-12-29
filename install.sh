@@ -5,6 +5,8 @@
 # DE_REF=<tag or branch> pins the plugin and the panel to that revision. A Claude Code marketplace registered at another source is replaced; for Codex the commands to do it are printed.
 # DE_PROJECT=<path of a project that adopted the workflows> rewrites its five workflow pages from the installed plugin.
 set -euo pipefail
+# Read outside any function: inside one, a piped Bash may name `main` or the shell itself as the source.
+script_file=${BASH_SOURCE[0]:-}
 
 # Nothing runs until the last line calls main, and its braces keep a cut inside that line from running it.
 main() {
@@ -274,8 +276,8 @@ rerun_line() {
     [ "$name" != DE_PROJECT ] || value=$(cd "$value" 2>/dev/null && pwd -P) || value=$DE_PROJECT
     settings="$settings$name=$(printf '%q' "$value") "
   done
-  if [ -f "${BASH_SOURCE[0]:-}" ]; then
-    printf '%sbash %q\n' "$settings" "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
+  if [ -f "$script_file" ]; then
+    printf '%sbash %q\n' "$settings" "$(cd "$(dirname "$script_file")" && pwd -P)/$(basename "$script_file")"
   else
     printf 'curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | %sbash\n' "$repo" "$settings"
   fi
