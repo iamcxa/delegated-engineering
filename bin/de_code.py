@@ -116,7 +116,7 @@ def read_rows(name, version, root, paths, configs):
                  "--select", "F,E9,B,C901", "--no-cache", "--output-format", "json"]
         return ruff_rows(launch(name, version, flags + files, root), root)
     if name == "biome":
-        return biome_rows(launch(name, version, ["lint", "--reporter=json", "--max-diagnostics=none", *files], root), root)
+        return biome_rows(launch(name, version, ["lint", "--vcs-enabled=false", "--reporter=json", "--max-diagnostics=none", *files], root), root)
     if name == "shellcheck":
         return shell_rows(launch(name, version, ["--format=json1", *files], root), root)
     flags = ["--config", ".jscpd.json", "--min-lines", "5", "--min-tokens", "50", "--workers", "1",
