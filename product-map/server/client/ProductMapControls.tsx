@@ -2119,7 +2119,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
        <span className="ia-legend-heading">{mt('legend.treeMarks')}</span>
        <span><i className="tt-legend-line" /> {mt('legend.contains')}</span>
        <span><i className="tt-legend-line dep" />▸ {mt('legend.depArrow')}</span>
-       <span><span className="map-tag" data-tone="blocked">{mt('chip.blocked')}</span> {mt('legend.blockedMeans')}</span>
+       <span><span className="card-line" data-tone="stuck">{mt('legend.stuck')}</span> {mt('legend.stuckMeans')}</span>
        <span><span className="map-tag" data-tone="accent">{mt('chip.startable')}</span> {mt('legend.startableMeans')}</span>
        <span data-testid="tech-tree.legend-focus"><kbd className="tt-kbd">F</kbd> {mt('legend.treeFocusHint')}</span>
        <span data-testid="tech-tree.legend-path-key"><kbd className="tt-kbd">P</kbd> {mt('legend.treePathHint')}</span>

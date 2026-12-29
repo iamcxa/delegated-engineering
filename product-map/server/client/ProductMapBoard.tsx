@@ -12,17 +12,17 @@ import {
  cardTypeLabel, formatWarningInfo, LANGUAGE_OPTIONS, normalizeLocale, t,
 } from '../../lib/product-map-labels.mjs'
 import { MAX_ZOOM, MIN_ZOOM, TechTreeView, type TreeViewHandle } from './TechTreeView'
-import { CardChips } from './TechTreeChips'
+import { CardSays } from './CardFace'
 import { CardRelations } from './TechTreeRelations'
 import { ProductMapPathPanel } from './TechTreePath'
 import { BlueprintList } from './BlueprintList'
 import { GoalsTimeline, type TimelinePlace } from './GoalsTimeline'
 import { keptIdeas } from './GoalsFolder'
-import { cardChips } from '../../lib/tech-tree.mjs'
+import { cardChips, compactLayout } from '../../lib/tech-tree.mjs'
 import { listRows, Unpublished, viewCounts, type ListView, type Written } from '../../lib/blueprint-list.mjs'
 import { refusalLine, type Link } from './dependency-lines'
 import {
- formatWorkloadDisplay, treeDataSignal, statusSegments, statusForId, parentNamesForCard, productMapSearchQuery, readBatchSettings, readProjectedStoreGraph,
+ formatWorkloadDisplay, saysSignal, treeDataSignal, statusSegments, statusForId, parentNamesForCard, productMapSearchQuery, readBatchSettings, readProjectedStoreGraph,
 } from './product-map-note-tools'
 import {
  normalView, productMapControls, ProductMapBatchPanel, ProductMapCommandPalette,
@@ -40,6 +40,7 @@ import { cardDoors } from './CardFace'
 import { GoalsBet, monthDay } from './GoalsBet'
 import { guardCards, waitWithReplays } from './cards'
 import { choosePages, joinLevels, levelsOf, linked, onReplayBeside, showBox, showColumn, takeWay, workOn, type On } from './levels'
+import { drawnCards, useLooking, type Shown as Told } from './looking'
 import { LevelHeading } from './LevelHeading'
 import { GoneLine, HeldNote, LeftLine, type Taking } from './TakenAway'
 import { MapButton, MapInput, MapLocaleProvider, MapPanel, type MapIconName } from './ProductMapUI'
@@ -181,6 +182,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  viewRef.current = view
  const [listStart, setListStart] = useState<ListView>()
  const timelinePlace = useRef<TimelinePlace>({ page: 'goals', scroll: { goals: 0, ideas: 0 } })
+ // What is selected on 清單, or open on 時間軸.
+ const [covering, setCovering] = useState<Told[]>([])
  const [timelineFrom, setTimelineFrom] = useState<string[]>([])
  const [treeSel, setTreeSel] = useState<string | null>(null)
  const [focusCard, setFocusCard] = useState<string | null>(null)
@@ -1270,6 +1273,9 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   const ahead = aheadRef.current.get(card)
   return ahead && ahead.revision > canvasRevision ? ahead : undefined
  }
+ const says = useValue('what the cards say', () => saysSignal(editor).get(), [editor])
+ // 可直接做 is said of no card that says itself what it waits for.
+ const ready = (chips: typeof treeData.chips) => Object.fromEntries(Object.entries(chips).map(([id, card]) => [id, card.startable && says[id]?.lines.length ? { ...card, startable: false } : card]))
  const listData = useMemo(() => {
   let changed = false
   const cards = treeData.model.cards.map(item => {
@@ -1278,10 +1284,10 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    changed = true
    return { ...item, state: ahead.state }
   })
-  if (!changed) return treeData
+  if (!changed) return { ...treeData, chips: ready(treeData.chips) }
   const model = { ...treeData.model, cards }
-  return { ...treeData, model, chips: cardChips(model) as typeof treeData.chips }
- }, [treeData, aheadCount, editor])
+  return { ...treeData, model, chips: ready(cardChips(model) as typeof treeData.chips) }
+ }, [treeData, says, aheadCount, editor])
  const revisionOfListCard = (card: string) => {
   const revision = liveMeta(card)?.info.revision ?? 0
   return aheadOf(card, revision)?.revision ?? revision
@@ -1513,6 +1519,15 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   }
   setAgentNotice({ label, before })
  }
+ // 全圖 draws a card once, under one of its boards.
+ const treeUnder = useMemo(() => treeSel ? compactLayout(treeData.model).positions[treeSel]?.parent : undefined, [treeData.model, treeSel])
+ const shownCards = useMemo(() => drawnCards(view, { model: treeData.model, list: listData.model, record: goalsRead.record }), [view, treeData, listData, goalsRead.record])
+ useLooking(editor, {
+  view, panel: leftPanel, detail: detail?.card ?? null,
+  boards: path.map(cardOfPage), beside: levels.slice(path.length).map(cardOfPage),
+  focus: view === 'tree' ? focusCard : null, targets: view === 'tree' ? targets : [],
+  selected: view === 'tree' ? treeSel ? [{ card: treeSel, board: treeUnder }] : [] : covering,
+ }, shownCards)
  const agentHeld = detailHeld || createForm !== null || line !== undefined || isBusy
  useEffect(() => {
   if (!agentView || agentHeld || agentView.at <= appliedAtRef.current) return
@@ -2090,7 +2105,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
       setCardSaveState(detailMeta.card, { busy: false, pendingPublish: false })
      }
     }}
-    chips={<CardChips chips={treeData.chips[detailMeta.card]} locale={userLocale} />}
+    chips={<CardSays says={says[detailMeta.card]} locale={userLocale} />}
     relations={<CardRelations model={treeData.model} chips={treeData.chips} types={treeData.types} card={detailMeta.card} locale={userLocale}
      readonly={locked} subtreeOf={view === 'tree' && detailMeta.card === focusCard ? focusCard : null} onSelect={selectRelated}
      onDepend={(link, me) => editDependency('depend', link, me)} onUndepend={(link, me) => editDependency('undepend', link, me)} />}
@@ -2109,7 +2124,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     onHold={setDetailHeld}
     onClose={closeDetail} />}
 
-   {view === 'tree' && targets.length > 0 && !detail && <ProductMapPathPanel model={treeData.model} chips={treeData.chips} types={treeData.types}
+   {view === 'tree' && targets.length > 0 && !detail && <ProductMapPathPanel model={treeData.model} chips={listData.chips} says={says} types={treeData.types}
     targets={targets} locale={userLocale} onSelect={card => { selectTreeCard(card) }} />}
 
    <ProductMapCommandPalette
@@ -2131,7 +2146,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     actions={buildMenuActions(menu.id, selectedMenu, menu.boards, menu.chain, menu.trigger)} />}
   </MapLocaleProvider>, roomRoot)}
 
-  {roomRoot && view === 'list' && <BlueprintList target={roomRoot} model={listData.model} chips={listData.chips} locale={userLocale} readonly={locked} start={listStart} ideas={goalsRead.record ? keptIdeas(goalsRead.record) : undefined} onTimeline={page => { timelinePlace.current.page = page; switchView('time') }}
+  {roomRoot && view === 'list' && <BlueprintList target={roomRoot} onSelected={setCovering} model={listData.model} chips={listData.chips} locale={userLocale} readonly={locked} start={listStart} ideas={goalsRead.record ? keptIdeas(goalsRead.record) : undefined} onTimeline={page => { timelinePlace.current.page = page; switchView('time') }}
    write={confirmListCard} restore={restoreListCard} canvasShows={canvasShows} revisionOf={revisionOfListCard} onShowOnBoard={showOnBoard} clearBoardFeedback={clearFeedbackCallback} />}
 
   {canvasRoot && agreedBet && view === 'board' && createPortal(<div className="gt-over" ref={overBoard}>
@@ -2139,9 +2154,9 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     <button type="button" className="gt-link" onClick={() => showDays(agreedBet.id)}>{mt('card.days')}</button>
    </GoalsBet></div>, canvasRoot)}
   {roomRoot && view === 'time' && <GoalsTimeline target={roomRoot} read={goalsRead} locale={userLocale} counts={viewCounts(listRows(listData.model, listData.chips))}
-   place={timelinePlace.current} from={timelineFrom} onOpenBet={bet => goTo(pageTrailForBoard(bet))} onShowOnBoard={showOnBoard} onList={start => enterCover('list', start)} />}
+   place={timelinePlace.current} from={timelineFrom} onOpenBet={bet => goTo(pageTrailForBoard(bet))} onShowOnBoard={showOnBoard} onList={start => enterCover('list', start)} onSelected={setCovering} />}
 
-  {roomRoot && view === 'tree' && <TechTreeView ref={treeRef} target={roomRoot} model={treeData.model} types={treeData.types} ranks={treeData.ranks}
+  {roomRoot && view === 'tree' && <TechTreeView ref={treeRef} target={roomRoot} model={treeData.model} says={says} types={treeData.types} ranks={treeData.ranks}
    locale={userLocale} selected={treeSel} focus={focusCard} zoom={treeZoom} onZoom={setTreeZoom}
    onSelect={selectTreeCard} onFocus={enterFocus} onBack={backToTree} onStep={stepBack} canStep={focusHist.length > 0} onMenu={treeMenu}
    targets={targets} onToggleTarget={toggleTarget} readonly={locked}

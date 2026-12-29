@@ -1,3 +1,4 @@
+import type { cardChips, Chips } from './tech-tree.mjs'
 type Status = 'not-started' | 'in-progress' | 'waiting' | 'done'
 type Named = { id: string; text: string }
 type Yes = { day: string; by: string }
@@ -5,7 +6,7 @@ export type Waits = { for: string; since: string }
 export type RecordGoal = Named & { revision: number; status: Status; day: string | null; reached: string | null; stands: { text: string; day: string; source: string } | null; agreed: Yes | null; run: 'running' | 'aside' | null; blockers: Named[]; bets: string[] }
 export type RecordBet = Named & {
   revision: number; status: Status; days: number | null; start: string | null; end: string | null; taken: Yes | null
-  waits: Waits | null; waiting: (Named & Waits)[]; blockers: Named[]; pieces: (Named & { status: Status })[]
+  waits: Waits | null; waiting: (Named & Waits & { status: Status })[]; blockers: Named[]; above?: Named[]; pieces: (Named & { status: Status })[]
   trades: Trade[]; seen?: Named[]
   why?: string | null; reached?: string | null; approach?: string | null; not_now?: string | null; time_up?: string | null; traps?: string | null
   since_taken?: { came?: Named[]; went?: Named[]; renamed?: (Named & { was: string })[] }
@@ -22,9 +23,12 @@ export function today(): string
 export function readRecord(model: any): GoalsRecord
 export function timeline(record: GoalsRecord, today: string): { days: string[]; today: number; running: Row[]; other: Row[]; yours: Yours[]; ideas: { place: 'into' | 'bet' | 'goal' | 'unsaid'; ideas: Idea[] }[]; gone: Idea[] }
 export type FaceLine = [key: string, values?: Record<string, string | number>, tone?: 'blank' | 'owner' | 'stuck']
-// `moves`: work on the bet should go on now, so that whatever holds it up is said in red.
-export type Face = { look: 'goal' | 'taken' | 'open' | 'older' | 'piece'; inSight?: boolean; lines: FaceLine[]; more?: FaceLine[]; moves?: boolean }
+// `moves`: the pieces of the bet should go on now, so that whatever holds them up is said in red.
+export type Face = { look: 'goal' | 'taken' | 'open' | 'older' | 'piece'; inSight?: boolean; lines: FaceLine[]; more?: FaceLine[]; moves?: boolean; aside?: boolean }
 export function standing(bet: RecordBet): 'taken' | 'done' | 'older' | 'open'
-export function lacks(bet: RecordBet): { id: string; for: string; line: FaceLine }[]
+export function lacks(bet: RecordBet): { id: string; for: string; going: boolean; line: FaceLine }[]
+export function shouldMove(bet: RecordBet, state: string): boolean
 export function partsWords(statuses: string[]): FaceLine
 export function faces(record: GoalsRecord, today: string): Record<string, Face>
+export type Says = { chips?: Chips; lines: FaceLine[] }
+export function mapSays(map: { model: Parameters<typeof cardChips>[0]; chips: Record<string, Chips> }, faces: Record<string, Face>): Record<string, Says>
