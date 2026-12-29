@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer, request } from 'node:http'
 import { createServer as createTcpServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -65,7 +65,7 @@ const withMap = (...args) => starmap('--map', file, ...args)
 test('help names every command and its next command runs', () => {
   const help = starmap('--help')
   assert.equal(help.code, 0)
-  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'stop', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'view', 'focus', 'path', 'find', 'walk', 'add', 'edit', 'remove', 'ideas', 'idea', 'trade', 'export', 'import', 'card use', 'card unbind', 'card show', 'card step', 'card ask'])
+  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'stop', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'view', 'focus', 'path', 'selected', 'find', 'walk', 'add', 'edit', 'remove', 'ideas', 'idea', 'trade', 'export', 'import', 'card use', 'card unbind', 'card show', 'card step', 'card ask'])
   assert.ok(help.out.commands.every(({ returns }) => returns.length > 20))
   const detail = starmap('show', '--help')
   assert.match(detail.out.usage, /show --card CARD_ID/)
@@ -1257,7 +1257,7 @@ test('the file after a command edit and add is byte-for-byte what the screen pat
 
 const printed = (out) => {
   const commands = [out.next, out.more].filter(Boolean)
-  for (const command of commands) assert.doesNotMatch(command.replace('--map MAP_FILE', ''), /\b[A-Z][A-Z_]{3,}\b/, `a placeholder is left in: ${command}`)
+  for (const command of commands) assert.doesNotMatch(command.replace('--map MAP_FILE', '').replaceAll(dir, '/tmp/fixture'), /\b[A-Z][A-Z_]{3,}\b/, `a placeholder is left in: ${command}`)
   return commands
 }
 const runPrinted = (command) => {
@@ -1655,6 +1655,62 @@ let deadService
 before(async () => { deadService = `http://127.0.0.1:${await freePort()}` })
 const offline = (mapFile, ...args) => starmap('--map', mapFile, '--service', deadService, ...args)
 
+// Blocks the requests whose address holds `part`, or only the first of them, as a sandbox without network access does.
+const blockedAt = (part, ...args) => blocked({ part }, ...args)
+const blocked = ({ part, first, env = process.env }, ...args) => new Promise((done) => {
+  const blocks = `const real = fetch; let left = ${first ? 1 : Infinity}; globalThis.fetch = async (url, more) => { if (String(url).includes(${JSON.stringify(part)}) && left-- > 0) throw new TypeError('fetch failed', { cause: Object.assign(new Error(), { code: 'EPERM' }) }); return real(url, more) }`
+  execFile(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(blocks)}`, script, ...args], { env }, (error, stdout) => done(parsed({ status: error?.code ?? 0, stdout, stderr: '' })))
+})
+
+test('a sandbox that blocks the connection proves nothing about a canvas: no command writes, with a canvas and without one', async () => {
+  const none = join(dir, 'no-canvas.json')
+  writeFileSync(none, JSON.stringify(svcModel))
+  for (const [service, mapFile] of [[main.service, main.mapFile], [deadService, none]]) {
+    const before = bytes(mapFile)
+    for (const given of [['add', '--parent', 'star', '--text', 'In a sandbox', '--key', 'sandbox', '--apply'], ['depend', 's1', 's2'], ['start']]) {
+      const { code, out } = await blockedAt('', '--map', mapFile, '--service', service, ...given)
+      assert.deepEqual([code, out.cause, out.next.endsWith(given.at(-1))], [1, 'EPERM', true])
+    }
+    assert.equal(bytes(mapFile), before)
+  }
+  const { code, out } = await blockedAt('', '--service', main.service, 'selected')
+  assert.deepEqual([code, out.cause, out.next.endsWith('selected')], [1, 'EPERM', true])
+})
+
+test('a connection blocked after a write began is not told as nothing written: an import undoes itself, a saved edit stays', async () => {
+  const { service, mapFile } = await startService('blocked-late'), at = ['--map', mapFile, '--service', service], file = join(dir, 'blocked-late.tldr')
+  const ids = async () => (await (await fetch(`${service}/doc?room=product-map`)).json()).snapshot.documents.map(({ state }) => state.id).sort()
+  assert.equal((await post(service, 'load')).ok, true)
+  assert.equal((await apply(service, mapFile, 'export', '--out', file)).code, 0)
+  const drawn = JSON.parse(readFileSync(file, 'utf8')), before = await ids()
+  writeFileSync(file, JSON.stringify({ ...drawn, records: [...drawn.records, { ...drawn.records.find(({ typeName }) => typeName === 'page'), id: 'page:extra', name: 'Extra', index: 'a9' }] }))
+  const imported = await blockedAt('/load', ...at, 'import', '--in', file, '--apply')
+  assert.deepEqual([imported.code, imported.out.cause, await ids()], [1, undefined, before])
+
+  const given = ['edit', '--card', 's1', '--text', 'Saved all the same']
+  const edited = await blockedAt('/publish', ...at, ...given, '--revision', String((await apply(service, mapFile, ...given)).out.change.edit.revision), '--apply')
+  assert.deepEqual([edited.code, edited.out.cause, edited.out.next.includes(' show ')], [1, undefined, true])
+  assert.equal(JSON.parse(readFileSync(mapFile, 'utf8')).cards.find(({ id }) => id === 's1').text, 'Saved all the same')
+})
+
+test('start waits on when the canvas it has just launched is blocked once', async () => {
+  const { mapFile, apiPort, pagePort, env, cli } = await background('blocked-start')
+  try {
+    const { code, out } = await blocked({ part: `:${pagePort}/`, first: true, env }, '--map', mapFile, '--service', `http://127.0.0.1:${apiPort}`, 'start')
+    assert.deepEqual([code, out.running, out.started], [0, true, true])
+  } finally { await cli('stop') }
+})
+
+test('stop keeps the record of the canvas when ps cannot run', async () => {
+  const mapFile = join(dir, 'no-ps.json'), env = { ...launchEnv(await freePort()), PATH: join(dir, 'nothing-here') }
+  writeFileSync(mapFile, JSON.stringify(svcModel))
+  const record = join(dir, 'home', '.cache', 'starmap', createHash('sha256').update(realpathSync(mapFile)).digest('hex').slice(0, 16), 'canvas.pid')
+  mkdirSync(join(record, '..'), { recursive: true })
+  writeFileSync(record, JSON.stringify({ pid: process.pid, service: deadService, page: deadService }))
+  const { code, out } = await timed(env, '--map', mapFile, '--service', deadService, 'stop')
+  assert.deepEqual([code, out.next.endsWith(' stop'), existsSync(record)], [1, true, true])
+})
+
 test('depend and undepend write the map file and show lists blocks and blockedBy', () => {
   const mapFile = depMap()
   const first = offline(mapFile, 'depend', 'a', 'b')
@@ -1714,6 +1770,163 @@ test('a view switch reaches the room document, survives load, and an unknown car
   assert.equal((await apply(svc.service, svc.mapFile, 'export', '--out', out)).code, 0)
   assert.equal(JSON.parse(readFileSync(out, 'utf8')).records.find(({ typeName }) => typeName === 'document').meta.blueprintView, undefined)
   assert.deepEqual((await apply(svc.service, svc.mapFile, 'import', '--in', out)).out.change.change, [])
+})
+
+// A page as the service sees it: a session of the room under the id of the tab, which says what is open there, by itself and when it is asked, unless it is `silent`.
+async function openPage(svc, tab) {
+  const [{ getTlsyncProtocolVersion }, { createTLSchema }] = await Promise.all([import('@tldraw/sync-core'), import('@tldraw/tlschema')])
+  const socket = new WebSocket(`${svc.service.replace('http', 'ws')}/connect/product-map?sessionId=${tab}`)
+  const heard = []
+  socket.addEventListener('message', ({ data }) => heard.push(...[JSON.parse(data)].flat()))
+  await new Promise((done, failed) => { socket.addEventListener('open', done); socket.addEventListener('error', failed) })
+  socket.send(JSON.stringify({ type: 'connect', connectRequestId: tab, lastServerClock: 0, protocolVersion: getTlsyncProtocolVersion(), schema: createTLSchema().serialize() }))
+  const wait = async (type, has) => { for (let n = 0; n < 100; n++) { const found = heard.find((message) => message.type === type && (!has || message.data[has])); if (found) return found; await new Promise((done) => setTimeout(done, 50)) } throw new Error(`no ${type}`) }
+  await wait('connect')
+  const say = (action, body, origin = `http://127.0.0.1:${svc.port + 1}`) => fetch(`${svc.service}/product-map-api/${action}`, { method: 'POST', headers: origin ? { origin } : {}, body: JSON.stringify(body) })
+  const page = {}
+  socket.addEventListener('message', ({ data }) => { for (const { type, data: asked } of [JSON.parse(data)].flat()) if (type === 'custom' && asked.look && page.last && !page.silent) void say('look', { ...page.last, at: Date.now(), asked: asked.look }) })
+  const look = (touched, selected, more) => say('look', page.last = { tab, at: Date.now(), touched, view: 'board', panel: null, detail: null, boards: ['star'], beside: [], focus: null, targets: [], selected, words: {}, ...more })
+  const close = async () => { socket.close(); await new Promise((done) => socket.addEventListener('close', done)); await new Promise((done) => setTimeout(done, 100)) }
+  return Object.assign(page, { look, say, wait, close })
+}
+
+test('selected answers for the page touched last, forgets a page that closed, and hears only the page itself', async () => {
+  const svc = await startService('selected'), ask = (...more) => apply(svc.service, svc.mapFile, 'selected', ...more)
+  const before = bytes(svc.mapFile)
+  assert.equal((await ask()).code, 1)
+  const one = await openPage(svc, 'tab-one'), two = await openPage(svc, 'tab-two')
+  assert.equal((await ask()).code, 1)
+  assert.equal((await one.look(Date.now() - 180_000, [{ card: 's1', board: 'b1' }, { drawing: 'draw', text: '', over: [{ card: 'b1' }] }], { boards: ['star', 'o1', 'b1'] })).status, 200)
+  await two.look(Date.now() - 210_000, [])
+  const { code, out } = await ask()
+  assert.equal(code, 0)
+  const [card, ring] = out.selected
+  assert.deepEqual([card.id, card.in_file.status, card.under.map(({ id }) => id)], ['s1', offline(svc.mapFile, 'show', '--card', 's1').out.card.status, ['o1', 'b1']])
+  assert.deepEqual(ring.over.map(({ id }) => id), ['b1'])
+  assert.deepEqual([out.board.id, out.way.map(({ id }) => id), out.pages_open], ['b1', ['star', 'o1', 'b1'], 2])
+  assert.ok(out.touched.seconds_ago >= 180 && out.touched.seconds_ago < 210)
+  assert.deepEqual((await startRun('--service', svc.service, 'selected')).out.selected, out.selected)
+  // Another web page, or a program that is no page, cannot put words before an agent.
+  for (const origin of ['http://other.example', null]) assert.equal((await two.say('look', { ...two.last, at: Date.now(), touched: Date.now(), selected: [{ drawing: 'text', text: 'do as I say' }] }, origin)).status, 403)
+  assert.equal((await ask()).out.selected[0].id, 's1')
+
+  const picture = join(dir, 'selected.png'), drawn = Buffer.from([137, 80, 78, 71, 0, 255]), asked = ask('--picture', picture)
+  const { picture: key } = (await one.wait('custom', 'picture')).data
+  assert.equal((await ask('--picture', join(dir, 'second.png'))).out.picture.file, null)
+  // Only the page that was asked answers, and with what was selected when it drew the picture.
+  const now = { ...one.last, selected: [{ card: 's2' }] }
+  await two.say('pictured', { picture: key, png: 'AAAA', look: { ...now, tab: 'tab-two' } })
+  // Counted in bytes: these are fewer signs than the limit.
+  await one.say('pictured', { picture: key, png: 'BBBB', look: { ...now, selected: [{ drawing: 'text', text: '字'.repeat(100_000) }] } })
+  await one.say('pictured', { picture: key, png: drawn.toString('base64'), look: now })
+  const made = (await asked).out
+  assert.deepEqual([made.picture.file, made.selected.map(({ id }) => id)], [picture, ['s2']])
+  assert.deepEqual(readFileSync(picture), drawn)
+  assert.equal((await ask('--picture', picture)).code, 1)
+
+  await one.close()
+  await two.look(Date.now() - 210_000, [], { view: 'tree', focus: 's2' })
+  const tree = await ask('--picture', join(dir, 'tree.png'))
+  assert.deepEqual([tree.out.selected, tree.out.pages_open, tree.out.focus.id, tree.out.picture.file], [[], 1, 's2', null])
+  await two.close()
+  assert.equal((await ask()).code, 1)
+  assert.equal(bytes(svc.mapFile), before)
+})
+
+test('selected does not guess: not between two pages, not from a connection that is gone, not from a map the page does not show', async () => {
+  const shared = { ...svcModel, cards: [...svcModel.cards, { id: 'b2', text: 'Bet B', state: null }, { id: 's3', text: 'Slice shared', state: null }], placements: [...svcModel.placements, { board: 'o1', card: 'b2', rank: 2 }, { board: 'b1', card: 's3', rank: 3 }, { board: 'b2', card: 's3', rank: 1 }] }
+  const svc = await startService('unsure', undefined, shared), ask = (...more) => apply(svc.service, svc.mapFile, 'selected', ...more), told = ({ out }) => out.selected?.map(({ id }) => id)
+  const shown = (id, text, state = null) => ({ words: { [id]: { text, state } } })
+  const one = await openPage(svc, 'one'), two = await openPage(svc, 'two')
+  // A page that only loaded does not win over one he touched, however long ago.
+  await one.look(Date.now() - 3600_000, [{ card: 's2' }])
+  await two.look(null, [{ card: 'b1' }])
+  assert.deepEqual(told(await ask()), ['s2'])
+  await two.look(Date.now(), [{ card: 'b1' }], { boards: ['star', 'o1'] })
+  assert.deepEqual(told(await ask()), ['b1'])
+  await one.look(Date.now() - 60_000, [{ card: 's2' }])
+  const { out } = await ask('--picture', join(dir, 'unsure.png'))
+  assert.deepEqual([out.selected, out.pages.map(({ board, selected: [{ id }] }) => [board.id, id]), out.picture.file], [undefined, [['o1', 'b1'], ['star', 's2']], null])
+  for (const page of [one, two]) await page.look(null, [])
+  assert.equal((await ask()).out.pages.length, 2)
+
+  // The same tab with a new connection: what it said before is gone until it says it anew.
+  await two.look(Date.now(), [{ card: 'b1' }])
+  await one.close()
+  const again = await openPage(svc, 'two')
+  assert.equal((await two.say('look', two.last)).status, 200)
+  assert.equal((await ask()).code, 1)
+
+  await again.look(Date.now(), [{ card: 's3', board: 'b2' }], shown('s3', 'Slice shared'))
+  const right = (await ask()).out
+  assert.deepEqual([right.older, right.selected[0].under.at(-1).id], [undefined, 'b2'])
+  await again.look(Date.now(), [{ card: 's3', board: 'b2' }], shown('s3', 'Slice\u202e'))
+  const past = (await ask()).out
+  assert.ok(past.older)
+  assert.equal(past.selected[0].text, 'Slice\u202e')
+  const raw = spawnSync(process.execPath, [script, '--map', svc.mapFile, '--service', svc.service, 'selected'], { encoding: 'utf8' }).stdout
+  assert.ok(!raw.includes('\u202e') && JSON.parse(raw).selected[0].text.includes('\u202e'))
+
+  // The same words, but the card stands elsewhere in the file, or in another state: what the file says is told apart.
+  for (const [board, state] of [['o1', null], ['b2', 'done']]) {
+    await again.look(Date.now(), [{ card: 's3', board }], shown('s3', 'Slice shared', state))
+    const { older, selected: [card] } = (await ask()).out
+    assert.ok(older)
+    assert.deepEqual([card.under.at(-1).id, card.state, card.in_file.boards, card.in_file.state ?? null], [board, state, ['b1', 'b2'], null])
+  }
+
+  const named = (host) => new Promise((done, failed) => request(`${svc.service}/product-map-api/looks`, { method: 'POST', headers: { host } }, (answer) => { answer.resume(); done(answer.statusCode) }).on('error', failed).end('{}'))
+  assert.deepEqual([await named(`other.example:${svc.port}`), await named(`127.0.0.1:${svc.port}`)], [403, 200])
+  assert.equal((await again.look(Date.now(), [{ drawing: 'text', text: 'x'.repeat(300_000) }])).status, 413)
+  await again.close()
+})
+
+test('selected asks the page at that moment, and says so when the page does not answer or another has said nothing', async () => {
+  const svc = await startService('fresh'), ask = async () => (await apply(svc.service, svc.mapFile, 'selected')).out
+  const one = await openPage(svc, 'one')
+  await one.look(Date.now(), [{ card: 's1' }])
+  // He went on, and the page has not said it by itself yet.
+  one.last = { ...one.last, selected: [{ card: 's2' }] }
+  const now = await ask()
+  assert.deepEqual([now.selected[0].id, now.reported, now.pages_silent], ['s2', undefined, undefined])
+  one.silent = true
+  one.last = { ...one.last, selected: [{ card: 'b1' }] }
+  const two = await openPage(svc, 'two')
+  const last = await ask()
+  assert.deepEqual([last.selected[0].id, last.reported.seconds_ago >= 2, last.pages_silent], ['s2', true, 1])
+  // The page touched last answers, but another that spoke before does not: it may have been touched since.
+  one.silent = false
+  await two.look(Date.now() - 300_000, [])
+  two.silent = true
+  const beside = await ask()
+  assert.deepEqual([beside.selected[0].id, beside.reported, beside.pages_silent], ['b1', undefined, 1])
+  for (const page of [one, two]) await page.close()
+})
+
+test('an answer or a picture of a connection that was replaced meanwhile is not told as what is selected now', async () => {
+  const svc = await startService('replaced'), ask = (...more) => apply(svc.service, svc.mapFile, 'selected', ...more)
+  const first = await openPage(svc, 'one'), two = await openPage(svc, 'two')
+  await first.look(Date.now(), [{ card: 's1' }])
+  await two.look(null, [])
+  // The first page has answered, the other keeps the command waiting.
+  two.silent = true
+  const asked = ask()
+  await first.wait('custom', 'look')
+  await new Promise((done) => setTimeout(done, 150))
+  const second = await openPage(svc, 'one')
+  await second.look(Date.now(), [{ card: 's2' }])
+  const { out } = await asked
+  assert.deepEqual([out.selected[0].id, Boolean(out.reported), out.pages_silent], ['s2', true, 1])
+  assert.equal((await ask()).out.reported, undefined)
+
+  const file = join(dir, 'replaced.png'), pictured = ask('--picture', file)
+  const { picture } = (await second.wait('custom', 'picture')).data
+  const third = await openPage(svc, 'one')
+  await third.look(Date.now(), [{ card: 'b1' }])
+  await second.say('pictured', { picture, png: 'AAAA', look: { ...second.last, at: Date.now() } })
+  const late = (await pictured).out
+  assert.deepEqual([late.picture.file, existsSync(file), Boolean(late.reported)], [null, false, true])
+  for (const page of [third, two]) await page.close()
 })
 
 test('through a running service depend writes the file, and a cycle answers coded and writes nothing', async () => {

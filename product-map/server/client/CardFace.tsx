@@ -1,14 +1,13 @@
 import { useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
 import type { Editor } from 'tldraw'
-import type { Chips } from '../../lib/tech-tree.mjs'
-import type { Face, FaceLine } from '../../lib/timeline.mjs'
+import type { Face, FaceLine, Says } from '../../lib/timeline.mjs'
 import type { LabelKey } from '../../lib/product-map-labels.mjs'
 import { t } from '../../lib/product-map-labels.mjs'
 import { CardChips } from './TechTreeChips'
 
 const Line = ({ line: [key, values, tone], locale }: { line: FaceLine; locale: string }) => {
  const text = t(key as LabelKey, values, locale)
- return <span className="card-line" data-tone={tone}>{text}</span>
+ return <span className="card-line" data-says={key} data-tone={tone} title={text}>{text}</span>
 }
 
 // A card keeps the room its board gives it. When a word on it is cut off, it opens downwards to all of them while the pointer is on it.
@@ -31,7 +30,7 @@ export function cardDoors(editor: Editor) {
 }
 
 // Kind and order are said by the column; what is left for the card is its name and how it stands.
-export function CardFace({ card, doors, title, face, offer, parts, blockers, moves, chips, workload, locale }: {
+export function CardFace({ card, doors, title, face, offer, parts, says, workload, locale }: {
  card: string
  doors: { current?: Doors }
  title: string
@@ -39,15 +38,12 @@ export function CardFace({ card, doors, title, face, offer, parts, blockers, mov
  // What he can do with it now that he could not a moment ago: take it back, or go on with the words he left under it.
  offer?: 'undo' | 'half'
  parts?: FaceLine
- blockers: string[]
- moves?: boolean
- chips?: Chips
+ says?: Says
  workload: { text: string; full: string; over: boolean; hasValue: boolean }
  locale: string
 }) {
  const minutes = workload.hasValue && <span className="product-map-card-plan" data-over-appetite={workload.over ? 'true' : undefined} role={workload.over ? 'status' : undefined}
   title={workload.full} aria-label={workload.full}>{workload.text}</span>
- const after: FaceLine[] = face?.look === 'piece' ? [] : blockers.map(name => ['time.after', { name }, moves ? 'stuck' : undefined])
  const door = (key: 'card.agreed' | 'card.days' | 'card.undo' | 'card.half', open: (by: HTMLElement) => void) => <button type="button" className="card-door" data-open-bet={key === 'card.agreed' ? card : undefined}
   onPointerDown={event => event.stopPropagation()} onClick={event => open(event.currentTarget)}>{t(key, undefined, locale)}</button>
  const offered = offer && door(`card.${offer}`, () => doors.current?.[offer](card))
@@ -57,17 +53,13 @@ export function CardFace({ card, doors, title, face, offer, parts, blockers, mov
   {face && face.look !== 'piece' ? <>
    {[face.lines, face.more ?? []].filter(lines => lines.length || face.look === 'taken').map((lines, at) => <div key={at} className="card-lines">{lines.map(line => <Line key={JSON.stringify(line)} line={line} locale={locale} />)}{at === 0 && minutes}{doorOf(at)}</div>)}
   </> : <div className="card-lines ia-canvas-card-foot">
-   {face ? face.lines.map(line => <Line key={line[0]} line={line} locale={locale} />) : <CardState chips={chips} waits={after.length > 0} locale={locale} />}
-   {after.map(line => <Line key={JSON.stringify(line)} line={line} locale={locale} />)}
+   <CardSays says={says} locale={locale} />
    {parts && <Line line={parts} locale={locale} />}
    {minutes}{offered}
   </div>}
  </>
 }
 
-// What a card waits for is said in words beside it, so the short mark for it stays away.
-function CardState({ chips, waits, locale }: { chips?: Chips; waits: boolean; locale: string }) {
- if (!chips) return null
- if (chips.status === 'not-started' && (chips.blocked || !chips.startable)) return waits ? null : <Line line={['status.notStarted']} locale={locale} />
- return <CardChips chips={{ ...chips, blocked: false }} locale={locale} />
+export function CardSays({ says, locale }: { says?: Says; locale: string }) {
+ return <><CardChips chips={says?.chips} locale={locale} />{says?.lines.map(line => <Line key={JSON.stringify(line)} line={line} locale={locale} />)}</>
 }

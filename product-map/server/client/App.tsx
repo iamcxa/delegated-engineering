@@ -1,5 +1,6 @@
 // Adapted from tldraw's `templates/simple-server-example` (MIT).
 import { useSync } from '@tldraw/sync'
+import { ASKED } from './looking'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -308,9 +309,10 @@ function CanvasApp({ entry, productMap }: { entry: HumanCanvasEntry; productMap?
  </RoomSelector></NativeAccountProvider>
 }
 
+const tellAsked = (detail: unknown) => { window.dispatchEvent(new CustomEvent(ASKED, { detail })) }
 function RoomSync({ session, onStore, protectNotes }: { session: RoomSession; onStore: (id: number, store: TLStoreWithStatus) => void; protectNotes: boolean }) {
  const assets = useMemo(() => canvasAssets(session.roomId), [session.roomId])
- const store = useSync({ uri: session.uri, assets })
+ const store = useSync({ uri: session.uri, assets, onCustomMessageReceived: tellAsked })
  const syncedStore = store.status === 'synced-remote' ? store.store : null
  // Register before the canvas attaches deletion handlers that remove bindings.
  useLayoutEffect(() => {

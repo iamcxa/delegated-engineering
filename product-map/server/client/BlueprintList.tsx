@@ -6,6 +6,8 @@ import {
  type ListRow, type ListView, type Written,
 } from '../../lib/blueprint-list.mjs'
 import { t } from '../../lib/product-map-labels.mjs'
+import { star } from '../../lib/product-map.mjs'
+import type { Shown } from './looking'
 import { MapButton } from './ProductMapUI'
 import { ProductMapRequestError, type SavedRevision } from './product-map-api'
 import type { TreeModel } from './TechTreeView'
@@ -25,6 +27,7 @@ type Props = {
  revisionOf: (card: string) => number
  onShowOnBoard: (card: string) => void
  clearBoardFeedback: () => void
+ onSelected: (cards: Shown[]) => void
 }
 
 type Note = {
@@ -39,7 +42,7 @@ const NOTE_MS = 8000
 // The save or publish refused because the card changed elsewhere (the server's 409 'conflict' for a card revision).
 const cardChanged = (error: unknown) => error instanceof ProductMapRequestError && error.code === 'conflict' && error.messageCode === 'conflict'
 
-export function BlueprintList({ target, model, chips, locale, readonly, start = 'waiting', ideas, onTimeline, write, restore, canvasShows, revisionOf, onShowOnBoard, clearBoardFeedback }: Props) {
+export function BlueprintList({ target, model, chips, locale, readonly, start = 'waiting', ideas, onTimeline, write, restore, canvasShows, revisionOf, onShowOnBoard, clearBoardFeedback, onSelected }: Props) {
  const mt = (key: string, values?: Record<string, string | number>) => t(key, values, locale)
  const [view, setView] = useState<ListView>(start)
  const [query, setQuery] = useState('')
@@ -63,6 +66,9 @@ export function BlueprintList({ target, model, chips, locale, readonly, start = 
   : shown
  const live = visible.filter(row => !gone.has(row.id))
  const selRow = sel ? byId.get(sel) : undefined
+ // A row that a search hides stays ticked, but he does not see it.
+ const selected = rows.filter(row => row.id === sel || picked.has(row.id) && live.includes(row)).map(({ id, parent }) => ({ card: id, board: parent ?? star }))
+ useEffect(() => { onSelected(selected); return () => onSelected([]) }, [JSON.stringify(selected)])
  const canConfirm = (row: ListRow | undefined) => Boolean(row && !readonly && row.leaf && row.status === 'waiting' && !gone.has(row.id))
  const name = (id: string) => byId.get(id)?.title ?? id
  const untriedText = (ids: string[]) => !ids.length ? ''

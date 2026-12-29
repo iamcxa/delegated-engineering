@@ -10,10 +10,9 @@ const stateChip = {
 export function CardChips({ chips, locale }: { chips?: Chips; locale?: string | null }) {
  if (!chips) return null
  const state = chips.status === 'not-started' ? undefined : stateChip[chips.status]
- if (!state && !chips.blocked && !chips.startable) return null
+ if (!state && !chips.startable) return null
  return <>
   {state && <span className="map-tag" data-tone={state.tone}>{t(state.key, undefined, locale)}</span>}
-  {chips.blocked && <span className="map-tag" data-tone="blocked" title={t('chip.blockedTitle', undefined, locale)}>{t('chip.blocked', undefined, locale)}</span>}
   {chips.startable && <span className="map-tag" data-tone="accent" title={t('chip.startableTitle', undefined, locale)}>{t('chip.startable', undefined, locale)}</span>}
  </>
 }
