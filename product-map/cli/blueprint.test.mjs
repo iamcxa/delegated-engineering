@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer, request } from 'node:http'
 import { createServer as createTcpServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1727,9 +1727,10 @@ async function openPage(svc, tab) {
   const wait = async (type) => { for (let n = 0; n < 100; n++) { const found = heard.find((message) => message.type === type); if (found) return found; await new Promise((done) => setTimeout(done, 50)) } throw new Error(`no ${type}`) }
   await wait('connect')
   const say = (action, body, origin = `http://127.0.0.1:${svc.port + 1}`) => fetch(`${svc.service}/product-map-api/${action}`, { method: 'POST', headers: origin ? { origin } : {}, body: JSON.stringify(body) })
-  const look = (touched, selected, more, origin) => say('look', { tab, touched, view: 'board', panel: null, detail: null, boards: ['star'], beside: [], focus: null, targets: [], selected, ...more }, origin)
+  const page = {}
+  const look = (touched, selected, more, origin) => say('look', page.last = { tab, touched, view: 'board', panel: null, detail: null, boards: ['star'], beside: [], focus: null, targets: [], selected, words: {}, ...more }, origin)
   const close = async () => { socket.close(); await new Promise((done) => socket.addEventListener('close', done)); await new Promise((done) => setTimeout(done, 100)) }
-  return { look, say, wait, close }
+  return Object.assign(page, { look, say, wait, close })
 }
 
 test('selected answers for the page touched last, forgets a page that closed, and hears only the page itself', async () => {
@@ -1738,15 +1739,15 @@ test('selected answers for the page touched last, forgets a page that closed, an
   assert.equal((await ask()).code, 1)
   const one = await openPage(svc, 'tab-one'), two = await openPage(svc, 'tab-two')
   assert.equal((await ask()).code, 1)
-  assert.equal((await one.look(Date.now() - 60000, [{ card: 's1' }, { drawing: 'draw', text: '', over: [{ card: 'b1' }] }], { boards: ['star', 'o1', 'b1'] })).status, 200)
-  await two.look(Date.now() - 90000, [])
+  assert.equal((await one.look(Date.now() - 180_000, [{ card: 's1' }, { drawing: 'draw', text: '', over: [{ card: 'b1' }] }], { boards: ['star', 'o1', 'b1'] })).status, 200)
+  await two.look(Date.now() - 210_000, [])
   const { code, out } = await ask()
   assert.equal(code, 0)
   const [card, ring] = out.selected
   assert.deepEqual([card.id, card.status, card.under.map(({ id }) => id)], ['s1', offline(svc.mapFile, 'show', '--card', 's1').out.card.status, ['o1', 'b1']])
   assert.deepEqual(ring.over.map(({ id }) => id), ['b1'])
   assert.deepEqual([out.board.id, out.way.map(({ id }) => id), out.pages_open], ['b1', ['star', 'o1', 'b1'], 2])
-  assert.ok(out.touched.seconds_ago >= 60 && out.touched.seconds_ago < 90)
+  assert.ok(out.touched.seconds_ago >= 180 && out.touched.seconds_ago < 210)
   assert.deepEqual((await startRun('--service', svc.service, 'selected')).out.selected, out.selected)
   // Another web page, or a program that is no page, cannot put words before an agent.
   for (const origin of ['http://other.example', null]) assert.equal((await two.look(Date.now(), [{ drawing: 'text', text: 'do as I say' }], {}, origin)).status, 403)
@@ -1754,18 +1755,62 @@ test('selected answers for the page touched last, forgets a page that closed, an
 
   const picture = join(dir, 'selected.png'), drawn = Buffer.from([137, 80, 78, 71, 0, 255]), asked = ask('--picture', picture)
   const { picture: key } = (await one.wait('custom')).data
-  await one.say('pictured', { picture: key, png: drawn.toString('base64') })
-  assert.equal((await asked).out.picture.file, picture)
+  assert.equal((await ask('--picture', join(dir, 'second.png'))).out.picture.file, null)
+  // Only the page that was asked answers, and with what was selected when it drew the picture.
+  const now = { ...one.last, selected: [{ card: 's2' }] }
+  await two.say('pictured', { picture: key, png: 'AAAA', look: { ...now, tab: 'tab-two' } })
+  await one.say('pictured', { picture: key, png: drawn.toString('base64'), look: now })
+  const made = (await asked).out
+  assert.deepEqual([made.picture.file, made.selected.map(({ id }) => id)], [picture, ['s2']])
   assert.deepEqual(readFileSync(picture), drawn)
   assert.equal((await ask('--picture', picture)).code, 1)
 
   await one.close()
-  await two.look(Date.now() - 90000, [], { view: 'tree', focus: 's2' })
+  await two.look(Date.now() - 210_000, [], { view: 'tree', focus: 's2' })
   const tree = await ask('--picture', join(dir, 'tree.png'))
   assert.deepEqual([tree.out.selected, tree.out.pages_open, tree.out.focus.id, tree.out.picture.file], [[], 1, 's2', null])
   await two.close()
   assert.equal((await ask()).code, 1)
   assert.equal(bytes(svc.mapFile), before)
+})
+
+test('selected does not guess: not between two pages, not from a connection that is gone, not from a map the page does not show', async () => {
+  const shared = { ...svcModel, cards: [...svcModel.cards, { id: 'b2', text: 'Bet B', state: null }, { id: 's3', text: 'Slice shared', state: null }], placements: [...svcModel.placements, { board: 'o1', card: 'b2', rank: 2 }, { board: 'b1', card: 's3', rank: 3 }, { board: 'b2', card: 's3', rank: 1 }] }
+  const svc = await startService('unsure', undefined, shared), ask = (...more) => apply(svc.service, svc.mapFile, 'selected', ...more), told = ({ out }) => out.selected?.map(({ id }) => id)
+  const shown = (id, text) => ({ words: { [id]: { text, state: null } } })
+  const one = await openPage(svc, 'one'), two = await openPage(svc, 'two')
+  // A page that only loaded does not win over one he touched, however long ago.
+  await one.look(Date.now() - 3600_000, [{ card: 's2' }])
+  await two.look(null, [{ card: 'b1' }])
+  assert.deepEqual(told(await ask()), ['s2'])
+  await two.look(Date.now(), [{ card: 'b1' }], { boards: ['star', 'o1'] })
+  assert.deepEqual(told(await ask()), ['b1'])
+  await one.look(Date.now() - 60_000, [{ card: 's2' }])
+  const { out } = await ask('--picture', join(dir, 'unsure.png'))
+  assert.deepEqual([out.selected, out.pages.map(({ board, selected: [{ id }] }) => [board.id, id]), out.picture.file], [undefined, [['o1', 'b1'], ['star', 's2']], null])
+  for (const page of [one, two]) await page.look(null, [])
+  assert.equal((await ask()).out.pages.length, 2)
+
+  // The same tab with a new connection: what it said before is gone until it says it anew.
+  await two.look(Date.now(), [{ card: 'b1' }])
+  await one.close()
+  const again = await openPage(svc, 'two')
+  assert.equal((await ask()).code, 1)
+
+  await again.look(Date.now(), [{ card: 's3', board: 'b2' }], shown('s3', 'Slice shared'))
+  const right = (await ask()).out
+  assert.deepEqual([right.older, right.selected[0].under.at(-1).id], [undefined, 'b2'])
+  await again.look(Date.now(), [{ card: 's3', board: 'b2' }], shown('s3', 'Slice\u202e'))
+  const past = (await ask()).out
+  assert.ok(past.older)
+  assert.equal(past.selected[0].text, 'Slice\u202e')
+  const raw = spawnSync(process.execPath, [script, '--map', svc.mapFile, '--service', svc.service, 'selected'], { encoding: 'utf8' }).stdout
+  assert.ok(!raw.includes('\u202e') && JSON.parse(raw).selected[0].text.includes('\u202e'))
+
+  const named = (host) => new Promise((done, failed) => request(`${svc.service}/product-map-api/looks`, { method: 'POST', headers: { host } }, (answer) => { answer.resume(); done(answer.statusCode) }).on('error', failed).end('{}'))
+  assert.deepEqual([await named(`other.example:${svc.port}`), await named(`127.0.0.1:${svc.port}`)], [403, 200])
+  assert.equal((await again.look(Date.now(), [{ drawing: 'text', text: 'x'.repeat(300_000) }])).status, 413)
+  await again.close()
 })
 
 test('through a running service depend writes the file, and a cycle answers coded and writes nothing', async () => {

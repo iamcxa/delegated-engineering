@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { TLSocketRoom } from '@tldraw/sync-core'
 import { TLDOCUMENT_ID } from '@tldraw/tlschema'
 import { patchRoom, prepareDoc } from './host/core'
@@ -84,7 +84,17 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
 
  // What each open page last said that he has open and selected there. It is never written anywhere.
  const looks = new Map<string, { tab: string; touched: number }>()
- const pictures = new Map<string, (png: unknown) => void>()
+ // The one picture that is being made now, and the page that was asked for it.
+ let asked: { key: string; tab: string; done: (made: { png: unknown; look?: unknown }) => void } | undefined
+ const LOOK_LIMIT = 256 * 1024
+ // A page of another address that points its name at this computer reaches this service too, under that name.
+ const here = (request: FastifyRequest) => [`127.0.0.1:${request.socket.localPort}`, `localhost:${request.socket.localPort}`, new URL(host.origin).host].includes(request.headers.host ?? '')
+
+ // What a page said before its connection was replaced no longer stands; it says it anew.
+ app.addHook('onRequest', async request => {
+  const { pathname, searchParams } = new URL(request.url, host.origin)
+  if (pathname.startsWith('/connect/')) looks.delete(searchParams.get('sessionId') ?? '')
+ })
 
  // Checked on the request that writes: the address may have gone to another map's canvas since the command asked whose it is.
  app.addHook('onRequest', async (request, response) => {
@@ -106,19 +116,24 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
   const page = origin ? 'page' : undefined
   if (action === 'identity') return { file, page: host.origin }
   if (['look', 'looks', 'picture', 'pictured'].includes(action)) {
+   const refused = () => response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
+   // Only the page itself says what is on it: these words go to an agent.
+   if (!here(request) || (!page && ['look', 'pictured'].includes(action))) return refused()
+   if (action === 'look' && (request.body as Buffer).length > LOOK_LIMIT) return response.code(413).send()
    const said = request.body ? JSON.parse(String(request.body)) : {}, canvas = await host.openRoom(room), sessions = canvas.getSessions()
    const open = new Set(sessions.flatMap(({ sessionId, isConnected }) => isConnected ? [sessionId] : []))
    if (action === 'looks') return { open: open.size, looks: [...looks.values()].filter(({ tab }) => open.has(tab)).sort((a, b) => b.touched - a.touched) }
    if (action === 'picture') {
+    if (asked) return { png: null, busy: true }
     if (!open.has(said.tab)) return { png: null }
     const key = randomUUID()
-    const png = await new Promise(done => { pictures.set(key, done); setTimeout(done, 15000, null).unref(); canvas.sendCustomMessage(said.tab, { picture: key }) })
-    pictures.delete(key)
-    return { png }
+    try {
+     return await new Promise(done => { asked = { key, tab: said.tab, done }; setTimeout(done, 15000, { png: null }).unref(); canvas.sendCustomMessage(said.tab, { picture: key }) })
+    } finally { asked = undefined }
    }
-   // Only the page itself says what is on it: these words go to an agent.
-   if (!page) return response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
-   if (action === 'pictured') pictures.get(said.picture)?.(said.png)
+   if (action === 'pictured') {
+    if (asked?.key === said.picture && asked?.tab === said.look?.tab && JSON.stringify(said.look).length <= LOOK_LIMIT) asked!.done({ png: said.png, look: said.look })
+   }
    else {
     for (const tab of looks.keys()) if (!sessions.some(({ sessionId }) => sessionId === tab)) looks.delete(tab)
     if (typeof said.tab === 'string') looks.set(said.tab, said)

@@ -18,7 +18,7 @@ import { ProductMapPathPanel } from './TechTreePath'
 import { BlueprintList } from './BlueprintList'
 import { GoalsTimeline, type TimelinePlace } from './GoalsTimeline'
 import { keptIdeas } from './GoalsFolder'
-import { cardChips } from '../../lib/tech-tree.mjs'
+import { cardChips, compactLayout } from '../../lib/tech-tree.mjs'
 import { mapSays } from '../../lib/timeline.mjs'
 import { listRows, Unpublished, viewCounts, type ListView, type Written } from '../../lib/blueprint-list.mjs'
 import { refusalLine, type Link } from './dependency-lines'
@@ -41,7 +41,7 @@ import { cardDoors } from './CardFace'
 import { GoalsBet, monthDay } from './GoalsBet'
 import { guardCards, waitWithReplays } from './cards'
 import { choosePages, joinLevels, levelsOf, linked, onReplayBeside, showBox, showColumn, takeWay, workOn, type On } from './levels'
-import { useLooking } from './looking'
+import { useLooking, type Shown as Told } from './looking'
 import { LevelHeading } from './LevelHeading'
 import { GoneLine, HeldNote, LeftLine, type Taking } from './TakenAway'
 import { MapButton, MapInput, MapLocaleProvider, MapPanel, type MapIconName } from './ProductMapUI'
@@ -184,7 +184,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const [listStart, setListStart] = useState<ListView>()
  const timelinePlace = useRef<TimelinePlace>({ page: 'goals', scroll: { goals: 0, ideas: 0 } })
  // What is selected on 清單, or open on 時間軸.
- const [covering, setCovering] = useState<string[]>([])
+ const [covering, setCovering] = useState<Told[]>([])
  const [timelineFrom, setTimelineFrom] = useState<string[]>([])
  const [treeSel, setTreeSel] = useState<string | null>(null)
  const [focusCard, setFocusCard] = useState<string | null>(null)
@@ -1521,12 +1521,14 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   }
   setAgentNotice({ label, before })
  }
+ // 全圖 draws a card once, under one of its boards.
+ const treeUnder = useMemo(() => treeSel ? compactLayout(treeData.model).positions[treeSel]?.parent : undefined, [treeData.model, treeSel])
  useLooking(editor, {
   view, panel: leftPanel, detail: detail?.card ?? null,
   boards: path.map(cardOfPage), beside: levels.slice(path.length).map(cardOfPage),
   focus: view === 'tree' ? focusCard : null, targets: view === 'tree' ? targets : [],
-  selected: (view === 'tree' ? treeSel ? [treeSel] : [] : covering).map(card => ({ card })),
- })
+  selected: view === 'tree' ? treeSel ? [{ card: treeSel, board: treeUnder }] : [] : covering,
+ }, listData.model.cards)
  const agentHeld = detailHeld || createForm !== null || line !== undefined || isBusy
  useEffect(() => {
   if (!agentView || agentHeld || agentView.at <= appliedAtRef.current) return

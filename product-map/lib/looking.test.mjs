@@ -4,7 +4,7 @@ import { pageId, placementId, project, shapeId, star } from './product-map.mjs'
 import { testEditor } from './test-editor.mjs'
 
 test('what is selected is told in reading order, and a drawing with the cards it is about, also in another column', async () => {
-  const { inReadingOrder, selectedThings } = await import('../server/client/looking.ts')
+  const { inReadingOrder, lookOf, selectedThings } = await import('../server/client/looking.ts')
   const { levelsOf } = await import('../server/client/levels.ts')
   const places = { right: { x: 300, y: 4, h: 100 }, below: { x: 0, y: 120, h: 100 }, left: { x: 0, y: 10, h: 20 } }
   assert.deepEqual(inReadingOrder(Object.keys(places), (name) => places[name]), ['left', 'right', 'below'])
@@ -17,7 +17,7 @@ test('what is selected is told in reading order, and a drawing with the cards it
   shown.set(laid.get())
   editor.setCurrentPage(pageId('goal'))
   editor.select(bell, lamp)
-  assert.deepEqual(selectedThings(editor), [{ card: 'lamp' }, { card: 'bell' }])
+  assert.deepEqual(selectedThings(editor), [{ card: 'lamp', board: 'goal' }, { card: 'bell', board: 'goal' }])
 
   // Reaches 14 beyond the card on every side, and so a little over the next one.
   const box = editor.getShapePageBounds(lamp), ring = 'shape:ring'
@@ -26,12 +26,19 @@ test('what is selected is told in reading order, and a drawing with the cards it
   editor.select(ring)
   const [told] = selectedThings(editor)
   assert.equal(told.text, 'this one')
-  assert.deepEqual(told.over, [{ card: 'lamp' }])
+  assert.deepEqual(told.over, [{ card: 'lamp', board: 'goal' }])
+  // The words are those the page shows, also of a card that a drawing is about.
+  const open = { view: 'board', boards: [star, 'goal'], beside: [], focus: null, targets: [], detail: null, selected: [] }
+  const seen = lookOf(editor, open, model.cards.map((card) => ({ ...card, text: `${card.id} as shown` })))
+  assert.deepEqual(Object.fromEntries(Object.entries(seen.words).map(([id, { text }]) => [id, text])), { lamp: 'lamp as shown', goal: 'goal as shown' })
+  const many = lookOf(editor, { ...open, view: 'list', selected: Array.from({ length: 900 }, (_, at) => ({ card: `c${at}` })) }, Array.from({ length: 900 }, (_, at) => ({ id: `c${at}`, text: '字'.repeat(300), state: null })))
+  assert.ok(new Blob([JSON.stringify(many)]).size < 256 * 1024 && many.selected.length > 100)
+  assert.equal(many.selected.length + many.left_out, 900)
 
   editor.setCurrentPage(pageId('lamp'))
   const to = levelsOf(editor).levels(), away = to[1].x - to[2].x, at = editor.getShapePageBounds(bell).center
   editor.createShape({ id: 'shape:arrow', type: 'arrow', x: 0, y: 0, props: { start: { x: 900, y: 900 }, end: { x: at.x + away, y: at.y } } })
   editor.select('shape:arrow')
   const [arrow] = selectedThings(editor)
-  assert.deepEqual([arrow.from, arrow.to], [undefined, { card: 'bell' }])
+  assert.deepEqual([arrow.from, arrow.to], [undefined, { card: 'bell', board: 'goal' }])
 })

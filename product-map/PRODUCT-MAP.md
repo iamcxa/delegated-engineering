@@ -31,7 +31,7 @@ Select a card for 「開啟白板」, 「詳情」, and 「⋯」. On desktop, r
 
 ## Ask an agent about what you see
 
-Select a card or a drawing and ask in any chat, for example 「這個為什麼卡住」. `blueprint selected` tells the agent the view and board you have open, the way to it, what is selected and when you last touched the page. A drawing is told with the cards it lies over, and an arrow with what it joins. With several pages open it answers for the one you touched last. `--picture FILE.png` also gives a picture; only 白板 has one, and it shows only the board you work in. The open page tells the canvas service, which keeps this in memory until the page closes and writes it nowhere. A page opened before an update has to be reloaded first.
+Select a card or a drawing and ask in any chat, for example 「這個為什麼卡住」. `blueprint selected` tells the agent the view and board you have open, the way to it, what is selected and when you last touched the page. A drawing is told with the cards it lies over, and an arrow with what it joins. With several pages open it answers for the one you touched last. When you touched two within two minutes it names both, and the agent asks you which one you mean. `--picture FILE.png` also gives a picture; only 白板 has one, and it shows only the board you work in. The open page tells the canvas service, which keeps this in memory until the page closes and writes it nowhere. A page opened before an update has to be reloaded first.
 
 ## Keep a map in git
 

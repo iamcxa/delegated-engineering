@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { Box, getArrowBindings, react, renderPlaintextFromRichText, TAB_ID, type Editor, type TLArrowShape, type TLPageId, type TLShape, type TLShapeId } from 'tldraw'
 import { projectedNoteMeta } from '../../lib/product-map.mjs'
 import { levelShift, levelsOf } from './levels.ts'
 
 // A drawing says what it is, its words, what an arrow joins, what a frame or a group holds, and what it lies over: a ring round a card has no words of its own.
-export type Thing = { card: string } | { drawing: string; text: string; from?: Thing; to?: Thing; holds?: Thing[]; over?: Thing[] }
+export type Shown = { card: string; board?: string }
+export type Thing = Shown | { drawing: string; text: string; from?: Thing; to?: Thing; holds?: Thing[]; over?: Thing[] }
 type Place = { x: number; y: number; h: number }
 
 // Row by row from the top, and each row from the left: what begins above the middle of the first of a row stands in that row.
@@ -42,7 +43,7 @@ function inside(editor: Editor, page: TLPageId, box: Box, of: TLShapeId) {
 
 function thingOf(editor: Editor, id: TLShapeId, deep = true): Thing {
  const shape = editor.getShape(id)!, meta = projectedNoteMeta(shape)
- if (meta) return { card: meta.card }
+ if (meta) return { card: meta.card, board: meta.board }
  const thing = { drawing: shape.type === 'geo' ? (shape.props as { geo: string }).geo : shape.type, text: wordsOf(editor, shape) }
  if (!deep) return thing
  const list = (ids: TLShapeId[], deep: boolean) => ids.length ? ids.slice(0, 50).map(at => thingOf(editor, at, deep)) : undefined
@@ -78,20 +79,47 @@ async function takePicture(editor: Editor) {
  })
 }
 
+// What the page sends stays below what the service takes.
+const LIMIT = 250_000
+type Open = { view: string; boards: string[]; beside: string[]; focus: string | null; targets: string[]; detail: string | null; selected: Shown[]; [key: string]: unknown }
+type Card = { id: string; text: string; state: string | null }
+
+// What he has open and selected at this moment, with the words the page shows for every card it names: the map file may say something else by now.
+export function lookOf(editor: Editor, open: Open, cards: Card[]) {
+ const board = open.view === 'board', all: Thing[] = board ? selectedThings(editor) : open.selected
+ const total = board ? editor.getSelectedShapeIds().length : all.length, byId = new Map(cards.map(card => [card.id, card]))
+ for (let n = all.length; ; n >>= 1) {
+  const words: Record<string, { text: string; state: string | null }> = {}
+  const name = (id?: string | null) => { const card = id && byId.get(id); if (card) words[card.id] = { text: card.text, state: card.state } }
+  const names = (thing?: Thing) => { if (!thing) return; if ('card' in thing) { name(thing.card); name(thing.board) } else [thing.from, thing.to, ...thing.holds ?? [], ...thing.over ?? []].forEach(names) }
+  const selected = all.slice(0, n)
+  selected.forEach(names);
+  [...open.boards, ...open.beside, ...open.targets, open.focus, open.detail].forEach(name)
+  const look = { ...open, tab: TAB_ID, selected, words, ...(n < total && { left_out: total - n }) }
+  if (!n || new Blob([JSON.stringify(look)]).size < LIMIT) return look
+ }
+}
+
+function post(action: string, body: unknown) {
+ return fetch('/product-map-api/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+}
+
 // Tells the service what he has open and selected, and when he last touched this page, so that an agent can ask what "this" is. The service keeps it in memory.
-export function useLooking(editor: Editor, open: { view: string; [key: string]: unknown }) {
- const said = JSON.stringify(open), now = useRef(open), touched = useRef(Date.now()), older = useRef(false), timer = useRef<number>(undefined)
- now.current = open
+export function useLooking(editor: Editor, open: Open, cards: Card[]) {
+ const said = JSON.stringify(open), words = useMemo(() => JSON.stringify(cards), [cards]), now = useRef({ open, cards })
+ // A page that only loaded was not touched: it may have opened behind the one he looks at.
+ const touched = useRef<number | null>(null), older = useRef(false), timer = useRef<number>(undefined)
+ now.current = { open, cards }
+ const report = () => ({ ...lookOf(editor, now.current.open, now.current.cards), touched: touched.current })
  // Once he pauses: while he drags or types, nothing is worked out.
  const tell = () => {
   window.clearTimeout(timer.current)
   timer.current = window.setTimeout(() => {
    if (older.current) return
-   const look = { ...now.current, tab: TAB_ID, touched: touched.current, ...(now.current.view === 'board' && { selected: selectedThings(editor) }) }
-   void fetch('/product-map-api/look', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(look) }).then(({ status }) => { older.current = status === 404 }, () => {})
+   void post('look', report()).then(({ status }) => { older.current = status === 404 }, () => {})
   }, 200)
  }
- useEffect(tell, [said])
+ useEffect(tell, [said, words])
  useEffect(() => react('tell what is selected', () => {
   // Read so that this runs again: the service may have been started anew, and a drawing he selected may change.
   editor.store.props.collaboration?.status?.get()
@@ -102,13 +130,16 @@ export function useLooking(editor: Editor, open: { view: string; [key: string]: 
   const asked = (event: Event) => {
    const { picture } = (event as CustomEvent).detail ?? {}
    if (typeof picture !== 'string') return
-   void takePicture(editor).catch(() => null).then(png => fetch('/product-map-api/pictured', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ picture, png }) })).catch(() => {})
+   // Both of the same moment: he may go on while the picture is drawn.
+   const look = report(), drawn = look.view === 'board' ? takePicture(editor) : Promise.resolve(null)
+   void drawn.catch(() => null).then(png => post('pictured', { picture, png, look })).catch(() => {})
   }
   window.addEventListener(ASKED, asked)
   return () => window.removeEventListener(ASKED, asked)
  }, [editor])
  useEffect(() => {
-  const touch = () => { touched.current = Date.now(); tell() }
+  // The page itself puts the focus on a card or a panel when an agent switches the view; only the window coming to the front is his doing.
+  const touch = (event: Event) => { if (event.type === 'focus' && event.target !== window) return; touched.current = Date.now(); tell() }
   const kinds = ['pointerdown', 'keydown', 'wheel', 'focus'] as const
   for (const kind of kinds) window.addEventListener(kind, touch, { capture: true, passive: true })
   return () => { window.clearTimeout(timer.current); for (const kind of kinds) window.removeEventListener(kind, touch, { capture: true }) }

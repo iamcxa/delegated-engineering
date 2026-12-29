@@ -4,6 +4,7 @@ import { t } from '../../lib/product-map-labels.mjs'
 import { LIST_VIEWS, type ListView } from '../../lib/blueprint-list.mjs'
 import { lacks, standing, timeline, type Bar, type RecordBet, type Row } from '../../lib/timeline.mjs'
 import { GoalsBet, monthDay, type Words } from './GoalsBet'
+import type { Shown } from './looking'
 import { GoalsIdeas, GoalsYours, keptIdeas } from './GoalsFolder'
 import type { Read } from './goals-record'
 import { ProductMapRequestError } from './product-map-api'
@@ -23,7 +24,7 @@ type Props = {
  onOpenBet: (bet: string) => void
  onShowOnBoard: (card: string) => void
  onList: (view: ListView) => void
- onSelected: (cards: string[]) => void
+ onSelected: (cards: Shown[]) => void
 }
 
 const LABEL_WIDTH = 34
@@ -82,7 +83,7 @@ export function GoalsTimeline({ target, read: { record, error, day, readAt }, lo
  const leave = (go: (card: string) => void) => (bet: string, by: HTMLElement) => { place.pressed = { bet, goal: by.closest('.gt-sheet') ? opened?.goal : goalOf(by) }; go(bet) }
  const wordsIn = (goal?: string) => ({ mt, locale, openBet: leave(onOpenBet), showOnBoard: leave(onShowOnBoard), ringed: left?.goal && left.goal !== goal ? undefined : ringed, openSheet, opened: opened?.bet, day })
  const sheet = opened?.map === record?.map ? record?.bets.find(bet => bet.id === opened?.bet) : undefined
- useEffect(() => { onSelected(sheet ? [sheet.id] : []); return () => onSelected([]) }, [sheet?.id])
+ useEffect(() => { onSelected(sheet ? [{ card: sheet.id, board: opened?.goal }] : []); return () => onSelected([]) }, [sheet?.id, opened?.goal])
  const open = fold ?? rows?.running.length === 0
  const step = rows && width ? width / rows.days.length : 0
  const every = step ? Math.max(1, Math.ceil(LABEL_WIDTH / step)) : 1
