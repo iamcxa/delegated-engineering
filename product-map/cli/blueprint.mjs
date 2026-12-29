@@ -64,7 +64,9 @@ function canvasFiles(mapFile) {
   const record = join(home, 'canvas.pid')
   // The launcher ignores this argument; it tells this map's launcher from a process that took over a dead one's pid.
   const tag = basename(home)
-  const ps = (...args) => execFileSync('ps', ['-ww', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  // A sandbox may not let ps run at all, which says nothing about the process that was asked for.
+  let blind = false
+  const ps = (...args) => { try { return execFileSync('ps', ['-ww', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) } catch (error) { blind ||= typeof error.status !== 'number'; throw error } }
   const recorded = (matches) => () => {
     try {
       const saved = JSON.parse(readFileSync(record, 'utf8'))
@@ -79,7 +81,7 @@ function canvasFiles(mapFile) {
     const vite = `${join(packageDir, 'node_modules', '.bin', 'vite')} dev`
     return !members.some((line) => line.includes('server/map-canvas.mjs')) && members.some((line) => line.includes('server/canvas-server.ts') || line.includes(vite))
   })
-  return { home, record, log: join(home, 'canvas.log'), tag, running, orphaned }
+  return { home, record, log: join(home, 'canvas.log'), tag, running, orphaned, blind: () => blind }
 }
 
 const COMMANDS = {
@@ -535,7 +537,8 @@ async function post(service, action, body, headers, wait = 8000) {
       redirect: 'manual',
     })
   } catch (error) {
-    return { down: true, refused: error?.cause?.code === 'ECONNREFUSED' }
+    const code = error?.cause?.code
+    return { down: true, refused: code === 'ECONNREFUSED', ...(['EPERM', 'EACCES'].includes(code) ? { blocked: code } : {}) }
   }
   let raw
   try { raw = await response.text() } catch { return { down: true, refused: false } }
@@ -552,8 +555,15 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   const walkFirst = (board) => board === star ? {} : { before_the_owner_sees_it: cmd('walk') }
   let flags
   let map
-  const named = () => ({ [MAP_HEADER]: mapName(mapFile) })
-  const call = (service, action, body) => post(service, action, body, named())
+  const named = () => mapFile === undefined ? {} : { [MAP_HEADER]: mapName(mapFile) }
+  const again = () => `${tool} ${argv.map(quote).join(' ')}`
+  const call = async (service, action, body) => {
+    const result = await post(service, action, body, named())
+    // Only this question comes before anything is written; what a later one means is for its command to say.
+    // Nothing on disk settles it either: only a canvas that start started leaves a record of its process.
+    if (result.blocked && action === 'identity') throw new Refusal(`This shell may not connect to ${new URL(service).host} (${result.blocked}: a sandbox without network access), so it cannot tell whether a canvas has this map open. Nothing was written. Run the command in next with network access allowed: ask for approval of that one command, or start Codex with -c sandbox_workspace_write.network_access=true. Do not write the map file another way: a running canvas would lose or overwrite it.`, again(), 1, { cause: result.blocked })
+    return result
+  }
   function serviceUrl() {
     const service = flags.get('service') ?? `http://127.0.0.1:${process.env.JOURNEY_API_PORT || DEFAULT_SERVICE_PORT}`
     let url
@@ -578,8 +588,9 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (typeof file !== 'string') return undefined
     try { return realpathSync(file) } catch { return file }
   }
-  const shows = async (address) => {
-    const identity = await call(address.replace(/\/$/, ''), 'identity', {})
+  // `begun`: this command has launched a canvas or removed a record, so a blocked connection is only no answer yet.
+  const shows = async (address, begun) => {
+    const at = address.replace(/\/$/, ''), identity = await (begun ? post(at, 'identity', {}, named()) : call(at, 'identity', {}))
     return identity.ok === true && servedBy(identity) === realpathSync(mapFile)
   }
 
@@ -639,7 +650,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         throw new Refusal(`The canvas did not start: ${why || 'its launcher exited without saying why'} (log: ${files.log})`, cmd('start'))
       }
       // The launcher can still stop itself until it has printed that the canvas is open.
-      if (readFileSync(files.log, 'utf8').includes(`is open at ${canvas.page}`) && await shows(canvas.service) && await shows(canvas.page)) return report(canvas, child !== undefined)
+      if (readFileSync(files.log, 'utf8').includes(`is open at ${canvas.page}`) && await shows(canvas.service, child) && await shows(canvas.page, child)) return report(canvas, child !== undefined)
       if (Date.now() > deadline) {
         await endLauncher(canvas.pid)
         rmSync(files.record, { force: true })
@@ -653,12 +664,14 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const { base } = serviceOf()
     const files = canvasFiles(mapFile)
     const canvas = files.running()
-    if (canvas) await endLauncher(canvas.pid)
     const left = canvas ? undefined : files.orphaned()
+    if (files.blind()) throw new Refusal('This shell may not run ps, so it cannot tell whether the canvas that start started is still running. Nothing was stopped, and its record was kept. Run the command in next outside the sandbox.', again())
+    if (canvas) await endLauncher(canvas.pid)
     if (left) await endGroup(left.pid)
+    const stale = existsSync(files.record)
     rmSync(files.record, { force: true })
     const ended = Boolean(canvas ?? left)
-    if (!ended && await shows(base)) throw new Refusal(`A canvas for this map answers at ${base}, but no launcher that blueprint start started is running for it, so it was left running. Stop it where it was started.`, cmd('levels'))
+    if (!ended && await shows(base, stale)) throw new Refusal(`A canvas for this map answers at ${base}, but no launcher that blueprint start started is running for it, so it was left running. Stop it where it was started.`, cmd('levels'))
     return { code: 0, out: { running: false, stopped: ended, next: cmd('start') } }
   }
 
@@ -1542,7 +1555,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       return { code: 0, out: { walk, now: 'Walk each person through what is on the map, step by step, as if you had not cut it. Write down every step that no line below answers, and repair the map before the owner sees it.', on_the_map, next: cmd('levels') } }
     }
     if (mapFile === undefined && command === 'selected') {
-      const { origin } = serviceUrl(), identity = await post(origin, 'identity', {})
+      const { origin } = serviceUrl(), identity = await call(origin, 'identity', {})
       if (typeof identity.body?.file !== 'string') throw new Refusal(`No Blueprint service answers at ${origin}, so nothing says what is selected. Name the map file: with --map FILE, start opens its canvas.`, cmd('start'))
       mapFile = identity.body.file
     }
