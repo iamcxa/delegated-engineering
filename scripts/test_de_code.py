@@ -271,6 +271,27 @@ class CodeChecks(unittest.TestCase):
         self.commit()
         self.assertEqual(set(ci_checks(self.show_rows())), {("JavaScript", "faults")})
 
+    def test_show_skips_unusable_package_manifests(self):
+        self.write("src/entry.js", "export const count = 1;\n")
+        self.write("package.json", '{"scripts":{"lint":"eslint ."}}')
+        self.write(".github/workflows/check.yml", "jobs:\n  check:\n    steps:\n      - run: npm run lint\n")
+        self.commit()
+        manifests = ('{ broken', '["list"]', '{"scripts":null,"dependencies":null}',
+                     '{"scripts":["lint"],"devDependencies":5}', '{"scripts":{"lint":null}}')
+        for manifest in manifests:
+            with self.subTest(manifest=manifest):
+                self.write("test/fixtures/broken/package.json", manifest)
+                checks = ci_checks(self.show_rows())
+                self.assertEqual(checks.get(("JavaScript", "faults")), (".github/workflows/check.yml", ()))
+
+    def test_show_prefers_pull_request_workflow_over_other_ci(self):
+        self.write("src/entry.js", "export const count = 1;\n")
+        self.write(".github/workflows/early.yml", "on: push\njobs:\n  check:\n    steps:\n      - run: biome lint\n")
+        self.write(".github/workflows/later.yml", "on: pull_request\njobs:\n  check:\n    steps:\n      - run: eslint .\n")
+        self.commit()
+        checks = ci_checks(self.show_rows())
+        self.assertEqual(checks.get(("JavaScript", "faults")), (".github/workflows/later.yml", ()))
+
     def test_show_follows_default_test_and_xo_only_for_lint(self):
         self.write("entry.ts", "export const small = 1;\n")
         self.write("package.json", '{"scripts":{"test":"xo && npm run build","build":"tsc"}}')

@@ -19,12 +19,11 @@ TOOLS = {
     "jscpd": ("5.5.0", "jscpd", tuple(SUFFIXES), (".jscpd.json",)),
 }
 CHECK_KINDS = ("faults", "complexity", "duplication", "format", "types", "unused code")
-WEB_CHECKS = (("biome", "eslint", "xo", "oxlint"), ("biome", "eslint"), ("jscpd",),
-              ("biome", "prettier", "dprint"), ("tsc",), ("knip",))
 CHECKS = {
     "Python": (("ruff", "flake8", "pylint"), ("ruff",), ("jscpd",), ("ruff", "black"), ("mypy", "pyright"), ("vulture",)),
     "Shell": (("shellcheck",), (), ("jscpd",), ("shfmt",), (), ("shellcheck",)),
-    **dict.fromkeys(("JavaScript", "TypeScript"), WEB_CHECKS),
+    **dict.fromkeys(("JavaScript", "TypeScript"), (("biome", "eslint", "xo", "oxlint"), ("biome", "eslint"), ("jscpd",),
+                                                  ("biome", "prettier", "dprint"), ("tsc",), ("knip",))),
 }
 BIOME_RULE = "complexity/noExcessiveCognitiveComplexity"
 DE_CHECK = rb"""["']?(?:[^"'\s]*/)?de["']?\s+check\s+code"""
@@ -132,10 +131,7 @@ def read_rows(name, version, root, paths, configs):
         return ruff_rows(launch(name, version, flags + files, root), root)
     if name == "biome":
         flags = ["lint", "--vcs-enabled=false", "--reporter=json", "--max-diagnostics=none"]
-        fixed = CONFIGS["biome.json"].encode()
-        if configs.get("biome.json") == fixed and "biome.jsonc" not in configs:
-            return biome_rows(launch(name, version, flags + files, root), root)
-        (root / ".de-complexity.json").write_bytes(fixed)
+        (root / ".de-complexity.json").write_text(CONFIGS["biome.json"])
         regular = launch(name, version, [*flags, "--skip=" + BIOME_RULE, *files], root)
         scores = launch(name, version, [*flags, "--config-path=.de-complexity.json", "--only=" + BIOME_RULE, *files], root)
         return (*biome_rows(regular, root), *biome_rows(scores, root, "lint/" + BIOME_RULE))
@@ -232,7 +228,13 @@ def inventory():
     files = {path: (root / path).read_bytes() for path in paths
             if (root / path).is_file() and not (root / path).is_symlink()}
     config = root / SETTINGS
-    packages = {str(Path(p).parent): json.loads(data) for p, data in files.items() if Path(p).name == "package.json"}
+    packages = {}
+    for path in (p for p in files if Path(p).name == "package.json"):
+        try:
+            packages[str(Path(path).parent)] = {name: {k: v for k, v in field.items() if isinstance(v, str)}
+                                                for name, field in json.loads(files[path]).items() if isinstance(field, dict)}
+        except (ValueError, AttributeError):
+            continue
     return root, files, packages, load_settings(config.read_bytes()) if config.exists() else {"tools": {}, "leave": {}}
 
 def yaml_values(data, key):
@@ -247,9 +249,8 @@ def workflow_texts(files, packages):
     tox = re.findall(rb"(?ms)^\[tool\.tox(?:[.\]])[^\n]*\n(.*?)(?=^\[[\w\"]|\Z)", files.get("pyproject.toml", b""))
     extras = {b"pre-commit": files.get(".pre-commit-config.yaml", b""),
               b"tox": b"\n".join([files.get("tox.ini", b""), *tox])}
-    for path, source in files.items():
-        if not path.startswith(".github/workflows/"):
-            continue
+    sources = ((path, data) for path, data in files.items() if path.startswith(".github/workflows/"))
+    for path, source in sorted(sources, key=lambda item: b"pull_request" not in item[1]):
         pending = [(".", text) for text in yaml_values(source, b"run")]
         seen = set()
         for folder, text in pending:
@@ -267,7 +268,7 @@ def workflow_texts(files, packages):
         yield path, b"\n".join(text for _, text in seen)
 
 def coverage(files, packages, workflows, config, category, tools):
-    found = None
+    found, matches = None, {}
     for tool in tools:
         pattern = {("format", "biome"): rb"biome\s+(?:format|check)", ("format", "ruff"): rb"ruff(?:\s+format|-format)",
                    ("faults", "biome"): rb"biome\s+(?:lint|check)", ("faults", "ruff"): rb"ruff(?:\s+check|-check|$)"}.get(("format" if category == "format" else "faults", tool), tool.encode())
@@ -278,16 +279,16 @@ def coverage(files, packages, workflows, config, category, tools):
         enabled = not rule or bool(location and re.search(rule, re.sub(rb"(?m)^[ \t]*(?:#|//).*", b"", files[location]), re.M))
         managed = tool in config["tools"] and category not in ("format", "types")
         for label, commands in workflows.items():
-            if managed and command_in(commands, DE_CHECK):
-                return "in CI", label, True
-            if command_in(commands, pattern) and (enabled or re.search(rule, commands, re.M)):
-                return "in CI", label, False
+            via_de = managed and command_in(commands, DE_CHECK)
+            if via_de or command_in(commands, pattern) and (enabled or re.search(rule, commands, re.M)):
+                matches[label] = via_de or matches.get(label, False)
         dependency = {"biome": "@biomejs/biome", "tsc": "typescript"}.get(tool, tool)
         package = next((str(Path(p) / "package.json") for p, manifest in packages.items()
                         if not rule and any(dependency in manifest.get(k, {}) for k in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"))
                         or any(command_in(script.encode(), pattern) and (enabled or re.search(rule, script.encode(), re.M)) for script in manifest.get("scripts", {}).values())), None)
         found = found or (location if enabled else None) or package or (SETTINGS if managed and not rule else None)
-    return ("there, not seen in CI", found, False) if found else ("missing", next(iter(tools), None), False)
+    fallback = ("there, not seen in CI", found, False) if found else ("missing", next(iter(tools), None), False)
+    return next((("in CI", p, matches[p]) for p in workflows if p in matches), fallback)
 
 def show_sizes(files, since, leave):
     sizes, old = size_by_part(files), size_by_part(snapshot(since)) if since else {}
@@ -348,8 +349,7 @@ def install_code(_plugin, args):
         if not config_file(files, locations):
             wanted[locations[0]] = CONFIGS[locations[0]]
     workflows = dict(workflow_texts(files, packages))
-    scripts = packages.get(".", {}).get("scripts", {})
-    script = next((name for name in ("typecheck", "type-check", "check:types") if name in scripts), None)
+    script = next((name for name in ("typecheck", "type-check", "check:types") if name in packages.get(".", {}).get("scripts", {})), None)
     if not any(command_in(commands, DE_CHECK) for commands in workflows.values()):
         workflow = CODE_WORKFLOW
         if script and coverage(files, packages, workflows, config, "types", ("tsc",))[0] != "in CI":
