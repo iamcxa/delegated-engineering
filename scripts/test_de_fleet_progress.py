@@ -233,6 +233,15 @@ class FleetProgress(unittest.TestCase):
         self.assertEqual(self.since(), {"T01": ("stuck", ago(61)), "T02": ("working", ago(800)), "T03": ("working", ago(800)),
                                         "T04": ("stuck", ago(800)), "T05": ("todo", None)})
 
+    def test_a_step_last_moved_no_earlier_than_it_fell_silent(self):
+        self.agents({"id": AGENT, "status": "idle"})
+        self.board(event("run.start", 900, title="paint"), ticket("T01", 800, status="working", source="docs/notes/fence.md"),
+                   ticket("T02", 800, source="docs/notes/shed.md"), event("ticket.update", 480, id="T01", stage="second coat"),
+                   event("activity.add", 420, id="A1", text="sanded", ticket="T01"))
+        rows = self.boards()
+        step, = [s for p in rows["purposes"] for s in p["steps"] if s["id"] == "T01"] + [s for s in rows["tickets"] if s["id"] == "T01"]
+        self.assertEqual((step["state_since"], step["updated"]), (ago(420), ago(420)))
+
     def test_only_an_agent_that_has_the_step_keeps_it_running(self):
         steps = [ticket(name, 300, status="working", source="docs/notes/%s.md" % name) for name in ("T01", "T02")]
         label = {"paseo.parent-agent-id": AGENT, "ticket": "T01"}

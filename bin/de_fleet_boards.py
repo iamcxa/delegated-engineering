@@ -337,7 +337,9 @@ class Board:
         ahead = self.ahead(ticket)
         report = ticket["report"] or {}
         return {
-            **{key: ticket[key] for key in ("id", "title", "stage", "since", "started", "ended", "note", "estimate", "line", "updated")},
+            **{key: ticket[key] for key in ("id", "title", "stage", "since", "started", "ended", "note", "estimate", "line")},
+            # What an agent said of a step moves it too, as the judge of silence has it.
+            "updated": max(ticket["updated"], self.word(ticket)[0], key=when),
             "state": state, "state_since": since, "by": ticket["by"],
             "waits_for": ahead["title"] if ahead else None, "waits_for_id": ahead["id"] if ahead else None,
             "waits_for_stuck": bool(ahead) and self.state(ahead)[0] == "stuck",
@@ -351,7 +353,7 @@ class Board:
     def purpose(self, key, title, tickets, root, whole):
         """`whole`: the board is this purpose's own, so its ticker, activity and outputs are too."""
         steps = [self.steps[t["id"]] for t in tickets]
-        last = self.run.last if whole else max((t["updated"] for t in tickets), key=when)
+        last = self.run.last if whole else max((s["updated"] for s in steps), key=when)
         writers = Counter(t["by"] for t in tickets if t["by"]).most_common(1)
         named = {source_of(t, self.cards) for t in tickets} if whole else {root}
         return {
