@@ -148,17 +148,17 @@ test('a card says red only when something that should move cannot: a bet that wa
     placements: [['runs', 'piece'], ['old', 'half'], ['old', 'rest']],
     dependencies: [{ blocker: 'old', blocked: 'runs' }, { blocker: 'runs', blocked: 'later' }],
   })
-  const seen = faces(readRecord(model), '2030-03-01')
+  const seen = faces(readRecord(model), '2030-03-01'), said = () => mapSays({ model, chips: cardChips(model), blockers: {} }, faces(readRecord(model), '2030-03-01')).piece.lines
   assert.deepEqual([seen.runs.look, seen.later.look, seen.old.look], ['taken', 'open', 'older'])
   const tone = (card, key) => [...seen[card].lines, ...seen[card].more ?? []].find(([name]) => name === key)?.[2]
   assert.equal(tone('runs', 'time.after'), 'stuck')
-  assert.equal(tone('piece', 'time.waits'), 'stuck')
+  assert.equal(said()[0][2], 'stuck')
   assert.equal(tone('later', 'time.after'), undefined)
   assert.ok(seen.later.more.some(([key]) => key === 'time.after'))
   assert.deepEqual(seen.old.more.at(-1), ['card.parts', { n: 2, done: 1 }])
   model.cards[0].goal = { run: 'aside' }
   const aside = faces(readRecord(model), '2030-03-01')
-  assert.deepEqual([...aside.runs.lines, ...aside.runs.more, ...aside.piece.lines].filter(([, , tone]) => tone === 'stuck'), [])
+  assert.deepEqual([...aside.runs.lines, ...aside.runs.more, ...said()].filter(([, , tone]) => tone === 'stuck'), [])
 })
 
 test('a bet past its last day says so in the colour of what waits for him, and red stays for what holds it up', () => {
@@ -219,4 +219,29 @@ test('every view says of a card what the whiteboard says: a turn not come is no 
   assert.deepEqual([said('held'), said('inside'), said('yours')], [[['time.after', 'stuck']], [['status.notStarted', undefined]], [['time.waitsYou', 'owner']]])
   assert.equal(says.later.lines.some(([, , tone]) => tone === 'stuck'), false)
   assert.deepEqual([says.free.chips.startable, says.free.lines], [true, []])
+})
+
+test('whom a card waits for does not hide the card it comes after: both are said, each in its own colour', () => {
+  const owner = { for: 'owner', since: '2030-02-27' }
+  const model = made({ runs: { ...taken('2030-02-26', '2030-03-02'), waits: owner }, first: {}, second: {} }, {
+    cards: [{ id: 'piece', text: 'piece', state: 'not-started', waits: owner }, { id: 'before', text: 'before', state: 'not-started' }],
+    placements: [['runs', 'piece'], ['runs', 'before']],
+    dependencies: [{ blocker: 'before', blocked: 'piece' }, { blocker: 'first', blocked: 'runs' }, { blocker: 'second', blocked: 'runs' }],
+  })
+  const says = mapSays({ model, chips: cardChips(model), blockers: { piece: ['before'] } }, faces(readRecord(model), '2030-03-01'))
+  assert.deepEqual(says.piece.lines.map(([key, , tone]) => [key, tone]), [['time.waitsYou', 'owner'], ['time.after', 'stuck']])
+  assert.deepEqual(says.runs.lines.map(([key, { name, n }, tone]) => [key, name ?? n, tone]), [['time.waitsYou', undefined, 'owner'], ['time.after', 'first', 'stuck'], ['card.plus', 1, 'stuck']])
+})
+
+test('work that was begun, and a piece of a taken bet without days, should move: what holds it up is red, but not under a goal set aside', () => {
+  const printer = { for: 'the printer', since: '2030-02-27' }, card = (id, state, waits) => ({ id, text: id, state, ...(waits && { waits }) })
+  const model = made({ older: {}, undated: { bet: taken('2030-02-27').bet }, fresh: {} }, {
+    cards: [card('begun', 'in-progress', printer), card('unbegun', 'not-started', printer), card('in-undated', 'not-started', printer), card('deep', 'not-started'), card('holder', 'not-started'), card('in-fresh', 'not-started', printer)],
+    placements: [['older', 'begun'], ['older', 'unbegun'], ['undated', 'in-undated'], ['undated', 'holder'], ['holder', 'deep'], ['fresh', 'in-fresh']],
+    dependencies: [{ blocker: 'fresh', blocked: 'older' }, { blocker: 'fresh', blocked: 'undated' }, { blocker: 'in-fresh', blocked: 'deep' }],
+  })
+  const red = () => { const says = mapSays({ model, chips: cardChips(model), blockers: { deep: ['in-fresh'] } }, faces(readRecord(model), '2030-03-01')); return Object.keys(says).filter((id) => says[id].lines.some(([, , tone]) => tone === 'stuck')).sort() }
+  assert.deepEqual(red(), ['begun', 'deep', 'in-undated', 'older', 'undated'])
+  model.cards[0].goal = { run: 'aside' }
+  assert.deepEqual(red(), [])
 })

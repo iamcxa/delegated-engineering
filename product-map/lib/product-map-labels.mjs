@@ -469,6 +469,7 @@ export const LABELS = {
   'level.back': { 'zh-TW': '回到目標、賭注和項目', en: 'Back to outcomes, bets and pieces' },
   'card.until': { 'zh-TW': '到 {day}', en: 'Until {day}' },
   'card.more': { 'zh-TW': '還有 {n} 件', en: '{n} more' },
+  'card.plus': { 'zh-TW': '＋{n}', en: '+{n}' },
   'level.goals': { 'zh-TW': '目標', en: 'Outcomes' },
   'level.bets': { 'zh-TW': '賭注', en: 'Bets' },
   'card.parts': { 'zh-TW': '{n} 個項目，做完 {done} 個', en: '{done} of {n} done' },

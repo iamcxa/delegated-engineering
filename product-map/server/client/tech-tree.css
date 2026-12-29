@@ -64,8 +64,6 @@
 .tt-cc-foot .map-tag { padding: 0 5px; }
 :is(.tt-cc-foot, .tt-lane-foot) { white-space: nowrap; font: 400 11px/15px system-ui, sans-serif; }
 :is(.tt-cc-foot, .tt-lane-foot) :is(.map-tag, .ia-canvas-rank) { flex: none; }
-:is(.tt-cc-foot, .tt-lane-foot) .card-line { flex: 0 1 auto; }
-:is(.tt-cc-foot, .tt-lane-foot) .card-line + .card-line { flex: none; }
 .tt-cc-foot .ia-canvas-rank { margin-left: auto; }
 .tt-cstar {
   box-sizing: border-box; height: 36px; padding: 0 10px; display: flex; align-items: center; gap: 6px; white-space: nowrap;

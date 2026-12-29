@@ -42,3 +42,10 @@ test('what is selected is told in reading order, and a drawing with the cards it
   const [arrow] = selectedThings(editor)
   assert.deepEqual([arrow.from, arrow.to], [undefined, { card: 'bell', board: 'goal' }])
 })
+
+test('each view tells the words it draws: the timeline those of its own read of the file, the list those after his yes', async () => {
+  const { drawnCards } = await import('../server/client/looking.ts')
+  const card = (text, state = null) => ({ id: 'bet', text, state })
+  const from = { model: { title: 'Sample', cards: [card('drawn')] }, list: { cards: [card('drawn', 'done')] }, record: { goals: [], bets: [{ ...card('read anew'), status: 'done' }] } }
+  assert.deepEqual(['board', 'tree', 'list', 'time'].map((view) => drawnCards(view, from).at(-1)), [card('drawn'), card('drawn'), card('drawn', 'done'), { id: 'bet', text: 'read anew' }])
+})

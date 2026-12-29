@@ -1,14 +1,13 @@
 import { useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
 import type { Editor } from 'tldraw'
-import type { Chips } from '../../lib/tech-tree.mjs'
-import { cardSays, type Face, type FaceLine, type Says } from '../../lib/timeline.mjs'
+import type { Face, FaceLine, Says } from '../../lib/timeline.mjs'
 import type { LabelKey } from '../../lib/product-map-labels.mjs'
 import { t } from '../../lib/product-map-labels.mjs'
 import { CardChips } from './TechTreeChips'
 
 const Line = ({ line: [key, values, tone], locale }: { line: FaceLine; locale: string }) => {
  const text = t(key as LabelKey, values, locale)
- return <span className="card-line" data-tone={tone} title={text}>{text}</span>
+ return <span className="card-line" data-says={key} data-tone={tone} title={text}>{text}</span>
 }
 
 // A card keeps the room its board gives it. When a word on it is cut off, it opens downwards to all of them while the pointer is on it.
@@ -31,7 +30,7 @@ export function cardDoors(editor: Editor) {
 }
 
 // Kind and order are said by the column; what is left for the card is its name and how it stands.
-export function CardFace({ card, doors, title, face, offer, parts, blockers, moves, chips, workload, locale }: {
+export function CardFace({ card, doors, title, face, offer, parts, says, workload, locale }: {
  card: string
  doors: { current?: Doors }
  title: string
@@ -39,9 +38,7 @@ export function CardFace({ card, doors, title, face, offer, parts, blockers, mov
  // What he can do with it now that he could not a moment ago: take it back, or go on with the words he left under it.
  offer?: 'undo' | 'half'
  parts?: FaceLine
- blockers: string[]
- moves?: boolean
- chips?: Chips
+ says?: Says
  workload: { text: string; full: string; over: boolean; hasValue: boolean }
  locale: string
 }) {
@@ -56,7 +53,7 @@ export function CardFace({ card, doors, title, face, offer, parts, blockers, mov
   {face && face.look !== 'piece' ? <>
    {[face.lines, face.more ?? []].filter(lines => lines.length || face.look === 'taken').map((lines, at) => <div key={at} className="card-lines">{lines.map(line => <Line key={JSON.stringify(line)} line={line} locale={locale} />)}{at === 0 && minutes}{doorOf(at)}</div>)}
   </> : <div className="card-lines ia-canvas-card-foot">
-   <CardSays says={cardSays({ face, chips, blockers, moves })} locale={locale} />
+   <CardSays says={says} locale={locale} />
    {parts && <Line line={parts} locale={locale} />}
    {minutes}{offered}
   </div>}

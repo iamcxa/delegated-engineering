@@ -361,12 +361,14 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 .ia-canvas-card[data-look="taken"] :is(.ia-canvas-title, .card-line, .product-map-card-plan) { color: inherit; }
 .ia-canvas-card[data-look="taken"] .card-lines:nth-of-type(1) { font-weight: 600; }
 .card-lines { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
-.card-line:not(:first-child) { flex: none; }
+:is(.card-lines, .product-map-detail-meta) .map-tag { flex: none; }
+/* Whom a card waits for and what it comes after share the room; what else follows keeps its own. */
+.card-line + .card-line:not([data-says="time.after"]) { flex: none; }
 .card-line { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ia-muted); }
 .card-line[data-tone="blank"] { text-decoration: underline dotted; text-underline-offset: 3px; }
-.card-line[data-tone="owner"] { color: var(--gt-owner); font-weight: 600; }
+.card-line[data-tone="owner"] { min-width: 3.6em; color: var(--gt-owner); font-weight: 600; }
 .card-line[data-tone="stuck"] { color: var(--ia-red); font-weight: 600; }
-.ia-canvas-card[data-look="taken"] .card-line:is([data-tone="owner"], [data-tone="stuck"]) { background: var(--ia-panel); padding: 0 6px; border-radius: 4px; }
+.ia-canvas-card[data-look="taken"] .card-line:is([data-tone="owner"], [data-tone="stuck"]) { background: var(--ia-panel); padding: 0 4px; border-radius: 4px; }
 .ia-canvas-card[data-look="taken"] .card-line[data-tone="owner"] { color: var(--gt-owner); }
 .ia-canvas-card[data-look="taken"] .card-line[data-tone="stuck"] { color: var(--ia-red); }
 .card-door { flex: none; margin-left: auto; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; pointer-events: auto; }
@@ -749,8 +751,8 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
  position: sticky; top: 0; background: var(--ia-panel); z-index: 5;
 }
 .product-map-detail-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.product-map-detail-meta .card-line { flex: 1 1 0; white-space: nowrap; }
-.product-map-detail-meta .card-line + .card-line { flex: none; }
+.product-map-detail-meta:has(.card-line) { min-width: 0; flex-wrap: nowrap; white-space: nowrap; }
+:is(.product-map-detail-type, .product-map-detail-meta > .product-map-shared) { flex: none; }
 .product-map-detail-type {
  padding: 2px 7px; border-radius: 6px; background: var(--ia-surface); border: 1px solid var(--ia-line);
 }

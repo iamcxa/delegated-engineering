@@ -13,7 +13,7 @@ import { SharedParentsBadge } from './SharedParentsBadge'
 import type { TreeModel } from './TechTreeView'
 import { cardChips, type Chips } from '../../lib/tech-tree.mjs'
 import { openBlockers } from '../../lib/blueprint-list.mjs'
-import { partsWords } from '../../lib/timeline.mjs'
+import { mapSays, partsWords, type Says } from '../../lib/timeline.mjs'
 
 const searchQueryByEditor = new WeakMap<Editor, ReturnType<typeof atom<string>>>()
 
@@ -114,6 +114,14 @@ export function treeDataSignal(editor: Editor) {
   treeDataByEditor.set(editor, created)
   signal = created
  }
+ return signal
+}
+
+// How every card stands, worked out once: the whiteboard, 全圖, the paths and the details all say this.
+const saysByEditor = new WeakMap<Editor, { get: () => Record<string, Says> }>()
+export function saysSignal(editor: Editor) {
+ let signal = saysByEditor.get(editor)
+ if (!signal) saysByEditor.set(editor, signal = computed('what the cards say', () => mapSays(treeDataSignal(editor).get(), columnsOf(editor).faces.get())))
  return signal
 }
 
@@ -294,7 +302,7 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
   const query = productMapSearchQuery(this.editor).get()
   const searchMatch = query.trim() ? cardMatchesSearchQuery(this.editor, card.card, query) : true
   const chosen = levelsOf(this.editor).way.get().slice(1).includes(pageId(card.card) as never)
-  const { chips, blockers } = treeDataSignal(this.editor).get()
+  const { chips } = treeDataSignal(this.editor).get()
   const { faces, added, drafts } = columnsOf(this.editor), known = faces.get()
   const half = drafts.get()[card.card]?.trim()
   const face = known[card.card]
@@ -303,8 +311,8 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
    data-look={face?.look} data-search-match={searchMatch ? undefined : 'false'} data-space={space}
    data-map-card={card.card}>
    <SharedParentsBadge parents={parents} className="product-map-card-shared" stopPropagation />
-   <CardFace card={card.card} doors={cardDoors(this.editor)} title={card.renderedText} face={face} offer={half ? chosen ? undefined : 'half' : added.get()?.card === card.card ? 'undo' : undefined} parts={parts.length ? partsWords(parts) : undefined} blockers={blockers[card.card] ?? []} moves={known[card.board]?.moves}
-    chips={chips[card.card]} workload={workload} locale={locale} />
+   <CardFace card={card.card} doors={cardDoors(this.editor)} title={card.renderedText} face={face} offer={half ? chosen ? undefined : 'half' : added.get()?.card === card.card ? 'undo' : undefined} parts={parts.length ? partsWords(parts) : undefined} says={saysSignal(this.editor).get()[card.card]}
+    workload={workload} locale={locale} />
   </CardBox>
  }
 }

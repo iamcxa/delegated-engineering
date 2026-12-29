@@ -19,11 +19,10 @@ import { BlueprintList } from './BlueprintList'
 import { GoalsTimeline, type TimelinePlace } from './GoalsTimeline'
 import { keptIdeas } from './GoalsFolder'
 import { cardChips, compactLayout } from '../../lib/tech-tree.mjs'
-import { mapSays } from '../../lib/timeline.mjs'
 import { listRows, Unpublished, viewCounts, type ListView, type Written } from '../../lib/blueprint-list.mjs'
 import { refusalLine, type Link } from './dependency-lines'
 import {
- formatWorkloadDisplay, treeDataSignal, statusSegments, statusForId, parentNamesForCard, productMapSearchQuery, readBatchSettings, readProjectedStoreGraph,
+ formatWorkloadDisplay, saysSignal, treeDataSignal, statusSegments, statusForId, parentNamesForCard, productMapSearchQuery, readBatchSettings, readProjectedStoreGraph,
 } from './product-map-note-tools'
 import {
  normalView, productMapControls, ProductMapBatchPanel, ProductMapCommandPalette,
@@ -41,7 +40,7 @@ import { cardDoors } from './CardFace'
 import { GoalsBet, monthDay } from './GoalsBet'
 import { guardCards, waitWithReplays } from './cards'
 import { choosePages, joinLevels, levelsOf, linked, onReplayBeside, showBox, showColumn, takeWay, workOn, type On } from './levels'
-import { useLooking, type Shown as Told } from './looking'
+import { drawnCards, useLooking, type Shown as Told } from './looking'
 import { LevelHeading } from './LevelHeading'
 import { GoneLine, HeldNote, LeftLine, type Taking } from './TakenAway'
 import { MapButton, MapInput, MapLocaleProvider, MapPanel, type MapIconName } from './ProductMapUI'
@@ -1274,8 +1273,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   const ahead = aheadRef.current.get(card)
   return ahead && ahead.revision > canvasRevision ? ahead : undefined
  }
- const faces = useValue('what the cards say', () => columnsOf(editor).faces.get(), [editor])
- const says = useMemo(() => mapSays(treeData, faces), [treeData, faces])
+ const says = useValue('what the cards say', () => saysSignal(editor).get(), [editor])
  // 可直接做 is said of no card that says itself what it waits for.
  const ready = (chips: typeof treeData.chips) => Object.fromEntries(Object.entries(chips).map(([id, card]) => [id, card.startable && says[id]?.lines.length ? { ...card, startable: false } : card]))
  const listData = useMemo(() => {
@@ -1523,12 +1521,13 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  }
  // 全圖 draws a card once, under one of its boards.
  const treeUnder = useMemo(() => treeSel ? compactLayout(treeData.model).positions[treeSel]?.parent : undefined, [treeData.model, treeSel])
+ const shownCards = useMemo(() => drawnCards(view, { model: treeData.model, list: listData.model, record: goalsRead.record }), [view, treeData, listData, goalsRead.record])
  useLooking(editor, {
   view, panel: leftPanel, detail: detail?.card ?? null,
   boards: path.map(cardOfPage), beside: levels.slice(path.length).map(cardOfPage),
   focus: view === 'tree' ? focusCard : null, targets: view === 'tree' ? targets : [],
   selected: view === 'tree' ? treeSel ? [{ card: treeSel, board: treeUnder }] : [] : covering,
- }, listData.model.cards)
+ }, shownCards)
  const agentHeld = detailHeld || createForm !== null || line !== undefined || isBusy
  useEffect(() => {
   if (!agentView || agentHeld || agentView.at <= appliedAtRef.current) return

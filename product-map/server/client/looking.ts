@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { Box, getArrowBindings, react, renderPlaintextFromRichText, TAB_ID, type Editor, type TLArrowShape, type TLPageId, type TLShape, type TLShapeId } from 'tldraw'
-import { projectedNoteMeta } from '../../lib/product-map.mjs'
+import { projectedNoteMeta, star } from '../../lib/product-map.mjs'
 import { levelShift, levelsOf } from './levels.ts'
 
 // A drawing says what it is, its words, what an arrow joins, what a frame or a group holds, and what it lies over: a ring round a card has no words of its own.
@@ -82,20 +82,26 @@ async function takePicture(editor: Editor) {
 // What the page sends stays below what the service takes.
 const LIMIT = 250_000
 type Open = { view: string; boards: string[]; beside: string[]; focus: string | null; targets: string[]; detail: string | null; selected: Shown[]; [key: string]: unknown }
-type Card = { id: string; text: string; state: string | null }
+type Card = { id: string; text: string; state?: string | null }
 
-// What he has open and selected at this moment, with the words the page shows for every card it names: the map file may say something else by now.
+// Each view tells the words it draws: the timeline reads the map file itself, and the list is ahead of the canvas after his yes.
+export function drawnCards(view: string, { model, list, record }: { model: { title: string; cards: Card[] }; list: { cards: Card[] }; record: { goals: Card[]; bets: Card[] } | null }): Card[] {
+ const cards = view === 'time' ? [...record?.goals ?? [], ...record?.bets ?? []].map(({ id, text }) => ({ id, text })) : view === 'list' ? list.cards : model.cards
+ return [{ id: star, text: model.title }, ...cards]
+}
+
+// What he has open and selected at this moment, with the words the open view draws for every card it names: the map file may say something else by now. A view that draws no state names none.
 export function lookOf(editor: Editor, open: Open, cards: Card[]) {
  const board = open.view === 'board', all: Thing[] = board ? selectedThings(editor) : open.selected
  const total = board ? editor.getSelectedShapeIds().length : all.length, byId = new Map(cards.map(card => [card.id, card]))
  for (let n = all.length; ; n >>= 1) {
-  const words: Record<string, { text: string; state: string | null }> = {}
+  const words: Record<string, { text: string; state?: string | null }> = {}
   const name = (id?: string | null) => { const card = id && byId.get(id); if (card) words[card.id] = { text: card.text, state: card.state } }
   const names = (thing?: Thing) => { if (!thing) return; if ('card' in thing) { name(thing.card); name(thing.board) } else [thing.from, thing.to, ...thing.holds ?? [], ...thing.over ?? []].forEach(names) }
   const selected = all.slice(0, n)
   selected.forEach(names);
   [...open.boards, ...open.beside, ...open.targets, open.focus, open.detail].forEach(name)
-  const look = { ...open, tab: TAB_ID, selected, words, ...(n < total && { left_out: total - n }) }
+  const look = { ...open, tab: TAB_ID, at: Date.now(), selected, words, ...(n < total && { left_out: total - n }) }
   if (!n || new Blob([JSON.stringify(look)]).size < LIMIT) return look
  }
 }
@@ -128,7 +134,9 @@ export function useLooking(editor: Editor, open: Open, cards: Card[]) {
  }), [editor])
  useEffect(() => {
   const asked = (event: Event) => {
-   const { picture } = (event as CustomEvent).detail ?? {}
+   const { look: key, picture } = (event as CustomEvent).detail ?? {}
+   // At once, with what is on the screen now: an agent waits for it.
+   if (typeof key === 'string') void post('look', { ...report(), asked: key }).catch(() => {})
    if (typeof picture !== 'string') return
    // Both of the same moment: he may go on while the picture is drawn.
    const look = report(), drawn = look.view === 'board' ? takePicture(editor) : Promise.resolve(null)
