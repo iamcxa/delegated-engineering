@@ -224,8 +224,12 @@ def copy_locations(old_pairs, base_files, head_files, renames):
                 mapped.append((first + old_start - new_start, last + old_start - new_start))
             if tag == "equal":
                 retained += last - first + 1
-        known = {old_span for old_span in by_path[renames.get(path, path)]
-                 if any(first <= old_span[2] and last >= old_span[1] for first, last in mapped)}
+        known = {}
+        for old_span in by_path[renames.get(path, path)]:
+            covered = {line for first, last in mapped
+                       for line in range(max(first, old_span[1]), min(last, old_span[2]) + 1)}
+            if covered:
+                known[old_span] = covered
         return known, retained, inserted
 
     return map_span
@@ -244,8 +248,10 @@ def copy_faults(old, new, base_files, head_files, renames):
         for first, second in sorted(pairs):
             old_first, first_lines, first_insert = map_span(first)
             old_second, second_lines, second_insert = map_span(second)
-            previous = max((length(left, right) for left in old_first for right in old_second
-                            if frozenset((left, right)) in old_pairs), default=0)
+            inherited = [(left, right) for left in old_first for right in old_second
+                         if frozenset((left, right)) in old_pairs]
+            previous = min(len(set().union(*(old_first[left] for left, _ in inherited))),
+                           len(set().union(*(old_second[right] for _, right in inherited))))
             if first_lines > second_lines:
                 first, second = second, first
                 first_insert, second_insert = second_insert, first_insert

@@ -35,6 +35,12 @@ def copy_sample():
     return "values = {}\n" + "".join(f"values[{i}] = ('value', {i}, {i + 9})\n" for i in range(10))
 
 
+def copy_extension():
+    return "".join(f"def extra_{i}(left, right):\n"
+                   f"    total = left * {i} + right\n"
+                   f"    return [total, left - right, {i}]\n\n" for i in range(12))
+
+
 def ci_checks(rows):
     return {key: (check.tool, check.place, excluded)
             for key, (check, excluded) in rows.items() if check.state == "ci"}
@@ -57,6 +63,10 @@ class CodeChecks(unittest.TestCase):
         file = self.repo / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(content)
+
+    def write_copies(self, left, right):
+        self.write("a.py", left)
+        self.write("b.py", right)
 
     def commit(self):
         self.git("add", "-A")
@@ -146,8 +156,7 @@ class CodeChecks(unittest.TestCase):
     def test_edits_to_existing_copies_pass(self):
         self.write(".code-checks.json", settings("jscpd"))
         sample = copy_sample()
-        self.write("a.py", sample)
-        self.write("b.py", sample)
+        self.write_copies(sample, sample)
         base = self.commit()
         edited = sample.replace("('value', 5, 14)", "('value', 5, 99)")
         rewritten = sample.replace("values", "entries")
@@ -157,27 +166,36 @@ class CodeChecks(unittest.TestCase):
                                   ("same-length rewrite", rewritten, rewritten),
                                   ("shared tail", extended, extended), ("indentation", indented, sample)):
             with self.subTest(edit=name):
-                self.write("a.py", left)
-                self.write("b.py", right)
+                self.write_copies(left, right)
                 self.check(0, base, self.commit())
 
     def test_large_growth_before_or_after_an_old_copy_is_refused(self):
         self.write(".code-checks.json", settings("jscpd"))
         sample = copy_sample()
-        paths = ("a.py", "b.py")
-        for path in paths:
-            self.write(path, sample)
+        self.write_copies(sample, sample)
         base = self.commit()
-        block = "".join(f"def extra_{i}(left, right):\n"
-                        f"    total = left * {i} + right\n"
-                        f"    return [total, left - right, {i}]\n\n" for i in range(12))
+        block = copy_extension()
         tail = [f"values[{i}] = ('extra', {i}, {i + 9})\n" for i in range(10, 15)]
         cases = (("before", block + sample, 1), ("after", sample + block, 1),
                  ("four lines", sample + "".join(tail[:4]), 0), ("five lines", sample + "".join(tail), 1))
         for position, new, expected in cases:
             with self.subTest(position=position):
-                for path in paths:
-                    self.write(path, new)
+                self.write_copies(new, new)
+                self.check(expected, base, self.commit())
+
+    def test_join_or_split_of_old_copies_counts_only_new_copied_lines(self):
+        self.write(".code-checks.json", settings("jscpd"))
+        sample, extension = copy_sample(), copy_extension()
+        joined = sample + "x = 1\n" + extension
+        separated = sample + "y = ['other', 3]\n" + extension
+        expanded = joined + extension.replace("extra_", "fresh_").replace("total", "amount")
+        cases = (("join", separated, joined, joined, 0), ("split", joined, joined, separated, 0),
+                 ("join with growth", separated, expanded, expanded, 1))
+        for name, old_right, new_left, new_right, expected in cases:
+            with self.subTest(case=name):
+                self.write_copies(joined, old_right)
+                base = self.commit()
+                self.write_copies(new_left, new_right)
                 self.check(expected, base, self.commit())
 
     def test_copy_of_a_new_block_is_refused_even_if_an_old_pair_is_removed(self):
