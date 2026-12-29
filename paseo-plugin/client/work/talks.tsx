@@ -6,7 +6,7 @@ import { discussionRead, type Talk, type Talks } from '../../shared/discussion.t
 import { IconButton } from './acts.tsx';
 import { useFollowing } from './following.tsx';
 import { PopView } from './frame.tsx';
-import { clock, whoOf } from './model.ts';
+import { asTitled, calledOf, clock } from './model.ts';
 import { Arrow, Press, Words, useScreen, type Said } from './parts.tsx';
 import { AllLine, Empty, More, Numbered, Row, Small } from './rows.tsx';
 import { useKept } from './stack.tsx';
@@ -32,7 +32,11 @@ export function useTalks(limit: number, wanted = true): Talks | undefined {
 
 export function useTalker(agents: Talks['agents'] = {}) {
   const { say, work } = useScreen();
-  return (id: string) => whoOf(work, id) ?? agents[id]?.name ?? say('anAgent');
+  return (id: string) => {
+    // The record of talks knows an agent by the title of its conversation alone.
+    const title = agents[id]?.name;
+    return calledOf(work, id, say) ?? (title ? asTitled(title, say) : say('anAgent'));
+  };
 }
 // An entry of the record as something he can go on from.
 export function useSaid(agents: Talks['agents'] = {}) {

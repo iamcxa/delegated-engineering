@@ -39,7 +39,11 @@ async function rowsOf(
 ) {
   const parts = { waits: questions, elsewhere: [], idle: [], gone: [], sent: [] };
   let round: whose.Round = { ...parts, live: parts };
-  const order: { current?: object } = {};
+  // What the provider keeps between two drawings, and what it does after one.
+  const refs: { current: unknown }[] = [];
+  let nth = 0;
+  let effects: (() => unknown)[] = [];
+  let counting: string[] = [];
   const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
   let work = workOf({ questions, people, ...there });
   let standsOf: StandsOf = () => stands;
@@ -47,9 +51,9 @@ async function rowsOf(
     react: {
       createContext: () => ({}),
       useContext: () => round,
-      ...{ useEffect: nothing, useState: (first: unknown) => [first, nothing] },
-      // The one that starts empty holds the order he sees.
-      useRef: (current: unknown) => (current === undefined ? order : { current }),
+      useEffect: (effect: () => unknown) => effects.push(effect),
+      useState: (first: unknown) => [first, nothing],
+      useRef: (current: unknown) => (refs[nth++] ??= { current }),
     },
     'react/jsx-runtime': jsx,
     'react-native': { View: 'View' },
@@ -85,7 +89,11 @@ async function rowsOf(
       ...{ PopView: 'PopView', useTurnTo: nothing, useGoOnTo: nothing, useStoodOn: nothing, besideOf: nothing },
     },
     './counting.tsx': {
-      ...{ useWays: () => [], isRunning: nothing, Numeral: ({ id }: { id: string }) => id },
+      useWays: () =>
+        work.boards.questions.filter(({ id }) => counting.includes(id)).map(question => ({ question, ways: ['held'] })),
+      isRunning: () => true,
+      AnswerRow: ({ question }: { question: Question }) => question.id,
+      Numeral: ({ id }: { id: string }) => id,
     },
     './card.tsx': { Card: 'Card', Head: ({ name }: { name: string }) => name },
     './stack.tsx': { useLeft: nothing },
@@ -108,9 +116,12 @@ async function rowsOf(
   } as Record<string, (props: object) => unknown>;
   const shown = (view: string, props: object = {}) => read(views[view](props));
   // The page as the panel itself sorts the questions.
-  const page = (still = false) => {
+  const page = (still = false, over = { current: false }) => {
     const { RoundProvider } = waiting as { RoundProvider: (props: object) => { props: { value: whose.Round } } };
-    round = RoundProvider({ still }).props.value;
+    nth = 0;
+    effects = [];
+    round = RoundProvider({ still, over }).props.value;
+    for (const effect of effects) effect();
     return shown('WaitingCard');
   };
   const answered = () => {
@@ -123,6 +134,10 @@ async function rowsOf(
   };
   return Object.assign(shown, {
     ...{ page, answered, become },
+    // The ones whose answers he can still take back.
+    count: (...ids: string[]) => {
+      counting = ids;
+    },
     asked: () => (waiting as { useAsked: () => view.Asked }).useAsked(),
     states: (asked: view.Asked) => view.piecesOf(work, everywhere, asked).map(({ state }) => state),
     round: () => round,
@@ -239,6 +254,7 @@ const states: Record<string, State> = {
   failed: { given: { state: 'failed' }, counts: true },
   'an option': { given: { choice: 'A' }, settled: true },
   'an option nobody got': { given: { choice: 'A', state: 'gone' }, counts: true },
+  'an option, its reader gone': { given: { choice: 'A', to: 'nobody here' }, counts: true },
   // These two are open, in groups of their own beside the number.
   old: { more: long },
   gone: { more: { by: 'nobody here' } },
@@ -349,6 +365,44 @@ test('one of his own that comes while he looks stands behind those of others, so
   shown.page(true);
   const heads = shown('AsksView').filter(text => /^(Q\d|asks(Others|More).*)$/.test(text));
   assert.deepEqual(heads, ['Q1', 'asksOthers 1', 'Q2', 'asksMore 1', 'Q3']);
+});
+
+test('every row that counted down stays on the card until all of them fold together', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const four = ['Q1', 'Q2', 'Q3', 'Q4'].map(id => question({ id, key: `shed#${id}` }));
+  const shown = await rowsOf([]);
+  const over = { current: true };
+  const idsAfter = (sent: string[], counts: string[]) => {
+    shown.count(...counts);
+    shown.become({ questions: four }, ({ id }) => ({
+      reach: sent.includes(id) ? 'sent' : counts.includes(id) ? 'held' : 'open',
+    }));
+    return shown.page(false, over).filter(text => /^Q\d$/.test(text));
+  };
+  const all = ['Q1', 'Q2', 'Q3', 'Q4'];
+  assert.deepEqual(idsAfter([], ['Q1', 'Q2', 'Q3']), all);
+  assert.deepEqual(idsAfter(['Q1'], ['Q2', 'Q3']), all);
+  assert.deepEqual(idsAfter(['Q1', 'Q2', 'Q3'], []), all);
+  t.mock.timers.tick(5000);
+  assert.deepEqual(idsAfter(['Q1', 'Q2', 'Q3'], []), all, 'the pointer is over the panel');
+  over.current = false;
+  t.mock.timers.tick(5000);
+  assert.deepEqual(idsAfter(['Q1', 'Q2', 'Q3'], []), ['Q4']);
+});
+
+test('a row says that an answer went out also when its reader is gone since', async () => {
+  for (const [state, told] of [
+    ['sent', 'sentGone'],
+    ['gone', 'nobodyGot'],
+  ] as const) {
+    const given = { said: 'Dark red', choice: 'A', words: null, state } as Given;
+    const rows = await rowsOf([row], everywhere, { reach: 'nobody', given });
+    const shown = rows('WaitingRow', { question: row });
+    assert.deepEqual(
+      shown.filter(part => ['sentGone', 'nobodyGot'].includes(part)),
+      [told],
+    );
+  }
 });
 
 test('a group whose last question is on record while he looks keeps the row, and counts none', async () => {

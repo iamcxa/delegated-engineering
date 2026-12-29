@@ -311,6 +311,22 @@ test('nothing says that he sent an answer before it went out', async () => {
   }
 });
 
+test('an option that went out stays sent when its reader is gone since; only one that nobody got is told so', async () => {
+  for (const [state, waits, head, line] of [
+    ['sent', true, 'youSent', 'backGone'],
+    ['sent', false, 'youSent', 'sentGone'],
+    ['gone', true, 'nobodyHas', 'nobody'],
+  ] as const) {
+    const given = sentHere(state, { choice: 'A', to: 'someone gone' });
+    const shown = await popUpOf('WaitingView', question({ waits }), given, '', 'nobody');
+    const told = ['youSent', 'nobodyHas', 'backGone', 'sentGone', 'nobody'];
+    assert.deepEqual(
+      shown.filter(part => told.includes(part)),
+      [head, line],
+    );
+  }
+});
+
 test('what copies an answer calls it an answer, since a chosen option is not what he wrote', async () => {
   const chosen = { said: 'Dark', choice: 'A' };
   for (const given of [sentHere('sent', { ...chosen, unsure: true }), sentHere('gone', chosen)]) {
@@ -588,12 +604,13 @@ test('the next question is the first that still waits by the newest read, in the
   const after = async (from: Question, seen: Question[], now: Question[]) => {
     const nothing = () => null;
     let reading = seen;
-    let ref: object | undefined;
+    const refs: object[] = [];
+    let nth = 0;
     const opened: { question: Question }[] = [];
     const shared = {
       react: {
         ...{ createContext: () => ({}), useEffect: nothing, useState: (value: unknown) => [value, nothing] },
-        useRef: (current: unknown) => (ref ??= { current }),
+        useRef: (current: unknown) => (refs[nth++] ??= { current }),
       },
       'react/jsx-runtime': jsx,
       ...{
@@ -622,6 +639,7 @@ test('the next question is the first that still waits by the newest read, in the
     const { RoundProvider } = (await compiled('waiting-list.tsx', shared)) as { RoundProvider: Provider };
     RoundProvider({ still: true });
     reading = now;
+    nth = 0;
     const round = RoundProvider({ still: true }).props.value;
     const { WaitingView } = (await compiled('waiting.tsx', {
       ...shared,

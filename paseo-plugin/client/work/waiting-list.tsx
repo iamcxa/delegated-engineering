@@ -17,7 +17,8 @@ import { belongsTo } from './view.ts';
 import { isGone, placed, roundOf, type Round } from './whose.ts';
 import type { Say } from './words.ts';
 
-const RoundContext = createContext<Round | null>(null);
+// `counted`: the questions whose answers counted down since the rows last folded.
+const RoundContext = createContext<(Round & { counted: Set<string> }) | null>(null);
 export const RoundCarrier = RoundContext.Provider;
 export function useRound() {
   const round = useContext(RoundContext);
@@ -64,12 +65,14 @@ export function RoundProvider({
   const shown = belongsTo(place);
   const wrote = new Set(rows.filter(row => isBack(row, reach(row).given)).map(row => row.key));
   const now = roundOf(work, rows, sent, shown, place.kind === 'work', wrote);
-  const running = useWays().some(({ ways }) => isRunning(ways));
-  const stays = useStays(running, over);
+  const counting = useWays().filter(({ ways }) => isRunning(ways));
+  const stays = useStays(counting.length > 0, over);
+  const counted = useRef(new Set<string>());
+  counted.current = new Set(stays ? [...counted.current, ...counting.map(({ question }) => question.key)] : []);
   const busy = still || stays;
   const round = placed(now, busy ? kept.current : undefined);
   kept.current = busy ? round : undefined;
-  return <RoundContext.Provider value={round}>{children}</RoundContext.Provider>;
+  return <RoundContext.Provider value={{ ...round, counted: counted.current }}>{children}</RoundContext.Provider>;
 }
 
 // The questions a step can wait for: each makes its step his to move, until he has answered it. An answer that did not
@@ -112,7 +115,8 @@ function notedOf(steps: Of[], noted: Map<string, Noted>) {
 function useReachBit() {
   const { say } = useScreen();
   return (reach: Reach, given?: Given): Bit => {
-    if (reach === 'nobody' || given?.state === 'gone') return { text: say('nobodyGot'), tone: 'danger' };
+    if (given?.state === 'gone') return { text: say('nobodyGot'), tone: 'danger' };
+    if (reach === 'nobody') return { text: say('sentGone'), tone: 'danger' };
     if (given?.unsure) return { text: say('unsureRow'), tone: 'danger' };
     if (isUnknown(reach)) return say(reach);
     return reach === 'held' ? say('canTakeBack') : given && wordsIn(say, given);
@@ -272,8 +276,8 @@ export function AskBlock({ questions }: { questions: Question[] }) {
 }
 
 const few = 3;
-// The rows that stand on the page itself: the first three, but always what counts down there (`must`) and the one to
-// begin with, also when they are more than three.
+// The rows that stand on the page itself: the first three, but always what counts down there or did until they fold
+// together (`must`) and the one to begin with, also when they are more than three.
 export function firstRows<Row>(rows: Row[], must: (row: Row) => boolean) {
   const wanted = rows.filter(must);
   const more = rows.filter(row => !must(row)).slice(0, Math.max(0, few - wanted.length));
@@ -313,11 +317,11 @@ function AllAsks({ shown }: { shown: Question[] }) {
 // What waits for him, whoever asked: the first of it with the one button of the page, and one line to all of it.
 export function WaitingCard() {
   const { place, say } = useScreen();
-  const { waits, live } = useRound();
+  const { counted, waits, live } = useRound();
   const { asks, noted } = useAsked();
   const left = live.waits.filter(row => asks.has(row.key));
   const first = waits.find(row => left.includes(row));
-  const counting = new Set(useWays().map(({ question }) => question.key));
+  const counting = new Set([...counted, ...useWays().map(({ question }) => question.key)]);
   const shown = firstRows(waits, row => row === first || counting.has(row.key));
   // The filter is on one agent, and these are not its own alone.
   const mixed = left.length > 0 && place.kind === 'mine' && !left.every(belongsTo(place));

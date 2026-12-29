@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -27,16 +29,58 @@ test('a talk keeps its number, and no other one gets it, also when the record dr
 });
 
 test('two panes at once never give one number twice', async t => {
-  const { open, path } = await storeAt(t);
+  const { open } = await storeAt(t);
   const [one, other] = [open(), open()];
   one.of([talk('a', 1)]);
   const both = [one.of([talk('a', 1), talk('b', 2)]), other.of([talk('a', 1), talk('c', 3)])];
   assert.deepEqual([both[0].b, both[1].c], [2, 3]);
-  // Another Paseo on this computer is at it: the talk stands without one until the next read.
-  await writeFile(`${path}.lock`, '');
-  assert.deepEqual([one.of([talk('d', 4)]).d, one.of([talk('d', 4)]).a], [undefined, 1]);
-  await rm(`${path}.lock`);
-  assert.equal(other.of([talk('d', 4)]).d, 4);
+});
+
+// Another Paseo that stops right before it writes the highest number, until it is told to go on.
+const stopping = `
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+const { url, path, talks } = JSON.parse(process.argv[1]);
+const write = fs.writeFileSync;
+fs.writeFileSync = (file, ...rest) => {
+  if (String(file).endsWith('.last.new')) {
+    process.stdout.write('stopped');
+    while (!fs.existsSync(path + '.go')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+  return write(file, ...rest);
+};
+syncBuiltinESMExports();
+const { TalkNumbers } = await import(url);
+new TalkNumbers(path).of(talks);
+`;
+test('a Paseo that stops while it gives a number and goes on much later never gives one that another gave', async t => {
+  for (const ends of [false, true]) {
+    await t.test(ends ? 'it never goes on' : 'it goes on', { timeout: 20_000 }, async t => {
+      const { folder, open, path } = await storeAt(t);
+      open().of([talk('a', 1)]);
+      const url = new URL('../server/talk-numbers.ts', import.meta.url).href;
+      const told = JSON.stringify({ url, path, talks: [talk('b', 2)] });
+      const other = spawn(process.execPath, ['--input-type=module', '-e', stopping, told]);
+      t.after(() => other.kill('SIGKILL'));
+      await once(other.stdout, 'data');
+      const long = new Date(at(0));
+      for (const file of await readdir(folder))
+        if (file.includes('.lock')) await utimes(join(folder, file), long, long);
+      const both = [talk('a', 1), talk('c', 3)];
+      open().of(both);
+      assert.deepEqual({ ...open().of(both) }, { a: 1 });
+      const over = once(other, 'exit');
+      if (ends) other.kill('SIGKILL');
+      else await writeFile(`${path}.go`, '');
+      await over;
+      const numbers = { ...open().of([...both, talk('b', 2)]) };
+      assert.deepEqual(numbers, { a: 1, b: 2, c: 3 });
+      assert.deepEqual(
+        (await readdir(folder)).filter(file => file.includes('.lock')),
+        [],
+      );
+    });
+  }
 });
 
 test('a list that is lost or damaged hides nothing and never begins at 1 again', async t => {
@@ -44,6 +88,7 @@ test('a list that is lost or damaged hides nothing and never begins at 1 again',
     ['lost', (path: string) => rm(path)],
     ['damaged', (path: string) => writeFile(path, '{"version":1,"num')],
     ['of a newer version', (path: string) => writeFile(path, '{"version":2,"numbers":{}}')],
+    ['with one number twice', (path: string) => writeFile(path, '{"version":1,"numbers":{"a":1,"b":1}}')],
   ] as const) {
     await t.test(name, async t => {
       const { folder, open, path, later, said } = await storeAt(t);
@@ -62,11 +107,22 @@ test('a list that is lost or damaged hides nothing and never begins at 1 again',
 });
 
 test('with a damaged list and no highest number nothing new gets one, and nothing is thrown away', async t => {
-  const { open, path, said } = await storeAt(t);
-  open().of([talk('a', 1)]);
-  await rm(`${path}.last`);
-  await writeFile(path, 'damaged');
-  assert.deepEqual({ ...open().of([talk('a', 1), talk('b', 200)]) }, {});
-  assert.equal(await readFile(path, 'utf8'), 'damaged');
-  assert.ok(said() > 0);
+  for (const last of [undefined, ' ', '', '0', '-2', '1.5', '2 3', '0x2'])
+    for (const list of ['damaged', '{"version":1,"numbers":{"a":1,"b":1}}', '{"version":1,"numbers":{}}']) {
+      const { open, path, said } = await storeAt(t);
+      open().of([talk('a', 1), talk('b', 2)]);
+      if (last === undefined) await rm(`${path}.last`);
+      else await writeFile(`${path}.last`, last);
+      await writeFile(path, list);
+      assert.deepEqual({ ...open().of([talk('a', 1), talk('b', 2), talk('c', 200)]) }, {}, `${last} ${list}`);
+      assert.equal(await readFile(path, 'utf8'), list);
+      assert.ok(said() > 0);
+    }
+});
+
+test('a list that is whole tells the highest number itself when the file for that is damaged', async t => {
+  const { open, path } = await storeAt(t);
+  open().of([talk('a', 1), talk('b', 2)]);
+  await writeFile(`${path}.last`, ' ');
+  assert.deepEqual({ ...open().of([talk('c', 3)]) }, { a: 1, b: 2, c: 3 });
 });

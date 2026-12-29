@@ -17,21 +17,26 @@ const none: Entry[] = [];
 const change = (entries: Entry[], next: (last: Entry) => Entry) =>
   entries.map((entry, index) => (index === entries.length - 1 ? next(entry) : entry));
 const deep = 3;
-// One pop-up more. One that stands open below already is gone back to, never opened twice; and with more than two ways
-// back the oldest falls out.
-export function opened(entries: Entry[], pop: Pop, y = 0): Entry[] {
+// A page that stands open already is gone back to, never opened twice, whatever way he comes to it.
+function backTo(entries: Entry[], pop: Pop): Entry[] | undefined {
   const at = entries.findIndex(entry => keyOf(entry.pop) === keyOf(pop));
-  if (at >= 0) return entries.slice(0, at + 1).map((entry, index) => (index === at ? { ...entry, pop } : entry));
+  return at < 0 ? undefined : change(entries.slice(0, at + 1), last => ({ ...last, pop }));
+}
+// One pop-up more; with more than two ways back the oldest falls out.
+export function opened(entries: Entry[], pop: Pop, y = 0): Entry[] {
+  const back = backTo(entries, pop);
+  if (back) return back;
   const left = change(entries, last => ({ ...last, kept: { ...last.kept, row: leftAt(pop), y } }));
   return [...left, { id: (entries.at(-1)?.id ?? 0) + 1, pop, kept: {} }].slice(-deep);
 }
 
+// Another one in the place of this: the way back stays what it was.
+export const turnedTo = (entries: Entry[], pop: Pop): Entry[] =>
+  backTo(entries, pop) ?? change(entries, last => ({ ...last, pop, kept: {} }));
 // He is done with this one: the next takes its place, and what it stood on stays. Without a next one he is back there;
 // the list of what waits has nothing more to show then.
 export const wentOn = (entries: Entry[], pop: Pop | null): Entry[] =>
-  pop
-    ? change(entries, last => ({ ...last, pop, kept: {} }))
-    : entries.slice(0, -1).filter(entry => entry.pop.kind !== 'asks');
+  pop ? turnedTo(entries, pop) : entries.slice(0, -1).filter(entry => entry.pop.kind !== 'asks');
 
 // The pop-ups of one turn; a new turn begins with none. Something that comes to the front beside the pane would lie
 // under them, so they step `aside` and wait there until he comes back to them, opens another page or puts them away.
@@ -61,8 +66,7 @@ export function useStack(turn: number, scrolled: RefObject<number>) {
       setAside(none);
     },
     putAway: () => setAside(none),
-    // Another one in the place of this: the way back stays what it was.
-    turnTo: (pop: Pop) => setStack(entries => change(entries, last => ({ ...last, pop, kept: {} }))),
+    turnTo: (pop: Pop) => setStack(entries => turnedTo(entries, pop)),
     back: () => setStack(entries => entries.slice(0, -1)),
     goOn: (pop: Pop | null) => setStack(entries => wentOn(entries, pop)),
     keep: ((name, value) =>

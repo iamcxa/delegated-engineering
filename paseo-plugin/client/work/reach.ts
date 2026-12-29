@@ -54,9 +54,10 @@ export const isMoving = ({ state, unsure }: Given) => !unsure && ['held', 'sendi
 export const isAnswered = (reach: Reach) => !['open', 'failed', 'back'].includes(reach);
 // Whether nothing about it is his to do now: an answer that nobody got is.
 export const isSettled = (reach: Reach) => isAnswered(reach) && reach !== 'nobody';
-// What stands over his answer: that he sent it neither while the host has it nor when nobody was there to get it.
-export function headOf({ state, choice }: Given, reach: Reach) {
-  if (state === 'gone' || reach === 'nobody') return 'nobodyHas';
+// What stands over his answer: that he sent it neither while the host has it nor when nobody was there to get it. One that
+// went out was sent, also when the one it went to is gone since.
+export function headOf({ state, choice }: Given) {
+  if (state === 'gone') return 'nobodyHas';
   if (state !== 'held' && state !== 'sending') return 'youSent';
   return choice === null ? 'youWrote' : 'yourAnswer';
 }

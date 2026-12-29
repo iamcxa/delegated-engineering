@@ -77,7 +77,7 @@ function OwnWords({ question }: { question: Question }) {
     <View
       style={{ backgroundColor: colors.surface1, borderRadius: 10, padding: 14, paddingVertical: 10, marginBottom: 8 }}
     >
-      {given && said(headOf(given, reach), sent)}
+      {given && said(headOf(given), sent)}
       <NotKnown reach={reach} />
       {given?.unsure && <Unsure given={given} />}
       {said(own ? 'youWrote' : 'youWroteNoted', texts)}

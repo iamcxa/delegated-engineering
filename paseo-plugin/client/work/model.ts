@@ -84,11 +84,12 @@ export const isTitled = (work: Work, by: string | null) => {
   const agent = by ? work.boards.people[by] : undefined;
   return !!by && !work.names[by] && !agent?.seat && !!agent?.name;
 };
+export const asTitled = (title: string, say: Say) =>
+  say('titled', { name: title.length > 16 ? `${title.slice(0, 16)}…` : title });
 // An agent as a line of words calls it.
 export function calledOf(work: Work, by: string | null, say: Say) {
   const name = whoOf(work, by);
-  if (!name || !isTitled(work, by)) return name;
-  return say('titled', { name: name.length > 16 ? `${name.slice(0, 16)}…` : name });
+  return name && isTitled(work, by) ? asTitled(name, say) : name;
 }
 
 export type Unit =

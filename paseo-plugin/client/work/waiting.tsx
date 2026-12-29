@@ -192,6 +192,10 @@ export function NotKnown({ reach }: { reach: Reach }) {
   return isUnknown(reach) && <Status text={say(reach)} loud={reach === 'unheard'} />;
 }
 
+// Whether nobody was there to get his answer, or the one that got it is gone since.
+const goneWord = ({ waits }: Question, { state }: Given): Word =>
+  state === 'gone' ? 'nobody' : waits ? 'backGone' : 'sentGone';
+
 // He wrote back, and the question still waits for his answer.
 function Again({ question, given }: { question: Question; given: Given }) {
   const { say, work } = useScreen();
@@ -221,7 +225,7 @@ function After({ question, given, reach }: { question: Question; given: Given; r
       {reach === 'sent' && !given.unsure && <Status text={say('sent')} />}
       {given.unsure && <Unsure given={given} />}
       {reach === 'received' && <Status text={say('received', { name })} />}
-      {reach === 'nobody' && <Nobody question={question} given={given} text={say('nobody')} />}
+      {reach === 'nobody' && <Nobody question={question} given={given} text={say(goneWord(question, given))} />}
       {reach === 'going' && <Status text={say('going')} />}
       {reach === 'asking' && <Status text={say('askingNow', { name })} />}
       {reach === 'back' && !given.unsure && <Again question={question} given={given} />}
@@ -319,7 +323,7 @@ function Sent({ question, given, reach }: { question: Question; given: Given; re
   return (
     <>
       {!question.waits && <Unsent question={question} />}
-      {loud && <Section name={say(reach === 'before' ? 'unsent' : headOf(given, reach))}>{after}</Section>}
+      {loud && <Section name={say(reach === 'before' ? 'unsent' : headOf(given))}>{after}</Section>}
       <Background question={question} />
       <FilesPart question={question} />
       <Section name={say(loud ? 'couldChoose' : 'yourAnswer')}>
@@ -374,7 +378,7 @@ export function WaitingView({ question }: { question: Question }) {
       ) : (
         <>
           {given && away && (
-            <Section name={say(given.state === 'closed' ? 'unsent' : headOf(given, reach))}>
+            <Section name={say(given.state === 'closed' ? 'unsent' : headOf(given))}>
               <After question={question} given={given} reach={reach} />
             </Section>
           )}
