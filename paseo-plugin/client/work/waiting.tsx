@@ -11,7 +11,7 @@ import { ago, answerText, choiceOf, clock, inOwnWords, sayings, sending, whoOf }
 import { Letter, Options } from './options.tsx';
 import { Words, his, useScreen, type Pop } from './parts.tsx';
 import { Pictures } from './pictures.tsx';
-import { isAnswered, isUnknown, type Reach } from './reach.ts';
+import { headOf, isAnswered, isHeard, isSettled, isUnknown, type Reach } from './reach.ts';
 import { Small } from './rows.tsx';
 import { useRound } from './waiting-list.tsx';
 import { nextIn, turnIn } from './whose.ts';
@@ -22,14 +22,14 @@ export const asPop = (question: Question): Pop => ({ kind: 'question', question 
 
 function useTurn(question: Question) {
   const reachOf = useReach();
-  return turnIn(useRound(), question.key, row => isAnswered(reachOf(row).reach));
+  return turnIn(useRound(), question.key, row => isSettled(reachOf(row).reach));
 }
 // After he sent one: the next that still waits comes by itself, and with none the pop-up closes. What he came from is
 // behind him then, so there is no way back to it.
 function useGoOn(question: Question) {
   const { open } = useScreen();
   const reachOf = useReach();
-  const next = nextIn(useRound(), question.key, row => isAnswered(reachOf(row).reach));
+  const next = nextIn(useRound(), question.key, row => isSettled(reachOf(row).reach));
   return () => {
     open(null);
     if (next) open(asPop(next));
@@ -77,8 +77,9 @@ export function Unsent({ question, held }: { question: Question; held?: Given })
   );
 }
 
-// Nobody has his words: he can copy them or, while the question waits, name another agent. Nothing goes out by itself.
-function Nobody({ question, given }: { question: Question; given: Given }) {
+// Nobody has his words, or the one that got them is gone: he can copy them or, while the question waits, name another
+// agent. Nothing goes out by itself.
+function Nobody({ question, given, text }: { question: Question; given: Given; text: string }) {
   const { colors, say, work } = useScreen();
   const { give } = useAnswering();
   const goOn = useGoOn(question);
@@ -91,7 +92,7 @@ function Nobody({ question, given }: { question: Question; given: Given }) {
     given.choice === null || given.choice === undefined ? 'handOwn' : words.trim() ? 'handBoth' : 'handLetter';
   return (
     <>
-      <Status text={say('nobody')} loud>
+      <Status text={text} loud>
         <Copy text={textIn(given)} />
         {hand && (
           <IconButton
@@ -201,6 +202,15 @@ export function NotKnown({ reach }: { reach: Reach }) {
   return isUnknown(reach) && <Status text={say(reach)} loud={reach === 'unheard'} />;
 }
 
+// He wrote back, and the question still waits for his answer.
+function Again({ question, given }: { question: Question; given: Given }) {
+  const { say, work } = useScreen();
+  if (given.state === 'closed') return <Copy text={textIn(given)} />;
+  if (given.state === 'gone') return <Nobody question={question} given={given} text={say('nobody')} />;
+  if (!isHeard(work, question, given)) return <Nobody question={question} given={given} text={say('backGone')} />;
+  return <Status text={say('backAgain')} />;
+}
+
 function After({ question, given, reach }: { question: Question; given: Given; reach: Reach }) {
   const { say, work, colors } = useScreen();
   const name = whoOf(work, given.to ?? question.by) ?? say('anAgent');
@@ -210,7 +220,7 @@ function After({ question, given, reach }: { question: Question; given: Given; r
       style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 10 }}
     >
       <Words as="small" tone="muted">
-        {say(reach === 'before' ? 'unsent' : 'youSent')}
+        {say(reach === 'before' || given.state === 'closed' ? 'unsent' : headOf(given))}
       </Words>
       {[given.said, given.words].map(
         text =>
@@ -224,7 +234,10 @@ function After({ question, given, reach }: { question: Question; given: Given; r
       {reach === 'sent' && !given.unsure && <Status text={say('sent')} />}
       {given.unsure && <Unsure given={given} />}
       {reach === 'received' && <Status text={say('received', { name })} />}
-      {reach === 'nobody' && <Nobody question={question} given={given} />}
+      {reach === 'nobody' && <Nobody question={question} given={given} text={say('nobody')} />}
+      {reach === 'going' && <Status text={say('going')} />}
+      {reach === 'asking' && <Status text={say('askingNow', { name })} />}
+      {reach === 'back' && !given.unsure && <Again question={question} given={given} />}
       {reach === 'before' && <Before question={question} given={given} />}
       {reach === 'otherwise' && <Recorded question={question} />}
     </View>
@@ -306,14 +319,21 @@ function Send({ question, shut }: { question: Question; shut: boolean }) {
   );
 }
 
+// `away`: something of his stands above the question. `sent`: it is his answer, so there is nothing to give any more.
+// `shut`: nothing else can go out yet. What he wrote without an option leaves him free to answer.
+function standOf({ waits }: Question, lost: boolean, given: Given | undefined, reach: Reach) {
+  const back = ['going', 'asking', 'back'].includes(reach);
+  const away = !!given && (isAnswered(reach) || back);
+  return { away, sent: away && !back && (!lost || !waits), shut: back ? given?.state === 'sending' : away };
+}
+
 // A question he can answer, one at a time, in the order of the list; or one he answered, and how far that is.
 export function WaitingView({ question }: { question: Question }) {
   const { say, work } = useScreen();
   const lost = useAnswering().lostOf(question);
   const { given, reach } = useReach()(question);
   const turn = useTurn(question);
-  const away = !!given && isAnswered(reach);
-  const sent = away && (!lost || !question.waits);
+  const { away, sent, shut } = standOf(question, lost, given, reach);
   const waited = say('waited', { time: ago(question.asked, work.at, say) });
   const answered = !!given && say('youAnsweredAt', { time: clock(given.at) });
   return (
@@ -327,10 +347,10 @@ export function WaitingView({ question }: { question: Question }) {
         unit: 'unitQuestion',
         beside: turn && besideOf(turn.rows, turn.at, asPop),
         list: { kind: 'asks' },
-        act: !sent && <Send question={question} shut={away} />,
+        act: !sent && <Send question={question} shut={shut} />,
       }}
     >
-      {sent ? (
+      {given && sent ? (
         <>
           {!question.waits && <Unsent question={question} />}
           <After question={question} given={given} reach={reach} />
@@ -341,7 +361,7 @@ export function WaitingView({ question }: { question: Question }) {
         </>
       ) : (
         <>
-          {away && <After question={question} given={given} reach={reach} />}
+          {given && away && <After question={question} given={given} reach={reach} />}
           <Ask question={question} failed={lost || reach === 'failed'} beside={away} />
         </>
       )}

@@ -7,9 +7,9 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { isOpen, reachOf, takenUp, type Reach } from '../client/work/reach.ts';
 import { Answers, type Answer, type Deliver } from '../server/answers.ts';
-import { answerText, handOverText, mayFollow, sendAnswer } from '../server/send-answer.ts';
+import { answerText, handOverText, isAtWork, mayFollow, sendAnswer } from '../server/send-answer.ts';
 import { WorkCommand, answerTo } from '../server/work.ts';
-import { boxOf, holdFor, idIn, optionOf, type AnswerTarget, type Given } from '../shared/answer.ts';
+import { boxOf, holdFor, idIn, optionOf, settling, type AnswerTarget, type Given } from '../shared/answer.ts';
 import { hasReader, isThere, type Question } from '../shared/work.ts';
 import { agent, at, projectWithBoard, question, workOf, workspace } from './work-harness.ts';
 
@@ -370,13 +370,93 @@ test('"received" needs this answer on the board; an asker that is gone means nob
   const his = recorded(null, `${words.trim().replace('\n', '\r\n')}\n`);
   assert.equal(reachOf(open, undefined, true), 'open');
   assert.equal(reachOf(open, kept('held'), true), 'held');
-  assert.equal(reachOf(open, kept('sending'), true), 'sent');
-  assert.equal(reachOf(open, kept('sent'), true), 'sent');
-  assert.equal(reachOf(open, kept('sent'), false), 'nobody');
-  assert.equal(reachOf(open, kept('gone'), true), 'nobody');
+  const option = { choice: 'A' };
+  assert.equal(reachOf(open, kept('sending', option), true), 'sent');
+  assert.equal(reachOf(open, kept('sent', option), true), 'sent');
+  assert.equal(reachOf(open, kept('sent', option), false), 'nobody');
+  assert.equal(reachOf(open, kept('gone', option), true), 'nobody');
   assert.equal(reachOf(open, kept('failed'), true), 'failed');
   assert.equal(reachOf(his, kept('sent'), false), 'received');
   assert.equal(reachOf(his, kept('closed'), true), 'before');
+});
+
+test('words without an option leave an open question his, except while its agent is at them', () => {
+  const rows: [Parameters<typeof kept>, boolean, boolean, Reach][] = [
+    [['sending'], true, true, 'going'],
+    [['sent'], true, true, 'asking'],
+    [['sent'], true, false, 'back'],
+    [['sent'], false, true, 'back'],
+    [['sent', { unsure: true }], true, true, 'back'],
+    [['gone'], false, false, 'back'],
+    [['closed'], true, false, 'back'],
+    [['sent', { choice: 'A' }], true, false, 'sent'],
+  ];
+  for (const [given, there, atWork, reach] of rows)
+    assert.equal(reachOf(question(), kept(...given), there, atWork), reach, JSON.stringify(given));
+});
+
+test('an agent is taken to be at what he sent while it runs in a turn that may have got it, for ten minutes', async t => {
+  const since = Date.parse(at(5));
+  t.mock.timers.enable({ apis: ['Date'], now: since });
+  const turn = (startedAt: string | null) => ({ status: 'running', activeTurn: { turnId: 't', startedAt } });
+  const rows: [string, object | null, boolean][] = [
+    ['steered into a turn under way', turn(at(1)), true],
+    ['began with it', turn(new Date(since + settling).toISOString()), true],
+    ['a later turn', turn(at(6)), false],
+    ['no time known', turn(null), false],
+    ['stopped', { status: 'idle' }, false],
+    ['waits for a permission', { ...turn(at(1)), pendingPermissions: [{}] }, false],
+    ['archived', { ...turn(at(1)), archivedAt: at(7) }, false],
+    ['gone', null, false],
+  ];
+  for (const [name, state, working] of rows)
+    assert.equal(await isAtWork(paseoWith(state).paseo, agent, since), working, name);
+  const long = paseoWith(turn(at(1))).paseo;
+  t.mock.timers.setTime(Date.parse(at(15)));
+  assert.equal(await isAtWork(long, agent, since), true);
+  const slow = isAtWork(long, agent, since);
+  t.mock.timers.setTime(Date.parse(at(15)) + 1);
+  assert.equal(await slow, false, 'Paseo took long to say so');
+  assert.equal(await isAtWork(long, agent, since), false, 'still in the same turn');
+});
+
+test('after words without an option another answer may follow, and the same words go out once more', async t => {
+  const people = { [agent]: { name: null, seat: null } };
+  const { send, sent } = paseoWith({});
+  const { answers } = await answersAt(t, (_, given, had) => send(given, had));
+  const press = async (next: Partial<Answer>) => {
+    const full = { ...answer, ...next };
+    const { refused } = await answers.give(target, full, last => mayFollow(people, question(), last));
+    t.mock.timers.tick(holdFor);
+    await settle(async () => refused || (await stateOf(answers)) === 'sent');
+    return refused;
+  };
+  assert.deepEqual(
+    [await press({}), await press({}), await press({ said: 'Dark red', choice: 'A' })],
+    [false, false, false],
+  );
+  assert.deepEqual([await press({}), sent.length], [true, 3], 'an option is his answer');
+});
+
+test('words of which nobody knows whether they arrived go out once, also after others that did arrive', async t => {
+  const paseo = [paseoWith({}, true), paseoWith({})];
+  const { answers } = await answersAt(
+    t,
+    (_, given, had) => (paseo.length > 1 ? paseo.shift() : paseo[0])?.send(given, had) ?? ('gone' as never),
+  );
+  const press = async (said: string, more: Partial<Answer> = {}) => {
+    const { refused } = await answers.give(target, { said, ...more }, () => true);
+    t.mock.timers.tick(holdFor);
+    await settle(async () => refused || (await stateOf(answers)) === 'sent');
+    return refused;
+  };
+  assert.deepEqual([await press(words), await press(words)], [false, true]);
+  assert.deepEqual(
+    [await press('Which one is cheaper?'), await press(words), await press(` ${words}\n`)],
+    [false, true, true],
+  );
+  assert.equal(await press('Which one is cheaper?'), false, 'those did arrive');
+  assert.equal(await press(words, { choice: 'A' }), false, 'an option is something else');
 });
 
 test('a question that waits no more offers no answer, and still shows how far one that went out got', () => {
@@ -459,13 +539,12 @@ test('an answer that broke off on its way is not sent again, by itself or by him
       assert.deepEqual([given.state, given.unsure, given.to], ['sent', true, to]);
       assert.deepEqual(
         [true, false].map(there => reachOf(question(), given, there)),
-        ['sent', 'sent'],
+        ['back', 'back'],
       );
       assert.equal(reachOf(recorded(null, words), { ...given, due: 0 }, true), 'otherwise');
       const { refused } = await answers.give(target, { said: words, to }, last => mayFollow({}, question(), last));
       t.mock.timers.tick(holdFor);
       assert.deepEqual([refused, sent.length], [true, 1]);
-      assert.equal(mayFollow({}, question(), { ...given, unsure: undefined }), true);
     });
   }
 });
@@ -489,7 +568,7 @@ function paseoWith(state: object | null, breaks = false) {
   } as unknown as Parameters<typeof sendAnswer>[0];
   const send = (given: Answer, had = false) =>
     sendAnswer(paseo, async () => question({ by: agent }))(target, given, had);
-  return { send, sent };
+  return { paseo, send, sent };
 }
 
 test('the asker gets the answer in the form Progress uses, with his words untouched', async () => {
