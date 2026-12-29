@@ -56,9 +56,10 @@ begin from a saved copy. `index.html#2` opens step 2, and so on;
   second, everything else is quiet.
 - What a step changed shows in the next; the last shows where to find it again.
 - The same thing (a row, a status) looks the same everywhere.
-- Actions are icons; what each does shows as a word on hover and focus, and
-  names it to screen readers. On touch, or when a reader at `look` misses the
-  icon, the word stands beside it. What is read or chosen: words.
+- An action is an icon with its word beside it. An icon stands alone only for
+  close, find and zoom, or repeated down a list when its word is in view once;
+  its name then shows on hover and focus and is there for screen readers. What
+  is read or chosen: words.
 - What opens or can be changed can be closed, cancelled and refreshed, and
   leaves the person where they were.
 - Every `Already there` and `Asked before` line is on the page where the line
@@ -77,8 +78,9 @@ knows nothing. Do I see at once why I am here, and what to press? Do two
 numbers or times disagree?
 Then two readers in clean sessions (new processes, not subagents) get only the
 `plain` pictures and the `Must know` questions, never the answers. A question
-that neither answers right changes the design. Ask them too, for each icon
-without a word: what happens when you press it? One miss: its word beside it.
+that neither answers right changes the design. Then show them each icon
+whose word is nowhere in view, cut out with nothing around it: what happens
+when you press it? One miss or guess: its word beside it.
 Optional: start new sessions, each playing another kind of person doing real
 tasks on the `?plain` page; write the right results first.
 Then repair all in one edit, run this again, open only what changed, put right
