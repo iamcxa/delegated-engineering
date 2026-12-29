@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,16 @@ def settings(*tools, leave=None):
 def branching(count):
     return ("def branching(value):\n" + "".join(f"    if value == {i}:\n        return {i}\n"
                                                for i in range(count)) + "    return -1\n")
+
+
+def ci_checks(rows):
+    checks = {}
+    for language, category, status in (row for row in rows if len(row) == 3):
+        match = re.fullmatch(r"in CI \(([^)]+)\)(?:; de check code leaves out: (.+))?", status)
+        if match:
+            excluded = tuple(match[2].split(", ")) if match[2] else ()
+            checks[language, category] = (match[1], excluded)
+    return checks
 
 
 class CodeChecks(unittest.TestCase):
@@ -137,12 +148,11 @@ class CodeChecks(unittest.TestCase):
         self.commit()
         install = self.de("code", "install")
         self.assertEqual(install.returncode, 0, install.stderr)
-        checks = {(row[0], row[1]): row[2] for row in self.show_rows() if len(row) == 3}
+        checks = ci_checks(self.show_rows())
         for language in ("TypeScript", "Python", "Shell"):
             for category in ("faults", "duplication"):
                 with self.subTest(language=language, category=category):
-                    self.assertEqual(checks[language, category],
-                                     "in CI (.github/workflows/code-checks.yml)")
+                    self.assertEqual(checks.get((language, category)), (".github/workflows/code-checks.yml", ()))
 
     def test_install_recognizes_existing_workflow_after_rename(self):
         self.write("entry.ts", "export const count = 1;\n")
@@ -160,7 +170,8 @@ class CodeChecks(unittest.TestCase):
     def test_show_marks_excluded_parts_and_language_coverage(self):
         self.write("active/index.ts", "export const count = 1;\n")
         self.write("archive/index.ts", "export const old = 1;\n")
-        self.write(".code-checks.json", settings("biome", leave={"archive": "migration pending"}))
+        leave = {"archive": "migration pending"}
+        self.write(".code-checks.json", settings("biome", leave=leave))
         self.write(".github/workflows/ci.yml", "jobs:\n  check:\n    steps:\n"
                    "      - run: bin/de check code HEAD^..HEAD\n"
                    "      - run: biome check .\n"
@@ -168,15 +179,16 @@ class CodeChecks(unittest.TestCase):
         self.commit()
         rows = self.show_rows()
         archive = next(row for row in rows if row[0] == "archive")
-        self.assertEqual(archive[-1], "left out (migration pending)")
-        checks = {(row[0], row[1]): row[2] for row in rows if len(row) == 3}
+        reason = re.fullmatch(r"left out \((.*)\)", archive[-1])
+        self.assertIsNotNone(reason)
+        self.assertEqual(reason[1], leave["archive"])
+        checks = ci_checks(rows)
         for category in ("faults", "complexity"):
             with self.subTest(category=category):
-                self.assertEqual(checks["TypeScript", category],
-                                 "in CI (.github/workflows/ci.yml); de check code leaves out: archive")
+                self.assertEqual(checks.get(("TypeScript", category)), (".github/workflows/ci.yml", ("archive",)))
         for category in ("format", "types"):
             with self.subTest(category=category):
-                self.assertEqual(checks["TypeScript", category], "in CI (.github/workflows/ci.yml)")
+                self.assertEqual(checks.get(("TypeScript", category)), (".github/workflows/ci.yml", ()))
 
     def test_show_follows_prefixed_npm_script_for_format_coverage(self):
         self.write("pkg/entry.ts", "export const count = 1;\n")
@@ -186,8 +198,8 @@ class CodeChecks(unittest.TestCase):
         for command in ("npm run check --prefix pkg", "npm --prefix pkg test", "npm test --prefix pkg"):
             with self.subTest(command=command):
                 self.write(".github/workflows/ci.yml", f"jobs:\n  check:\n    steps:\n      - run: {command}\n")
-                row = next(row for row in self.show_rows() if row[:2] == ("TypeScript", "format"))
-                self.assertEqual(row[-1], "in CI (.github/workflows/ci.yml)")
+                checks = ci_checks(self.show_rows())
+                self.assertEqual(checks.get(("TypeScript", "format")), (".github/workflows/ci.yml", ()))
 
     def test_show_identifies_checks_without_a_tool(self):
         self.write("entry.sh", "#!/bin/sh\necho ok\n")
