@@ -192,7 +192,10 @@ class Told:
         run = self.runs[-1]
         thing, verb = kind.split(".")
         things = {"ticket": run.tickets, "question": questions, "stuck": run.stuck, "activity": run.activity, "deliverable": run.outputs}.get(thing)
-        about = event if thing == "ticket" else {**(things or {}).get(event.get("id"), {}), **event}
+        known = (things or {}).get(event.get("id"), {})
+        if thing == "question" and known.get("run") is not run:
+            known = {}  # asked in an earlier run, whose steps had the same numbers
+        about = event if thing == "ticket" else {**known, **event}
         about = about.get("id" if thing == "ticket" else "ticket")
         if kind == "run.finish":
             run.finished = event["ts"]

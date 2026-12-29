@@ -48,9 +48,8 @@ function Status({ text, loud, children }: { text: string; loud?: boolean; childr
   );
 }
 
-// `did`: he pressed to send it; else it never went out.
-function Copy({ text, did }: { text: string; did?: boolean }) {
-  return <CopyButton testID="work-copy" side="above" text={text} does={did ? 'copySent' : 'copyWritten'} />;
+function Copy({ text }: { text: string }) {
+  return <CopyButton testID="work-copy" side="above" text={text} does="copyWritten" />;
 }
 
 const textIn = ({ said, words }: Given) => [said, words].filter(Boolean).join('\n');
@@ -93,7 +92,7 @@ function Nobody({ question, given }: { question: Question; given: Given }) {
   return (
     <>
       <Status text={say('nobody')} loud>
-        <Copy did text={textIn(given)} />
+        <Copy text={textIn(given)} />
         {hand && (
           <IconButton
             shown
@@ -191,7 +190,7 @@ export function Unsure({ given }: { given: Given }) {
   const { say } = useScreen();
   return (
     <Status text={say('unsure')} loud>
-      <Copy did text={textIn(given)} />
+      <Copy text={textIn(given)} />
     </Status>
   );
 }
@@ -327,7 +326,7 @@ export function WaitingView({ question }: { question: Question }) {
       foot={{
         unit: 'unitQuestion',
         beside: turn && besideOf(turn.rows, turn.at, asPop),
-        list: { pop: { kind: 'asks' }, count: turn?.rows.length ?? 1 },
+        list: { kind: 'asks' },
         act: !sent && <Send question={question} shut={away} />,
       }}
     >

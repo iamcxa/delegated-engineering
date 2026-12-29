@@ -288,7 +288,7 @@ The plain print is an overview for a person: without `--only` it names each purp
 
 The `state` of a step or a ticket is `done`, `skipped`, `waiting`, `stuck`, `working`, `paused`, `announced`, `queued`, `todo` or `unfinished`. That of an outcome, a bet or a piece is `done`, `untried`, `moving`, `stopped` or `todo`.
 
-`working` is a step that began and gives a sign of life. `stuck` is one that somebody has to move: it was reported so, or it went silent. `paused` is one that began and waits for another; `announced` is one that is silent and gave a time that is still ahead. `unfinished` is one that its run left when it ended. For a step that went silent, `state_since` is the time of the last word about it. `updated` is the time of the last record of a step: a change of its ticket or a word about it.
+`working` is a step that began and gives a sign of life. `stuck` is one that somebody has to move: it was reported so, or it went silent. `paused` is one that began and waits for another; `announced` is one that is silent and gave a time that is still ahead. `unfinished` is one that its run left when it ended. For a step that went silent, `state_since` is the time of the last word about it. `updated` is the time of the last change of a step's ticket, or of the last signed record that names the step in the same run: a question, an answer, an activity line, an output or an alarm. One that nobody signed does not count.
 
 A read can be partial, also when `failed` is empty. So an empty list or a `null` is no proof that nothing is there, and a `working` step is no proof that it gets on.
 

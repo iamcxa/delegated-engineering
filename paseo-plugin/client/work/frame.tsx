@@ -136,9 +136,8 @@ const turns = {
 // Longer words, or a narrow phone, take a second line.
 const line = { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' } as const;
 export type Beside = { before?: Pop; after?: Pop };
-// The way to the one before and after it, and at the right the one thing to do here. `list`: the way to all of them, and
-// how many those are.
-type Foot = { unit?: Word; beside?: Beside; list?: { pop: Pop; count: number }; act?: ReactNode };
+// The way to the one before and after it, and at the right the one thing to do here. `list`: the way to all of them.
+type Foot = { unit?: Word; beside?: Beside; list?: Pop; act?: ReactNode };
 function FootBar({ unit, beside, list, act }: Foot) {
   const { phone, say } = useScreen();
   const turnTo = useTurnTo();
@@ -155,9 +154,9 @@ function FootBar({ unit, beside, list, act }: Foot) {
           <IconButton
             act="list"
             testID="work-turn-list"
-            word={list.count > 1 ? say('asksAll', { count: list.count }) : say('turnList')}
+            word={say('turnList')}
             short={say('turnListShort')}
-            onPress={() => turnTo(list.pop)}
+            onPress={() => turnTo(list)}
           />
         )}
       </View>

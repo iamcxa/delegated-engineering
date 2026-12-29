@@ -83,6 +83,8 @@ export function placeOf(
   return { left: Math.max(gap, Math.min(middle, room.width - width - gap)), top: up ? above : below };
 }
 
+// The word that waits for the pointer, of whatever icon: there is one pointer.
+let resting: ReturnType<typeof setTimeout> | undefined;
 type Focused = { matches?: (selector: string) => boolean };
 export type Hint = { word: string; side?: Side };
 // The word of an icon: soon after the pointer rests on it, at once for who goes by the keyboard.
@@ -119,10 +121,13 @@ export function useHint({ word, side }: Partial<Hint> = {}) {
     onHoverIn: () => {
       clearTimeout(waits.current);
       waits.current = setTimeout(show, 300);
+      resting = waits.current;
     },
     onHoverOut: hide,
     onFocus: ({ target }: { target: unknown }) => {
-      if ((target as Focused | null)?.matches?.(':focus-visible')) show();
+      if (!(target as Focused | null)?.matches?.(':focus-visible')) return;
+      clearTimeout(resting);
+      show();
     },
     onBlur: hide,
   };

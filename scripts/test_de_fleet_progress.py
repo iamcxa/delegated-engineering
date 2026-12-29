@@ -242,6 +242,14 @@ class FleetProgress(unittest.TestCase):
         step, = [s for p in rows["purposes"] for s in p["steps"] if s["id"] == "T01"] + [s for s in rows["tickets"] if s["id"] == "T01"]
         self.assertEqual((step["state_since"], step["updated"]), (ago(420), ago(420)))
 
+    def test_an_answer_to_an_earlier_run_moves_no_step_of_this_one(self):
+        self.board(event("run.start", 900), ticket("T01", 890), event("question.ask", 880, id="Q1", question="Which red?", ticket="T01"),
+                   event("run.finish", 870), event("run.start", 200), ticket("T01", 190), ticket("T02", 190),
+                   event("question.answer", 5, id="Q1", words="dark"))
+        rows = self.boards()
+        steps = {s["id"]: s["updated"] for s in [s for p in rows["purposes"] for s in p["steps"]] + rows["tickets"]}
+        self.assertEqual(steps, {"T01": ago(190), "T02": ago(190)})
+
     def test_only_an_agent_that_has_the_step_keeps_it_running(self):
         steps = [ticket(name, 300, status="working", source="docs/notes/%s.md" % name) for name in ("T01", "T02")]
         label = {"paseo.parent-agent-id": AGENT, "ticket": "T01"}

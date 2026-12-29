@@ -171,13 +171,13 @@ test('an answered question shows what he sent beside what the agent noted, when 
   }
 });
 
-type Props = { testID?: string; children?: unknown; foot?: unknown };
+type Props = { testID?: string; children?: unknown; foot?: { act?: unknown } };
 function partsOf(node: unknown): string[] {
   if (typeof node === 'string') return [node];
   if (Array.isArray(node)) return node.flatMap(partsOf);
   const { type, props } = (node || {}) as { type: unknown; props?: Props };
   if (typeof type === 'function') return partsOf(type(props));
-  return [props?.testID ?? [], props?.children ?? [], props?.foot ?? []].flat().flatMap(partsOf);
+  return [props?.testID ?? [], props?.children ?? [], props?.foot?.act ?? []].flat().flatMap(partsOf);
 }
 // What stands in a question's pop-up, with the names of the parts he can press or write in.
 async function popUpOf(
@@ -194,7 +194,11 @@ async function popUpOf(
   const shared = {
     react: { useState: (value: unknown) => [value, nothing], useEffect: nothing },
     'react/jsx-runtime': jsx,
-    './parts.tsx': { Words: 'Words', useScreen: () => ({ colors: {}, say: (key: string) => key, work, place: {} }) },
+    './parts.tsx': {
+      Words: 'Words',
+      his: {},
+      useScreen: () => ({ colors: {}, say: (key: string) => key, work, place: {} }),
+    },
     ...{ './model.ts': model, './reach.ts': reaches, './whose.ts': whose, '../../shared/answer.ts': shapes },
     './answering.tsx': {
       useReach: () => () => ({ given, reach }),
@@ -555,10 +559,11 @@ test('what he writes with nothing chosen is his own answer, and a letter he chos
   assert.deepEqual([said('own', '').off, said('own', '').does], [true, 'cannotSendOwn']);
 });
 
-test('a follow-up that broke off on its way says so, with the way to copy it, and is not offered again', async () => {
-  const row = { id: 'one', key: 'k', said: 'And how many coats?', sent: at(1), state: 'unsure', answer: null } as const;
-  const talk = { kind: 'talk', key: 'k', agent, name: 'agent', said: 'Which red?', answer: 'Dark', at: at(0) };
+type Row = { state: string; said: string };
+// What stands in a talk with this last follow-up of his: the names of its parts, and the words of its icons.
+async function talkWith(row?: Row, asking?: Row) {
   const nothing = () => undefined;
+  const talk = { kind: 'talk', key: 'k', agent, name: 'agent', said: 'Which red?', answer: 'Dark', at: at(0) };
   const { TalkView } = (await compiled('talk.tsx', {
     react: { useState: (value: unknown) => [value, nothing] },
     ...{ 'react/jsx-runtime': jsx, './model.ts': model, './talking.ts': talking },
@@ -566,16 +571,39 @@ test('a follow-up that broke off on its way says so, with the way to copy it, an
     './answering.tsx': { useAnswering: () => ({}) },
     './following.tsx': {
       useFollowing: () => ({
-        ...{ of: () => [row], draftOf: () => '', askingOf: nothing, lostOf: nothing },
+        ...{
+          of: () => (row ? [{ id: 'one', key: 'k', sent: at(1), answer: null, ...row }] : []),
+          draftOf: () => 'next',
+        },
+        ...{ askingOf: () => asking && { at: at(1), ...asking }, lostOf: nothing, leftOf: nothing },
         ...{ unsavedOf: nothing, boxOf: nothing },
       }),
     },
     './frame.tsx': { PopView: 'PopView', besideOf: nothing },
     './talks.tsx': { useTalksBeside: () => [] },
-    './acts.tsx': { CopyButton: 'Copy', IconButton: 'IconButton' },
+    './strips.tsx': { Held: 'Held' },
+    './acts.tsx': {
+      CopyButton: ({ testID, does }: { testID: string; does: string }) => [testID, does],
+      IconButton: ({ testID, word }: { testID: string; word: string }) => [testID, word],
+    },
     './writing.tsx': { OwnBox: 'OwnBox', NotSaved: nothing },
   })) as { TalkView: (props: object) => unknown };
-  const shown = partsOf(TalkView({ talk }));
-  for (const part of ['unsure', row.said, 'work-follow-copy']) assert.ok(shown.includes(part), part);
+  return partsOf(TalkView({ talk }));
+}
+
+test('a follow-up that broke off on its way says so, with the way to copy it, and is not offered again', async () => {
+  const shown = await talkWith({ state: 'unsure', said: 'And how many coats?' });
+  for (const part of ['unsure', 'And how many coats?', 'work-follow-copy']) assert.ok(shown.includes(part), part);
   for (const part of ['talkUnseen', 'work-follow-again']) assert.ok(!shown.includes(part), part);
+});
+
+test("the words of a talk's icons claim no more of his last one than is so", async () => {
+  const said = 'And how many coats?';
+  const wordsOf = async (...rows: Parameters<typeof talkWith>) =>
+    (await talkWith(...rows)).filter(part => /^(copy|cannotSend|send)[A-Z]/.test(part));
+  assert.deepEqual(await wordsOf({ state: 'gone', said }), ['copyWritten']);
+  assert.deepEqual(await wordsOf({ state: 'held', said }), ['cannotSendOut']);
+  assert.deepEqual(await wordsOf(undefined, { state: 'asking', said }), ['cannotSendOut']);
+  assert.deepEqual(await wordsOf({ state: 'waiting', said }), ['cannotSendTalk']);
+  assert.deepEqual(await wordsOf({ state: 'answered', said }), ['sendTalkDoes']);
 });

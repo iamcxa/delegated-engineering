@@ -32,13 +32,13 @@ export function askedIn(place: Place): AskedOf {
 }
 
 function Find({ value, onChange }: { value: string; onChange: (text: string) => void }) {
-  const { colors, say } = useScreen();
+  const { colors, phone, say } = useScreen();
   return (
     <View
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        height: 38,
+        height: phone ? 46 : 38,
         marginBottom: 6,
         paddingLeft: 12,
         borderRadius: 9,
@@ -54,7 +54,7 @@ function Find({ value, onChange }: { value: string; onChange: (text: string) => 
         placeholderTextColor={colors.foregroundMuted}
         value={value}
         onChangeText={onChange}
-        style={{ ...type.note, flex: 1, height: 36, color: colors.foreground }}
+        style={{ ...type.note, flex: 1, height: '100%', color: colors.foreground }}
       />
       {value !== '' && (
         <IconButton
@@ -64,7 +64,7 @@ function Find({ value, onChange }: { value: string; onChange: (text: string) => 
           word={say('findClear')}
           short={say('findClear')}
           onPress={() => onChange('')}
-          style={{ height: 32, marginRight: 2 }}
+          style={{ marginRight: 2 }}
         />
       )}
     </View>

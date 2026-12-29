@@ -112,7 +112,7 @@ function Far({ row, talk }: { row: FollowUp; talk: Said }) {
   if (move === 'copy' || row.state === 'unsure') {
     return (
       <Told loud text={say(move === 'copy' ? 'talkGone' : 'unsure')}>
-        <CopyButton testID="work-follow-copy" side="above" text={row.said} does="copySent" />
+        <CopyButton testID="work-follow-copy" side="above" text={row.said} does="copyWritten" />
       </Told>
     );
   }
@@ -180,7 +180,6 @@ function Box({ talk, write }: { talk: Said; write?: boolean }) {
   const last = of(key).at(-1);
   // Taking the last one back puts its words into this box, so nothing else may stand there.
   const shut = !!askingOf(key) || last?.state === 'held';
-  const busy = shut || last?.state === 'waiting';
   return (
     <>
       {lostOf(key) && (
@@ -193,7 +192,7 @@ function Box({ talk, write }: { talk: Said; write?: boolean }) {
         box={shut ? { value: '' } : boxOf(key)}
         testID="work-go-on-words"
         label={say('goOn')}
-        hint={busy ? say('goOnWait', { name }) : say('goOnHint')}
+        hint={say(shut ? 'goOnOut' : last?.state === 'waiting' ? 'goOnWait' : 'goOnHint', { name })}
         focus={write}
         editable={!shut}
       />
@@ -209,15 +208,17 @@ function Send({ talk }: { talk: Said }) {
   const { key, name } = talk;
   const text = draftOf(key);
   const empty = !text.trim();
-  const busy = !!askingOf(key) || !nextMove(of(key).at(-1));
+  const last = of(key).at(-1);
+  const out = !!askingOf(key) || last?.state === 'held';
+  const why = out ? 'cannotSendOut' : !nextMove(last) ? 'cannotSendTalk' : empty && 'cannotSendEmpty';
   return (
     <IconButton
       act="send"
       look="main"
       testID="work-go-on-send"
-      word={say(busy ? 'cannotSendTalk' : empty ? 'cannotSendEmpty' : 'sendTalkDoes', { name })}
+      word={say(why || 'sendTalkDoes', { name })}
       short={say('send')}
-      off={empty || busy}
+      off={!!why}
       onPress={() => ask(talk, text)}
     />
   );
