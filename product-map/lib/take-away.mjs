@@ -1,4 +1,4 @@
-import { boardOrder, ProductMapError, cardStatus, hierarchy, revisionOf, star, validateProductMap } from './product-map.mjs'
+import { boardOrder, ProductMapError, cardStatus, hierarchy, seenOf, star, validateProductMap } from './product-map.mjs'
 import { t } from './product-map-labels.mjs'
 
 const refuse = (messageCode, params, status = 409, code = messageCode) => { throw new ProductMapError(code, t(`error.${messageCode}`, params), status, { messageCode, params }) }
@@ -41,11 +41,11 @@ export function heldOn(model, id, worked) {
   if (worked(id)) return say('work', {})
 }
 
-// Takes a card out of the map and gives what it takes to bring back the same card. `revision` is the one he saw.
-export function takeAway(model, { card: id, revision }, worked) {
+// Takes a card out of the map and gives what it takes to bring back the same card. `seen` says which card he saw.
+export function takeAway(model, { card: id, seen }, worked) {
   const card = model.cards.find((item) => item.id === id)
   if (!card) refuse('gone-already', undefined, 404)
-  if (revisionOf(card) !== revision) refuse('conflict')
+  if (seenOf(card) !== seen) refuse('conflict')
   const held = heldOn(model, id, worked)
   if (held) throw new ProductMapError('held', t(`error.${held.key}`, held.params), 409, { messageCode: held.key, params: held.params, to: held.to })
   const at = model.placements.findIndex((edge) => edge.card === id)

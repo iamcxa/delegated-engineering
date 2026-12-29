@@ -13,7 +13,7 @@ import {
 } from '../lib/product-map.mjs'
 import { applyChange, heldBy, today } from '../lib/goals.mjs'
 import { bringBack, takeAway } from '../lib/take-away.mjs'
-import { clearOut, managed, putBack } from './taken-card'
+import { clearOut, drawnOn, managed, putBack } from './taken-card'
 import { workedOn } from '../cli/blueprint.mjs'
 import { readRecord } from '../lib/timeline.mjs'
 import { t } from '../lib/product-map-labels.mjs'
@@ -22,7 +22,7 @@ import { MAP_HEADER, mapName, readProductMap, recordRoomDir, withMapLock, writeP
 type Card = { id: string; text: string; revision?: number; type?: string }
 type CanvasRoom = TLSocketRoom<any, any>
 type RequestFields = {
- id?: string; card?: string; board?: string; text?: string; revision?: number;
+ id?: string; card?: string; board?: string; text?: string; revision?: number; seen?: string;
  ordered?: string[]; linked?: boolean; milestone_id?: string | null;
  blocker?: string; blocked?: string;
  change?: any; by?: string; back?: string;
@@ -78,7 +78,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
  let queue: Promise<unknown> = Promise.resolve()
  const recorded = new Set<string>()
  // The last card a person took away on a page, until that person adds or takes away another or closes the page. It is out of the file already.
- let last: { key: string; card: ReturnType<typeof takeAway>; canvas: ReturnType<typeof clearOut>['kept'] } | undefined
+ let last: { key: string; card: ReturnType<typeof takeAway>; ties: ReturnType<typeof clearOut>['ties'] } | undefined
 
  // Checked on the request that writes: the address may have gone to another map's canvas since the command asked whose it is.
  app.addHook('onRequest', async (request, response) => {
@@ -151,27 +151,27 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    }
    if (action === 'take-away') {
     if (typeof input.card !== 'string') throw new ProductMapError('gone-already', t('error.gone-already'), 422)
-    const card = takeAway(model, { card: input.card, revision: input.revision as number }, workedOn)
-    let kept: ReturnType<typeof clearOut>['kept'] | undefined
+    const card = takeAway(model, { card: input.card, seen: input.seen as string }, workedOn)
+    let ties: ReturnType<typeof clearOut>['ties'] = []
     await patchRoom(canvas, () => {
      const cleared = clearOut(model, allRecords(canvas), card.board)
-     kept = cleared.kept
+     ties = cleared.ties
      const patch = prepareDoc('PATCH', cleared)
      writeProductMap(file, model, { by: page })
      return patch
     })
     if (!page) return { card: card.card, board: card.board }
-    last = { key: randomUUID(), card, canvas: kept! }
+    last = { key: randomUUID(), card, ties }
     return { card: card.card, board: card.board, back: last.key }
    }
    if (action === 'bring-back') {
     if (!page || !last || last.key !== input.back) throw new ProductMapError('back-late', t('error.back-late'), 409)
-    const { card, canvas: kept } = last
+    const { card, ties } = last
     bringBack(model, card)
     await patchRoom(canvas, () => {
      const records = allRecords(canvas)
      requireCapacity(new Set([pageId(star), ...model.cards.map((item: Card) => pageId(item.id)), ...[...records.values()].filter(({ typeName }) => typeName === 'page').map(({ id }) => id)]).size)
-     const patch = prepareDoc('PATCH', { put: putBack(model, records, card, kept) })
+     const patch = prepareDoc('PATCH', { put: putBack(model, records, card, ties) })
      writeProductMap(file, model, { by: page })
      return patch
     })
@@ -282,10 +282,10 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
     const remove: string[] = []
     if (action === 'load') {
      const cleared = clearOut(model, records)
-     put.push(...cleared.moved)
+     put.push(...cleared.loosened)
      remove.push(...cleared.remove)
      requireCapacity(putAll.filter((record: { typeName: string }) => record.typeName === 'page').length +
-      [...records.values()].filter(record => record.typeName === 'page' && !managed(record.id) && !wanted.has(record.id)).length)
+      [...records.values()].filter(record => record.typeName === 'page' && !wanted.has(record.id) && (!managed(record.id) || drawnOn(records, record.id))).length)
     }
     return prepareDoc('PATCH', { put, remove })
    })

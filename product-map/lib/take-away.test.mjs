@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { applyChange } from './goals.mjs'
-import { boardOrder, validateProductMap, withHierarchy } from './product-map.mjs'
+import { boardOrder, seenOf, validateProductMap, withHierarchy } from './product-map.mjs'
 import { bringBack, takeAway } from './take-away.mjs'
+
+const seen = (model, card) => seenOf(model.cards.find(({ id }) => id === card))
 
 const never = () => false
 const made = (change = {}) => withHierarchy({
@@ -12,7 +14,7 @@ const made = (change = {}) => withHierarchy({
   dependencies: change.dependencies ?? [],
   ideas: change.ideas ?? [],
 })
-const held = (model, card, worked = never) => { try { takeAway(structuredClone(model), { card, revision: 0 }, worked) } catch (error) { return [error.messageCode, error.to] } }
+const held = (model, card, worked = never) => { try { takeAway(structuredClone(model), { card, seen: seen(model, card) }, worked) } catch (error) { return [error.messageCode, error.to] } }
 
 test('a card goes only when nothing hangs on it, and the refusal leads to what does', () => {
   const taken = { reached: 'Ten loans', taken: { day: '2030-03-01', by: 'terminal' } }
@@ -45,13 +47,13 @@ test('a card brought back is the same card in the same place, and what an agent 
   const quiet = made({ sign: card }), before = structuredClone(quiet)
   quiet.placements = quiet.placements.filter((edge) => edge.card !== 'label')
   before.placements = structuredClone(quiet.placements)
-  const alone = takeAway(quiet, { card: 'sign', revision: 0 }, never)
+  const alone = takeAway(quiet, { card: 'sign', seen: seen(quiet, 'sign') }, never)
   assert.equal(quiet.cards.some(({ id }) => id === 'sign'), false)
   bringBack(quiet, alone)
   assert.deepEqual(withHierarchy(quiet), withHierarchy(before))
 
   const model = made()
-  const taken = takeAway(model, { card: 'lamp', revision: 0 }, never)
+  const taken = takeAway(model, { card: 'lamp', seen: seen(model, 'lamp') }, never)
   applyChange(model, { kind: 'card', card: 'door', revision: 0, set: { why: 'Nobody finds it' } })
   model.cards.push({ id: 'bell', text: 'The bell', state: null })
   model.placements.push({ board: 'shelf', card: 'bell', rank: 3 })
@@ -63,12 +65,14 @@ test('a card brought back is the same card in the same place, and what an agent 
 })
 
 test('a card seen before somebody changed it does not go, and one whose place is gone does not come back', () => {
-  const model = made({ lamp: { revision: 2 } })
-  assert.throws(() => takeAway(model, { card: 'lamp', revision: 1 }, never), { code: 'conflict' })
+  const model = made()
+  for (const other of [{ text: 'Another lamp, added under the same id' }, { revision: 2 }, { waits: { for: 'the shop', since: '2030-03-01' } }]) {
+    assert.throws(() => takeAway(made({ lamp: other }), { card: 'lamp', seen: seen(model, 'lamp') }, never), { code: 'conflict' })
+  }
   const bare = made()
   bare.cards.push({ id: 'bulb', text: 'The bulb', state: null })
   bare.placements.push({ board: 'lamp', card: 'bulb' })
-  const bulb = takeAway(bare, { card: 'bulb', revision: 0 }, never)
-  takeAway(bare, { card: 'lamp', revision: 0 }, never)
+  const bulb = takeAway(bare, { card: 'bulb', seen: seen(bare, 'bulb') }, never)
+  takeAway(bare, { card: 'lamp', seen: seen(bare, 'lamp') }, never)
   assert.throws(() => bringBack(bare, bulb), { code: 'back-no-board' })
 })

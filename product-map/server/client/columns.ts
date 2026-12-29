@@ -2,12 +2,12 @@ import { atom, computed, type Atom, type Computed, type Editor, type TLPageId, t
 import { MINDMAP_CARD_X, pageId, projectedNoteMeta, star } from '../../lib/product-map.mjs'
 import type { Face } from '../../lib/timeline.mjs'
 import { kindOf, spaceOf } from './cards.ts'
-import { levelsOf } from './levels.ts'
+import { isDrawing, levelsOf } from './levels.ts'
 
 type Item = { id: TLShapeId; card: string; rank: number; x: number; y: number; slot: number; second: boolean }
 // The cards of a board from the top down. The goals that run stand first and the others are folded away under a line;
 // of the bets the older ones, which were worked on without being taken, stand under a line of their own.
-export type Column = { items: Item[]; folded: Item[]; ordered: string[]; line?: { kind: 'goals' | 'bets'; y: number; n: number; open: boolean }; add?: number; gone?: number; end: number }
+export type Column = { items: Item[]; folded: Item[]; ordered: string[]; line?: { kind: 'goals' | 'bets'; y: number; n: number; open: boolean }; add?: number; gone?: number; left?: number; end: number }
 // A card he took away: the number of cards that stood above it, and the key that brings it back.
 export type Gone = { card: string; name: string; board: string; at: number; back: string }
 // A card that stays, and what keeps it: the words, and the cards a press leads to.
@@ -53,6 +53,13 @@ export const takesLine = (editor: Editor, board: string) => {
  const page = pageId(board) as TLPageId
  return (board === star || kindOf(editor, page) === 'outcome') && levelsOf(editor).levels().some(level => level.page === page)
 }
+// The boards of cards that are not on the map any more, as long as something he drew is on them.
+export const boardsLeft = (editor: Editor) => {
+ const pages = editor.getPages().filter(({ id }) => id.startsWith('page:product-') && editor.getSortedChildIdsForParent(id).some(child => isDrawing(editor, child)))
+ if (!pages.length) return pages
+ const known = new Set(editor.store.allRecords().flatMap(record => { const meta = record.typeName === 'shape' ? projectedNoteMeta(record) : undefined; return meta ? [pageId(meta.card)] : [] }))
+ return pages.filter(({ id }) => !known.has(id))
+}
 export const isFolded = (editor: Editor, id: TLShapeId) => columnsOf(editor).hidden.get().has(id)
 
 export function columnOf(editor: Editor, board: string): Column {
@@ -72,18 +79,21 @@ export function columnOf(editor: Editor, board: string): Column {
  const kept = (item: Item) => levelsOf(editor).way.get()[1] === pageId(item.card) || editor.getSelectedShapeIds().includes(item.id)
  const unfolded = board !== star || !lined || open.get() || seek.get()
  const [seen, folded] = [second.filter(item => unfolded || kept(item)), second.filter(item => !unfolded && !kept(item))]
- const left = gone.get()?.board === board && gone.get()!.at >= 0 ? Math.min(gone.get()!.at, first.length) : undefined
- const add = first.length * stride + (left === undefined ? 0 : LINE), written = line.get()?.board === board ? line.get()!.height + GAP : undefined
+ const gap = gone.get()?.board === board && gone.get()!.at >= 0 ? Math.min(gone.get()!.at, first.length) : undefined
+ const add = first.length * stride + (gap === undefined ? 0 : LINE), written = line.get()?.board === board ? line.get()!.height + GAP : undefined
  const row = !takesLine(editor, board) ? 0 : written ?? (board === star ? 0 : LINE)
  const under = add + row + (lined ? LINE : 0)
  const items = [...first, ...seen], all = [...items, ...folded]
- all.forEach((item, at) => { item.slot = at < first.length ? at * stride + (left !== undefined && at >= left ? LINE : 0) : under + (at - first.length) * stride })
+ all.forEach((item, at) => { item.slot = at < first.length ? at * stride + (gap !== undefined && at >= gap ? LINE : 0) : under + (at - first.length) * stride })
+ const end = Math.max(items.length ? items.at(-1)!.slot + height : 0, row ? add + row - GAP : 0, gap === undefined ? 0 : gap * stride + LINE - GAP, folded.length ? under - GAP : 0)
+ const boards = board === star && boardsLeft(editor).length > 0
  return {
   items, folded, ordered,
   ...(lined ? { line: { kind: board === star ? 'goals' : 'bets', y: add + row, n: second.length, open: open.get() } } : {}),
   ...(row ? { add } : {}),
-  ...(left === undefined ? {} : { gone: left * stride }),
-  end: Math.max(items.length ? items.at(-1)!.slot + height : 0, row ? add + row - GAP : 0, left === undefined ? 0 : left * stride + LINE - GAP),
+  ...(gap === undefined ? {} : { gone: gap * stride }),
+  ...(boards ? { left: end + GAP } : {}),
+  end: end + (boards ? LINE : 0),
  }
 }
 

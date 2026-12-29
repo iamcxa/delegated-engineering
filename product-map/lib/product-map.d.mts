@@ -40,6 +40,7 @@ type ProjectedNoteMeta = {
  placement?: string
  unreachable?: boolean
  renderedText: string
+ seen?: string
  revision: number
  plan?: CardPlan
  warning?: ProjectedWarning | string
@@ -75,6 +76,7 @@ export function descendantCount(children: Map<string, Iterable<string>>, cardId:
 export function cardWorkloadInfo(cards: Map<string, any>, children: Map<string, Iterable<string>>, types: Map<string, string | undefined>, cardId: string): WorkloadInfo
 export function project(model: ProductMap, existing: Map<string, any>, onlyCard?: string): any[]
 export function revisionOf(card: Card): number
+export function seenOf(card: Card): string
 export function cardStatus(cards: Map<string, any>, children: Map<string, Iterable<string>>, id: string): 'not-started' | 'in-progress' | 'waiting' | 'done'
 export function readEdit(model: ProductMap, records: Map<string, any>, input: unknown): { card: Card; changed: boolean }
 export function hierarchy(model: any, children?: Map<string, Set<string>>): Map<string, string | undefined>

@@ -1,10 +1,12 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useValue, type Editor, type TLPageId } from 'tldraw'
 import { pageId } from '../../lib/product-map.mjs'
 import { spaceOf } from './cards'
-import { columnOf, columnsOf, type Refused } from './columns'
+import { short } from './AddLine'
+import { boardsLeft, columnOf, columnsOf, type Refused } from './columns'
 import { showBox } from './levels'
-import { MapButton, useMapT } from './ProductMapUI'
+import { MapButton, MapMenu, MapMenuItem, useMapT } from './ProductMapUI'
 
 export type Taking = { undo: () => void; lead: (refused: Refused) => { label: string; run?: (by: HTMLElement) => void } }
 
@@ -41,4 +43,20 @@ export function HeldNote({ editor, taking }: { editor: Editor; taking: Taking })
   <p><b>{mt('gone.not')}</b>{held.text}</p>
   <MapButton size="sm" onClick={event => { const by = event.currentTarget; refused.set(undefined); run?.(by) }}>{label}</MapButton>
  </div>
+}
+
+// What he drew on a card that is no longer on the map is still there, on the board of that card. This leads to it.
+export function LeftLine({ editor, open }: { editor: Editor; open: (page: TLPageId) => void }) {
+ const mt = useMapT()
+ const boards = useValue('boards without a card', () => boardsLeft(editor).map(({ id, name }) => ({ id, name })), [editor])
+ const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+ if (!boards.length) return null
+ const [{ id, name }] = boards, one = boards.length === 1
+ return <>
+  <button type="button" data-testid="product-map.left" title={one ? mt('left.title', { name }) : undefined} aria-haspopup={one ? undefined : 'menu'} onPointerDown={event => event.stopPropagation()}
+   onClick={event => { const { left, bottom } = event.currentTarget.getBoundingClientRect(); one ? open(id) : setMenu({ x: left, y: bottom + 4 }) }}>{one ? mt('left.one', { name: short(name) }) : mt('left.many', { n: boards.length })}</button>
+  {menu && createPortal(<MapMenu away x={menu.x} y={menu.y} aria-label={mt('left.many', { n: boards.length })} onClose={() => setMenu(null)}>
+   {boards.map(({ id, name }) => <MapMenuItem key={id} icon="board" onClick={() => { setMenu(null); open(id) }}>{name}</MapMenuItem>)}
+  </MapMenu>, editor.getContainer().closest('.product-map-room')!)}
+ </>
 }

@@ -139,6 +139,12 @@ export const placementId = (board, card) => `${board}--${card}`
 export const shapeId = (placement) => `shape:product-${placement}`
 export const orphanShapeId = (card) => `shape:product-unplaced-${card}`
 export const revisionOf = (card) => card.revision ?? 0
+// Which card somebody saw, with all its fields as they were. The same id and revision can be another card: one taken away and added again.
+export function seenOf({ type: _derived, ...card }) {
+  let hash = 0x811c9dc5
+  for (const letter of JSON.stringify(card)) hash = Math.imul(hash ^ letter.codePointAt(0), 0x01000193)
+  return `${revisionOf(card)}-${(hash >>> 0).toString(36)}`
+}
 
 export function projectedNoteMeta(shape) {
   if (shape?.type !== 'note') return
@@ -615,7 +621,7 @@ export function project(model, existing, onlyCard) {
       rotation: 0,
       index: indexKey,
       meta: { productMap: {
-        card: card.id, board, renderedText: card.text, revision: revisionOf(card), state: card.state,
+        card: card.id, board, renderedText: card.text, revision: revisionOf(card), seen: seenOf(card), state: card.state,
         ...(cardPlan ? { plan: cardPlan } : {}),
         ...(warnings.has(card.id) ? { warning: warnings.get(card.id) } : {}),
         ...(types.get(card.id) ? { cardType: types.get(card.id) } : {}),

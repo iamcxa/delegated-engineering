@@ -10,7 +10,7 @@ import { createInterface } from 'node:readline/promises'
 import { MAP_HEADER, mapHome, mapName, readProductMap, recordedRoomDirs, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
 import { applyChange, heldBy, ideaOf, keepAgreed, notKept, readChanged, readGoals, readIdea, seenBy, sinceTaken, today } from '../lib/goals.mjs'
 import { takeAway } from '../lib/take-away.mjs'
-import { addDependency, cardStatus, hierarchy, pageId, ProductMapError, placementId, removeDependency, requireCapacity, revisionOf, room, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
+import { addDependency, cardStatus, hierarchy, pageId, ProductMapError, placementId, removeDependency, requireCapacity, revisionOf, room, seenOf, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
 const LEVELS = ['outcome', 'bet', 'slice', 'sub-slice']
 const STATES = ['not-started', 'in-progress', 'waiting', 'done', 'agent-observed', 'evidence-observed', 'person-observed']
@@ -140,8 +140,8 @@ const COMMANDS = {
     returns: 'The change it would make to the card\'s text and, with --state, its state (not-started, in-progress, waiting, done, agent-observed shown as 等你確認, evidence-observed and person-observed shown as 完成), and the card\'s revision; --state alone keeps the text. A card with children is refused: its status rolls up from them. With --apply and that revision it writes through the running service, or to the map file directly when no canvas runs. A canvas of another map answering on the default address (127.0.0.1:5858) blocks the write to this map file: give --service URL the address of this map\'s own canvas (start prints it); --service at a free port writes the file directly, which is right only when you know no canvas of this map runs, as with a map you just made. A stale revision is refused. The second form writes what a goal, a bet or a waiting card says; text and state go by the first form. An outcome (a goal): --reached TEXT, how it is reached; --run running|aside; --stands TEXT with --source TEXT and --day DAY (today when left out), one short sentence on how far it is, where you read that and when it was true, which the page shows with its day and which needs no yes; --agreed yes|no|DAY, that the owner agrees to how it is reached. A bet: --why, --reached, --time-up (what happens when the time is up; blank means: stop and ask the owner), --approach, --not-now (what is not done this time), --traps, each TEXT; --days N, how many days it may take, while it is not taken; --start DAY and --end DAY, always both; --taken yes|no|DAY, which needs --reached and --end and starts on that day when no --start is set. A bet or a piece: --waits-for WHO and --since DAY (today when left out); WHO is owner, exactly that word, when it waits for the person whose map this is: the page then says 等你 and puts it with what waits for them. Any other text is shown as it stands, also that person\'s name. The whole product: --card star with --add-rule TEXT or --drop-rule TEXT. A DAY is YYYY-MM-DD; an empty value (--traps "") clears a field. The OWNER alone (the person whose map this is) takes a bet or gives it up, changes any of the eight fields of a taken bet or the goal it stands under, sets --agreed, and changes the --reached of an agreed goal. An agent that tries is refused, nothing is written, and the answer holds the present text, the change and forOwner: the command the owner runs in a terminal of their own, which shows the change and asks for a yes. Hand over that command; do not run it. A taken bet and an agreed goal always say how they are reached, and a taken bet has a start and an end day: no write leaves them blank. Hand over one at a time: each yes raises the revision, so ask for the next one after it.',
   },
   remove: {
-    usage: 'remove --card CARD_ID [--revision N --apply]',
-    returns: 'Takes a card off the map: one added by mistake. It goes only when nothing hangs on it. A card stays, and the refusal says why and names in holds what holds it, when a card stands under it, its bet is taken, it has days, work on it has begun or is recorded, it stands in two places, or a dependency, an idea or a trade names it. A goal the owner agreed to is only the owner\'s to take away. Drawings are never taken away. With --apply and the revision shown it is gone from the map file, and the answer holds the whole card as it was. This command cannot bring it back; add makes a new one.',
+    usage: 'remove --card CARD_ID [--seen MARK --apply]',
+    returns: 'Takes a card off the map: one added by mistake. It goes only when nothing hangs on it. A card stays, and the refusal says why and names in holds what holds it, when a card stands under it, its bet is taken, it has days, work on it has begun or is recorded, it stands in two places, or a dependency, an idea or a trade names it. A goal the owner agreed to is only the owner\'s to take away. Drawings are never taken away. With --apply and the mark shown in next, which says which card you looked at, it is gone from the map file, and the answer holds the whole card as it was. This command cannot bring it back; add makes a new one.',
   },
   ideas: {
     usage: 'ideas',
@@ -867,26 +867,26 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   }
 
   async function remove() {
-    fields('remove', {}, ['card'])
+    fields('remove', {}, ['card', 'seen'])
     const id = flags.get('card')
     if (!id) throw new Refusal('--card is required.', cmd('levels'))
     const held = map.cards.get(id)
     if (!held) throw new Refusal(`No card with id ${id}. Nothing was written.`, cmd('find', flag('text', id)))
     const look = cmd('show', flag('card', id))
-    const given = flags.has('revision') ? Number(flags.get('revision')) : revisionOf(held)
+    const given = flags.get('seen') ?? seenOf(held)
     const apply = flags.get('apply') === true
-    if (apply && !flags.has('revision')) throw new Refusal('--apply needs --revision: the revision of the card the preview showed.', cmd('remove', flag('card', id)))
+    if (apply && !flags.has('seen')) throw new Refusal('--apply needs --seen: which card the preview showed.', cmd('remove', flag('card', id)))
     const refuse = ({ message, code, to }) => new Refusal(`${message} Nothing was written.`, code === 'conflict' ? cmd('remove', flag('card', id)) : look, 1, to?.length ? { holds: to } : {})
     const attempt = (model) => {
       try {
         const before = structuredClone(model)
-        const { card } = takeAway(model, { card: id, revision: given }, workedOn)
+        const { card } = takeAway(model, { card: id, seen: given }, workedOn)
         keepAgreed(before, model)
         return card
       } catch (error) { throw error instanceof ProductMapError ? refuse(error) : error }
     }
     const card = attempt(structuredClone(map.model))
-    const versioned = `${flag('card', id)} --revision ${given}`
+    const versioned = `${flag('card', id)} --seen ${given}`
     if (!apply) return { code: 0, out: { applied: false, change: { remove: { ...card, boards: map.parents.get(id) } }, next: cmd('remove', `${versioned} --apply`) } }
     const done = (gone) => ({ code: 0, out: { applied: true, removed: gone, next: cmd('levels') } })
     const identity = await call(serviceOf().base, 'identity', {})
@@ -906,7 +906,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       }
     }
     const base = await connect('remove', identity, cmd('remove', `${versioned} --apply`).replace(serviceFlag, ''))
-    const result = await call(base, 'take-away', { card: id, revision: given })
+    const result = await call(base, 'take-away', { card: id, seen: given })
     if (result.status === 404 && !result.body?.code) throw new Refusal(`The canvas at ${base} runs an older version that cannot take a card away. Nothing was written. Stop it and start it again, then run this command again.`, cmd('remove', versioned))
     if (result.down || (!result.ok && !(result.status < 500 && typeof result.body?.code === 'string'))) throw new Refusal(`The Blueprint service at ${base} ${result.down ? 'did not answer' : `answered ${result.status}`}, so the card may or may not be gone. Check with the command in next before running this command again.`, look)
     if (!result.ok) throw refuse({ ...result.body, message: result.body.error })
@@ -1268,15 +1268,30 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       return known(given)
     }
 
+    // Work is written for a card while nobody can take the card away.
+    const onMap = async (id, write) => {
+      try {
+        return await withMapLock(mapFile, async (target) => {
+          if (!readProductMap(target).cards.some((card) => card.id === id)) refuse(`The card ${id} was taken off the map. Nothing was written.`, cmd('levels'))
+          return write()
+        })
+      } catch (error) {
+        if (error.code === 'MAP_LOCKED') refuse(`Another writer has held ${mapFile} for 10 seconds. Nothing was written; run this command again.`, cmd('card show', flag('card', id)))
+        throw error
+      }
+    }
+
     if (action === 'use') {
       needAgent()
       if (!args[0]) refuse('card use needs a card id.', cmd('levels'))
       const bound = known(args[0])
       const file = bindingFile(agent)
-      mkdirSync(dirname(file), { recursive: true })
-      const temporary = `${file}.${randomUUID()}.next`
-      writeFileSync(temporary, JSON.stringify({ card: bound.id }) + '\n', { flag: 'wx' })
-      renameSync(temporary, file)
+      await onMap(bound.id, () => {
+        mkdirSync(dirname(file), { recursive: true })
+        const temporary = `${file}.${randomUUID()}.next`
+        writeFileSync(temporary, JSON.stringify({ card: bound.id }) + '\n', { flag: 'wx' })
+        renameSync(temporary, file)
+      })
       return { code: 0, out: { card: bound, bound: true, next: cmd('card step', '"first step" --estimate 30') } }
     }
 
@@ -1322,7 +1337,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       const [title] = args
       const estimate = flags.get('estimate')
       if (!title || !estimate) refuse('card step needs a title and --estimate MINUTES.', cmd('card step', `"first step" --estimate 30 ${flag('card', target.id)}`))
-      const added = progress(['ticket', 'add', `--estimate=${estimate}`, `--source=${sourceOf(target.id)}`, '--', title], /^Added (T\d+):/)
+      const added = await onMap(target.id, () => progress(['ticket', 'add', `--estimate=${estimate}`, `--source=${sourceOf(target.id)}`, '--', title], /^Added (T\d+):/))
       return { code: 0, out: { card: target, ticket: added.id, progress: added.said, next: cmd('card ask', `"title" "question" --option "A=yes" --option "B=no" --recommend A ${flag('card', target.id)}`) } }
     }
 
