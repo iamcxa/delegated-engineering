@@ -466,7 +466,7 @@ class CodeChecks(unittest.TestCase):
         checks = ci_checks(rows)
         self.assertEqual(set(checks), {(lang, name) for lang in ("TypeScript", "JavaScript")
                                        for name in ("faults", "format")})
-        locations = {(lang, category): re.search(r"\(([^)]*)\)|; (.+) fits$", status).group(1, 2)
+        locations = {(lang, category): re.search(r"\(([^)]*)\)|; (\S+) fits\b", status).group(1, 2)
                      for lang, category, status in (row for row in rows if len(row) == 3)}
         self.assertEqual(locations["TypeScript", "types"], ("package.json", None))
         self.assertEqual(locations["TypeScript", "complexity"], (None, "biome"))
