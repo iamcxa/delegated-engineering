@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import * as jsx from 'react/jsx-runtime';
+import { Looks } from '../client/work/looks.ts';
+import * as model from '../client/work/model.ts';
+import type { Pop } from '../client/work/parts.tsx';
+import type { Entry, opened as Opened, turnedTo as TurnedTo, wentOn as WentOn } from '../client/work/stack.tsx';
+import { madeIn } from '../client/work/view.ts';
+import { compiled } from './compiled.ts';
+import { agent, at, purposeOf, stepOf, workOf } from './work-harness.ts';
+
+const react = { createContext: () => ({}) };
+
+test('a page leads back to the two before it, never to one twice, and to the list he left it from', async () => {
+  const keyOf = (pop: Pop) => ('id' in pop ? `${pop.kind} ${pop.id}` : pop.kind);
+  const { opened, turnedTo, wentOn } = (await compiled('stack.tsx', { react, './parts.tsx': { keyOf } })) as {
+    opened: typeof Opened;
+    turnedTo: typeof TurnedTo;
+    wentOn: typeof WentOn;
+  };
+  const work = (id: string): Pop => ({ kind: 'work', id });
+  const names = (entries: Entry[]) => entries.map(({ pop }) => keyOf(pop));
+  const open = (...pops: Pop[]) => pops.reduce<Entry[]>((entries, pop) => opened(entries, pop, 7), []);
+  assert.deepEqual(names(open(work('a'), work('b'), work('c'), work('d'))), ['work b', 'work c', 'work d']);
+  assert.deepEqual(names(open(work('a'), work('b'), work('c'), work('a'))), ['work a']);
+  assert.equal(open(work('a'), work('b'))[0].kept.y, 7);
+  // After an answer the next question stands there; without one the list has nothing more to show.
+  const list: Pop = { kind: 'asks' };
+  assert.deepEqual(names(wentOn(open(work('a'), list, work('q')), work('r'))), ['work a', 'asks', 'work r']);
+  assert.deepEqual(names(wentOn(open(work('a'), list, work('q')), null)), ['work a']);
+  // The next one may be the page he came from: he is back on it, as he left it.
+  for (const next of [wentOn, turnedTo]) {
+    const back = next(open(work('q'), list, work('r')), work('q'));
+    assert.deepEqual([names(back), back[0].kept.y], [['work q'], 7]);
+  }
+});
+
+test('what was done since he last looked is told apart for as long as that look lasts, and never at the first', () => {
+  const looks = new Looks();
+  const see = (...done: string[]) => looks.since('shed', done);
+  assert.deepEqual(see('T1'), []);
+  looks.begin('shed');
+  // Done under his eyes.
+  assert.deepEqual(see('T1', 'T2'), ['T2']);
+  looks.end('shed');
+  assert.deepEqual(see('T1', 'T2', 'T3'), ['T2', 'T3']);
+  looks.begin('shed');
+  assert.deepEqual(see('T1', 'T2', 'T3'), ['T3']);
+  // The same piece in a pop-up over the page is no new look.
+  looks.begin('shed');
+  looks.end('shed');
+  assert.deepEqual(see('T1', 'T2', 'T3', 'T4'), ['T3', 'T4']);
+  looks.end('shed');
+  looks.begin('shed');
+  assert.deepEqual(see('T1', 'T2', 'T3', 'T4'), []);
+});
+
+test('Enter sends, but not with Shift, not while an input method composes, and once for one press', async () => {
+  const { isSending } = (await compiled('writing.tsx', { react, 'react/jsx-runtime': jsx })) as {
+    isSending: (key: object) => boolean;
+  };
+  assert.equal(isSending({ key: 'Enter' }), true);
+  for (const more of [
+    { shiftKey: true },
+    { isComposing: true },
+    // How some browsers tell the Enter that takes a word.
+    { keyCode: 229 },
+    { repeat: true },
+    { key: 'a' },
+  ])
+    assert.equal(isSending({ key: 'Enter', ...more }), false, JSON.stringify(more));
+});
+
+test('what counts down stands at the foot only while less than half of its row is in sight', async () => {
+  const { isSeen } = (await compiled('sight.tsx', { react })) as {
+    isSeen: (row: { top: number; bottom: number }, room: { top: number; bottom: number }) => boolean;
+  };
+  const room = { top: 100, bottom: 500 };
+  const seen = (top: number) => isSeen({ top, bottom: top + 50 }, room);
+  assert.deepEqual([seen(200), seen(76), seen(74), seen(474), seen(476)], [true, true, false, true, false]);
+  assert.equal(isSeen({ top: 0, bottom: 0 }, { top: 0, bottom: 0 }), false, 'a row that is not drawn');
+});
+
+test('on the page stand three questions, but always what counts down and the one to begin with', async () => {
+  const { firstRows } = (await compiled('waiting-list.tsx', { react, 'react/jsx-runtime': jsx })) as {
+    firstRows: (rows: string[], must: (row: string) => boolean) => string[];
+  };
+  const rows = ['a', 'b', 'c', 'd', 'e'];
+  const with_ = (...must: string[]) => firstRows(rows, row => must.includes(row)).join('');
+  assert.deepEqual([with_('a'), with_('d'), with_('a', 'b', 'c', 'd')], ['abc', 'abd', 'abcd']);
+});
+
+test('up to four files stand open; of more a beginning stands there, and pictures come before other files', async () => {
+  const { shownOf } = (await compiled('files-part.tsx', { react, 'react/jsx-runtime': jsx })) as {
+    shownOf: (pictures: number[], others: number[], open: boolean) => { pictures: number[]; others: number[] };
+  };
+  const count = (pictures: number, others: number, open = false) => {
+    const shown = shownOf(Array(pictures).fill(0), Array(others).fill(0), open);
+    return [shown.pictures.length, shown.others.length];
+  };
+  assert.deepEqual(
+    [count(2, 2), count(2, 2, true)],
+    [
+      [0, 0],
+      [2, 2],
+    ],
+  );
+  assert.deepEqual(
+    [count(6, 1), count(0, 7), count(6, 1, true)],
+    [
+      [4, 0],
+      [0, 2],
+      [6, 1],
+    ],
+  );
+});
+
+test('an agent without a name is told as the title of its conversation, cut, and never as a name', () => {
+  const say = (word: string, args: object = {}) => [word, ...Object.values(args)].join(' ');
+  const title = 'Please paint the shed as dark as you can';
+  const called = (seat: string | null, names = {}) =>
+    model.calledOf({ ...workOf({ people: { [agent]: { name: title, seat } } }), names }, agent, say);
+  assert.equal(called(null), 'titled Please paint the…');
+  assert.deepEqual([called('painter'), called(null, { [agent]: 'The painter' })], ['painter', 'The painter']);
+});
+
+test('the talks and their filter name an agent as a question does', async () => {
+  const say = (word: string, args: object = {}) => [word, ...Object.values(args)].join(' ');
+  const [title, away] = ['Please paint the shed as dark as you can', '3'.repeat(8)];
+  const nameIn = async (seat: string | null) => {
+    const work = workOf({ people: { [agent]: { name: title, seat } } });
+    const { useTalker } = (await compiled('talks.tsx', {
+      ...{ react, 'react/jsx-runtime': jsx, './model.ts': model },
+      './parts.tsx': { useScreen: () => ({ say, work }) },
+    })) as { useTalker: (agents: object) => (id: string) => string };
+    const named = useTalker({ [agent]: { name: title, closed: false }, [away]: { name: title, closed: true } });
+    return [named(agent), named(away), named('4')];
+  };
+  const titled = 'titled Please paint the…';
+  assert.deepEqual(await nameIn(null), [titled, titled, 'anAgent']);
+  assert.deepEqual((await nameIn('painter'))[0], 'painter');
+});
+
+test('an entry of a run that is over is marked, because its number was given again since', () => {
+  const made = { id: 'A1', at: at(1), text: 'sanded', ticket: 'T01' };
+  const steps = [stepOf('done', { id: 'T01', activity: [made] })];
+  const past = (finished: string | null) => {
+    const work = workOf({ purposes: [{ ...purposeOf('shed', steps), activity: [made], finished }] });
+    return madeIn(work, { kind: 'all', missing: false }).activity.map(row => row.past);
+  };
+  assert.deepEqual([past(null), past(at(9))], [[false], [true]]);
+});

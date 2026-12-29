@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { View, type TextStyle } from 'react-native';
+import { View, type NativeSyntheticEvent, type TextInputKeyPressEventData, type TextStyle } from 'react-native';
 import { TextInput } from '@getpaseo/plugin/client/ui';
 import type { Box } from './answering.tsx';
 import { Words, faded, his, type, useScreen } from './parts.tsx';
@@ -14,6 +14,11 @@ export function NotSaved() {
   );
 }
 
+type Key = { key: string; shiftKey?: boolean; isComposing?: boolean; keyCode?: number; repeat?: boolean };
+// Whether this key sends. While an input method composes, Enter takes the word it shows; browsers tell that in two ways.
+export const isSending = ({ key, shiftKey, isComposing, keyCode, repeat }: Key) =>
+  key === 'Enter' && !shiftKey && !isComposing && keyCode !== 229 && !repeat;
+
 // A browser lets a field grow with its words by a style React Native has no name for; elsewhere it does so by itself.
 const growing = { minHeight: 40, maxHeight: 8 * 21 + 18, fieldSizing: 'content' } as TextStyle;
 // Where he writes in his own words: one line high at first, eight at most, and then it scrolls.
@@ -25,6 +30,7 @@ export function OwnBox({
   testID,
   focus,
   goes,
+  send,
   editable = true,
 }: {
   box: Box;
@@ -37,9 +43,12 @@ export function OwnBox({
   focus?: boolean | number;
   // What stands in it goes out with the option he chose, and has its colour.
   goes?: boolean;
+  // Enter does this, with Shift it begins a new line; nothing when there is nothing to send. Under a finger there is no
+  // Shift, so Enter stays a new line on a phone.
+  send?: () => void;
   editable?: boolean;
 }) {
-  const { colors } = useScreen();
+  const { colors, phone, say } = useScreen();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   useEffect(() => {
     if (!focus) return;
@@ -64,6 +73,11 @@ export function OwnBox({
       placeholderTextColor={colors.foregroundMuted}
       value={value}
       onChangeText={onChange}
+      onKeyPress={(event: NativeSyntheticEvent<TextInputKeyPressEventData>) => {
+        if (phone || !isSending(event.nativeEvent)) return;
+        event.preventDefault();
+        send?.();
+      }}
       onFocus={() => setFocused(true)}
       onBlur={() => {
         setFocused(false);
@@ -88,9 +102,16 @@ export function OwnBox({
   if (!named) return field;
   return (
     <View>
-      <Words testID={`${testID}-label`} as="note" bold>
-        {label}
-      </Words>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12, marginTop: 10 }}>
+        <Words testID={`${testID}-label`} as="small" tone="muted">
+          {label}
+        </Words>
+        {focused && !phone && (
+          <Words as="small" tone="muted">
+            {say('enterSends')}
+          </Words>
+        )}
+      </View>
       {field}
     </View>
   );

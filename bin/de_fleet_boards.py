@@ -470,7 +470,7 @@ def read_boards(home, folders, cards, top_of, now, agents):
                 title = cards[root].get("title") or cards[root]["head"].get("title", "").strip("\"'") if isinstance(root, tuple) else members[0]["title"]
                 purposes.append(board.purpose("%s/%s" % (board.key, label), title, members, root, False))
             else:
-                tickets.append({**board.steps[members[0]["id"]], "board": board.key, "root": ("/".join(root) if isinstance(root, tuple) else root) if tied else None})
+                tickets.append({**board.steps[members[0]["id"]], "board": board.key, "finished": board.run.finished, "root": ("/".join(root) if isinstance(root, tuple) else root) if tied else None})
 
         rows(groups, group)
 

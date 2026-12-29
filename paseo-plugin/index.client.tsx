@@ -8,6 +8,7 @@ import { sayIn, words } from './client/work/words.ts';
 
 export default function contribute(client: PluginClientContext) {
   const panelId = 'activity';
+  const zh = /^zh/i.test(navigator.language);
   const removePanel = client.addWorkspacePanel({
     id: panelId,
     title: messages.message('title'),
@@ -18,14 +19,13 @@ export default function contribute(client: PluginClientContext) {
   });
   const removeWork = client.addWorkspacePanel({
     id: 'work',
-    title: 'DE',
+    title: zh ? sayIn(true)('panelName') : words.message('panelName'),
     icon: 'CircleAlert',
     context: 'workspace',
     locations: ['explorer'],
     Component: WorkPanel,
   });
   const flowPanelId = 'flow';
-  const zh = /^zh/i.test(navigator.language);
   const removeFlow = client.addWorkspacePanel({
     id: flowPanelId,
     title: zh ? '流程編輯器' : 'Workflow editor',

@@ -7,13 +7,14 @@ import { useAskedOf } from './asked.tsx';
 import { useOwnWords, useReach } from './answering.tsx';
 import { PopView, besideOf } from './frame.tsx';
 import { useFiles } from './files.tsx';
-import { Asking, Background, Grounds, QuestionMeta } from './grounds.tsx';
-import { answerText, clock, whoOf } from './model.ts';
+import { FilesPart } from './files-part.tsx';
+import { Asking, Background, QuestionQuiet } from './grounds.tsx';
+import { answerText, calledOf, clock } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type AskedOf, type Pop } from './parts.tsx';
-import { Pictures } from './pictures.tsx';
 import { headOf, isUnknown } from './reach.ts';
 import { QuestionRow } from './rows.tsx';
+import { Section } from './section.tsx';
 import { useKept } from './stack.tsx';
 import { useAsker, useMissedBit, useWaitBit } from './waiting-list.tsx';
 import { NotKnown, Unsent, Unsure, asPop } from './waiting.tsx';
@@ -58,19 +59,24 @@ function OwnWords({ question }: { question: Question }) {
   const noted = [picked ? undefined : answer?.choice, answerText(question)?.words];
   const texts = own ? [own] : [...new Set(noted.flatMap(text => text ?? []))];
   if (!texts.length && !sent.length) return null;
+  // Your answer is what the section over it is called.
   const said = (title: Word, lines: string[]) =>
     lines.length > 0 && (
       <>
-        <Words as="small" tone="muted">
-          {say(title)}
-        </Words>
+        {title !== 'yourAnswer' && (
+          <Words as="small" tone="muted">
+            {say(title)}
+          </Words>
+        )}
         {lines.map(text => (
           <Words key={text}>{text}</Words>
         ))}
       </>
     );
   return (
-    <View style={{ backgroundColor: colors.surface2, borderRadius: 10, padding: 14, paddingVertical: 10 }}>
+    <View
+      style={{ backgroundColor: colors.surface1, borderRadius: 10, padding: 14, paddingVertical: 10, marginBottom: 8 }}
+    >
       {given && said(headOf(given), sent)}
       <NotKnown reach={reach} />
       {given?.unsure && <Unsure given={given} />}
@@ -105,7 +111,7 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
   const said = answerText(question);
   // The records may hold an answer that this read did not bring.
   const never = !answer && work.boards.questions.includes(question);
-  const name = whoOf(work, by) ?? say('anAgent');
+  const name = calledOf(work, by, say) ?? say('anAgent');
   const goOn = () =>
     by &&
     open({
@@ -120,9 +126,9 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
     });
   return (
     <PopView
-      spaced
       title={title ?? question.question ?? id}
-      meta={<QuestionMeta question={question} when={answer && say('youAnsweredAt', { time: clock(answer.at) })} />}
+      under={<Asking question={question} />}
+      quiet={<QuestionQuiet question={question} when={answer && say('youAnsweredAt', { time: clock(answer.at) })} />}
       foot={{
         unit: 'unitQuestion',
         beside,
@@ -137,18 +143,18 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
         ),
       }}
     >
-      <OwnWords question={question} />
-      {!answer && (
-        <Words testID="work-waits-no-more" as="note" tone="muted">
-          {say(never ? 'endedUnanswered' : 'waitsNoMore')}
-        </Words>
-      )}
-      <Unsent question={question} held={given && neverOut.includes(given.state) ? given : undefined} />
-      <Asking question={question} />
-      <Pictures question={question} />
+      <Section name={say('yourAnswer')}>
+        {!answer && (
+          <Words testID="work-waits-no-more" as="note" tone="muted" style={{ marginBottom: 8 }}>
+            {say(never ? 'endedUnanswered' : 'waitsNoMore')}
+          </Words>
+        )}
+        <OwnWords question={question} />
+        <Unsent question={question} held={given && neverOut.includes(given.state) ? given : undefined} />
+        <Options question={question} chosen={answer?.choice ?? null} />
+      </Section>
       <Background question={question} />
-      <Options question={question} chosen={answer?.choice ?? null} />
-      <Grounds question={question} />
+      <FilesPart question={question} />
     </PopView>
   );
 }

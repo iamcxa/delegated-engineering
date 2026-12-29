@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { isApart as Apart, stepTo as To } from '../client/work/course.tsx';
+import type { Pop } from '../client/work/parts.tsx';
+import type { leftAt as Left, opened as Opened } from '../client/work/stack.tsx';
+import * as jsx from 'react/jsx-runtime';
+import * as model from '../client/work/model.ts';
+import type { Step } from '../shared/work.ts';
+import { compiled } from './compiled.ts';
+import { at, stepOf } from './work-harness.ts';
+
+const react = { createContext: () => ({}) };
+const native = { Platform: {}, StyleSheet: { create: (all: object) => all } };
+const { isApart, stepTo } = (await compiled('course.tsx', {
+  react,
+  'react-native': native,
+})) as { isApart: typeof Apart; stepTo: typeof To };
+
+test('a step is a place to press of its own while its stretch is at least 20 wide', () => {
+  const most = (width: number) => [...Array(40).keys()].map(index => index + 1).filter(count => isApart(width, count));
+  assert.deepEqual([most(527).at(-1), most(273).at(-1), most(0)], [23, 11, []]);
+});
+
+test('the arrow keys stay in the row and leave every other key alone', () => {
+  const to = (key: string, at: number) => stepTo(key, at, 5);
+  assert.deepEqual(
+    [to('ArrowRight', 1), to('ArrowRight', 4), to('ArrowLeft', 0), to('Home', 3), to('End', 1)],
+    [2, 4, 0, 0, 4],
+  );
+  assert.equal(to('Tab', 2), undefined);
+});
+
+test('closing a step leads back to the block or to the row he pressed for it', async () => {
+  const keyOf = (pop: Pop) => `${pop.kind} ${'id' in pop ? pop.id : ''}`;
+  const { leftAt, opened } = (await compiled('stack.tsx', { react, './parts.tsx': { keyOf } })) as {
+    leftAt: typeof Left;
+    opened: typeof Opened;
+  };
+  const row = { kind: 'step', board: 'b', id: 'T01' } as const;
+  const block = { ...row, block: true };
+  const left = (pop: Pop) => opened([{ id: 1, pop: { kind: 'work', id: 'w' }, kept: {} }], pop)[0].kept.row;
+  assert.notEqual(left(row), left(block));
+  assert.deepEqual([left(row), left(block)], [leftAt(row), leftAt(block)]);
+});
+
+test('the course says of each step who has it, and moves only while an agent is at one', async () => {
+  const steps = [
+    stepOf('done', { id: 'T1' }),
+    stepOf('skipped', { id: 'T2' }),
+    stepOf('working', { id: 'T3' }),
+    stepOf('stuck', { id: 'T4' }),
+    stepOf('waiting', { id: 'T5' }),
+    stepOf('paused', { id: 'T6' }),
+    stepOf('todo', { id: 'T7' }),
+  ];
+  type Way = { rows: { look: string }[]; runs: boolean; there: boolean };
+  const wayOf = async (of: Step[], stands: { told?: boolean; noted?: string; old?: string } = {}) => {
+    const { useWay } = (await compiled('course.tsx', {
+      ...{ react, 'react/jsx-runtime': jsx, 'react-native': native, './model.ts': model },
+      './parts.tsx': { useScreen: () => ({ old: stands.old }) },
+      './waiting-list.tsx': { useAsked: () => ({ isTold: () => !!stands.told, notedIn: () => stands.noted }) },
+      './looks.ts': { useSince: () => [] },
+    })) as { useWay: (id: string, steps: Step[]) => Way };
+    const { rows, runs, there } = useWay('shed', of);
+    return [rows.map(({ look }) => look).join(' '), runs, there];
+  };
+  assert.deepEqual(await wayOf(steps), ['done moving stuck his rest todo', true, false]);
+  const waits = steps.slice(4, 5);
+  assert.deepEqual(await wayOf(waits, { told: true }), ['rest', false, false]);
+  assert.deepEqual(await wayOf(waits, { noted: 'going' }), ['rest', false, false]);
+  assert.deepEqual(await wayOf(waits, { noted: 'asking' }), ['moving', true, false], 'he asked back');
+  assert.deepEqual(await wayOf(steps.slice(2, 3), { old: at(1) }), ['rest', false, false], 'nobody knows any more');
+  assert.deepEqual(await wayOf(steps.slice(0, 2)), ['done', false, true]);
+});

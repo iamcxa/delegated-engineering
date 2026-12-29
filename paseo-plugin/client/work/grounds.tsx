@@ -1,62 +1,47 @@
+import { useState } from 'react';
 import { View } from 'react-native';
 import type { Question, Work } from '../../shared/work.ts';
-import { AttachedRow, attachedFiles } from './files.tsx';
-import { backgroundOf, firstOf, nameOf, stepAt } from './model.ts';
-import { Press, Words, faded, useScreen } from './parts.tsx';
-import { Folded } from './rows.tsx';
+import { backgroundOf, nameOf, stepAt } from './model.ts';
+import { Words, useScreen } from './parts.tsx';
+import { Section } from './section.tsx';
 import { useKept } from './stack.tsx';
 import { isGone } from './whose.ts';
-import { Meta, Way, Who } from './who.tsx';
-import type { Say } from './words.ts';
+import { Mild, Quiet, Who } from './who.tsx';
 
 const stepIn = (work: Work, { board, ticket }: Question) => stepAt(work, board, ticket)?.step;
-// What waits for his answer, as recorded.
-function heldUp(work: Work, question: Question, say: Say) {
-  const { holds, big, ticket_title } = question;
-  const step = stepIn(work, question);
-  const alone = say('onlyThisStep', { name: step ? nameOf(step) : (ticket_title ?? say('noStepNamed')) });
-  const steps = holds?.length ? holds.map(({ title }) => (holds.length > 1 ? `・${title}` : title)).join('\n') : alone;
-  return [holds ? steps : say('holdsUnknown'), big && say('bigFor', { why: big })].filter(Boolean).join('\n');
-}
 
-// The step a question belongs to, and the way to it; an earlier run of the board may have held it.
-function OfStep({ question }: { question: Question }) {
-  const { open, say, work } = useScreen();
-  const step = stepIn(work, question);
-  const { board, ticket, ticket_title: title } = question;
+// The step something belongs to, and the way to it; an earlier run of the board may have held it.
+export function OfStep({ board, ticket, title }: { board: string; ticket?: string | null; title?: string | null }) {
+  const { open, phone, say, work } = useScreen();
+  const step = stepAt(work, board, ticket)?.step;
+  const room = { flexShrink: 9, minWidth: phone ? 64 : 104 };
   if (step) {
-    const go = () => open({ kind: 'step', board, id: step.id });
-    return <Way testID={`work-of-step-${step.id}`} to="right" text={`${step.id} ${nameOf(step)}`} onPress={go} />;
+    const name = `${step.id} ${nameOf(step)}`;
+    const go = {
+      ...{ testID: `work-of-step-${step.id}`, hint: say('openNamed', { name }) },
+      press: () => open({ kind: 'step', board, id: step.id }),
+    };
+    const before = `${phone ? '' : say('ofStep')}${step.id}\u00a0`;
+    return <Mild mark="step" before={before} name={nameOf(step)} go={go} style={room} />;
   }
-  const earlier = title && !ticket ? `${title}　${say('earlierRun')}` : title;
-  return (
-    <Words as="note" tone="muted" style={{ flexShrink: 1 }}>
-      {earlier || say('noStepNamed')}
-    </Words>
-  );
+  const earlier = title && !ticket ? `${title} · ${say('earlierRun')}` : title;
+  return <Mild mark="step" name={earlier || say('noStepNamed')} style={earlier ? room : undefined} />;
 }
 
-// Who asked, how long ago or when he answered (`when`), and the step it belongs to.
-export function QuestionMeta({ question, when }: { question: Question; when?: string | false | null }) {
+// Who asked, the step it belongs to, and how long ago or when he answered (`when`).
+export function QuestionQuiet({ question, when }: { question: Question; when?: string | false | null }) {
   const { say, work } = useScreen();
-  const { by } = question;
-  const gone = say(by ? 'askedGone' : 'askedByNobody');
+  const { board, by, ticket, ticket_title: title } = question;
   return (
-    <Meta>
+    <Quiet>
       {isGone(work, question) ? (
-        <Words as="note" tone="muted">
-          {gone}
-        </Words>
+        <Mild mark="agent" name={say(by ? 'askedGone' : 'askedByNobody')} />
       ) : (
-        <Who by={by} gone={gone} />
+        <Who by={by} as="askedByName" gone={say(by ? 'askedGone' : 'askedByNobody')} style={{ maxWidth: 262 }} />
       )}
-      {when && (
-        <Words as="note" tone="muted">
-          {when}
-        </Words>
-      )}
-      <OfStep question={question} />
-    </Meta>
+      <OfStep board={board} ticket={ticket} title={title} />
+      {when && <Mild mark="clock" after={when} style={{ flexShrink: 0 }} />}
+    </Quiet>
   );
 }
 
@@ -68,7 +53,7 @@ export function Asking({ question }: { question: Question }) {
   if (!text) return null;
   const code = { fontFamily: 'monospace', backgroundColor: colors.surface1, borderRadius: 6 } as const;
   return (
-    <View>
+    <View style={{ marginTop: 4 }}>
       {text.split(/\n*^(bash .+)$\n*/m).map((part, at) =>
         at % 2 ? (
           <Words
@@ -87,58 +72,60 @@ export function Asking({ question }: { question: Question }) {
   );
 }
 
-// Why he is asked: how it begins, and all of it when he wants it.
+const line = 20;
+// Why he is asked: its first two lines, and all of it when he wants it. What is no longer than that has nothing to unfold.
 export function Background({ question }: { question: Question }) {
-  const { colors, say } = useScreen();
+  const { say } = useScreen();
   const [all, setAll] = useKept('background', false);
+  const [high, setHigh] = useState(0);
   const text = backgroundOf(question);
   if (!text) return null;
-  const first = firstOf(text);
-  const line = { textDecorationLine: 'underline', textDecorationColor: faded(colors.foregroundMuted, '66') } as const;
+  const long = Math.round(high / line) > 2;
+  const style = { lineHeight: line } as const;
   return (
-    <Words as="note" tone="muted">
-      {all ? text : first}
-      {first !== text && (
-        <>
-          {' '}
-          <Press testID="work-background" open={all} onPress={() => setAll(!all)} hover="transparent">
-            <Words as="note" tone="soft" style={line}>
-              {say(all ? 'backgroundLess' : 'backgroundAll')}
-            </Words>
-          </Press>
-        </>
-      )}
-    </Words>
+    <Section
+      stays
+      testID="work-background"
+      name={say('background')}
+      folds={long ? { open: all, turn: setAll, more: 'sectionAll' } : undefined}
+    >
+      <View
+        aria-hidden
+        pointerEvents="none"
+        onLayout={({ nativeEvent }) => setHigh(nativeEvent.layout.height)}
+        style={{ position: 'absolute', left: 0, right: 0, opacity: 0 }}
+      >
+        <Words as="note" style={style}>
+          {text}
+        </Words>
+      </View>
+      <Words testID="work-background-text" as="note" tone="soft" lines={all || !long ? undefined : 2} style={style}>
+        {all || !long ? text : text.replace(/\n\s*\n/g, '\n')}
+      </Words>
+    </Section>
   );
 }
 
-// What else a decision rests on, the same before he answers and after.
-export function Grounds({ question }: { question: Question }) {
+// What waits for his answer, as recorded; nothing where the agent did not write it.
+export function Holds({ question }: { question: Question }) {
   const { say, work } = useScreen();
-  const files = attachedFiles(question).filter(({ file }) => !file.picture);
-  const missing = [!backgroundOf(question) && say('background'), !question.files.length && say('files')];
-  const without = missing.filter(Boolean).join(say('and'));
+  const [open, setOpen] = useKept('holds', false);
+  const { big, holds } = question;
+  if (!question.waits || !(holds || big)) return null;
+  const step = stepIn(work, question);
+  const lines = [
+    big,
+    holds && holds.length > 0 && say('holdsThese'),
+    ...(holds ?? []).map(({ title }) => `・${title}`),
+    holds?.length === 0 && say('holdsAlone', { id: step?.id ?? '' }),
+  ].filter(text => !!text);
   return (
-    <View style={{ marginTop: -4 }}>
-      {question.waits && (
-        <Folded label={say('whoWaits')} testID="work-holds">
-          <Words as="note" tone="soft">
-            {heldUp(work, question, say)}
-          </Words>
-        </Folded>
-      )}
-      {files.length > 0 && (
-        <Folded testID="work-attached" label={say('seeFiles', { count: files.length })}>
-          {files.map(row => (
-            <AttachedRow key={row.key} question={question} attached={row} />
-          ))}
-        </Folded>
-      )}
-      {without !== '' && (
-        <Words as="small" tone="muted" style={{ paddingVertical: 4 }}>
-          {say('without', { what: without })}
+    <Section name={say('ifUnanswered')} testID="work-holds" folds={{ open, turn: setOpen, more: 'openShort' }}>
+      {open && (
+        <Words as="note" tone="soft">
+          {lines.join('\n')}
         </Words>
       )}
-    </View>
+    </Section>
   );
 }

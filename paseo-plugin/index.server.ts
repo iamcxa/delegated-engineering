@@ -27,6 +27,7 @@ import {
 } from './shared/answer.ts';
 import { WorkCommand, answerTo, forScreen } from './server/work.ts';
 import { DiscussionCommand, talksOf } from './server/discussion.ts';
+import { TalkNumbers } from './server/talk-numbers.ts';
 import {
   FollowUps,
   askedAs,
@@ -209,13 +210,13 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     const [project] = await rootsOf(context, workspaceId, false);
     const read = project && (await work.boards(project.root));
     if (!read?.ok) throw new Error('The boards cannot be read');
-    return { ...answerTo(read.data, key, asked, answer, to), people: read.data.boards.people };
+    return { ...answerTo(read.data, key, asked, answer, to), boards: read.data.boards };
   };
   server.handle(giveAnswer, async (input, context) => {
     const { press } = input;
     const still = answers(context).asItStood(input);
-    const { question, target, answer, people } = await pressedOn(input, context);
-    return answers(context).give(target, answer, last => mayFollow(people, question, last), { press, still });
+    const { question, target, answer, boards } = await pressedOn(input, context);
+    return answers(context).give(target, answer, last => mayFollow(boards, question, last), { press, still });
   });
   server.handle(lookForAnswer, async (input, context) => {
     const { press, key, asked, answer: own, to } = input;
@@ -283,9 +284,11 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     const [project] = await rootsOf(context, workspaceId, false);
     return threadsOf(followUps(context), project?.root, context.paseo);
   };
+  const numbers = new TalkNumbers(join(homedir(), FIXED_STATE, '..', 'pane', 'talk-numbers.json'));
   server.handle(discussionRead, async ({ workspaceId, ...asked }, context) => {
     const { data, project } = await talked(context, workspaceId);
-    return talksOf(data, asked, hungOn(await followUps(context).rows(project?.root), data));
+    const hung = hungOn(await followUps(context).rows(project?.root), data);
+    return talksOf(data, asked, hung, talks => numbers.of(talks));
   });
   server.handle(followRead, async ({ workspaceId }, context) => {
     if (await followUps(context).awaited()) await talked(context, workspaceId);

@@ -50,8 +50,10 @@ export function Row({
   title,
   bits = [],
   lead,
+  sign,
   mark,
   trail,
+  does,
   pop,
   onPress,
   to = 'right',
@@ -62,8 +64,12 @@ export function Row({
   bits?: Bit[];
   lead?: ReactNode;
   // Stands before the small line.
-  mark?: ReactNode;
+  sign?: ReactNode;
+  // By what the way back finds it, where it opens no pop-up.
+  mark?: string;
   trail?: ReactNode;
+  // What a press does, where that is not simply to open what the title says.
+  does?: string | false;
   pop?: Pop;
   onPress?: () => void;
   // Where a press leads: into the pop-up, or out of the pane.
@@ -73,9 +79,10 @@ export function Row({
 }) {
   const { colors, open, popped, wide } = useScreen();
   const left = useLeft();
-  const see = useSight(!!pop && left === keyOf(pop));
+  const see = useSight(left !== null && left === (pop ? keyOf(pop) : mark));
   const press = onPress ?? (pop && (() => open(pop)));
   const style = [rowStyle, { alignItems: wide ? 'center' : 'flex-start' } as const, lit];
+  const roomy = popped || wide;
   const body = (
     <>
       {lead}
@@ -84,13 +91,18 @@ export function Row({
           {title}
         </Words>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          {mark}
+          {sign}
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Small bits={bits} lines={popped || !wide ? 2 : 1} />
+            <Small bits={roomy ? bits : [does, ...bits]} lines={popped || !wide ? 2 : 1} />
           </View>
         </View>
       </View>
       {trail}
+      {roomy && does && (
+        <Words as="small" tone="muted">
+          {does}
+        </Words>
+      )}
       {press && <Arrow to={to} />}
     </>
   );
@@ -109,22 +121,33 @@ export function Row({
   );
 }
 
-// The row of a question: its own number before its title, in one column wherever questions stand.
+// The number a thing is known by, in one column wherever such things stand; under it the day of one from an earlier run.
+export function Numbered({ id, day }: { id: string; day?: string }) {
+  return (
+    <View style={{ minWidth: 38, flexShrink: 0, alignSelf: 'flex-start' }}>
+      <Words as="note" bold tone="muted" style={{ lineHeight: 21, fontVariant: ['tabular-nums'] }}>
+        {id}
+      </Words>
+      {day && (
+        <Words as="small" tone="muted" style={{ fontSize: 11, lineHeight: 14, fontVariant: ['tabular-nums'] }}>
+          {day}
+        </Words>
+      )}
+    </View>
+  );
+}
+
+// The row of a question: its own number before its title.
 export function QuestionRow({
   question,
   ...row
 }: { question: Question } & Partial<Omit<Parameters<typeof Row>[0], 'lead' | 'testID'>>) {
   const { id, title, question: text } = question;
-  const column = { minWidth: 38, flexShrink: 0, alignSelf: 'flex-start', lineHeight: 21 } as const;
   return (
     <Row
       testID={`work-question-${id}`}
       title={title ?? text ?? id}
-      lead={
-        <Words as="note" bold tone="muted" style={{ ...column, fontVariant: ['tabular-nums'] }}>
-          {id}
-        </Words>
-      }
+      lead={<Numbered id={id} />}
       pop={{ kind: 'question', question }}
       {...row}
     />
@@ -153,9 +176,12 @@ export function AllLine({
       style={{ ...rowStyle, gap: to ? 6 : 12, ...(!wide && !to && { flexDirection: 'column', gap: 0 }) }}
     >
       {to && <Arrow to={to} style={{ height: 20 }} />}
-      <Words as="note" tone="soft" style={{ flexShrink: note && wide ? 0 : 1 }}>
-        {text}
-      </Words>
+      <View style={{ flexDirection: 'row', gap: 8, flexShrink: note && wide ? 0 : 1 }}>
+        <Words as="note" tone="soft" style={{ flexShrink: 1 }}>
+          {text}
+        </Words>
+        {!to && <Arrow to="right" style={{ height: 20 }} />}
+      </View>
       {note && (
         <Words as="small" tone="muted" lines={wide ? 1 : undefined} style={{ flexShrink: 1, lineHeight: 20 }}>
           {note}

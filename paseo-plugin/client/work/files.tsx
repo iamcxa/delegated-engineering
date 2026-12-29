@@ -4,9 +4,12 @@ import { View } from 'react-native';
 import type { Question } from '../../shared/work.ts';
 import { CopyButton } from './acts.tsx';
 import { PopView } from './frame.tsx';
-import { askedName } from './model.ts';
-import { Words, useLit, useScreen, type FilePlace, type Pop } from './parts.tsx';
-import { Fact, Row, type Bit } from './rows.tsx';
+import { OfStep } from './grounds.tsx';
+import { clock } from './model.ts';
+import { Words, useLit, useScreen, type FileOf, type FilePlace, type Pop } from './parts.tsx';
+import { Row, type Bit } from './rows.tsx';
+import { Section } from './section.tsx';
+import { Mild, Quiet } from './who.tsx';
 import type { Word } from './words.ts';
 
 type Files = {
@@ -26,12 +29,13 @@ export function useFiles() {
 }
 
 const filePanel = 'paseo/file';
+const rowOf = (path: string) => `file ${path}`;
 // Paseo names a file of the viewed workspace by its path inside it and any other by its full path.
 const fullPath = (path: string, folder: string) => (path.startsWith('/') ? path : `${folder}/${path}`);
 
 // Which files stand open as tabs is Paseo's to say; the panel only remembers which question a file was opened from.
 export function FilesProvider({ children }: { children: ReactNode }) {
-  const { open: openPop, workspaceId } = useScreen();
+  const { stepAside, workspaceId } = useScreen();
   const layout = useWorkspaceLayout(workspaceId);
   const folder = useWorkspace(workspaceId, workspace => workspace.directory) ?? '';
   const tabs = useWorkspaceLayout(workspaceId, state => state.tabs);
@@ -50,11 +54,11 @@ export function FilesProvider({ children }: { children: ReactNode }) {
         if (!path) return;
         layout.open({ panelId: filePanel, params: { path } });
         if (question) setFrom(known => ({ ...known, [path]: [...new Set([...(known[path] ?? []), question])] }));
-        openPop(null);
+        stepAside(rowOf(path));
       },
       openOf: question => [...open].some(path => from[path]?.includes(question)),
     };
-  }, [tabs, focused, folder, from, layout, openPop]);
+  }, [tabs, focused, folder, from, layout, stepAside]);
   return <FilesContext.Provider value={files}>{children}</FilesContext.Provider>;
 }
 
@@ -74,11 +78,13 @@ export function FileRow({
   about,
   bits = [],
   from,
+  lead,
   testID,
 }: {
   place: FilePlace;
   name: string;
-  about: string;
+  about: FileOf;
+  lead?: ReactNode;
   bits?: Bit[];
   from?: string;
   testID: string;
@@ -93,21 +99,12 @@ export function FileRow({
   return (
     <Row
       testID={testID}
+      mark={place.open ? rowOf(place.open) : undefined}
+      lead={lead}
       title={name}
-      bits={[
-        isOpen(place) && { text: say('fileOpen'), tone: 'success' },
-        trouble && say(trouble),
-        url && say('outside'),
-        ...bits,
-      ]}
+      bits={[isOpen(place) && { text: say('fileOpen'), tone: 'success' }, trouble && say(trouble), ...bits]}
       lit={inFront(place) && lit}
-      trail={
-        trouble === 'fileTooBig' && (
-          <Words as="note" tone="muted">
-            {say('seePlace')}
-          </Words>
-        )
-      }
+      does={trouble ? trouble === 'fileTooBig' && say('seePlace') : say(url ? 'outside' : 'pictureTabShort')}
       {...(trouble ? { pop } : { onPress: go, to: url ? 'outside' : 'beside' })}
     />
   );
@@ -119,10 +116,20 @@ export function FileView({ name, about, place }: Extract<Pop, { kind: 'file' }>)
   const { open, path, too_big } = place;
   const trouble = troubleOf(place) ?? 'fileGone';
   return (
-    <PopView title={name} bits={[about]}>
-      <Words>{say(too_big ? 'fileTooBigHow' : trouble)}</Words>
-      <Fact label={say('fileAt')}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+    <PopView
+      title={name}
+      quiet={
+        <Quiet>
+          <OfStep {...about} />
+          <Mild mark="clock" after={clock(about.at)} style={{ flexShrink: 0 }} />
+        </Quiet>
+      }
+    >
+      <Section name={say('fileWhere')}>
+        <Words as="note" tone="soft">
+          {say(too_big ? 'fileTooBigHow' : trouble)}
+        </Words>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 8 }}>
           <Words as="note" style={{ flex: 1, minWidth: 0 }}>
             {open ?? path ?? say('notWritten')}
           </Words>
@@ -130,7 +137,7 @@ export function FileView({ name, about, place }: Extract<Pop, { kind: 'file' }>)
             <CopyButton testID="work-copy" side="above" text={fileAddress(open)} does="copyAddress" />
           )}
         </View>
-      </Fact>
+      </Section>
     </PopView>
   );
 }
@@ -139,13 +146,26 @@ export type Attached = { file: Question['files'][number]; index: number; key: st
 export const attachedFiles = (question: Question): Attached[] =>
   question.files.map((file, index) => ({ file, index, key: `${question.key}:${index}` }));
 export const fileName = ({ label, path, url }: Attached['file']) => label ?? path ?? url ?? '';
+// What a file is, by the end of its name.
+const kinds: Record<string, Word> = {
+  ...{ md: 'kindText', txt: 'kindText', html: 'kindPage', json: 'kindData', csv: 'kindData' },
+  ...{ png: 'kindPicture', jpg: 'kindPicture', jpeg: 'kindPicture', webp: 'kindPicture', gif: 'kindPicture' },
+};
+export function kindOf({ path, url }: Pick<FilePlace, 'path' | 'url'>): Word {
+  if (url) return 'kindPage';
+  return kinds[path?.split('.').at(-1)?.toLowerCase() ?? ''] ?? 'file';
+}
 export function AttachedRow({ question, attached: { file, key } }: { question: Question; attached: Attached }) {
+  const { say } = useScreen();
+  const name = fileName(file);
+  const last = file.path?.split('/').at(-1);
   return (
     <FileRow
       testID={`work-file-${key}`}
       place={file}
-      name={fileName(file)}
-      about={askedName(question)}
+      name={name}
+      bits={[say(kindOf(file)), last !== name && last]}
+      about={{ board: question.board, ticket: question.ticket, at: question.asked }}
       from={question.key}
     />
   );

@@ -181,6 +181,7 @@ function Controls({ question, pictures, at, turn, seen, ready }: Props & { seen:
       {pictures.length > 1 && (
         <Group>
           <IconButton
+            alone
             act="previous"
             testID="work-picture-before"
             word={before === undefined ? say('pictureFirst') : say('pictureBefore', { name: before })}
@@ -189,6 +190,7 @@ function Controls({ question, pictures, at, turn, seen, ready }: Props & { seen:
             onPress={() => turn(at - 1)}
           />
           <IconButton
+            alone
             act="next"
             testID="work-picture-after"
             word={after === undefined ? say('pictureLast') : say('pictureAfter', { name: after })}
@@ -200,6 +202,7 @@ function Controls({ question, pictures, at, turn, seen, ready }: Props & { seen:
       )}
       <Group>
         <IconButton
+          alone
           act="near"
           testID="work-picture-near"
           word={say(nearer)}
@@ -208,6 +211,7 @@ function Controls({ question, pictures, at, turn, seen, ready }: Props & { seen:
           onPress={() => go(place.near + 1)}
         />
         <IconButton
+          alone
           act="whole"
           testID="work-picture-whole"
           word={say(ready && place.near ? 'pictureWhole' : ready ? 'pictureIsWhole' : 'pictureNone')}
@@ -271,6 +275,7 @@ function Layer(props: Props) {
   };
   const cross = (
     <IconButton
+      alone
       act="close"
       testID="work-picture-close"
       word={say('close')}

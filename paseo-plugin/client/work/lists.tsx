@@ -1,19 +1,28 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import type { Activity, Deliverable } from '../../shared/work.ts';
 import { askedIn, useAskedOf } from './asked.tsx';
 import { Card } from './card.tsx';
 import { FileRow } from './files.tsx';
 import { PopView, besideOf } from './frame.tsx';
+import { OfStep } from './grounds.tsx';
 import { clock, nameOf, stepAt } from './model.ts';
 import { Tabs, Words, useScreen, type Pop } from './parts.tsx';
 import { AskedRow } from './question.tsx';
-import { AllLine, Empty, Row, rowHeight } from './rows.tsx';
+import { AllLine, Empty, Numbered, Row, rowHeight } from './rows.tsx';
+import { Section } from './section.tsx';
 import { madeIn, type Row as Made } from './view.ts';
+import { Mild, Quiet } from './who.tsx';
 
 const newest = <Kept extends { at: string }>(rows: Made<Kept>[]) =>
   [...rows].sort((a, b) => Date.parse(b.row.at) - Date.parse(a.row.at));
 const asPop = ({ row, board }: Made<Activity>): Pop => ({ kind: 'activity', id: `${board}#${row.id}` });
+
+const dayOf = (at: string) => clock(at).split(' ')[0];
+// A number with its day where the run that gave it is over.
+const lead = ({ row, past }: Made<{ id: string; at: string }>) => (
+  <Numbered id={row.id} day={past ? dayOf(row.at) : undefined} />
+);
 
 function useStepName() {
   const { work } = useScreen();
@@ -29,6 +38,7 @@ export function ActivityRow(made: Made<Activity>) {
   return (
     <Row
       testID={`work-activity-${row.id}`}
+      lead={lead(made)}
       title={row.text ?? row.id}
       bits={[clock(row.at), stepName(board, row.ticket)]}
       pop={asPop(made)}
@@ -36,14 +46,16 @@ export function ActivityRow(made: Made<Activity>) {
   );
 }
 
-export function OutputRow({ row, board }: Made<Deliverable>) {
+export function OutputRow(made: Made<Deliverable>) {
+  const { row, board } = made;
   const about = [clock(row.at), useStepName()(board, row.ticket)].filter(Boolean).join(' · ');
   return (
     <FileRow
       testID={`work-output-${row.id}`}
       place={row}
+      lead={lead(made)}
       name={row.title ?? row.path ?? row.url ?? row.id}
-      about={about}
+      about={{ board, ticket: row.ticket, at: row.at, id: row.id }}
       bits={[about]}
     />
   );
@@ -56,14 +68,31 @@ function useMade() {
   return { activity: newest(activity), outputs: newest(outputs) };
 }
 
+// What belongs to a run that is over stands in a part of its own: its numbers were given again since.
+function ByRun<Kept>({ rows, row }: { rows: Made<Kept>[]; row: (made: Made<Kept>) => ReactNode }) {
+  const { say } = useScreen();
+  const [now, past] = [rows.filter(made => !made.past), rows.filter(made => made.past)];
+  return (
+    <>
+      {now.map(row)}
+      {past.length > 0 && (
+        <Section name={say('earlierRuns')} count={past.length}>
+          <Words as="small" tone="muted" style={{ marginBottom: 4 }}>
+            {say('earlierRunsWhy')}
+          </Words>
+          {past.map(row)}
+        </Section>
+      )}
+    </>
+  );
+}
+
 export function ActivitiesView() {
   const { say } = useScreen();
   const { activity } = useMade();
   return (
     <PopView title={say('activityCount', { count: activity.length })} bits={[say('newestFirst')]}>
-      {activity.map(made => (
-        <ActivityRow key={`${made.board}#${made.row.id}`} {...made} />
-      ))}
+      <ByRun rows={activity} row={made => <ActivityRow key={`${made.board}#${made.row.id}`} {...made} />} />
     </PopView>
   );
 }
@@ -73,9 +102,7 @@ export function OutputsView() {
   const { outputs } = useMade();
   return (
     <PopView title={say('outputsCount', { count: outputs.length })} bits={[say('newestFirst')]}>
-      {outputs.map(made => (
-        <OutputRow key={`${made.board}#${made.row.id}`} {...made} />
-      ))}
+      <ByRun rows={outputs} row={made => <OutputRow key={`${made.board}#${made.row.id}`} {...made} />} />
     </PopView>
   );
 }
@@ -83,7 +110,6 @@ export function OutputsView() {
 // One thing that was done. It may come from a step of work the page does not show.
 export function ActivityView({ id }: { id: string }) {
   const { say, work } = useScreen();
-  const stepName = useStepName();
   const shown = useMade().activity;
   const idOf = ({ board, row }: Made<Activity>) => `${board}#${row.id}`;
   const all = madeIn(work, { kind: 'all', missing: false }).activity;
@@ -92,12 +118,15 @@ export function ActivityView({ id }: { id: string }) {
   const at = shown.findIndex(entry => idOf(entry) === id);
   return (
     <PopView
-      title={stepName(made.board, made.row.ticket) ?? say('activity')}
-      bits={[clock(made.row.at)]}
+      title={made.row.text ?? say('activity')}
+      quiet={
+        <Quiet>
+          <OfStep board={made.board} ticket={made.row.ticket} />
+          <Mild mark="clock" after={clock(made.row.at)} style={{ flexShrink: 0 }} />
+        </Quiet>
+      }
       foot={{ unit: 'unitActivity', beside: besideOf(shown, at, asPop) }}
-    >
-      <Words>{made.row.text}</Words>
-    </PopView>
+    />
   );
 }
 

@@ -204,19 +204,22 @@ def place(of, cells, parent):
 
 
 def open_agents(w, failed):
-    """Every open agent by its ID; none when Paseo does not say."""
+    """(every open agent by its ID, whether that is all of them): who is not in a list that was not read whole may be there."""
+    wrong = []
     try:
-        return {key: a for key, a in read_agents(w, ["--background"], failed).items() if not a.get("archivedAt")}
+        agents = read_agents(w, ["--background"], wrong)
     except Exception:
-        return {}
+        return {}, False
+    failed += wrong
+    return {key: a for key, a in agents.items() if not a.get("archivedAt")}, not wrong
 
 
 def people_of(agents, ids):
-    """(agent ID -> its name, seat and workspace; every agent's labels that name work and the agent that made it)."""
-    people = {key: {"name": a.get("name"), "seat": a["labels"].get("seat"), "workspaceId": a.get("workspaceId")} for key, a in agents.items() if key in ids}
-    made = {key: {"name": a.get("name"), "created": a.get("createdAt"), "parent": a["labels"].get("paseo.parent-agent-id"),
+    """By agent ID: (those in `ids`, with name, seat and workspace; every one, also with its labels that name work and the agent that made it)."""
+    told = {key: {"name": a.get("name"), "seat": a["labels"].get("seat"), "workspaceId": a.get("workspaceId")} for key, a in agents.items()}
+    made = {key: {**told[key], "created": a.get("createdAt"), "parent": a["labels"].get("paseo.parent-agent-id"),
                   "task": a["labels"].get("task"), "ticket": a["labels"].get("ticket")} for key, a in agents.items()}
-    return people, made
+    return {key: row for key, row in told.items() if key in ids}, made
 
 
 def collect(w, root, plugin_root, only, now):
@@ -234,7 +237,7 @@ def collect(w, root, plugin_root, only, now):
         return place(card["cells"] if card else [thing], cells, parent)
 
     if only != "work":
-        agents = open_agents(w, failed)
+        agents, whole = open_agents(w, failed)
         boards = read_boards(Path.home(), folders, cards, lambda key: top_of(cards, key), now, agents)
         failed += boards.pop("failed")
         for row in boards["purposes"] + boards["tickets"] + boards["questions"]:
@@ -243,6 +246,7 @@ def collect(w, root, plugin_root, only, now):
         steps = [step for row in boards["purposes"] for step in row["steps"]]
         ids = {row["by"] for row in boards["purposes"] + steps + boards["tickets"] + boards["questions"] if row["by"]}
         boards["people"], boards["agents"] = people_of(agents, ids)
+        boards["agents_read"] = whole
     if only != "boards":
         history, stages = read_history(root, plugin_root)
         rows = dict(each(((key, key) for key in cards), lambda key: (key, piece(key, cards[key], history.get(key, []), stages.get(key[0], []), now)), failed))

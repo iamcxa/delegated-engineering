@@ -1,5 +1,5 @@
 import { sameWords, type Given } from '../../shared/answer.ts';
-import { hasReader, type Question, type Step, type Work } from '../../shared/work.ts';
+import { isAway, type Question, type Step, type Work } from '../../shared/work.ts';
 
 // Whether the record on the board is this answer: noted by the agent it was sent to, after it went out, with the option
 // he chose and the same words. A record that says it in other words is no receipt.
@@ -39,9 +39,8 @@ function asAnswer(question: Question, given: Given, there: boolean): Reach {
   return state === 'sent' && (there || given.unsure) ? 'sent' : 'nobody';
 }
 
-// Whether the one it is for is there.
-export const isHeard = ({ boards }: Work, question: Question, given?: Given) =>
-  hasReader(boards.people, question, given?.to);
+// Whether the one it is for is there, as far as anybody knows.
+export const isHeard = ({ boards }: Work, question: Question, given?: Given) => !isAway(boards, question, given?.to);
 export const reachIn = (work: Work, question: Question, given?: Given, atWork = false) =>
   reachOf(question, given, isHeard(work, question, given), atWork);
 
@@ -54,9 +53,13 @@ export const isMoving = ({ state, unsure }: Given) => !unsure && ['held', 'sendi
 export const isAnswered = (reach: Reach) => !['open', 'failed', 'back'].includes(reach);
 // Whether nothing about it is his to do now: an answer that nobody got is.
 export const isSettled = (reach: Reach) => isAnswered(reach) && reach !== 'nobody';
-// What stands over his answer: that he sent it only once it is out of the host's hands.
-export const headOf = ({ state, choice }: Given) =>
-  state !== 'held' && state !== 'sending' ? 'youSent' : choice === null ? 'youWrote' : 'yourAnswer';
+// What stands over his answer: that he sent it neither while the host has it nor when nobody was there to get it. One that
+// went out was sent, also when the one it went to is gone since.
+export function headOf({ state, choice }: Given) {
+  if (state === 'gone') return 'nobodyHas';
+  if (state !== 'held' && state !== 'sending') return 'youSent';
+  return choice === null ? 'youWrote' : 'yourAnswer';
+}
 // Whether a question's pop-up is about his answer: he can give one, or one from here is on its way. `going`: it stands
 // among those he goes through now, so how far his answer got comes before the record of it.
 export const isOpen = ({ waits, answer }: Question, reach: Reach, going: boolean) =>
