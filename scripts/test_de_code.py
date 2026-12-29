@@ -172,6 +172,7 @@ class CodeChecks(unittest.TestCase):
         self.write("archive/index.ts", "export const old = 1;\n")
         leave = {"archive": "migration pending"}
         self.write(".code-checks.json", settings("biome", leave=leave))
+        self.write("package.json", '{"scripts":{"typecheck":"tsc --noEmit"}}')
         self.write(".github/workflows/ci.yml", "jobs:\n  check:\n    steps:\n"
                    "      - run: bin/de check code HEAD^..HEAD\n"
                    "      - run: biome check .\n"
@@ -207,6 +208,101 @@ class CodeChecks(unittest.TestCase):
         rows = self.show_rows()
         self.assertIn(("Shell", "complexity", "no tool fits"), rows)
         self.assertIn(("Shell", "types", "no tool fits"), rows)
+
+    def test_project_biome_cannot_raise_or_disable_the_complexity_limit(self):
+        self.write(".code-checks.json", settings("biome"))
+        for rule in ("off", {"level": "error", "options": {"maxAllowedComplexity": 100}}):
+            with self.subTest(rule=rule):
+                self.write("biome.json", json.dumps(
+                    {"linter": {"rules": {"complexity": {"noExcessiveCognitiveComplexity": rule}}}}))
+                self.write("entry.ts", "export const small = 1;\n")
+                base = self.commit()
+                conditions = "".join(f"  if (value === {i}) {{ return {i}; }}\n" for i in range(17))
+                self.write("entry.ts", "export function large(value: number) {\n" + conditions + "  return -1;\n}\n")
+                result = self.de("check", "code", f"{base}..{self.commit()}")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                scores = [int(n) for n in re.findall(r"noExcessiveCognitiveComplexity .*? -> (\d+)", result.stdout)]
+                self.assertEqual(scores, [17])
+
+    def test_show_expands_matrix_and_nested_package_scripts(self):
+        self.write("entry.ts", "export const small = 1;\n")
+        self.write("package.json", '{"scripts":{"typecheck":"tsc --noEmit"}}')
+        self.write("pkg/package.json", json.dumps({"scripts": {
+            "lint": "yarn inner", "inner": "bun run lint && eslint .",
+            "format": "dprint check", "types": "tsc --noEmit",
+        }}).replace('"bun lint && eslint ."', '"bun run lint && eslint ."'))
+        self.write(".github/workflows/check.yml",
+                   "jobs:\n  check:\n    strategy:\n      matrix:\n"
+                   "        task: [lint, format, types]\n"
+                   "    steps:\n      - run: pnpm --prefix pkg run ${{ matrix.task }}\n")
+        self.commit()
+        checks = ci_checks(self.show_rows())
+        self.assertEqual({category for language, category in checks if language == "TypeScript"},
+                         {"faults", "format", "types"})
+        result = self.de("code", "install")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        generated = (self.repo / ".github/workflows/code-checks.yml").read_text()
+        commands = [line.split("run:", 1)[1].split() for line in generated.splitlines()
+                    if line.lstrip().startswith("- run:")]
+        self.assertEqual(commands, [])
+
+    def test_show_uses_js_tool_dependencies_and_does_not_assume_complexity(self):
+        self.write("entry.ts", "export const small = 1;\n")
+        self.write("entry.js", "export const small = 1;\n")
+        self.write("biome.json", "{}\n")
+        self.write("package.json", json.dumps({"dependencies": {"typescript": "1.0.0"},
+                                               "scripts": {"lint": "eslint . && prettier -c ."}}))
+        self.write(".github/workflows/check.yml", "jobs:\n  check:\n    steps:\n      - run: pnpm lint\n")
+        self.commit()
+        rows = self.show_rows()
+        checks = ci_checks(rows)
+        self.assertEqual(set(checks), {(lang, name) for lang in ("TypeScript", "JavaScript")
+                                       for name in ("faults", "format")})
+        locations = {(lang, category): re.search(r"\(([^)]*)\)", status)[1]
+                     for lang, category, status in (row for row in rows if len(row) == 3)}
+        self.assertEqual(locations["TypeScript", "types"], "package.json")
+        self.assertEqual(locations["TypeScript", "complexity"], "biome")
+
+    def test_show_lists_eslint_as_javascript_fault_check(self):
+        self.write("entry.js", "export const small = 1;\n")
+        self.write(".eslintrc.yml", "rules: {complexity: off}\n")
+        self.write("package.json", '{"scripts":{"lint":"eslint ."}}')
+        self.write(".github/workflows/check.yml", "jobs:\n  check:\n    steps:\n      - run: npm run lint\n")
+        self.commit()
+        self.assertEqual(set(ci_checks(self.show_rows())), {("JavaScript", "faults")})
+
+    def test_show_follows_default_test_and_xo_only_for_lint(self):
+        self.write("entry.ts", "export const small = 1;\n")
+        self.write("package.json", '{"scripts":{"test":"xo && npm run build","build":"tsc"}}')
+        self.write(".github/workflows/check.yml", "jobs:\n  check:\n    steps:\n      - run: npm test\n")
+        self.commit()
+        checks = ci_checks(self.show_rows())
+        self.assertEqual(set(checks), {("TypeScript", "faults"), ("TypeScript", "types")})
+
+    def test_show_follows_precommit_hooks_and_tox_commands(self):
+        self.write("entry.py", "print(1)\n")
+        self.write(".pre-commit-config.yaml", "repos:\n  - repo: local\n    hooks:\n"
+                   "      - id: ruff-check\n      - id: ruff-format\n")
+        self.write("tox.ini", "[testenv:check]\ncommands = pre-commit run --all-files\n")
+        self.write("pyproject.toml", "[tool.ruff.lint]\nselect = [\"F\"]\n"
+                   "[tool.tox.env.typing]\ncommands = [[\"pyright\"]]\n")
+        self.write(".github/workflows/check.yml",
+                   "jobs:\n  check:\n    steps:\n      - run: uv run --locked tox run\n")
+        self.commit()
+        checks = ci_checks(self.show_rows())
+        self.assertEqual(set(checks), {("Python", "faults"), ("Python", "format"), ("Python", "types")})
+
+    def test_install_uses_lockfile_manager_for_missing_type_check(self):
+        self.write("entry.ts", "export const small = 1;\n")
+        self.write("package.json", '{"scripts":{"typecheck":"tsc --noEmit"}}')
+        self.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n")
+        self.commit()
+        result = self.de("code", "install")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        generated = (self.repo / ".github/workflows/code-checks.yml").read_text()
+        steps = [line.split("run:", 1)[1].split() for line in generated.splitlines()
+                 if line.lstrip().startswith("- run:")]
+        self.assertIn(["pnpm", "run", "typecheck"], steps)
 
     def test_install_is_idempotent_and_preserves_typescript_config(self):
         self.write("index.ts", "export const value = 1;\n")
