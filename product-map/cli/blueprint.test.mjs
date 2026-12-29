@@ -65,11 +65,26 @@ const withMap = (...args) => starmap('--map', file, ...args)
 test('help names every command and its next command runs', () => {
   const help = starmap('--help')
   assert.equal(help.code, 0)
-  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'stop', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'view', 'focus', 'path', 'find', 'add', 'edit', 'remove', 'ideas', 'idea', 'trade', 'export', 'import', 'card use', 'card unbind', 'card show', 'card step', 'card ask'])
+  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'stop', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'view', 'focus', 'path', 'find', 'walk', 'add', 'edit', 'remove', 'ideas', 'idea', 'trade', 'export', 'import', 'card use', 'card unbind', 'card show', 'card step', 'card ask'])
   assert.ok(help.out.commands.every(({ returns }) => returns.length > 20))
   const detail = starmap('show', '--help')
   assert.match(detail.out.usage, /show --card CARD_ID/)
   assert.equal(detail.out.next, `node ${script} --map MAP_FILE levels`)
+})
+
+test('a bet or a piece just added points to the walk, a goal does not, and the walk is printed', async () => {
+  const map = join(dir, 'walk.json')
+  const service = `http://127.0.0.1:${await freePort()}`
+  const own = (...args) => starmap('--map', map, '--service', service, ...args).out
+  own('init', '--title', 'Library')
+  const goal = own('add', '--parent', 'star', '--text', 'Readers borrow books', '--key', 'g', '--apply')
+  assert.equal(goal.applied, true)
+  assert.equal(goal.before_the_owner_sees_it, undefined)
+  const bet = own('add', '--parent', goal.card.id, '--text', 'One branch lends', '--key', 'b', '--apply')
+  const piece = own('add', '--parent', bet.card.id, '--text', 'A reader gets a card', '--key', 'p', '--apply')
+  const pointer = own('walk').next.replace(/levels$/, 'walk')
+  for (const added of [bet, piece]) assert.equal(added.before_the_owner_sees_it, pointer)
+  assert.ok(starmap('walk').out.walk.length > 200)
 })
 
 test('BLUEPRINT_COMMAND names the command every printed command starts with', () => {
@@ -1253,7 +1268,7 @@ for (const [label, tool] of [['the file', script], ['a symlink to it', link]]) {
       ['--help'], ['--map', file, '--help'], ['help', 'show'], ['show', '--help'], ['--map', file, 'cards', '--help'],
       ['--map', file, 'levels'], ['--map', file, 'cards', '--level', 'outcome'], ['--map', file, 'cards', '--level', 'unreachable'],
       ['--map', file, 'show', '--card', 'o1'], ['--map', file, 'show', '--card', 'lost'], ['--map', file, 'show', '--card', 's3'],
-      ['--map', file, 'find', '--text', 'slice'], ['--map', file, 'find', '--text', 'zzz'],
+      ['--map', file, 'walk'], ['walk'], ['--map', file, 'find', '--text', 'slice'], ['--map', file, 'find', '--text', 'zzz'],
       ['--map', file, 'show', '--card', 'nope'], ['--map', file, 'cards', '--level', 'galaxy'], ['--map', file, 'dance'],
       ['--map', file], ['--map', file, 'cards', '--level'], ['--map'], ['--map', join(dir, 'missing.json'), 'levels'], ['levels'],
     ]
