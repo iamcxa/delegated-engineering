@@ -1,4 +1,4 @@
-import { atom, computed, GeoShapeUtil, Group2d, NoteShapeUtil, Rectangle2d, react, type Editor, type TLCreateShapePartial, type TLGeoShape, type TLShape, type TLShapeId, type TLNoteShape, type TLUiOverrides, type TldrawOptions } from 'tldraw'
+import { atom, computed, GeoShapeUtil, Group2d, NoteShapeUtil, Rectangle2d, react, type Editor, type SvgExportContext, type TLCreateShapePartial, type TLGeoShape, type TLShape, type TLShapeId, type TLNoteShape, type TLUiOverrides, type TldrawOptions } from 'tldraw'
 import {
  cardStatus, cardWorkloadInfo, hierarchy,
  normalizeCardType, pageId, projectedNoteMeta, star, type BatchSettings, type CardPlan, type WorkloadInfo,
@@ -12,8 +12,7 @@ import { MapTypeIcon } from './ProductMapUI'
 import { SharedParentsBadge } from './SharedParentsBadge'
 import type { TreeModel } from './TechTreeView'
 import { cardChips, type Chips } from '../../lib/tech-tree.mjs'
-import { openBlockers } from '../../lib/blueprint-list.mjs'
-import { partsWords } from '../../lib/timeline.mjs'
+import { mapSays, partsWords, type Says } from '../../lib/timeline.mjs'
 
 const searchQueryByEditor = new WeakMap<Editor, ReturnType<typeof atom<string>>>()
 
@@ -72,7 +71,7 @@ function readDependencies(editor: Editor): { blocker: string; blocked: string }[
  return meta?.productMap?.dependencies ?? []
 }
 
-export type TreeData = { model: TreeModel; types: Record<string, string | undefined>; ranks: Record<string, number>; chips: Record<string, Chips>; blockers: Record<string, string[]> }
+export type TreeData = { model: TreeModel; types: Record<string, string | undefined>; ranks: Record<string, number>; chips: Record<string, Chips> }
 
 // One reactive read of the projected store for the 全圖 view and the card chips; it recomputes only when a record changes.
 export function readTreeData(editor: Editor): TreeData {
@@ -100,10 +99,7 @@ export function readTreeData(editor: Editor): TreeData {
   dependencies: readDependencies(editor),
  }
  const chips = cardChips(model) as Record<string, Chips>
- // Only what is recorded on the card itself, as the timeline says it.
- const nameOf = (id: string) => graph.cards.get(id)?.text ?? id
- const blockers = Object.fromEntries(model.cards.filter(({ id }) => chips[id]?.blocked).map(({ id }) => [id, openBlockers(model, chips, id).direct.map(nameOf)]))
- return { model, types, ranks, chips, blockers }
+ return { model, types, ranks, chips }
 }
 
 const treeDataByEditor = new WeakMap<Editor, { get: () => TreeData }>()
@@ -114,6 +110,14 @@ export function treeDataSignal(editor: Editor) {
   treeDataByEditor.set(editor, created)
   signal = created
  }
+ return signal
+}
+
+// How every card stands, worked out once: the whiteboard, 全圖, the paths and the details all say this.
+const saysByEditor = new WeakMap<Editor, { get: () => Record<string, Says> }>()
+export function saysSignal(editor: Editor) {
+ let signal = saysByEditor.get(editor)
+ if (!signal) saysByEditor.set(editor, signal = computed('what the cards say', () => mapSays(treeDataSignal(editor).get(), columnsOf(editor).faces.get())))
  return signal
 }
 
@@ -272,6 +276,13 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
   if (projectedNoteMeta(shape)) return { id: shape.id, type: shape.type }
  }
 
+ // In a picture of the board a card looks as it does on the board; as a note it would be taller and cover the next one.
+ override toSvg(shape: TLNoteShape, ctx: SvgExportContext) {
+  if (!projectedNoteMeta(shape)) return super.toSvg(shape, ctx)
+  const { width, height } = spaceOf(this.editor, shape.parentId)
+  return <foreignObject className="tl-export-embed-styles" width={width} height={height}><div>{this.component(shape)}</div></foreignObject>
+ }
+
  override component(shape: TLNoteShape) {
   const card = projectedNoteMeta(shape)
   if (!card) return super.component(shape)
@@ -287,7 +298,7 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
   const query = productMapSearchQuery(this.editor).get()
   const searchMatch = query.trim() ? cardMatchesSearchQuery(this.editor, card.card, query) : true
   const chosen = levelsOf(this.editor).way.get().slice(1).includes(pageId(card.card) as never)
-  const { chips, blockers } = treeDataSignal(this.editor).get()
+  const { chips } = treeDataSignal(this.editor).get()
   const { faces, added, drafts } = columnsOf(this.editor), known = faces.get()
   const half = drafts.get()[card.card]?.trim()
   const face = known[card.card]
@@ -296,8 +307,8 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
    data-look={face?.look} data-search-match={searchMatch ? undefined : 'false'} data-space={space}
    data-map-card={card.card}>
    <SharedParentsBadge parents={parents} className="product-map-card-shared" stopPropagation />
-   <CardFace card={card.card} doors={cardDoors(this.editor)} title={card.renderedText} face={face} offer={half ? chosen ? undefined : 'half' : added.get()?.card === card.card ? 'undo' : undefined} parts={parts.length ? partsWords(parts) : undefined} blockers={blockers[card.card] ?? []} moves={known[card.board]?.moves}
-    chips={chips[card.card]} workload={workload} locale={locale} />
+   <CardFace card={card.card} doors={cardDoors(this.editor)} title={card.renderedText} face={face} offer={half ? chosen ? undefined : 'half' : added.get()?.card === card.card ? 'undo' : undefined} parts={parts.length ? partsWords(parts) : undefined} says={saysSignal(this.editor).get()[card.card]}
+    workload={workload} locale={locale} />
   </CardBox>
  }
 }
