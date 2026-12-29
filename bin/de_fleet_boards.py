@@ -20,6 +20,9 @@ FINISHED = ("done", "skipped")
 # What an agent may be busy with, by the state of the step.
 UNDER_WAY = ("waiting", "stuck", "working", "announced")
 CARD = re.compile(r"docs/(plan|dev|review)/\.spacedock-state/(?:_archive/)?(.+?)(?:/index)?\.md$")
+# A stage that says what is needed of him: what follows is that. One that names a question says that it is asked.
+NEEDS = re.compile(r"^(?:等你|要你[：:])[：:，,\s]*(.*)$", re.S)
+ASKED = re.compile(r"\bQ[0-9]+\b")
 EARLIER = re.compile(r"^(?:Before|之前談過)[:：] *(Q[0-9]+)", re.M)
 SHARED_PAGES = ("inbox", "rulings")
 # 2 MiB, less room for the few lines Paseo adds to a page.
@@ -151,7 +154,7 @@ class Run:
             "id": event["id"], "title": plain(event.get("title") or event["id"]), "estimate": event.get("estimateMin"), "status": status,
             "stage": event.get("stage"), "since": event["ts"], "added": event["ts"], "started": event["ts"] if status == "working" else None,
             "ended": None, "blocked": event["ts"] if status == "blocked" else None, "note": None, "waits_for": event.get("waitsFor"), "source": event.get("source") or None, "by": event.get("by"),
-            "report": None, "updated": event["ts"], "line": [{"at": event["ts"], "stage": event.get("stage") or status, "notes": []}]}
+            "report": None, "updated": event["ts"], "line": [{"at": event["ts"], "by": event.get("by"), "stage": event.get("stage") or status, "notes": []}]}
 
     def update_ticket(self, ticket, event):
         before, changed = (ticket["status"], ticket["stage"]), {**ticket}
@@ -170,7 +173,7 @@ class Run:
             ticket["blocked"] = event["ts"] if status == "blocked" else None
         if (status, ticket["stage"]) != before:
             ticket["since"] = event["ts"]
-            ticket["line"].append({"at": event["ts"], "stage": status if status in FINISHED else ticket["stage"] or status, "notes": []})
+            ticket["line"].append({"at": event["ts"], "by": event.get("by"), "stage": status if status in FINISHED else ticket["stage"] or status, "notes": []})
             ticket["ended"] = event["ts"] if status in FINISHED else None
         if event.get("note"):
             ticket["line"][-1]["notes"].append({"at": event["ts"], "text": event["note"]})
@@ -336,6 +339,17 @@ class Board:
             return "working", ticket["started"]
         return "announced" if eta and when(eta) > self.now else "stuck", word
 
+    def needs(self, ticket):
+        """What a step needs of him while nobody asked him: what it is, and since when; else None. It is over when the stage
+        changes, when the step ends, and when a question on it is asked after that or was still open then."""
+        found = NEEDS.match(ticket["stage"] or "")
+        if not found or ASKED.search(ticket["stage"]) or self.over(ticket) or self.run.finished:
+            return None
+        since = when(ticket["since"])
+        if any(when(q["ts"]) >= since or q["answer"] is None or when(q["answer"]["at"]) > since for q in self.asked(ticket)):
+            return None
+        return {"what": found[1].strip() or None, "since": ticket["since"]}
+
     def step(self, ticket):
         asked = self.asked(ticket)
         state, since = self.state(ticket)
@@ -346,14 +360,14 @@ class Board:
             **{key: ticket[key] for key in ("id", "title", "stage", "since", "started", "ended", "note", "estimate", "line")},
             # What an agent said of a step moves it too, as the judge of silence has it.
             "updated": max(ticket["updated"], self.word(ticket)[0], key=when),
-            "state": state, "state_since": since, "by": ticket["by"],
+            "state": state, "state_since": since, "by": ticket["by"], "needs": self.needs(ticket),
             "waits_for": ahead["title"] if ahead else None, "waits_for_id": ahead["id"] if ahead else None,
             "waits_for_stuck": bool(ahead) and self.state(ahead)[0] == "stuck",
             "percent": report.get("progress") if type(report.get("progress")) in (int, float) else None,
             "eta": report.get("eta") or None, "detail": report.get("detail") or None,
             "card": "/".join(card) if card else None, "stage_of_card": self.cards[card]["head"].get("status") if card else None,
             "questions": ["%s#%s" % (self.key, q["id"]) for q in asked],
-            "activity": [{"id": a["id"], "at": a["ts"], "text": a.get("text")} for a in self.run.activity.values() if a.get("ticket") == ticket["id"]],
+            "activity": [noted(a) for a in self.run.activity.values() if a.get("ticket") == ticket["id"]],
             "outputs": [d for d in self.outputs if d["ticket"] == ticket["id"]]}
 
     def purpose(self, key, title, tickets, root, whole):
@@ -370,7 +384,7 @@ class Board:
             "pieces": ["/".join(card) for card in named if isinstance(card, tuple) and card[0] != "plan"],
             "by": writers[0][0] if writers else None, "last": last, "now": self.run.now if whole else None,
             "steps": steps,
-            "activity": [{"id": a["id"], "at": a["ts"], "text": a.get("text"), "ticket": a.get("ticket")} for a in self.run.activity.values()] if whole
+            "activity": [{**noted(a), "ticket": a.get("ticket")} for a in self.run.activity.values()] if whole
             else [{**a, "ticket": s["id"]} for s in steps for a in s["activity"]],
             "outputs": self.outputs if whole else [d for s in steps for d in s["outputs"]]}
 
@@ -395,9 +409,13 @@ def attached(item, folder):
     return {"path": path, "url": url, "open": there, "gone": bool(full) and not os.path.exists(full), "too_big": bool(there) and too_big(there)}
 
 
+def noted(event):
+    return {"id": event["id"], "at": event["ts"], "by": event.get("by"), "text": event.get("text")}
+
+
 def output(event, board):
     ticket = event.get("ticket")
-    return {"id": event["id"], "at": event["ts"], "title": event.get("title"), "ticket": ticket if ticket in board.run.tickets else None,
+    return {"id": event["id"], "at": event["ts"], "by": event.get("by"), "title": event.get("title"), "ticket": ticket if ticket in board.run.tickets else None,
             **attached(event, board.folder)}
 
 

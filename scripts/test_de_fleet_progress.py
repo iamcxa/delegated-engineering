@@ -134,6 +134,37 @@ class FleetProgress(unittest.TestCase):
         read = self.read("--only", "boards")
         self.assertEqual((list(read["boards"]["agents"]), len(read["boards"]["purposes"]), len(read["failed"])), ([AGENT], 1, 1))
 
+    def test_a_stage_that_needs_him_says_so_until_a_question_is_asked_or_the_stage_moves_on(self):
+        def needs(stage, *more, **ended):
+            self.board(event("run.start", 90, title="Paint the shed"), ticket("T01", 80), *(e for e in more if e["ts"] < ago(60)),
+                       event("ticket.update", 60, id="T01", stage=stage, **ended), *(e for e in more if e["ts"] >= ago(60)))
+            return self.boards()["purposes"][0]["steps"][0]["needs"]
+
+        def asks(minute, **more):
+            return event("question.ask", minute, id="Q1", title="Which red?", question="Which red?", **{"ticket": "T01", **more})
+
+        needed = {"what": "決定顏色", "since": ago(60)}
+        self.assertEqual([needs(stage) for stage in ("等你決定顏色", "要你：決定顏色", "等你：決定顏色")], [needed] * 3)
+        self.assertEqual(needs("等你"), {"what": None, "since": ago(60)})
+        for stage in ("第一層，等你決定顏色", "要你決定顏色", "等你回答 Q12", "paint"):
+            self.assertIsNone(needs(stage), stage)
+        self.assertIsNone(needs("等你決定顏色", status="done"))
+        self.assertIsNone(needs("等你決定顏色", asks(30)), "asked since")
+        self.assertIsNone(needs("等你決定顏色", asks(70)), "asked before and still open")
+        answered = event("question.answer", 65, id="Q1", choice="A")
+        self.assertEqual(needs("等你決定顏色", asks(70), answered), needed, "that one was over already")
+        self.assertEqual(needs("等你決定顏色", asks(30, ticket="T02")), needed, "a question of another step")
+        self.assertIsNone(needs("等你決定顏色", event("ticket.update", 20, id="T01", stage="paint")))
+
+    def test_what_was_done_and_made_names_the_agent_that_signed_it(self):
+        self.board(event("run.start", 90, title="Paint the shed"), ticket("T01", 80), event("ticket.update", 70, by=WORKER, id="T01", stage="second coat"),
+                   event("activity.add", 60, by=WORKER, id="A1", text="sanded", ticket="T01"), event("deliverable.add", 50, by=None, id="D1", title="list", path="list.md", ticket="T01"))
+        purpose = self.boards()["purposes"][0]
+        step = purpose["steps"][0]
+        self.assertEqual([entry["by"] for entry in step["line"]], [AGENT, WORKER])
+        for row in (purpose, step):
+            self.assertEqual([row["activity"][0]["by"], row["outputs"][0]["by"]], [WORKER, None])
+
     def test_the_read_says_whether_it_has_every_open_agent(self):
         self.board(event("run.start", 90, title="Paint the shed"), ticket("T01"))
         self.agents({"id": AGENT, "name": "one", "status": "idle"})
