@@ -7,7 +7,7 @@ import subprocess
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 from fnmatch import fnmatchcase
-from functools import cache
+from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
@@ -56,7 +56,7 @@ CONFIGS = {"ruff.toml": RUFF, "biome.json": json.dumps(BIOME, indent=2) + "\n",
            ".shellcheckrc": "# ShellCheck project settings\n",
            ".jscpd.json": '{"minLines":5,"minTokens":50,"format":["python","javascript","typescript","jsx","tsx","bash"]}\n'}
 IGNORES = re.compile(rb"(?i)#[ \t]*(?:(?:(?:ruff|flake8):[ \t]*)?noqa\b|shellcheck[ \t]+[^\r\n]*\bdisable[ \t]*=)"
-                     rb"|(?:#|//|/\*+|\*)[ \t]*(?:biome-ignore\b|jscpd:(?:ignore|off)\b)")
+                     rb"|(?m:(?:#|//|/\*+|\*|^)[ \t]*(?:biome-ignore\b|jscpd:(?:ignore|off)\b))")
 
 def git(*args, data=None):
     return subprocess.run(["git", *args], input=data, capture_output=True, check=True).stdout
@@ -151,7 +151,7 @@ def read_rows(name, version, root, paths, configs):
              "--output", ".de-report", "--formats-names", "python:de,watcher", "."]
     launch(name, version, flags, root, (0,))
     copies = json.loads((root / ".de-report/jscpd-report.json").read_bytes())["duplicates"]
-    return (("duplicate", row["fragment"], row["firstFile"]["name"], row["firstFile"]["start"], 1,
+    return (("duplicate", "", row["firstFile"]["name"], row["firstFile"]["start"], 1,
              row["firstFile"]["end"], row["secondFile"]["name"].removeprefix("./"),
              row["secondFile"]["start"], row["secondFile"]["end"]) for row in copies)
 
@@ -167,13 +167,13 @@ def diagnostics(root, files, settings, configs, changed):
         if paths:
             yield from read_rows(name, version, root.resolve(), paths, configs)
 def grouped(rows, files):
-    groups, copies = defaultdict(list), defaultdict(list)
+    groups, copies = defaultdict(list), []
     lines = {path: data.splitlines() for path, data in files.items() if kind(path, data)}
     for rule, symbol, path, line, score, *peer in rows:
         path = path.removeprefix("./")
         if rule == "duplicate":
             end, other, other_line, other_end = peer
-            copies[symbol].append(((path, line, end), (other, other_line, other_end)))
+            copies.append(((path, line, end), (other, other_line, other_end)))
             continue
         source = (lines.get(path, ())[line - 1:line] or [b""])[0].strip()
         groups[rule, symbol].append((score, path, source, line))
@@ -195,74 +195,73 @@ def new_faults(old, new):
                         yield f"{path}:{line} {rule} {symbol} {previous} -> {score}"
             rows = pending
 
-def copy_locations(old_pairs, base_files, head_files, renames):
-    by_path = defaultdict(set)
-    for pair in old_pairs:
-        for span in pair:
-            by_path[span[0]].add(span)
+def copied_lines(pairs, text):
+    covered = defaultdict(dict)
+    for pair in pairs:
+        for path, start, end in pair:
+            covered[path].update(enumerate(text[path][start - 1:end], start))
+    return covered
 
-    @cache
-    def line_edits(path):
-        base_path = renames.get(path, path)
-        before = [line.strip() for line in base_files.get(base_path, b"").splitlines()]
-        after = [line.strip() for line in head_files[path].splitlines()]
-        if before == after:
-            return [("equal", 0, len(before), 0, len(after))]
-        return SequenceMatcher(None, before, after, autojunk=False).get_opcodes()
+def spend_moves(donors, added, gain):
+    moved = Counter()
+    for path, (loss, available) in donors.items():
+        credit = Counter(islice((added & available).elements(), min(loss, gain - moved.total())))
+        donors[path] = loss - credit.total(), available - credit
+        moved += credit
+        added -= credit
+    return moved
 
-    @cache
-    def map_span(span):
-        path, start, end = span
-        mapped, retained, inserted = [], 0, None
-        for tag, old_start, old_end, new_start, new_end in line_edits(path):
-            first, last = max(start, new_start + 1), min(end, new_end)
-            if first > last:
-                continue
-            if tag == "insert" and inserted is None:
-                inserted = first
-            if old_end - old_start == new_end - new_start:
-                mapped.append((first + old_start - new_start, last + old_start - new_start))
-            if tag == "equal":
-                retained += last - first + 1
-        known = {}
-        for old_span in by_path[renames.get(path, path)]:
-            covered = {line for first, last in mapped
-                       for line in range(max(first, old_span[1]), min(last, old_span[2]) + 1)}
-            if covered:
-                known[old_span] = covered
-        return known, retained, inserted
-
-    return map_span
-
+def new_copy_lines(old, new, before, after, moved):
+    aligned = {head + offset: base + offset for base, head, size in
+               SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks()
+               for offset in range(1, size + 1)}
+    fresh = after.keys() - {line for line in after if aligned.get(line) in before}
+    for line in sorted(fresh):
+        if moved[after[line]]:
+            fresh.remove(line)
+            moved[after[line]] -= 1
+    return fresh, after.keys() - aligned.keys()
 
 def copy_faults(old, new, base_files, head_files, renames):
-    old_pairs = {frozenset(pair) for pairs in old.values() for pair in pairs}
-    map_span = copy_locations(old_pairs, base_files, head_files, renames)
+    old_paths = {path for pair in old for path, _, _ in pair}
+    origins = {path: renames.get(path, path) for pair in new for path, _, _ in pair}
+    destinations = {base: head for head, base in renames.items()}
+    old_text = {path: [line.strip() for line in base_files.get(path, b"").splitlines()]
+                for path in old_paths.union(origins.values())}
+    new_text = {path: [line.strip() for line in head_files.get(path, b"").splitlines()]
+                for path in origins.keys() | {destinations.get(path, path) for path in old_paths}}
+    before, after = copied_lines(old, old_text), copied_lines(new, new_text)
 
-    def length(*spans):
-        return min(end - start + 1 for _, start, end in spans)
+    donors = {}
+    for path, lines in sorted(before.items()):
+        head_path = destinations.get(path, path)
+        now = after.get(head_path, {})
+        loss = len(lines) - len(now)
+        if loss > 0:
+            removed = Counter(old_text[path]) - Counter(new_text[head_path])
+            donors[path] = loss, removed & (Counter(lines.values()) - Counter(now.values()))
 
-    for fragment, pairs in sorted(new.items()):
-        allowance = len(old.get(fragment, ()))
-        added, grown = [], []
-        for first, second in sorted(pairs):
-            old_first, first_lines, first_insert = map_span(first)
-            old_second, second_lines, second_insert = map_span(second)
-            inherited = [(left, right) for left in old_first for right in old_second
-                         if frozenset((left, right)) in old_pairs]
-            previous = min(len(set().union(*(old_first[left] for left, _ in inherited))),
-                           len(set().union(*(old_second[right] for _, right in inherited))))
-            if first_lines > second_lines:
-                first, second = second, first
-                first_insert, second_insert = second_insert, first_insert
-            if previous:
-                allowance -= 1
-                if length(first, second) - previous >= COPY_MIN_LINES:
-                    grown.append(((first[0], first_insert or first[1]), (second[0], second_insert or second[1])))
-            else:
-                added.append((first[:2], second[:2]))
-        for (path, line), (peer, peer_line) in grown + added[max(0, allowance):]:
-            yield f"{path}:{line} duplicate {peer}:{peer_line} 0 -> 1"
+    fresh = {}
+    for path, lines in sorted(after.items()):
+        origin = origins[path]
+        had = before.get(origin, {})
+        gain = len(lines) - len(had)
+        if gain < COPY_MIN_LINES:
+            continue
+        moved = spend_moves(donors, Counter(lines.values()) - Counter(had.values()), gain)
+        if gain - moved.total() >= COPY_MIN_LINES:
+            fresh[path] = new_copy_lines(old_text[origin], new_text[path], had, lines, moved)
+
+    for pair in sorted(new):
+        ranks = []
+        for path, start, end in pair:
+            added, written = fresh.get(path, (set(), set()))
+            positions = range(start, end + 1)
+            count = len(added.intersection(positions))
+            ranks.append((count >= COPY_MIN_LINES, len(written.intersection(positions)), count))
+        if any(rank[0] for rank in ranks):
+            first, second = pair if ranks[0] >= ranks[1] else pair[::-1]
+            yield f"{first[0]}:{first[1]} duplicate {second[0]}:{second[1]} 0 -> 1"
 
 def revisions(args):
     if len(args) != 1 or not re.fullmatch(r"[^.].*?(?<!\.)\.\.(?!\.).+", args[0]):

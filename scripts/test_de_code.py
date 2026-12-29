@@ -41,6 +41,16 @@ def copy_extension():
                    f"    return [total, left - right, {i}]\n\n" for i in range(12))
 
 
+def copy_block(tag, size=20):
+    return [f"{tag}_{i} = build_{tag}(alpha, beta, {i}, gamma)" for i in range(size)]
+
+
+def surrounded_copy(tag, lines):
+    prefix = [f"{tag}a{i} = '{tag}a{i}'" for i in range(3)]
+    suffix = [f"{tag}b{i} = '{tag}b{i}'" for i in range(3)]
+    return "\n".join(prefix + lines + suffix) + "\n"
+
+
 def ci_checks(rows):
     return {key: (check.tool, check.place, excluded)
             for key, (check, excluded) in rows.items() if check.state == "ci"}
@@ -169,6 +179,34 @@ class CodeChecks(unittest.TestCase):
                 self.write_copies(left, right)
                 self.check(0, base, self.commit())
 
+    def test_rewrites_and_moves_do_not_add_copies(self):
+        self.write(".code-checks.json", settings("jscpd"))
+        old = copy_block("old")
+        self.write_copies(surrounded_copy("a", old), surrounded_copy("b", old))
+        base = self.commit()
+        edited = old[:9] + copy_block("edit", 1) + old[10:]
+        cases = (("shorter", old[:5] + copy_block("edit", 5) + old[13:], False),
+                 ("longer", old[:7] + copy_block("edit", 7) + old[13:], False),
+                 ("moved and edited", edited, True))
+        for name, replacement, moved in cases:
+            with self.subTest(edit=name):
+                self.write_copies(surrounded_copy("a", [] if moved else replacement),
+                                  surrounded_copy("b", replacement))
+                if moved:
+                    self.write("c.py", surrounded_copy("c", replacement))
+                self.check(0, base, self.commit())
+
+    def test_editing_an_old_pair_does_not_pay_for_more_copies_of_its_old_text(self):
+        self.write(".code-checks.json", settings("jscpd"))
+        old = copy_block("old")
+        self.write_copies(surrounded_copy("a", old), surrounded_copy("b", old))
+        base = self.commit()
+        edited = [f"new_{i} = other_{i}(delta, {i})" if i % 4 == 2 else line for i, line in enumerate(old)]
+        self.write_copies(surrounded_copy("a", edited), surrounded_copy("b", edited))
+        self.write("c.py", surrounded_copy("c", old))
+        self.write("d.py", surrounded_copy("d", old))
+        self.check(1, base, self.commit())
+
     def test_large_growth_before_or_after_an_old_copy_is_refused(self):
         self.write(".code-checks.json", settings("jscpd"))
         sample = copy_sample()
@@ -198,17 +236,34 @@ class CodeChecks(unittest.TestCase):
                 self.write_copies(new_left, new_right)
                 self.check(expected, base, self.commit())
 
-    def test_copy_of_a_new_block_is_refused_even_if_an_old_pair_is_removed(self):
+    def test_copy_growth_counts_lines_per_file_and_spends_moves_once(self):
         self.write(".code-checks.json", settings("jscpd"))
-        sample = copy_sample()
-        self.write("a.py", sample)
-        self.write("b.py", sample)
+        old, unrelated, new = map(copy_block, ("old", "yy", "nn"))
+        for tag, body in zip("abcdef", (old, old, copy_block("cc"), copy_block("dd"), unrelated, unrelated), strict=True):
+            self.write(f"{tag}.py", surrounded_copy(tag, body))
         base = self.commit()
-        self.write("a.py", "print(1)\n")
-        new = sample.replace("values", "entries")
-        self.write("c.py", new)
-        self.write("d.py", new)
-        self.check(1, base, self.commit())
+        cases = (
+            ("copy over unique lines", {"e": [], "c": new, "d": new}, 1),
+            ("two additions", {"e": [], "g": old, "h": old}, 1),
+            ("one addition", {"e": [], "g": old}, 1),
+            ("one move", {"a": [], "g": old}, 0),
+            ("move and addition", {"a": [], "g": old, "h": old}, 1),
+            ("removal", {"e": []}, 0),
+        )
+        for name, contents, expected in cases:
+            with self.subTest(change=name):
+                self.git("switch", "-q", "--detach", base)
+                for tag, body in contents.items():
+                    self.write(f"{tag}.py", surrounded_copy(tag, body))
+                self.check(expected, base, self.commit())
+
+        self.git("switch", "-q", "--detach", base)
+        self.write("a.py", surrounded_copy("a", old + ["sep = 1"] + new))
+        self.write("c.py", surrounded_copy("c", new))
+        result = self.de("check", "code", f"{base}..{self.commit()}")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        paths = re.findall(r"(?m)^([^:\n]+):\d+ duplicate ([^:\n]+):\d+ ", result.stdout)
+        self.assertEqual([set(pair) for pair in paths], [{"a.py", "c.py"}])
 
     def test_nested_shellcheck_configuration_is_not_source(self):
         self.write(".code-checks.json", settings("shellcheck"))
@@ -225,6 +280,7 @@ class CodeChecks(unittest.TestCase):
             ("ruff", "a.py", "print(1)\n", "print(missing)  # noqa\n"),
             ("ruff", "a.py", "print(1)\n", "# flake8: noqa\nprint(missing)\n"),
             ("biome", "a.ts", "export const v = 1;\n", "/** biome-ignore-all lint: x */\ndebugger;\n"),
+            ("biome", "a.ts", "export const v = 1;\n", "/*\n biome-ignore lint: x\n*/\ndebugger;\nexport const v = 1;\n"),
             ("biome", "a.tsx", "export const v = 1;\n",
              'export const A = () => (\n  <div>\n    {/* biome-ignore lint: x */}\n    <img src="a" />\n  </div>\n);\n'),
             ("shellcheck", "a.sh", "#!/bin/sh\necho ok\n", "#!/bin/sh\n# shellcheck source=/dev/null disable=SC2086\necho $1\n"),
