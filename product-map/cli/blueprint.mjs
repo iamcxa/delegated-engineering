@@ -1410,9 +1410,10 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (command === 'walk') {
       const walk = readFileSync(new URL('walk.md', import.meta.url), 'utf8').trim()
       try { if (mapFile !== undefined) map = load(mapFile) } catch (error) { throw new Refusal(`Cannot read the map ${mapFile}: ${error.message}`, `${tool} --help`) }
-      const bets = map ? map.model.cards.filter(({ id }) => map.level(id) === 'bet' && map.children.get(id).size) : []
-      if (!bets.length) return { code: 0, out: { walk, again: 'Cut first with this in mind. Run walk again when the pieces are on the map: it then lists them to go through.', next: cmd('levels') } }
-      const on_the_map = bets.map(({ id, text }) => ({ bet: text, ...Object.fromEntries(['approach', 'not_now'].flatMap((field) => { const said = readGoals(map.model, id).bet?.[field]; return said ? [[field, said]] : [] })), pieces: [...map.children.get(id)].map((piece) => map.cards.get(piece).text) }))
+      const bets = map ? map.model.cards.filter(({ id }) => map.level(id) === 'bet') : []
+      if (!bets.some(({ id }) => map.children.get(id).size)) return { code: 0, out: { walk, again: 'Cut first with this in mind. Run walk again when the pieces are on the map: it then lists them to go through.', next: cmd('levels') } }
+      const under = (id) => [...map.children.get(id)].map((piece) => { const parts = under(piece); return parts.length ? { piece: map.cards.get(piece).text, parts } : map.cards.get(piece).text })
+      const on_the_map = bets.map(({ id, text }) => ({ bet: text, ...Object.fromEntries(['approach', 'not_now'].flatMap((field) => { const said = readGoals(map.model, id).bet?.[field]; return said ? [[field, said]] : [] })), pieces: under(id) }))
       return { code: 0, out: { walk, now: 'Walk each person through what is on the map, step by step, as if you had not cut it. Write down every step that no line below answers, and repair the map before the owner sees it.', on_the_map, next: cmd('levels') } }
     }
     if (mapFile === undefined) throw new Refusal('--map FILE is required.', `${tool} ${full} --help`)

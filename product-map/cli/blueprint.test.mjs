@@ -87,6 +87,12 @@ test('a bet or a piece just added points to the walk, a goal does not, and the w
   assert.ok(starmap('walk').out.walk.length > 200)
   assert.equal(starmap('walk').out.on_the_map, undefined)
   assert.deepEqual(own('walk').on_the_map, [{ bet: 'One branch lends', pieces: ['A reader gets a card'] }])
+  own('add', '--parent', piece.card.id, '--text', 'The card is printed', '--key', 's', '--apply')
+  own('add', '--parent', goal.card.id, '--text', 'Every branch lends', '--key', 'c', '--apply')
+  assert.deepEqual(own('walk').on_the_map, [
+    { bet: 'One branch lends', pieces: [{ piece: 'A reader gets a card', parts: ['The card is printed'] }] },
+    { bet: 'Every branch lends', pieces: [] },
+  ])
 })
 
 test('BLUEPRINT_COMMAND names the command every printed command starts with', () => {
