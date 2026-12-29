@@ -62,6 +62,8 @@ FAKE_CODEX = textwrap.dedent("""\
         mkdir -p "${CODEX_HOME:-$HOME/.codex}"
         printf '[marketplaces.%s]\\nsource = "%s"\\nref = "%s"\\n' "$name" "$4" "$6" > "${CODEX_HOME:-$HOME/.codex}/config.toml" ;;
       "plugin marketplace remove") rm -f "$state/$4.ref" ;;
+      "plugin marketplace list")
+        printf '{"marketplaces": [{"name": "de-next", "marketplaceSource": {"source": "%s"}}]}\\n' "${LISTED_SOURCE:-iamcxa/delegated-engineering}" ;;
       "plugin marketplace upgrade") echo "{\\"errors\\": [${UPGRADE_ERROR:-}]}" ;;
       "plugin list --json")
         entries=; for f in "$state"/*.installed; do [ -f "$f" ] && entries="$entries${entries:+,}{\\"pluginId\\": \\"$(cat "$f")\\", \\"enabled\\": ${ENABLED:-true}}"; done
@@ -611,6 +613,58 @@ class Install(unittest.TestCase):
         self.assertIn(str(folder), run.stderr.split())
         self.assertIn("codex plugin add delegated-engineering@de-next --json".split(), self.argv())
 
+    def test_any_other_install_the_removal_would_take_stops_the_claude_replacement(self):
+        folder = self.project()
+        markets = [{"name": "de-next", "repo": "iamcxa/delegated-engineering", "ref": "stable"}]
+        for scope in ("project", "local", "user"):
+            with self.subTest(scope=scope):
+                other = {"id": "add-on@de-next", "scope": scope, **({} if scope == "user" else {"projectPath": str(folder)})}
+                run, _ = self.run_script(extra={"DE_REF": "v0.6.0"}, markets=markets,
+                                         plugins=[self.installed("user"), other])
+                self.assertEqual((run.returncode, self.marketplace_calls()), (1, []))
+                self.assertIn(f"claude plugin uninstall add-on@de-next --scope {scope}".split(),
+                              [line.split()[-6:] for line in run.stderr.splitlines()])
+
+    def test_a_plugin_of_another_marketplace_does_not_stop_the_replacement(self):
+        run, _ = self.run_script(extra={"DE_REF": "v0.6.0"},
+                                 plugins=[{"id": "add-on@elsewhere", "scope": "project", "projectPath": "/x"}],
+                                 markets=[{"name": "de-next", "repo": "iamcxa/delegated-engineering", "ref": "stable"}])
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def codex_repin(self, change=None, **extra):
+        """A second Codex run that has to replace the marketplace, after `change` edits what Codex recorded."""
+        home = self.shared_home()
+        self.run_script(claude=False, codex=True, home=home)
+        config = home / ".codex/config.toml"
+        if change:
+            config.write_text(change(config.read_text()))
+        run, _ = self.run_script(claude=False, codex=True, home=home, extra={"DE_REF": "v0.6.0", **extra})
+        return run, home
+
+    def test_the_put_back_uses_the_source_codex_prints(self):
+        run, _ = self.codex_repin(FAIL_REF="v0.6.0", LISTED_SOURCE="https://example.invalid/printed.git")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("codex plugin marketplace add https://example.invalid/printed.git --ref stable --json".split(),
+                      self.argv())
+
+    def test_a_record_a_put_back_would_not_keep_is_never_removed(self):
+        changes = {
+            "an escape": lambda text: text.replace('ref = "stable"', 'ref = "st\\u0061ble"'),
+            "a sparse path": lambda text: text + 'sparse_paths = [".claude-plugin"]\n',
+            "an option": lambda text: text + "auto_update = true\n",
+            "a table": lambda text: text + "[marketplaces.de-next.more]\nkey = 1\n",
+        }
+        for name, change in changes.items():
+            with self.subTest(name):
+                run, home = self.codex_repin(change)
+                self.assertEqual(run.returncode, 1)
+                self.assertNotIn("codex plugin marketplace remove de-next".split(), self.argv())
+                self.assertTrue((home / "fake-codex/de-next.ref").exists())
+
+    def test_the_times_of_the_last_update_do_not_stop_a_replacement(self):
+        run, _ = self.codex_repin(lambda text: text + 'last_updated = "2026-01-01T00:00:00Z"\nlast_revision = "abc"\n')
+        self.assertEqual(run.returncode, 0, run.stderr)
+
     def test_a_failed_codex_replacement_puts_the_earlier_source_back(self):
         home = self.shared_home()
         self.run_script(claude=False, codex=True, home=home)
@@ -620,14 +674,15 @@ class Install(unittest.TestCase):
 
     def test_a_cut_off_script_does_nothing(self):
         text = SCRIPT.read_text()
-        for end in ('\nuser_install() {', '\nif ! command -v paseo', '\nmain "$@"'):
-            with self.subTest(end=end):
-                self.assertIn(end, text)
-                self.run_script(codex=True)
-                calls = Path(self.env["CALLS"])
-                calls.unlink()
-                run = subprocess.run(["/bin/bash"], input=text[:text.index(end)], env=self.env,
-                                     capture_output=True, text=True)
+        last = text.rstrip("\n").rindex("\n") + 1
+        cuts = [text.index("\nuser_install() {"), text.index("\nif ! command -v paseo"),
+                *range(last, len(text.rstrip("\n")))]
+        self.run_script(codex=True)
+        calls = Path(self.env["CALLS"])
+        for cut in cuts:
+            with self.subTest(tail=text[:cut][-20:]):
+                calls.unlink(missing_ok=True)
+                run = subprocess.run(["/bin/bash"], input=text[:cut], env=self.env, capture_output=True, text=True)
                 self.assertFalse(calls.exists(), run.stderr)
 
     def test_a_failed_blueprint_install_fails_the_run_after_the_rest(self):

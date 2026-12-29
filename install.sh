@@ -6,7 +6,7 @@
 # DE_PROJECT=<path of a project that adopted the workflows> rewrites its five workflow pages from the installed plugin.
 set -euo pipefail
 
-# Nothing runs until the last line calls main, so a download that is cut off does nothing.
+# Nothing runs until the last line calls main, and its braces keep a cut inside that line from running it.
 main() {
 repo=iamcxa/delegated-engineering
 panel=watcher-activity
@@ -159,15 +159,22 @@ entry = next((e for e in json.load(sys.stdin) if e.get("name") == sys.argv[1]), 
 print("" if entry is None else (entry.get("repo") or "?") + "#" + (entry.get("ref") or ""))
 ' "$marketplace")
 if [ -n "$registered" ] && [ "$registered" != "$repo#$source_ref" ]; then
-  project_installs=$(claude plugin list --json | python3 -I -c '
+  # Removing a marketplace uninstalls every plugin that came from it, in every scope.
+  lost=$(claude plugin list --json | python3 -I -c '
 import json, shlex, sys
+marketplace, own = sys.argv[1:]
 for e in json.load(sys.stdin):
-    if e.get("id") == sys.argv[1] and e.get("scope") in ("project", "local"):
-        print("  cd " + shlex.quote(e.get("projectPath", "?")) + " && claude plugin uninstall " + sys.argv[1] + " --scope " + e["scope"])
-' "$plugin")
-  if [ -n "$project_installs" ]; then
-    echo "Claude Code was left as it is: reaching $source_ref replaces the marketplace $marketplace, which would remove these project installs. Run each line, run this installer again, then install the plugin in the project again:" >&2
-    printf '%s\n' "$project_installs" >&2
+    name, scope = e.get("id", ""), e.get("scope")
+    if not name.endswith("@" + marketplace) or (scope == "user" and name == own):
+        continue
+    command = "claude plugin uninstall " + shlex.quote(name) + " --scope " + str(scope)
+    if scope != "user":
+        command = "cd " + shlex.quote(e.get("projectPath", "?")) + " && " + command
+    print("  " + command)
+' "$marketplace" "$plugin")
+  if [ -n "$lost" ]; then
+    echo "Claude Code was left as it is: reaching $source_ref replaces the marketplace $marketplace, which would remove these installs. Run each line, run this installer again, then install those plugins again:" >&2
+    printf '%s\n' "$lost" >&2
     return 1
   fi
   claude plugin marketplace remove "$marketplace"
@@ -258,20 +265,43 @@ import json, sys
 print("yes" if any(e.get("pluginId") == sys.argv[2] and e.get("enabled") is False for e in json.loads(sys.argv[1])["installed"]) else "")
 ' "$list" "$1"
 }
-# The source and ref Codex recorded for a marketplace, one line each.
+# The source and ref to put a marketplace back with, one line each; fails when a put-back would not keep what is recorded.
 codex_source() {
-  python3 -I - "${CODEX_HOME:-$HOME/.codex}/config.toml" "$1" <<'PY'
-import re, sys
-path, name = sys.argv[1:]
+  local list
+  list=$(codex plugin marketplace list --json) || return
+  python3 -I - "${CODEX_HOME:-$HOME/.codex}/config.toml" "$1" "$list" <<'PY'
+import json, re, sys
+path, name, listed = sys.argv[1:]
+
+def stop():
+    sys.exit(f"Codex was left as it is: {path} records the marketplace {name} in a way that putting it back would not keep. "
+             f"To replace it, run `codex plugin marketplace remove {name}` and then this installer again.")
+
+table = r'\s*\[\[?\s*marketplaces\s*\.\s*["\']?' + re.escape(name) + r'["\']?\s*'
 try:
     with open(path) as f:
-        text = f.read()
-    section = re.search(r'^\[marketplaces\.["\']?' + re.escape(name) + r'["\']?\]\n(.*?)(?=^\[|\Z)', text, re.M | re.S)
-    values = dict(re.findall(r'^(source|ref) *= *["\'](.*)["\'] *$', section.group(1), re.M))
-    print(values["source"])
-    print(values.get("ref", ""))
-except (OSError, AttributeError, KeyError):
-    sys.exit(f"The earlier source of the Codex marketplace {name} could not be read from {path}, so it was left as it is.")
+        lines = f.read().splitlines()
+except OSError:
+    stop()
+starts = [i for i, line in enumerate(lines) if re.match(table + r'\]\s*$', line)]
+if len(starts) != 1 or any(re.match(table + r'\.', line) for line in lines):
+    stop()
+values = {}
+for line in lines[starts[0] + 1:]:
+    if line.lstrip().startswith("["):
+        break
+    if not line.strip() or line.lstrip().startswith("#"):
+        continue
+    found = re.match(r'\s*(source|ref|source_type|last_updated|last_revision)\s*=\s*(?:"([^"\\]*)"|\'([^\'\\]*)\')\s*$', line)
+    if not found:
+        stop()
+    values[found[1]] = found[2] if found[2] is not None else found[3]
+printed = next((m.get("marketplaceSource", {}).get("source") for m in json.loads(listed)["marketplaces"] if m["name"] == name), None)
+source = printed or values.get("source")
+if not source:
+    stop()
+print(source)
+print(values.get("ref", ""))
 PY
 }
 codex_side() {
@@ -412,4 +442,4 @@ else
 fi
 paseo plugin logs "$panel" | tail -n 3
 }
-main "$@"
+{ main "$@"; exit; }
