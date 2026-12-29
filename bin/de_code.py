@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 from collections import Counter, defaultdict
+from difflib import SequenceMatcher
 from fnmatch import fnmatchcase
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -107,8 +108,7 @@ def ruff_rows(data, root):
         yield (row["code"] or "invalid-syntax", score[1] if score else message,
                str(Path(row["filename"]).relative_to(root)), row["location"]["row"], int(score[2]) if score else 1)
 def biome_rows(data, root, only=None):
-    rows = json.loads(data)["diagnostics"]
-    for row in rows:
+    for row in json.loads(data)["diagnostics"]:
         rule = row["category"]
         if (only and rule != only) or not (row["severity"] == "error" or rule.startswith("lint/correctness/")):
             continue
@@ -122,7 +122,7 @@ def biome_rows(data, root, only=None):
 def read_rows(name, version, root, paths, configs):
     files = ["./" + path for path in paths]
     if name == "ruff":
-        config = next((path for path in (".ruff.toml", "pyproject.toml", "ruff.toml") if path in configs), "ruff.toml")
+        config = config_file(configs, (".ruff.toml", "pyproject.toml", "ruff.toml")) or "ruff.toml"
         flags = ["check", "--config", config, "--config", "lint.mccabe.max-complexity=15",
                  "--select", "F,E9,B,C901", "--extend-ignore=B904,B905,B023", "--no-cache", "--output-format", "json"]
         return ruff_rows(launch(name, version, flags + files, root), root)
@@ -163,8 +163,7 @@ def grouped(rows, files):
         groups[rule, symbol].append((score, path, source, line, *peer))
     return groups
 
-def new_faults(old, new, base_files):
-    # See docs/adr/0029-refuse-new-code-faults.md.
+def new_faults(old, new, base_files, head_files):
     for (rule, symbol), rows in sorted(new.items()):
         before = sorted(old.get((rule, symbol), ()), reverse=True)
         for limit in (4, 3, 2, 1):
@@ -179,8 +178,14 @@ def new_faults(old, new, base_files):
                         label = symbol
                         if peer:
                             other, other_line = peer
-                            block = symbol.strip().encode()
-                            if block in base_files.get(path, b"") and block not in base_files.get(other, b""):
+                            block, source = symbol.strip().encode(), base_files.get(path, b"")
+                            old_first = block in source and block not in base_files.get(other, b"")
+                            if path == other:
+                                mapping = SequenceMatcher(None, source.splitlines(), head_files[path].splitlines(), autojunk=False)
+                                retained = {place for _, start, size in mapping.get_matching_blocks()
+                                            for place in (line, other_line) if start < place <= start + size - block.count(b"\n")}
+                                old_first = retained == {line}
+                            if old_first:
                                 path, line, other, other_line = other, other_line, path, line
                             label = f"{other}:{other_line}"
                         yield f"{path}:{line} {rule} {label} {previous} -> {score}"
@@ -197,39 +202,32 @@ def config_file(files, candidates, tool="ruff"):
     return next((path for path in candidates if path in files
                  and (Path(path).name != "pyproject.toml" or f"[tool.{tool}".encode() in files[path])), None)
 
-def head_configs(head):
-    names = {path for tool in TOOLS.values() for path in tool[3]} | {SETTINGS}
-    configs = snapshot(head, names)
-    if not config_file(configs, ("pyproject.toml",)):
-        configs.pop("pyproject.toml", None)
-    return configs, {name: data.encode() for name, data in CONFIGS.items() if name != "biome.json" or "biome.jsonc" not in configs}
+def root_configs(revision):
+    return snapshot(revision, {path for tool in TOOLS.values() for path in tool[3]} | {SETTINGS})
 
 def compare(base, head, settings, configs):
-    if (saved := snapshot(base, {SETTINGS}).get(SETTINGS)) is not None:
-        prior = load_settings(saved)
-        settings = {"tools": prior["tools"] | settings["tools"],
-                    "leave": prior["leave"].keys() & settings["leave"].keys()}
     changed = set(map(os.fsdecode, git("diff", "--name-only", "--no-relative", "--no-renames", "-z", base, head).split(b"\0")[:-1]))
-    full = "jscpd" in settings["tools"]
-    old, new = (snapshot(ref, None if full else changed, settings["leave"]) for ref in (base, head))
+    old, new = (snapshot(ref, None if "jscpd" in settings["tools"] else changed, settings["leave"]) for ref in (base, head))
     if not any(kind(path, data) for files in (old, new) for path, data in files.items() if path in changed):
-        return [], 0
+        return [], Counter()
+    configs = {p: data.encode() for p, data in CONFIGS.items() if p != "biome.json" or "biome.jsonc" not in configs} | configs
     with TemporaryDirectory(prefix="de-code-") as tmp:
         before, after = (grouped(diagnostics(Path(tmp) / name, files, settings, configs, changed), files)
                          for name, files in (("base", old), ("head", new)))
-    adds = sum(max(0, len(IGNORES.findall(data)) - len(IGNORES.findall(old.get(path, b""))))
-               for path, data in new.items() if path in changed and kind(path, data))
-    return list(new_faults(before, after, old)), adds
+    adds = Counter({path: len(IGNORES.findall(data)) - len(IGNORES.findall(old.get(path, b"")))
+                    for path, data in new.items() if path in changed and kind(path, data)})
+    return list(new_faults(before, after, old, new)), +adds
 def check_code(_plugin, args):
     base, head = revisions(args)
-    configs, defaults = head_configs(head)
-    if SETTINGS not in configs:
+    current, prior = (root_configs(revision) for revision in (head, base))
+    if SETTINGS not in current:
         raise ValueError(f'{SETTINGS} is missing from {head}')
-    settings = load_settings(configs.pop(SETTINGS))
-    faults, ignores = compare(base, head, settings, defaults | configs)
-    for fault in faults:
-        print(fault)
-    print(f"Ignore marks added: {ignores}")
+    faults, ignores = {}, Counter()
+    for configs in (current, prior) if SETTINGS in prior and prior != current else (current,):
+        found, added = compare(base, head, load_settings(configs.pop(SETTINGS)), configs)
+        faults.update(dict.fromkeys(found))
+        ignores |= added
+    print(*faults, f"Ignore marks added: {ignores.total()}", sep="\n")
     if not faults:
         print("Code check passed.")
     return int(bool(faults))
@@ -338,6 +336,8 @@ def show_code(_plugin, args):
         for category, tools in zip(CHECK_KINDS, CHECKS[language], strict=True):
             state, where, via_de = coverage(files, packages, workflows, config, category, tools)
             label = f"missing; {where} fits" if state == "missing" and where else f"{state} ({where})" if where else "no tool fits"
+            if state == "missing" and where and (where not in TOOLS or category in ("format", "types")):
+                label += ", not set up by de code install"
             if via_de and excluded:
                 label += f"; de check code leaves out: {', '.join(excluded)}"
             print(f"{language} | {category} | {label}")

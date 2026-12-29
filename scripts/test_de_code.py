@@ -1,3 +1,5 @@
+import importlib.util
+import io
 import json
 import os
 import re
@@ -6,7 +8,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 
 DE = Path(__file__).resolve().parents[1] / "bin/de"
@@ -21,6 +26,10 @@ def settings(*tools, leave=None):
 def branching(count):
     return ("def branching(value):\n" + "".join(f"    if value == {i}:\n        return {i}\n"
                                                for i in range(count)) + "    return -1\n")
+
+
+def copy_sample():
+    return "values = {}\n" + "".join(f"values[{i}] = ('value', {i}, {i + 9})\n" for i in range(10))
 
 
 def ci_checks(rows):
@@ -159,6 +168,64 @@ class CodeChecks(unittest.TestCase):
         self.write("src/entry.py", "print(missing)\n")
         self.check(0, base, self.commit())
 
+    def test_walk_rules_disabled_with_new_faults_still_refuse(self):
+        fault = "export const equal = (value: number) => value === Number.NaN;\n"
+        cases = (
+            ("biome", "biome.json", '{}', '{"linter":{"rules":{"correctness":{"useIsNan":"off"}}}}',
+             "entry.ts", "export const equal = false;\n", fault, "lint/correctness/useIsNan"),
+            ("shellcheck", ".shellcheckrc", "# ShellCheck settings\n", "disable=SC2086\n",
+             "entry.sh", '#!/bin/sh\necho "$1"\n', "#!/bin/sh\necho $1\n", "SC2086"),
+            ("jscpd", ".jscpd.json", '{}', '{"ignore":["**/entry.py"]}',
+             "entry.py", "print(1)\n", copy_sample(), "duplicate"),
+        )
+        self.write("old.py", copy_sample())
+        for tool, config, before, after, path, initial, broken, rule in cases:
+            with self.subTest(tool=tool):
+                self.write(".code-checks.json", settings(tool))
+                self.write(config, before)
+                self.write(path, initial)
+                base = self.commit()
+                self.write(config, after)
+                self.write(path, broken)
+                result = self.de("check", "code", f"{base}..{self.commit()}")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f" {rule} ", result.stdout)
+
+    def test_walk_rule_enabled_at_head_refuses_only_new_faults(self):
+        self.write(".code-checks.json", settings("biome"))
+        self.write("biome.json", '{"linter":{"rules":{"correctness":{"useIsNan":"off"}}}}')
+        fault = "export const equal = (value: number) => value === Number.NaN;\n"
+        self.write("a.ts", fault)
+        base = self.commit()
+        self.write("biome.json", '{}')
+        self.write("a.ts", "\n" + fault)
+        self.check(0, base, self.commit())
+        self.write("z.ts", fault)
+        result = self.de("check", "code", f"{base}..{self.commit()}")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        findings = re.findall(r"(?m)^(.*?):\d+ lint/correctness/useIsNan ", result.stdout)
+        self.assertEqual(findings, ["z.ts"])
+
+    def test_walk_compares_once_per_distinct_settings_set(self):
+        spec = importlib.util.spec_from_file_location("de_code", DE.with_name("de_code.py"))
+        code = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(code)
+        root = {code.SETTINGS: settings("biome").encode(), "biome.json": b"{}"}
+        fault = "entry.ts:1 lint/correctness/useIsNan message 0 -> 1"
+        for prior, count in ((root, 1), ({}, 1), (root | {"biome.json": b"{ }"}, 2),
+                             (root | {code.SETTINGS: settings().encode()}, 2)):
+            with self.subTest(prior=prior), redirect_stdout(io.StringIO()) as output:
+                with patch.object(code, "revisions", return_value=("base", "head")), \
+                     patch.object(code, "root_configs", side_effect=lambda ref: (root if ref == "head" else prior).copy()), \
+                     patch.object(code, "compare", return_value=([fault], Counter())) as compare:
+                    self.assertEqual(code.check_code(None, ["base..head"]), 1)
+                    self.assertEqual(compare.call_count, count)
+                    if count == 2:
+                        expected = {(saved[code.SETTINGS], saved["biome.json"]) for saved in (root, prior)}
+                        actual = {(json.dumps(call.args[2]).encode(), call.args[3]["biome.json"]) for call in compare.call_args_list}
+                        self.assertEqual(actual, expected)
+                self.assertEqual(output.getvalue().splitlines().count(fault), 1)
+
     def test_tuning_python_complexity_allows_15_and_refuses_16(self):
         self.write(".code-checks.json", settings("ruff"))
         base = self.commit()
@@ -242,10 +309,45 @@ class CodeChecks(unittest.TestCase):
         locations = re.findall(r"(?m)^([^:\n]+):(\d+) duplicate ([^:\n]+):(\d+) ", result.stdout)
         self.assertEqual(locations, [("z.py", "1", "a.py", "1")])
 
+    def test_walk_reports_the_new_same_file_copy_above_or_below(self):
+        self.write(".code-checks.json", settings("jscpd"))
+        sample = copy_sample()
+        prefix, suffix = "from pathlib import Path\n\n", "\nprint(Path.cwd())\n"
+        original = prefix + sample + suffix
+        self.write("entry.py", original)
+        base = self.commit()
+        for new, locations in ((sample + "\n" + original, [("1", "15")]),
+                               (original + "\n" + sample, [("17", "3")])):
+            with self.subTest(locations=locations):
+                self.write("entry.py", new)
+                result = self.de("check", "code", f"{base}..{self.commit()}")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(re.findall(r"(?m)^entry.py:(\d+) duplicate entry.py:(\d+) ", result.stdout), locations)
+
     def show_rows(self):
         result = self.de("code", "show")
         self.assertEqual(result.returncode, 0, result.stderr)
         return [tuple(field.strip() for field in line.split("|")) for line in result.stdout.splitlines()]
+
+    def test_walk_show_distinguishes_tools_install_sets_up(self):
+        self.write("entry.ts", "export const value = 1;\n")
+        self.write("entry.py", "print(1)\n")
+        self.write("entry.sh", "#!/bin/sh\necho ok\n")
+        self.commit()
+        rows = self.show_rows()
+        for language, category, tool, setup in (
+            ("TypeScript", "unused code", "knip", False),
+            ("Python", "unused code", "vulture", False),
+            ("Shell", "format", "shfmt", False),
+            ("TypeScript", "types", "tsc", False),
+            ("TypeScript", "format", "biome", False),
+            ("Python", "format", "ruff", False),
+            ("Shell", "faults", "shellcheck", True),
+        ):
+            with self.subTest(language=language, category=category):
+                status = next(row[2] for row in rows if row[:2] == (language, category))
+                expected = f"missing; {tool} fits"
+                self.assertEqual(status, expected if setup else f"{expected}, not set up by de code install")
 
     def test_show_recognizes_generated_workflow_for_installed_tools(self):
         self.write("entry.ts", "export const count = 1;\n")
