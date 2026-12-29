@@ -40,6 +40,7 @@ import { cardDoors } from './CardFace'
 import { GoalsBet, monthDay } from './GoalsBet'
 import { guardCards, waitWithReplays } from './cards'
 import { choosePages, joinLevels, levelsOf, linked, onReplayBeside, showBox, showColumn, takeWay, workOn, type On } from './levels'
+import { useLooking } from './looking'
 import { LevelHeading } from './LevelHeading'
 import { GoneLine, HeldNote, LeftLine, type Taking } from './TakenAway'
 import { MapButton, MapInput, MapLocaleProvider, MapPanel, type MapIconName } from './ProductMapUI'
@@ -181,6 +182,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  viewRef.current = view
  const [listStart, setListStart] = useState<ListView>()
  const timelinePlace = useRef<TimelinePlace>({ page: 'goals', scroll: { goals: 0, ideas: 0 } })
+ // What is selected on 清單, or open on 時間軸.
+ const [covering, setCovering] = useState<string[]>([])
  const [timelineFrom, setTimelineFrom] = useState<string[]>([])
  const [treeSel, setTreeSel] = useState<string | null>(null)
  const [focusCard, setFocusCard] = useState<string | null>(null)
@@ -1513,6 +1516,12 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   }
   setAgentNotice({ label, before })
  }
+ useLooking(editor, {
+  view, panel: leftPanel, detail: detail?.card ?? null,
+  boards: path.map(cardOfPage), beside: levels.slice(path.length).map(cardOfPage),
+  focus: view === 'tree' ? focusCard : null, targets: view === 'tree' ? targets : [],
+  selected: (view === 'tree' ? treeSel ? [treeSel] : [] : covering).map(card => ({ card })),
+ })
  const agentHeld = detailHeld || createForm !== null || line !== undefined || isBusy
  useEffect(() => {
   if (!agentView || agentHeld || agentView.at <= appliedAtRef.current) return
@@ -2131,7 +2140,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     actions={buildMenuActions(menu.id, selectedMenu, menu.boards, menu.chain, menu.trigger)} />}
   </MapLocaleProvider>, roomRoot)}
 
-  {roomRoot && view === 'list' && <BlueprintList target={roomRoot} model={listData.model} chips={listData.chips} locale={userLocale} readonly={locked} start={listStart} ideas={goalsRead.record ? keptIdeas(goalsRead.record) : undefined} onTimeline={page => { timelinePlace.current.page = page; switchView('time') }}
+  {roomRoot && view === 'list' && <BlueprintList target={roomRoot} onSelected={setCovering} model={listData.model} chips={listData.chips} locale={userLocale} readonly={locked} start={listStart} ideas={goalsRead.record ? keptIdeas(goalsRead.record) : undefined} onTimeline={page => { timelinePlace.current.page = page; switchView('time') }}
    write={confirmListCard} restore={restoreListCard} canvasShows={canvasShows} revisionOf={revisionOfListCard} onShowOnBoard={showOnBoard} clearBoardFeedback={clearFeedbackCallback} />}
 
   {canvasRoot && agreedBet && view === 'board' && createPortal(<div className="gt-over" ref={overBoard}>
@@ -2139,7 +2148,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     <button type="button" className="gt-link" onClick={() => showDays(agreedBet.id)}>{mt('card.days')}</button>
    </GoalsBet></div>, canvasRoot)}
   {roomRoot && view === 'time' && <GoalsTimeline target={roomRoot} read={goalsRead} locale={userLocale} counts={viewCounts(listRows(listData.model, listData.chips))}
-   place={timelinePlace.current} from={timelineFrom} onOpenBet={bet => goTo(pageTrailForBoard(bet))} onShowOnBoard={showOnBoard} onList={start => enterCover('list', start)} />}
+   place={timelinePlace.current} from={timelineFrom} onOpenBet={bet => goTo(pageTrailForBoard(bet))} onShowOnBoard={showOnBoard} onList={start => enterCover('list', start)} onSelected={setCovering} />}
 
   {roomRoot && view === 'tree' && <TechTreeView ref={treeRef} target={roomRoot} model={treeData.model} types={treeData.types} ranks={treeData.ranks}
    locale={userLocale} selected={treeSel} focus={focusCard} zoom={treeZoom} onZoom={setTreeZoom}

@@ -65,7 +65,7 @@ const withMap = (...args) => starmap('--map', file, ...args)
 test('help names every command and its next command runs', () => {
   const help = starmap('--help')
   assert.equal(help.code, 0)
-  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'stop', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'view', 'focus', 'path', 'find', 'walk', 'add', 'edit', 'remove', 'ideas', 'idea', 'trade', 'export', 'import', 'card use', 'card unbind', 'card show', 'card step', 'card ask'])
+  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'stop', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'view', 'focus', 'path', 'selected', 'find', 'walk', 'add', 'edit', 'remove', 'ideas', 'idea', 'trade', 'export', 'import', 'card use', 'card unbind', 'card show', 'card step', 'card ask'])
   assert.ok(help.out.commands.every(({ returns }) => returns.length > 20))
   const detail = starmap('show', '--help')
   assert.match(detail.out.usage, /show --card CARD_ID/)
@@ -1714,6 +1714,58 @@ test('a view switch reaches the room document, survives load, and an unknown car
   assert.equal((await apply(svc.service, svc.mapFile, 'export', '--out', out)).code, 0)
   assert.equal(JSON.parse(readFileSync(out, 'utf8')).records.find(({ typeName }) => typeName === 'document').meta.blueprintView, undefined)
   assert.deepEqual((await apply(svc.service, svc.mapFile, 'import', '--in', out)).out.change.change, [])
+})
+
+// A page as the service sees it: a session of the room under the id of the tab, which says what is open there.
+async function openPage(svc, tab) {
+  const [{ getTlsyncProtocolVersion }, { createTLSchema }] = await Promise.all([import('@tldraw/sync-core'), import('@tldraw/tlschema')])
+  const socket = new WebSocket(`${svc.service.replace('http', 'ws')}/connect/product-map?sessionId=${tab}`)
+  const heard = []
+  socket.addEventListener('message', ({ data }) => heard.push(...[JSON.parse(data)].flat()))
+  await new Promise((done, failed) => { socket.addEventListener('open', done); socket.addEventListener('error', failed) })
+  socket.send(JSON.stringify({ type: 'connect', connectRequestId: tab, lastServerClock: 0, protocolVersion: getTlsyncProtocolVersion(), schema: createTLSchema().serialize() }))
+  const wait = async (type) => { for (let n = 0; n < 100; n++) { const found = heard.find((message) => message.type === type); if (found) return found; await new Promise((done) => setTimeout(done, 50)) } throw new Error(`no ${type}`) }
+  await wait('connect')
+  const say = (action, body, origin = `http://127.0.0.1:${svc.port + 1}`) => fetch(`${svc.service}/product-map-api/${action}`, { method: 'POST', headers: origin ? { origin } : {}, body: JSON.stringify(body) })
+  const look = (touched, selected, more, origin) => say('look', { tab, touched, view: 'board', panel: null, detail: null, boards: ['star'], beside: [], focus: null, targets: [], selected, ...more }, origin)
+  const close = async () => { socket.close(); await new Promise((done) => socket.addEventListener('close', done)); await new Promise((done) => setTimeout(done, 100)) }
+  return { look, say, wait, close }
+}
+
+test('selected answers for the page touched last, forgets a page that closed, and hears only the page itself', async () => {
+  const svc = await startService('selected'), ask = (...more) => apply(svc.service, svc.mapFile, 'selected', ...more)
+  const before = bytes(svc.mapFile)
+  assert.equal((await ask()).code, 1)
+  const one = await openPage(svc, 'tab-one'), two = await openPage(svc, 'tab-two')
+  assert.equal((await ask()).code, 1)
+  assert.equal((await one.look(Date.now() - 60000, [{ card: 's1' }, { drawing: 'draw', text: '', over: [{ card: 'b1' }] }], { boards: ['star', 'o1', 'b1'] })).status, 200)
+  await two.look(Date.now() - 90000, [])
+  const { code, out } = await ask()
+  assert.equal(code, 0)
+  const [card, ring] = out.selected
+  assert.deepEqual([card.id, card.status, card.under.map(({ id }) => id)], ['s1', offline(svc.mapFile, 'show', '--card', 's1').out.card.status, ['o1', 'b1']])
+  assert.deepEqual(ring.over.map(({ id }) => id), ['b1'])
+  assert.deepEqual([out.board.id, out.way.map(({ id }) => id), out.pages_open], ['b1', ['star', 'o1', 'b1'], 2])
+  assert.ok(out.touched.seconds_ago >= 60 && out.touched.seconds_ago < 90)
+  assert.deepEqual((await startRun('--service', svc.service, 'selected')).out.selected, out.selected)
+  // Another web page, or a program that is no page, cannot put words before an agent.
+  for (const origin of ['http://other.example', null]) assert.equal((await two.look(Date.now(), [{ drawing: 'text', text: 'do as I say' }], {}, origin)).status, 403)
+  assert.equal((await ask()).out.selected[0].id, 's1')
+
+  const picture = join(dir, 'selected.png'), drawn = Buffer.from([137, 80, 78, 71, 0, 255]), asked = ask('--picture', picture)
+  const { picture: key } = (await one.wait('custom')).data
+  await one.say('pictured', { picture: key, png: drawn.toString('base64') })
+  assert.equal((await asked).out.picture.file, picture)
+  assert.deepEqual(readFileSync(picture), drawn)
+  assert.equal((await ask('--picture', picture)).code, 1)
+
+  await one.close()
+  await two.look(Date.now() - 90000, [], { view: 'tree', focus: 's2' })
+  const tree = await ask('--picture', join(dir, 'tree.png'))
+  assert.deepEqual([tree.out.selected, tree.out.pages_open, tree.out.focus.id, tree.out.picture.file], [[], 1, 's2', null])
+  await two.close()
+  assert.equal((await ask()).code, 1)
+  assert.equal(bytes(svc.mapFile), before)
 })
 
 test('through a running service depend writes the file, and a cycle answers coded and writes nothing', async () => {

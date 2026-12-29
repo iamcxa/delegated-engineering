@@ -23,6 +23,7 @@ type Props = {
  onOpenBet: (bet: string) => void
  onShowOnBoard: (card: string) => void
  onList: (view: ListView) => void
+ onSelected: (cards: string[]) => void
 }
 
 const LABEL_WIDTH = 34
@@ -37,7 +38,7 @@ const widthOf = (text: string) => {
  return ruler.measureText(text).width
 }
 
-export function GoalsTimeline({ target, read: { record, error, day, readAt }, locale, counts, place, from, onOpenBet, onShowOnBoard, onList }: Props) {
+export function GoalsTimeline({ target, read: { record, error, day, readAt }, locale, counts, place, from, onOpenBet, onShowOnBoard, onList, onSelected }: Props) {
  const mt: Words = (key, values) => t(key, values, locale)
  const rows = useMemo(() => record && timeline(record, day), [record, day])
  const scroller = useRef<HTMLElement>(null)
@@ -81,6 +82,7 @@ export function GoalsTimeline({ target, read: { record, error, day, readAt }, lo
  const leave = (go: (card: string) => void) => (bet: string, by: HTMLElement) => { place.pressed = { bet, goal: by.closest('.gt-sheet') ? opened?.goal : goalOf(by) }; go(bet) }
  const wordsIn = (goal?: string) => ({ mt, locale, openBet: leave(onOpenBet), showOnBoard: leave(onShowOnBoard), ringed: left?.goal && left.goal !== goal ? undefined : ringed, openSheet, opened: opened?.bet, day })
  const sheet = opened?.map === record?.map ? record?.bets.find(bet => bet.id === opened?.bet) : undefined
+ useEffect(() => { onSelected(sheet ? [sheet.id] : []); return () => onSelected([]) }, [sheet?.id])
  const open = fold ?? rows?.running.length === 0
  const step = rows && width ? width / rows.days.length : 0
  const every = step ? Math.max(1, Math.ceil(LABEL_WIDTH / step)) : 1

@@ -82,6 +82,10 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
  // The last card a person took away on a page, until that person adds or takes away another or closes the page. It is out of the file already.
  let last: { key: string; card: ReturnType<typeof takeAway>; ties: ReturnType<typeof clearOut>['ties'] } | undefined
 
+ // What each open page last said that he has open and selected there. It is never written anywhere.
+ const looks = new Map<string, { tab: string; touched: number }>()
+ const pictures = new Map<string, (png: unknown) => void>()
+
  // Checked on the request that writes: the address may have gone to another map's canvas since the command asked whose it is.
  app.addHook('onRequest', async (request, response) => {
   const meant = request.headers[MAP_HEADER]
@@ -95,12 +99,32 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    return response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
   }
   const action = request.params.action
-  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record', 'goals', 'take-away', 'bring-back', 'forget'].includes(action)) {
+  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record', 'goals', 'take-away', 'bring-back', 'forget', 'look', 'looks', 'picture', 'pictured'].includes(action)) {
    return response.code(404).send()
   }
   // Only a browser names this page as its origin; the command says so itself after a person typed yes in a terminal.
   const page = origin ? 'page' : undefined
   if (action === 'identity') return { file, page: host.origin }
+  if (['look', 'looks', 'picture', 'pictured'].includes(action)) {
+   const said = request.body ? JSON.parse(String(request.body)) : {}, canvas = await host.openRoom(room), sessions = canvas.getSessions()
+   const open = new Set(sessions.flatMap(({ sessionId, isConnected }) => isConnected ? [sessionId] : []))
+   if (action === 'looks') return { open: open.size, looks: [...looks.values()].filter(({ tab }) => open.has(tab)).sort((a, b) => b.touched - a.touched) }
+   if (action === 'picture') {
+    if (!open.has(said.tab)) return { png: null }
+    const key = randomUUID()
+    const png = await new Promise(done => { pictures.set(key, done); setTimeout(done, 15000, null).unref(); canvas.sendCustomMessage(said.tab, { picture: key }) })
+    pictures.delete(key)
+    return { png }
+   }
+   // Only the page itself says what is on it: these words go to an agent.
+   if (!page) return response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
+   if (action === 'pictured') pictures.get(said.picture)?.(said.png)
+   else {
+    for (const tab of looks.keys()) if (!sessions.some(({ sessionId }) => sessionId === tab)) looks.delete(tab)
+    if (typeof said.tab === 'string') looks.set(said.tab, said)
+   }
+   return {}
+  }
   // A read of the file alone: it takes neither a turn in the queue nor the lock, so an open timeline never delays a write.
   const run = action === 'goals' ? Promise.resolve().then(() => ({ ...readRecord(readProductMap(file)), map: file })) : queue.then(async () => withMapLock(file, async (file: string) => {
    if (!recorded.has(file)) {

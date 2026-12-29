@@ -1,4 +1,4 @@
-import { atom, computed, GeoShapeUtil, Group2d, NoteShapeUtil, Rectangle2d, react, type Editor, type TLCreateShapePartial, type TLGeoShape, type TLShape, type TLShapeId, type TLNoteShape, type TLUiOverrides, type TldrawOptions } from 'tldraw'
+import { atom, computed, GeoShapeUtil, Group2d, NoteShapeUtil, Rectangle2d, react, type Editor, type SvgExportContext, type TLCreateShapePartial, type TLGeoShape, type TLShape, type TLShapeId, type TLNoteShape, type TLUiOverrides, type TldrawOptions } from 'tldraw'
 import {
  cardStatus, cardWorkloadInfo, hierarchy,
  normalizeCardType, pageId, projectedNoteMeta, star, type BatchSettings, type CardPlan, type WorkloadInfo,
@@ -270,6 +270,13 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
  override onDoubleClick(shape: TLNoteShape) {
   // Consume tldraw's double click before it starts inline text editing.
   if (projectedNoteMeta(shape)) return { id: shape.id, type: shape.type }
+ }
+
+ // In a picture of the board a card looks as it does on the board; as a note it would be taller and cover the next one.
+ override toSvg(shape: TLNoteShape, ctx: SvgExportContext) {
+  if (!projectedNoteMeta(shape)) return super.toSvg(shape, ctx)
+  const { width, height } = spaceOf(this.editor, shape.parentId)
+  return <foreignObject className="tl-export-embed-styles" width={width} height={height}><div>{this.component(shape)}</div></foreignObject>
  }
 
  override component(shape: TLNoteShape) {

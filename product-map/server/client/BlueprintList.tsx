@@ -25,6 +25,7 @@ type Props = {
  revisionOf: (card: string) => number
  onShowOnBoard: (card: string) => void
  clearBoardFeedback: () => void
+ onSelected: (cards: string[]) => void
 }
 
 type Note = {
@@ -39,7 +40,7 @@ const NOTE_MS = 8000
 // The save or publish refused because the card changed elsewhere (the server's 409 'conflict' for a card revision).
 const cardChanged = (error: unknown) => error instanceof ProductMapRequestError && error.code === 'conflict' && error.messageCode === 'conflict'
 
-export function BlueprintList({ target, model, chips, locale, readonly, start = 'waiting', ideas, onTimeline, write, restore, canvasShows, revisionOf, onShowOnBoard, clearBoardFeedback }: Props) {
+export function BlueprintList({ target, model, chips, locale, readonly, start = 'waiting', ideas, onTimeline, write, restore, canvasShows, revisionOf, onShowOnBoard, clearBoardFeedback, onSelected }: Props) {
  const mt = (key: string, values?: Record<string, string | number>) => t(key, values, locale)
  const [view, setView] = useState<ListView>(start)
  const [query, setQuery] = useState('')
@@ -63,6 +64,8 @@ export function BlueprintList({ target, model, chips, locale, readonly, start = 
   : shown
  const live = visible.filter(row => !gone.has(row.id))
  const selRow = sel ? byId.get(sel) : undefined
+ const selected = rows.filter(({ id }) => id === sel || picked.has(id)).map(({ id }) => id)
+ useEffect(() => { onSelected(selected); return () => onSelected([]) }, [selected.join('\n')])
  const canConfirm = (row: ListRow | undefined) => Boolean(row && !readonly && row.leaf && row.status === 'waiting' && !gone.has(row.id))
  const name = (id: string) => byId.get(id)?.title ?? id
  const untriedText = (ids: string[]) => !ids.length ? ''
