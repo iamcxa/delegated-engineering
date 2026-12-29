@@ -1,5 +1,5 @@
 import type { Lone, Maker, Purpose, Question, Step, Work } from '../../shared/work.ts';
-import { hasReader } from '../../shared/work.ts';
+import { isAway } from '../../shared/work.ts';
 import { daysBetween, openUnits, type Unit } from './model.ts';
 
 type Placed = { unit: string; row: Purpose | Lone; board: string; step: Step };
@@ -120,7 +120,7 @@ export type InTurn = { row: Question; aside?: Aside };
 const idleDays = 2;
 // A read that could not read the question's board does not know its asker either.
 export const isGone = ({ boards, failed }: Work, question: Question) =>
-  !hasReader(boards.people, question) && (!failed.length || boards.questions.some(({ key }) => key === question.key));
+  isAway(boards, question) && (!failed.length || boards.questions.some(({ key }) => key === question.key));
 
 // The waiting questions as he should meet them: the one that frees most steps first, then the oldest; those nothing presses
 // about come after them, and the ones whose asker is gone last. `wrote`: those he wrote back on; they wait for him
@@ -151,7 +151,7 @@ export function inOrder(work: Work, rows: Question[], wrote = new Set<string>())
 const groups = ['waits', 'elsewhere', 'idle', 'gone', 'sent'] as const;
 type Part = (typeof groups)[number];
 type Parts = Record<Part, Question[]>;
-// `live`: the same by the newest read. Every number comes from it, the rest says only where a row stands.
+// `live`: the same by the newest read, from which the numbers come; the rest says only where a row stands.
 export type Round = Parts & { live: Parts };
 export function roundOf(
   work: Work,
@@ -181,7 +181,8 @@ const partIn = (round: Parts, key: string) => groups.find(name => round[name].so
 // Where the rows stand while the order he sees is held, `before` being how they stood: each keeps its place, also one
 // that waits no more, and what is new in a group comes after those in it. A row changes group only when it comes to wait
 // for him, or when he answered it and it is open again.
-export function placed(now: Parts, before?: Parts): Round {
+// `asNow`: a row that waits no more, as the newest read has it.
+export function placed(now: Parts, before?: Parts, asNow = (row: Question) => row): Round {
   if (!before) return { ...now, live: now };
   const newest = new Map(groups.flatMap(name => now[name]).map(row => [row.key, row] as const));
   const partOf = ({ key }: Question) => {
@@ -190,7 +191,7 @@ export function placed(now: Parts, before?: Parts): Round {
     return comes ? part : (stood ?? part);
   };
   const rowsIn = (name: Part) => {
-    const stood = before[name].filter(row => partOf(row) === name).map(row => newest.get(row.key) ?? row);
+    const stood = before[name].filter(row => partOf(row) === name).map(row => newest.get(row.key) ?? asNow(row));
     const there = new Set(stood.map(({ key }) => key));
     const come = groups.flatMap(other => now[other]).filter(row => partOf(row) === name && !there.has(row.key));
     return [...stood, ...come];
@@ -198,6 +199,10 @@ export function placed(now: Parts, before?: Parts): Round {
   const [waits, elsewhere, idle, gone, sent] = groups.map(rowsIn);
   return { waits, elsewhere, idle, gone, sent, live: now };
 }
+
+// Whether another question than this one is open, whatever group it is in.
+export const othersIn = ({ waits, elsewhere, idle, gone }: Parts, key: string) =>
+  [...waits, ...elsewhere, ...idle, ...gone].some(row => row.key !== key);
 
 // The group a question stands in, with those of it that still are his to answer.
 export function turnIn(round: Round, key: string, answered: (row: Question) => boolean) {

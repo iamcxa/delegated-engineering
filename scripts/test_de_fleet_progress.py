@@ -120,19 +120,29 @@ class FleetProgress(unittest.TestCase):
 
     def test_every_agent_names_its_work_and_the_agent_that_made_it(self):
         self.agents({"id": AGENT, "name": "one", "status": "idle"},
-                    {"id": WORKER, "name": "two", "status": "idle", "createdAt": "2026-01-02T03:00:00Z",
-                     "labels": {"task": "roof", "ticket": "T01", "paseo.parent-agent-id": AGENT}})
+                    {"id": WORKER, "name": "two", "status": "idle", "createdAt": "2026-01-02T03:00:00Z", "workspaceId": WS,
+                     "labels": {"seat": "helper", "task": "roof", "ticket": "T01", "paseo.parent-agent-id": AGENT}})
         self.board(event("run.start", 90, title="Paint the shed"), ticket("T01"))
-        nothing = {"created": None, "parent": None, "task": None, "ticket": None}
+        nothing = {"seat": None, "workspaceId": None, "created": None, "parent": None, "task": None, "ticket": None}
         self.assertEqual(self.boards()["agents"], {
             AGENT: {"name": "one", **nothing},
-            WORKER: {"name": "two", "created": "2026-01-02T03:00:00Z", "parent": AGENT, "task": "roof", "ticket": "T01"}})
+            WORKER: {"name": "two", "seat": "helper", "workspaceId": WS, "created": "2026-01-02T03:00:00Z", "parent": AGENT, "task": "roof", "ticket": "T01"}})
 
     def test_an_agent_that_cannot_be_used_is_named_and_the_boards_are_still_read(self):
         self.agents({"id": AGENT, "name": "one", "status": "idle"}, {"id": WORKER, "status": "running", "labels": {"paseo.parent-agent-id": [AGENT]}})
         self.board(event("run.start", 90, title="Paint the shed"), ticket("T01"))
         read = self.read("--only", "boards")
         self.assertEqual((list(read["boards"]["agents"]), len(read["boards"]["purposes"]), len(read["failed"])), ([AGENT], 1, 1))
+
+    def test_the_read_says_whether_it_has_every_open_agent(self):
+        self.board(event("run.start", 90, title="Paint the shed"), ticket("T01"))
+        self.agents({"id": AGENT, "name": "one", "status": "idle"})
+        self.assertTrue(self.boards()["agents_read"])
+        self.agents({"id": AGENT, "name": "one"}, {"id": WORKER, "labels": {"paseo.parent-agent-id": [AGENT]}})
+        self.assertFalse(self.boards()["agents_read"])
+        self.paseo.write_text("#!/bin/sh\nexit 1\n")
+        boards = self.boards()
+        self.assertEqual((boards["people"], boards["agents_read"], len(boards["purposes"])), ({}, False, 1))
 
     def test_a_shared_board_groups_steps_by_card_and_never_makes_steps_up(self):
         self.card("plan", "shed")
@@ -145,6 +155,9 @@ class FleetProgress(unittest.TestCase):
         purpose, = read["purposes"]
         self.assertEqual((purpose["card"], [s["id"] for s in purpose["steps"]], purpose["own_board"], purpose["now"]), ("plan/shed", ["T01", "T02"], False, None))
         self.assertEqual([(t["id"], t["root"], t["stage"]) for t in read["tickets"]], [("T03", "dev/fence", "step 2 of 6"), ("T05", None, None)])
+        self.assertEqual({t["finished"] for t in read["tickets"]}, {None})
+        self.board(event("run.start", 90, title="everything"), ticket("T01", source=at % "roof"), ticket("T02", source=at % "fence"), event("run.finish", 2))
+        self.assertEqual({t["finished"] for t in self.boards()["tickets"]}, {ago(2)})
 
     def test_a_purpose_names_the_piece_its_steps_belong_to_and_a_plan_leaves_that_to_each_step(self):
         self.card("plan", "shed")

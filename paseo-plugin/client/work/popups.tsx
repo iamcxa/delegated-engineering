@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { View } from 'react-native';
 import { Modal } from '@getpaseo/plugin/client/ui';
 import type { Question } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
@@ -12,7 +13,7 @@ import { HintSurface } from './hints.tsx';
 import { ActivitiesView, ActivityView, OutputsView } from './lists.tsx';
 import { askedName, everyUnit, nameOf, placed, stepAt } from './model.ts';
 import { OutcomeView } from './outcome.tsx';
-import { ScreenProvider, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
+import { ScreenProvider, Words, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { WorksView } from './progress.tsx';
 import { isMoving, isOpen, isSettled } from './reach.ts';
 import { StepsView } from './purpose.tsx';
@@ -24,6 +25,7 @@ import { TalksView } from './talks.tsx';
 import { AsksView, RoundCarrier, useAsked, useRound } from './waiting-list.tsx';
 import { WaitingView } from './waiting.tsx';
 import { asItIs, turnIn } from './whose.ts';
+import type { Word } from './words.ts';
 import { WorkView } from './work-view.tsx';
 
 // The records as they are now, for what a pop-up names.
@@ -45,24 +47,24 @@ function useFound() {
 }
 
 // `id`: the number he knows it by, when it has one.
-type Names = { head: string; name: string; id?: string };
+type Names = { head: string; name: string; id?: string; list?: boolean };
 const cut = (text: string, length: number) => (text.length > length ? `${text.slice(0, length)}…` : text);
 const brief = ({ id, name }: Names, length: number) => id ?? cut(name, length);
 // What a pop-up says it is, in the line over it; and its name, for the ways to it from another one. Nothing when the
 // records no longer hold it.
-function useNames() {
+export function useNames() {
   const { say, work } = useScreen();
   const found = useFound();
-  const { of } = useFollowing();
   const { noted, told } = useAsked();
-  const alone = (head: string): Names => ({ head, name: head });
+  const alone = (head: string): Names => ({ head, name: head, list: true });
+  // What it is, with its number where it has one.
+  const numbered = (word: Word, id?: string) => ({ head: id ? `${say(word)} · ${id}` : say(word), id });
   const waiting = (question: Question): Names => {
-    const { row, turn, open } = found.question(question);
+    const { row, open } = found.question(question);
     const name = askedName(row);
     if (!open || !row.waits || told.has(row.key) || noted.has(row.key))
-      return { head: `${say('asked')} · ${row.id}`, name, id: row.id };
-    const all = turn?.rows.length ?? 0;
-    return { head: `${say('waiting')} · ${all > 1 ? say('turnOf', { id: row.id, all }) : row.id}`, name, id: row.id };
+      return { head: `${say('askedYou')} · ${row.id}`, name, id: row.id };
+    return { head: `${say('waiting')} · ${row.id}`, name, id: row.id };
   };
   return (pop: Pop): Names | undefined => {
     switch (pop.kind) {
@@ -76,8 +78,7 @@ function useNames() {
         const unit = found.unit(pop.id);
         if (!unit) return undefined;
         // A step on a shared board has a number he knows it by; a whole purpose has none.
-        const id = unit.kind === 'lone' ? unit.row.id : undefined;
-        return { head: id ? `${say('piece')} · ${id}` : say('piece'), name: nameOf(unit.row), id };
+        return { ...numbered('piece', unit.kind === 'lone' ? unit.row.id : undefined), name: nameOf(unit.row) };
       }
       case 'steps':
         return found.unit(pop.id) && alone(say('stepsEvery'));
@@ -87,18 +88,19 @@ function useNames() {
         return entry && { head: say('outcomeOf', args), name: nameOf(entry.outcome) };
       }
       case 'talk':
-        return { head: say('talkRounds', { count: of(pop.talk.key).length + 1 }), name: pop.talk.said };
+        return { ...numbered('talkHead', pop.talk.id), name: pop.talk.said };
       case 'file':
-        return { head: say('file'), name: pop.name };
+        return { ...numbered(pop.about.id ? 'outputs' : 'file', pop.about.id), name: pop.name };
+      case 'activity':
+        return { ...numbered('activity', pop.id.split('#').at(-1)), name: say('activity') };
       case 'asks':
-        return { head: say('waiting'), name: say('asksTitle') };
+        return { head: say('waiting'), name: say('asksTitle'), list: true };
       default:
         return alone(say(plain[pop.kind]));
     }
   };
 }
 const plain = {
-  activity: 'activity',
   activities: 'activity',
   asked: 'asked',
   map: 'map',
@@ -125,7 +127,7 @@ function QuestionView({ question, among }: { question: Question; among?: AskedOf
   return open ? <WaitingView question={row} /> : <AskedView question={row} turn={turn} among={among} />;
 }
 
-function View({ pop }: { pop: Pop }) {
+function Shown({ pop }: { pop: Pop }) {
   const found = useFound();
   switch (pop.kind) {
     case 'question':
@@ -188,13 +190,56 @@ function useCarried() {
   );
 }
 
+// A list has no name of its own.
+function useBackWord() {
+  const { say } = useScreen();
+  return (to?: Names) => (to && !to.list ? say('backTo', { name: brief(to, 10) }) : say('backToList'));
+}
+
+// The pages that stepped aside, over the page of the pane: the way back to them, and away with them.
+export function Aside({ stack, comeBack, putAway }: { stack: Entry[]; comeBack: () => void; putAway: () => void }) {
+  const { colors, say } = useScreen();
+  const names = useNames();
+  const word = useBackWord();
+  const entry = stack.at(-1);
+  const found = entry && names(entry.pop);
+  if (!found) return null;
+  const back = word(found);
+  return (
+    <View testID="work-aside" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+      <IconButton
+        act="back"
+        look="small"
+        tone="plain"
+        testID="work-come-back"
+        word={back}
+        short={back}
+        onPress={comeBack}
+        style={{ backgroundColor: colors.surface2 }}
+      />
+      <Words as="small" tone="muted" style={{ flex: 1 }}>
+        {say('stillOpen')}
+      </Words>
+      <IconButton
+        alone
+        act="close"
+        look="small"
+        side="left"
+        testID="work-put-away"
+        word={say('close')}
+        short={say('close')}
+        onPress={putAway}
+      />
+    </View>
+  );
+}
+
 // The way back, in the bar of the pop-up.
 function Back({ to, go }: { to?: Names; go: () => void }) {
-  const { phone, say } = useScreen();
-  const word = say('backTo', { name: to ? brief(to, 10) : '' });
+  const { phone } = useScreen();
+  const word = useBackWord()(to);
   return (
     <IconButton
-      shown
       act="back"
       testID="work-back"
       word={word}
@@ -211,12 +256,16 @@ export function PopUp({
   stack,
   turnTo,
   back,
+  goOn,
   keep,
+  scrolled,
 }: {
   stack: Entry[];
   turnTo: (pop: Pop) => void;
   back: () => void;
+  goOn: (pop: Pop | null) => void;
   keep: (name: string, value: unknown) => void;
+  scrolled: RefObject<number>;
 }) {
   const { open } = useScreen();
   const carried = useCarried();
@@ -247,9 +296,11 @@ export function PopUp({
       <Modal.Content key={entry.id} scrollable={false} contentContainerStyle={flush}>
         {carried(
           <KeptProvider value={{ kept: entry.kept, keep }}>
-            <FrameProvider value={{ turnTo, at: pop.kind, stood, brief: briefly }}>
+            <FrameProvider
+              value={{ turnTo, goOn, on: before?.pop.kind, at: pop.kind, stood, scrolled, brief: briefly }}
+            >
               <HintSurface free style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
-                <View key={keyOf(pop)} pop={pop} />
+                <Shown key={keyOf(pop)} pop={pop} />
               </HintSurface>
             </FrameProvider>
           </KeptProvider>,

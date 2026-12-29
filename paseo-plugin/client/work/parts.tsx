@@ -19,8 +19,10 @@ export type Pop =
   // `write`: he came to go on with it.
   | { kind: 'talk'; talk: Said; write?: boolean }
   // A file that cannot be opened, and why.
-  | { kind: 'file'; id: string; name: string; about: string; place: FilePlace }
+  | { kind: 'file'; id: string; name: string; about: FileOf; place: FilePlace }
   | { kind: 'asks' | 'works' | 'asked' | 'activities' | 'outputs' | 'talks' | 'map' | 'off' };
+// Where a file belongs, and its number as an output.
+export type FileOf = { board: string; ticket: string | null; at: string; id?: string };
 export type FilePlace = Pick<Deliverable, 'path' | 'url' | 'open' | 'gone' | 'too_big'>;
 export function keyOf(pop: Pop): string {
   if (pop.kind === 'question') return `question ${pop.question.key}`;
@@ -31,7 +33,7 @@ export function keyOf(pop: Pop): string {
 // Something said that he can go on from: his own question to an agent, or one an agent asked him.
 export type Said = {
   kind: 'talk' | 'question';
-  // The number of the question.
+  // Its number, as he knows it.
   id?: string;
   key: string;
   agent: string;
@@ -61,6 +63,8 @@ export type Screen = {
   off: boolean;
   // A pop-up opened from a pop-up takes its place and keeps the way back.
   open: (pop: Pop | null) => void;
+  // The pop-ups make room for what comes to the front beside the pane, and wait. `row`: what he pressed for that.
+  stepAside: (row?: string) => void;
   // The page shows this one piece of work alone.
   show: (work: string) => void;
 };
@@ -89,6 +93,14 @@ export const his = { fill: '#bc815f', on: '#1b1410' };
 // A line that stands out more than the theme's faint border does.
 export const faded = (color: string, share: string) => (/^#[0-9a-f]{6}$/i.test(color) ? color + share : color);
 
+export const isDark = (color: string) => /^#[0-7]/.test(color);
+type Colors = PluginTheme['colors'];
+// Under what he can press in a line of facts, and under what counts down.
+export const softGround = ({ foregroundMuted }: Colors) => faded(foregroundMuted, '2b');
+// The agent's recommendation, and nothing else, is blue.
+export const advice = ({ surface0 }: Colors) =>
+  isDark(surface0) ? { ink: '#93c0f8', ground: '#1d2f45' } : { ink: '#1a56b0', ground: '#e3edfc' };
+
 export const type = {
   title: { fontFamily: 'system-ui', fontSize: 15, lineHeight: 23, fontWeight: '500' },
   body: { fontFamily: 'system-ui', fontSize: 14, lineHeight: 21 },
@@ -98,7 +110,6 @@ export const type = {
 
 // `his`: he moves it, and nothing else has that colour.
 export type Tone = 'plain' | 'soft' | 'muted' | 'faint' | 'his' | 'warning' | 'danger' | 'success';
-const isDark = (color: string) => /^#[0-7]/.test(color);
 export function Words({
   as = 'body',
   tone = 'plain',
@@ -154,6 +165,7 @@ export function Press({
   reach,
   hold,
   hint,
+  onOver,
 }: {
   onPress: () => void;
   open?: boolean;
@@ -171,6 +183,8 @@ export function Press({
   hold?: (button: View | null) => void;
   // What a press does, where that is not written on it.
   hint?: Hint;
+  // The pointer came over it, or left it.
+  onOver?: (over: boolean) => void;
 }) {
   const { colors, phone } = useScreen();
   const { ref, onHoverIn, onHoverOut, ...focus } = useHint(phone ? undefined : hint);
@@ -193,10 +207,12 @@ export function Press({
       onPress={onPress}
       onHoverIn={() => {
         setOver(true);
+        onOver?.(true);
         onHoverIn();
       }}
       onHoverOut={() => {
         setOver(false);
+        onOver?.(false);
         onHoverOut();
       }}
       {...focus}
@@ -235,7 +251,7 @@ export function useSight(wanted: boolean) {
     seen.current = true;
     const place = node as unknown as Shown;
     setTimeout(() => {
-      place.scrollIntoView?.({ block: 'center' });
+      place.scrollIntoView?.({ block: 'nearest' });
       place.firstElementChild?.focus?.({ preventScroll: true });
     }, 50);
   };

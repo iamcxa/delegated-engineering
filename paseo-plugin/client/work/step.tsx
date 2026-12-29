@@ -213,7 +213,7 @@ export function Facts({ step, stands }: { step: Step; stands?: boolean }) {
       )}
       <Flow step={step} />
       <Fact label={say('who')}>
-        <Who side="right" by={step.by} gone={say(step.by ? 'moverGone' : 'notWritten')} />
+        <Who by={step.by} gone={say(step.by ? 'moverGone' : 'notWritten')} />
       </Fact>
       <Fact label={say('took')}>{took(step, work, say)}</Fact>
     </>
@@ -247,8 +247,8 @@ export function AskedOf({ steps }: { steps: Step[] }) {
 export function StepBody({ found, children }: { found: Found; children: ReactNode }) {
   const { say } = useScreen();
   const { step, at } = found;
-  const { board } = at.row;
-  const made = <Kept,>(rows: Kept[]): Row<Kept>[] => rows.map(row => ({ row, board, of: at.id }));
+  const { board, finished } = at.row;
+  const made = <Kept,>(rows: Kept[]): Row<Kept>[] => rows.map(row => ({ row, board, of: at.id, past: !!finished }));
   const missing: Word[] = [
     !step.line.length && ('lineNone' as const),
     !step.questions.length && ('questionsNone' as const),
@@ -310,12 +310,7 @@ export function StepView({ found }: { found: Found }) {
         beside,
         act: (
           <View style={{ flexShrink: 1, paddingHorizontal: 6 }}>
-            <Way
-              testID="work-whole"
-              to="right"
-              text={say('seeWork')}
-              onPress={() => open({ kind: 'work', id: at.id })}
-            />
+            <Way testID="work-whole" text={say('seeWork')} onPress={() => open({ kind: 'work', id: at.id })} />
           </View>
         ),
       }}

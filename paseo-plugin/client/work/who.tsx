@@ -1,32 +1,19 @@
 import type { ReactNode } from 'react';
-import { View } from 'react-native';
+import { View, type ViewStyle } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { icons } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
-import type { Hint, Side } from './hints.tsx';
-import { whoOf } from './model.ts';
-import { Arrow, Press, Words, useScreen } from './parts.tsx';
+import type { Side } from './hints.tsx';
+import { isTitled, whoOf } from './model.ts';
+import { Arrow, Press, Words, faded, softGround, useScreen } from './parts.tsx';
+import type { Word } from './words.ts';
 
 // A name in a pop-up that a press goes to. It stands in a line of words, so its ground goes beyond them.
-export function Way({
-  text,
-  to,
-  hint,
-  onPress,
-  testID,
-}: {
-  text: string;
-  to: 'talk' | 'right';
-  hint?: Hint;
-  onPress: () => void;
-  testID?: string;
-}) {
-  const { colors, phone, say } = useScreen();
+export function Way({ text, onPress, testID }: { text: string; onPress: () => void; testID?: string }) {
+  const { colors } = useScreen();
   return (
     <Press
       testID={testID}
-      label={hint?.word}
-      hint={hint}
       reach={10}
       onPress={onPress}
       hover={colors.surface2}
@@ -38,48 +25,112 @@ export function Way({
       <Words as="note" style={{ flexShrink: 1 }}>
         {text}
       </Words>
-      {to === 'talk' ? (
-        <>
-          <Icon name={icons.talk} size={14} color={colors.foregroundMuted} />
-          {phone && <Words as="note">{say('goToShort')}</Words>}
-        </>
-      ) : (
-        <Arrow to="right" style={{ height: 20 }} />
-      )}
+      <Arrow to="right" style={{ height: 20 }} />
     </Press>
   );
 }
 
-// An agent by its name: a press goes to its conversation. One that is gone, or that no record names, is plain text that
-// says so.
-export function Who({ by, gone, side = 'above' }: { by: string | null; gone: string; side?: Side }) {
-  const { say, work } = useScreen();
-  const { openAgent } = useAnswering();
-  const name = whoOf(work, by);
-  if (!by || !work.boards.people[by]) {
-    return (
-      <Words as="note" tone="muted">
-        {by && name ? [name, say('agentAway')].join(' · ') : gone}
+const marks = { talk: icons.talk, step: icons.step, agent: 'Bot', clock: 'Clock' } as const;
+// One fact of the quiet row: its sign, and words of which `name` alone gives way when the row gets narrow. What can be
+// pressed has a soft ground; nothing else in the row has one.
+export function Mild({
+  mark,
+  before,
+  name,
+  after,
+  go,
+  style,
+}: {
+  mark: keyof typeof marks;
+  before?: string;
+  name?: string;
+  after?: string;
+  go?: { hint: string; side?: Side; testID: string; press: () => void };
+  style?: ViewStyle;
+}) {
+  const { colors, phone } = useScreen();
+  const tone = go ? 'soft' : 'muted';
+  const text = (part?: string, gives?: boolean) =>
+    !!part && (
+      <Words as="small" tone={tone} lines={1} style={{ flexShrink: gives ? 1 : 0 }}>
+        {part}
       </Words>
     );
-  }
-  const text = name ?? say('anAgent');
-  if (!openAgent) return <Words as="note">{text}</Words>;
+  const body = (
+    <>
+      <View style={{ marginRight: 5 }}>
+        <Icon name={marks[mark]} size={14} color={colors.foregroundMuted} />
+      </View>
+      {text(before)}
+      {text(name, true)}
+      {text(after)}
+    </>
+  );
+  const line = {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minWidth: 0,
+    height: 24,
+    alignSelf: 'flex-start',
+    flexShrink: 1,
+    ...style,
+  } as const;
+  if (!go) return <View style={line}>{body}</View>;
   return (
-    <Way
-      testID="work-who"
-      to="talk"
-      text={text}
-      hint={{ word: say('goTo', { name: text }), side }}
-      onPress={() => openAgent(by)}
-    />
+    <Press
+      testID={go.testID}
+      label={go.hint}
+      hint={{ word: go.hint, side: go.side ?? 'below' }}
+      reach={phone ? 10 : 4}
+      onPress={go.press}
+      hover={faded(colors.foregroundMuted, '4d')}
+      style={{ ...line, paddingHorizontal: phone ? 8 : 9, borderRadius: 7, backgroundColor: softGround(colors) }}
+    >
+      {body}
+    </Press>
   );
 }
 
-// The small line under the title of a pop-up, when it holds something he can press.
-export function Meta({ children }: { children: ReactNode }) {
+// One that no list of open agents holds. While that list cannot be read, nothing says that it is gone.
+function Absent({ by, gone }: { by: string | null; gone: string }) {
+  const { say, work } = useScreen();
+  const name = by && whoOf(work, by);
+  if (by && !work.boards.agents_read) return <Mild mark="agent" name={name || say('agentsUnread')} />;
+  return <Mild mark="agent" name={name || gone} after={name ? `\u00a0· ${say('agentAway')}` : undefined} />;
+}
+
+const hole = '\u0000';
+// An agent by its name, in the words that say what it has to do with this (`as`): a press goes to its conversation. An
+// agent that was given no name is told by the title of its conversation, as one. One that is gone, or that no record
+// names, is plain text that says so.
+export function Who({ by, gone, as, style }: { by: string | null; gone: string; as?: Word; style?: ViewStyle }) {
+  const { say, work } = useScreen();
+  const { openAgent } = useAnswering();
+  const found = whoOf(work, by);
+  if (!by || !work.boards.agents[by]) return <Absent by={by} gone={gone} />;
+  const name = found ?? say(as ? 'anAgent' : 'unnamed');
+  const [before, after] = (as ? say(as, { name: hole }) : hole).split(hole);
+  const titled = isTitled(work, by);
+  const [open, close] = titled ? say('titled', { name: hole }).split(hole) : ['', ''];
+  // React Native leaves off a space at the end or the beginning of a text.
+  const kept = (text: string) => text.replace(/^ | $/g, '\u00a0');
+  const words = { before: kept(before + open), name, after: kept(close + after) };
+  if (!openAgent) return <Mild mark="agent" {...words} style={style} />;
+  const go = {
+    ...{ testID: 'work-who', press: () => openAgent(by) },
+    hint: say(titled ? 'goToTitled' : 'goTo', { name }),
+  };
+  return <Mild mark="talk" {...words} after={`${words.after}\u00a0· ${say('goToShort')}`} go={go} style={style} />;
+}
+
+// The one line under what a page is about: who, where it belongs, since when. It never takes a second line.
+export function Quiet({ children }: { children: ReactNode }) {
+  const { phone } = useScreen();
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 14, rowGap: 2 }}>
+    <View
+      testID="work-quiet"
+      style={{ flexDirection: 'row', alignItems: 'center', gap: phone ? 6 : 8, marginTop: 8, marginLeft: -2 }}
+    >
       {children}
     </View>
   );

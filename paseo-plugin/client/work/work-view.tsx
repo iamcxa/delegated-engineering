@@ -4,7 +4,7 @@ import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Step } from '../../shared/work.ts';
 import { useNext } from './answering.tsx';
 import { IconButton } from './acts.tsx';
-import { Blocks } from './blocks.tsx';
+import { Course, useWay } from './course.tsx';
 import { PopView, besideOf } from './frame.tsx';
 import { servedBy } from './served.ts';
 import {
@@ -115,6 +115,7 @@ function Now({ piece, stuck }: { piece: Piece; stuck?: Step }) {
   const { asks } = useAsked();
   const [doing, next, textOf] = [useDoing(), useNext(), usePlain()];
   const { state, steps, unit } = piece;
+  const way = useWay(unit.id, steps);
   const waits = askedBy(steps, asks).flatMap(key => work.boards.questions.find(entry => entry.key === key) ?? []);
   const [taken] = steps.flatMap(step => next(step) ?? []);
   const check = (color: string) => <Icon name="Check" size={16} color={color} />;
@@ -133,7 +134,7 @@ function Now({ piece, stuck }: { piece: Piece; stuck?: Step }) {
       {unit.kind === 'purpose' && counted(steps).all > 1 && (
         // On a phone its place to press is higher than the gap, and a row that he may press can end above.
         <View style={{ marginTop: phone ? 6 : 0 }}>
-          <Blocks steps={steps} board={unit.row.board} id={unit.id} />
+          <Course way={way} steps={steps} board={unit.row.board} id={unit.id} />
         </View>
       )}
     </View>
@@ -151,12 +152,7 @@ function For({ piece: { unit } }: { piece: Piece }) {
       </Fact>
       <Fact label={say('outcome')}>
         {outcome ? (
-          <Way
-            testID="work-serves"
-            to="right"
-            text={nameOf(outcome)}
-            onPress={() => open({ kind: 'outcome', id: outcome.id })}
-          />
+          <Way testID="work-serves" text={nameOf(outcome)} onPress={() => open({ kind: 'outcome', id: outcome.id })} />
         ) : (
           <Words as="note" tone="muted">
             {say('off')}
@@ -181,7 +177,7 @@ function Whole({ piece, stuck }: { piece: Piece & { unit: { kind: 'purpose' } };
         {now && (doing || piece.state !== 'his') && <Fact label={say('nowDoing')}>{doing ?? say('noDoing')}</Fact>}
         <For piece={piece} />
         <Fact label={say('who')}>
-          <Who side="right" by={row.by} gone={say(row.by ? 'moverGone' : 'notWritten')} />
+          <Who by={row.by} gone={say(row.by ? 'moverGone' : 'notWritten')} />
         </Fact>
       </Known>
       <Group text={say('stepsTitle')}>
@@ -225,14 +221,7 @@ export function WorkView({ whole }: { whole: Unit }) {
           pieceAsPop,
         ),
         act: !alone && (
-          <IconButton
-            shown
-            act="only"
-            testID="work-only-this"
-            word={say('onlyDoes')}
-            short={say('only')}
-            onPress={goThere}
-          />
+          <IconButton act="only" testID="work-only-this" word={say('onlyDoes')} short={say('only')} onPress={goThere} />
         ),
       }}
     >

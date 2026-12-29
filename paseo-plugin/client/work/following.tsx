@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useRef, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import {
@@ -7,14 +7,12 @@ import {
   followDraft,
   followLook,
   followRead,
-  type Followed,
   type FollowUp,
   type Threads,
 } from '../../shared/follow-up.ts';
 import { leftBy, usePresses, useTyped, type Box, type Pressed } from './answering.tsx';
-import { useAway } from './parts.tsx';
+import { useAway, type Said } from './parts.tsx';
 
-export type On = Pick<Followed, 'kind' | 'key' | 'agent'>;
 type Asking = { said: string; at: string };
 type Following = {
   of: (key: string) => FollowUp[];
@@ -26,7 +24,9 @@ type Following = {
   // His words never reached the host; they are in the box again.
   lostOf: (key: string) => boolean;
   unsavedOf: (key: string) => boolean;
-  ask: (on: On, said: string) => void;
+  ask: (talk: Said, said: string) => void;
+  // The talks he went on with here and can still take his last sentence back in.
+  held: Said[];
   takeBack: (id: string) => void;
   boxOf: (key: string) => Box;
 };
@@ -78,14 +78,19 @@ export function FollowingProvider({
   };
   const standing = ({ rows }: Threads, key: string) => rows.filter(row => row.key === key).at(-1)?.id;
   const { goingOf, lostOf, press } = usePresses<Asking, Threads>(query.data, standing);
+  const here = useRef(new Map<string, Said>()).current;
+  const lastOf = (key: string) => query.data?.rows.filter(row => row.key === key).at(-1);
   const following: Following = {
+    held: [...here.values()].filter(({ key }) => lastOf(key)?.state === 'held'),
     of: key => query.data?.rows.filter(row => row.key === key) ?? [],
     leftOf: ({ sent }) => leftBy(Date.parse(sent), query.data?.now, query.dataUpdatedAt),
     draftOf: of,
     askingOf: goingOf,
     lostOf,
     unsavedOf: key => !!typed[key]?.failed,
-    ask: ({ kind, key }, said) => {
+    ask: (talk, said) => {
+      const { kind, key } = talk;
+      here.set(key, talk);
       forget(key);
       press(
         key,

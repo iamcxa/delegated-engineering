@@ -1,16 +1,18 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { Words, useScreen } from './parts.tsx';
 
-// The name of a part of the page, with what it counts beside it. `large`: this part comes first.
+// The name of a part of the page, with what it counts beside it, or a few words. `large`: this part comes first.
 export function Head({
   name,
   counts = [],
   large,
+  note,
 }: {
   name: string;
   counts?: [number | string, string][];
   large?: boolean;
+  note?: string | false;
 }) {
   const title = { fontSize: large ? 18 : 14, lineHeight: large ? 28 : 21 };
   return (
@@ -31,7 +33,23 @@ export function Head({
         ))
       ) : (
         <Words as="small" tone="muted">
-          {counts.map(part => part.join(' ')).join(' · ')}
+          {counts.map(([count, word], at) => {
+            const [reached, ...all] = String(count).split('/');
+            return (
+              <Fragment key={word}>
+                {at > 0 && ' · '}
+                <Words as="small" bold tone="soft">
+                  {reached}
+                </Words>
+                {all.map(steps => `/${steps}`)} {word}
+              </Fragment>
+            );
+          })}
+        </Words>
+      )}
+      {note && (
+        <Words as="small" tone="muted">
+          {note}
         </Words>
       )}
     </View>

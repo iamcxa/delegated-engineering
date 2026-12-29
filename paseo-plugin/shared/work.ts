@@ -72,7 +72,8 @@ export const purpose = z.object({
   outputs: z.array(deliverable),
   ...served,
 });
-export const lone = step.extend({ board: z.string(), root: text, ...served });
+// `finished`: when the run of its board ended.
+export const lone = step.extend({ board: z.string(), root: text, finished: text.default(null), ...served });
 export const question = z.object({
   key: z.string(),
   board: z.string(),
@@ -127,9 +128,11 @@ const node = z.object({
   why,
 });
 export const outcome = node.extend({ bets: z.array(node) });
-const people = z.record(z.string(), z.object({ name: text, seat: text, workspaceId: text.optional() }));
-// What each live agent's own labels name, and the agent that made it.
-export const maker = z.object({ name: text, created: text, parent: text, task: text, ticket: text });
+const person = z.object({ name: text, seat: text, workspaceId: text.optional() });
+// Every open agent: what its own labels name, and the agent that made it.
+export const maker = person
+  .extend({ seat: text.optional() })
+  .extend({ created: text, parent: text, task: text, ticket: text });
 
 export const work = z.object({
   at: time,
@@ -139,7 +142,10 @@ export const work = z.object({
     purposes: z.array(purpose),
     tickets: z.array(lone),
     questions: z.array(question),
-    people,
+    // Of the open agents only those that a row of a board names.
+    people: z.record(z.string(), person),
+    // Whether `agents` was read whole. If not, or if nothing says so, one that is not in it may still be there.
+    agents_read: z.boolean().default(false),
     agents: z.record(z.string(), maker).default({}),
     seats: z.record(z.string(), z.string()).default({}),
   }),
@@ -171,5 +177,11 @@ export const isThere = (agent: There | undefined, workspace?: string) =>
   !!agent && !agent.archivedAt && (!workspace || !agent.workspaceId || agent.workspaceId === workspace);
 // Whether the one an answer is for is there: the agent he named, else the asker, who works on the board only from its
 // own workspace.
-export const hasReader = (people: Record<string, There>, { by, workspace }: Question, to?: string | null) =>
-  isThere(people[to ?? by ?? ''], to ? undefined : workspace);
+export const hasReader = (agents: Record<string, There>, { by, workspace }: Question, to?: string | null) =>
+  isThere(agents[to ?? by ?? ''], to ? undefined : workspace);
+// Whether that one is known to be gone. While the list of agents cannot be read, nobody is.
+export const isAway = (
+  boards: Pick<Work['boards'], 'agents' | 'agents_read'>,
+  question: Question,
+  to?: string | null,
+) => boards.agents_read && !hasReader(boards.agents, question, to);

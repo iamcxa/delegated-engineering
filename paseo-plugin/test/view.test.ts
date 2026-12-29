@@ -4,6 +4,7 @@ import {
   belongsTo,
   countedBy,
   firstOf,
+  courseOf,
   homeOf,
   inTurn,
   madeIn,
@@ -262,6 +263,12 @@ test('one open piece of work with steps of its own fills the panel', () => {
   assert.equal(homeOf(seen(work, false))?.id, 'shed');
   assert.equal(homeOf(seen(work, false, stranger)), undefined, 'a lone ticket has no steps');
   assert.equal(homeOf(seen(work, true)), undefined);
+  const finished = { finished: at(2), steps: [signed('done', 'T01')] };
+  const over = workOf({ purposes: [{ ...shed, ...finished }] });
+  const courses = (work: Work) => courseOf(work, seen(work, false))?.id;
+  assert.deepEqual([courses(work), courses(over), homeOf(seen(over, false))], ['shed', 'shed', undefined]);
+  const two = workOf({ purposes: ['shed', 'gate'].map(id => ({ ...shed, ...finished, id })) });
+  assert.equal(courses(two), undefined, 'of several that are finished none is shown whole');
 });
 
 test('the lists of an agent hold what its own steps did and made, and those of everybody hold all, once', () => {
