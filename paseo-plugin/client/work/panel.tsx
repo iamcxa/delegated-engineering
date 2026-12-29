@@ -394,7 +394,7 @@ const nothing: Work = {
   at: '1970-01-01T00:00:00Z',
   outcomes: [],
   loose: [],
-  boards: { purposes: [], tickets: [], questions: [], people: {}, agents_read: true, agents: {}, seats: {} },
+  boards: { purposes: [], tickets: [], questions: [], people: {}, agents_read: false, agents: {}, seats: {} },
   names: {},
   failed: [],
 };

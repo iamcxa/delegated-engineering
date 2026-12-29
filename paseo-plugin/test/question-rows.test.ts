@@ -8,7 +8,7 @@ import type { Place } from '../client/work/view.ts';
 import * as whose from '../client/work/whose.ts';
 import { mayFollow } from '../server/send-answer.ts';
 import type { Given } from '../shared/answer.ts';
-import type { Question } from '../shared/work.ts';
+import { work, type Question } from '../shared/work.ts';
 import { compiled } from './compiled.ts';
 import { agent, at, purposeOf, question, stepOf, workOf } from './work-harness.ts';
 
@@ -420,9 +420,55 @@ test('while the list of agents cannot be read, what he sent is told as sent and 
     assert.deepEqual([...new Set(shown.filter(part => /Gone|nobody|ByNobody/.test(part)))].sort(), [...gone].sort());
     if (!agents_read) assert.ok(shown.includes('agentsUnread'));
   }
-  const boards = { people: {}, agents_read: false };
+  const boards = { agents: {}, agents_read: false };
   assert.equal(mayFollow(boards, row, sent), false, 'that one may still get it');
   assert.equal(mayFollow({ ...boards, agents_read: true }, row, sent), true);
+});
+
+test('one he handed an answer to is there while it is open, also when no row of a board names it any more', async () => {
+  const given = { key: row.key, asked: row.asked, said: 'Dark red', choice: 'A', words: null, to: other } as const;
+  const sent: Given = { ...given, at: at(1), due: Date.parse(at(1)), state: 'sent' };
+  const made = { name: null, created: null, parent: null, task: null, ticket: null };
+  for (const [agents, reach, gone] of [
+    [{ [other]: made }, 'sent', false],
+    [{}, 'nobody', true],
+  ] as const) {
+    const there = { people: {}, agents };
+    const now = workOf({ questions: [row], ...there });
+    assert.equal(reaches.reachIn(now, row, sent), reach);
+    const rows = await rowsOf([row], everywhere, { reach, given: sent }, there);
+    const shown = [...rows('WaitingRow', { question: row }), ...rows('WaitingView', { question: row })];
+    assert.deepEqual([shown.includes('sentGone'), shown.includes('backGone')], [gone, gone]);
+    assert.equal(mayFollow(now.boards, row, sent), gone, 'a second one gets it only when the first is gone');
+  }
+});
+
+test('a read that does not say whether it has every open agent calls nobody gone', () => {
+  const given = { key: row.key, asked: row.asked, said: 'Dark red', choice: 'A', words: null, to: null } as const;
+  const sent: Given = { ...given, at: at(1), due: Date.parse(at(1)), state: 'sent' };
+  const { agents_read, ...older } = workOf({ questions: [row] }).boards;
+  const now = work.parse({ ...workOf(), boards: older });
+  assert.deepEqual([reaches.reachIn(now, row, sent), whose.isGone(now, row)], ['sent', false]);
+  assert.equal(mayFollow(now.boards, row, sent), false);
+});
+
+test('a row that keeps its place says what was answered elsewhere, and only without an answer that there is none', async () => {
+  const { questions, boards, standsOf } = recordsOf(['open']);
+  for (const [answer, told] of [
+    [{ choice: 'A', words: null }, 'youSaid Dark red'],
+    [{ choice: null, words: 'Ask\nagain' }, 'youSaid Ask'],
+    [{ choice: null, words: null }, 'youAnswered'],
+    [null, 'answeredNever'],
+  ] as const) {
+    const shown = await rowsOf([]);
+    shown.become(boards, standsOf);
+    shown.page(true);
+    const over = { ...questions[0], waits: false, answer: answer && { ...answer, by: agent, at: at(2) } };
+    shown.become({ questions: [over] }, standsOf);
+    shown.page(true);
+    const list = shown('AsksView').filter(text => /^(you|answered)/.test(text));
+    assert.deepEqual(list, [told]);
+  }
 });
 
 test('a row that keeps its place while he looks says what the newest read says of its question', async () => {

@@ -74,6 +74,10 @@ export const question = (more: Partial<Question> = {}): Question => ({
   ...more,
 });
 
+const open = ([id, person]: [string, Work['boards']['people'][string]]) => [
+  id,
+  { created: null, parent: null, task: null, ticket: null, ...person },
+];
 export const workOf = (boards: Partial<Work['boards']> = {}, more: Partial<Work> = {}): Work => ({
   at: at(60),
   outcomes: [],
@@ -81,7 +85,11 @@ export const workOf = (boards: Partial<Work['boards']> = {}, more: Partial<Work>
   names: {},
   failed: [],
   ...more,
-  boards: { purposes: [], tickets: [], questions: [], people: {}, agents_read: true, agents: {}, seats: {}, ...boards },
+  boards: {
+    ...{ purposes: [], tickets: [], questions: [], people: {}, agents_read: true, seats: {}, ...boards },
+    // As the reader gives it: whom a row names is one of the open agents.
+    agents: { ...Object.fromEntries(Object.entries(boards.people ?? {}).map(open)), ...boards.agents },
+  },
 });
 
 export const stepOf = (state: Step['state'], more: Partial<Step> = {}): Step =>

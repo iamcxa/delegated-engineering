@@ -215,11 +215,11 @@ def open_agents(w, failed):
 
 
 def people_of(agents, ids):
-    """(agent ID -> its name, seat and workspace; every agent's labels that name work and the agent that made it)."""
-    people = {key: {"name": a.get("name"), "seat": a["labels"].get("seat"), "workspaceId": a.get("workspaceId")} for key, a in agents.items() if key in ids}
-    made = {key: {"name": a.get("name"), "created": a.get("createdAt"), "parent": a["labels"].get("paseo.parent-agent-id"),
+    """By agent ID: (those in `ids`, with name, seat and workspace; every one, also with its labels that name work and the agent that made it)."""
+    told = {key: {"name": a.get("name"), "seat": a["labels"].get("seat"), "workspaceId": a.get("workspaceId")} for key, a in agents.items()}
+    made = {key: {**told[key], "created": a.get("createdAt"), "parent": a["labels"].get("paseo.parent-agent-id"),
                   "task": a["labels"].get("task"), "ticket": a["labels"].get("ticket")} for key, a in agents.items()}
-    return people, made
+    return {key: row for key, row in told.items() if key in ids}, made
 
 
 def collect(w, root, plugin_root, only, now):

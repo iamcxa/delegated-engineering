@@ -120,13 +120,13 @@ class FleetProgress(unittest.TestCase):
 
     def test_every_agent_names_its_work_and_the_agent_that_made_it(self):
         self.agents({"id": AGENT, "name": "one", "status": "idle"},
-                    {"id": WORKER, "name": "two", "status": "idle", "createdAt": "2026-01-02T03:00:00Z",
-                     "labels": {"task": "roof", "ticket": "T01", "paseo.parent-agent-id": AGENT}})
+                    {"id": WORKER, "name": "two", "status": "idle", "createdAt": "2026-01-02T03:00:00Z", "workspaceId": WS,
+                     "labels": {"seat": "helper", "task": "roof", "ticket": "T01", "paseo.parent-agent-id": AGENT}})
         self.board(event("run.start", 90, title="Paint the shed"), ticket("T01"))
-        nothing = {"created": None, "parent": None, "task": None, "ticket": None}
+        nothing = {"seat": None, "workspaceId": None, "created": None, "parent": None, "task": None, "ticket": None}
         self.assertEqual(self.boards()["agents"], {
             AGENT: {"name": "one", **nothing},
-            WORKER: {"name": "two", "created": "2026-01-02T03:00:00Z", "parent": AGENT, "task": "roof", "ticket": "T01"}})
+            WORKER: {"name": "two", "seat": "helper", "workspaceId": WS, "created": "2026-01-02T03:00:00Z", "parent": AGENT, "task": "roof", "ticket": "T01"}})
 
     def test_an_agent_that_cannot_be_used_is_named_and_the_boards_are_still_read(self):
         self.agents({"id": AGENT, "name": "one", "status": "idle"}, {"id": WORKER, "status": "running", "labels": {"paseo.parent-agent-id": [AGENT]}})

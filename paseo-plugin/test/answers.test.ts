@@ -421,14 +421,12 @@ test('an agent is taken to be at what he sent while it runs in a turn that may h
 });
 
 test('after words without an option another answer may follow, and the same words go out once more', async t => {
-  const people = { [agent]: { name: null, seat: null } };
+  const { boards } = workOf({ people: { [agent]: { name: null, seat: null } } });
   const { send, sent } = paseoWith({});
   const { answers } = await answersAt(t, (_, given, had) => send(given, had));
   const press = async (next: Partial<Answer>) => {
     const full = { ...answer, ...next };
-    const { refused } = await answers.give(target, full, last =>
-      mayFollow({ people, agents_read: true }, question(), last),
-    );
+    const { refused } = await answers.give(target, full, last => mayFollow(boards, question(), last));
     t.mock.timers.tick(holdFor);
     await settle(async () => refused || (await stateOf(answers)) === 'sent');
     return refused;
@@ -545,7 +543,7 @@ test('an answer that broke off on its way is not sent again, by itself or by him
       );
       assert.equal(reachOf(recorded(null, words), { ...given, due: 0 }, true), 'otherwise');
       const { refused } = await answers.give(target, { said: words, to }, last =>
-        mayFollow({ people: {}, agents_read: true }, question(), last),
+        mayFollow(workOf().boards, question(), last),
       );
       t.mock.timers.tick(holdFor);
       assert.deepEqual([refused, sent.length], [true, 1]);

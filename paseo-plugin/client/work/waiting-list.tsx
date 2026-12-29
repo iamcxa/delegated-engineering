@@ -8,7 +8,7 @@ import { useAnswering, useReach } from './answering.tsx';
 import { Card, Head } from './card.tsx';
 import { AnswerRow, Numeral, isRunning, useWays } from './counting.tsx';
 import { PopView } from './frame.tsx';
-import { ago, calledOf } from './model.ts';
+import { ago, answerText, calledOf } from './model.ts';
 import { Arrow, Press, Words, useScreen, useSight } from './parts.tsx';
 import { isAnswered, isBack, isNoted, isSettled, isUnknown, type Noted, type Reach } from './reach.ts';
 import { AllLine, Group, Small, rowStyle, type Bit } from './rows.tsx';
@@ -147,6 +147,13 @@ export function useMissedBit() {
     return missed && { text: say('missedRow'), tone: 'danger' };
   };
 }
+// What the record holds of a question that is over and got no answer from here.
+function recordIn(say: Say, question: Question) {
+  const { picked, words } = answerText(question) ?? {};
+  const answer = picked || words;
+  if (answer) return say('youSaid', { answer: answer.split('\n')[0] });
+  return say(question.answer ? 'youAnswered' : 'answeredNever');
+}
 // The same, else whether he began to write; nothing while it just waits.
 export function useWaitBit() {
   const { say } = useScreen();
@@ -158,7 +165,7 @@ export function useWaitBit() {
     const { given, reach } = reachOf(question);
     const lost = missed(question);
     if (lost) return lost;
-    if (!question.waits && !isAnswered(reach)) return say('answeredNever');
+    if (!question.waits && !isAnswered(reach)) return recordIn(say, question);
     const begun = !!pickOf(question) || !!draftOf(question).trim();
     if (isAnswered(reach) || (reach === 'back' && !begun)) return bitOf(reach, given);
     return begun && say('halfWritten');

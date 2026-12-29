@@ -73,15 +73,16 @@ export const stageName = (stage: string, chinese: boolean) => stages[stage]?.[ch
 export const stagesOf = (work: Work, card: string | null) =>
   [...work.outcomes.flatMap(row => row.pieces), ...work.loose].find(row => row.key === card)?.stages ?? [];
 
+const agentOf = ({ boards }: Work, by: string | null) => (by ? (boards.people[by] ?? boards.agents[by]) : undefined);
 export function whoOf(work: Work, by: string | null, owner?: string | null) {
-  const agent = by ? work.boards.people[by] : undefined;
+  const agent = agentOf(work, by);
   const seat = agent?.seat ?? owner ?? undefined;
   return (by && work.names[by]) || (seat && (work.names[seat] ?? seat)) || agent?.name || undefined;
 }
 
 // Whether an agent has no name but the title of its conversation, which may be the first words he wrote there.
 export const isTitled = (work: Work, by: string | null) => {
-  const agent = by ? work.boards.people[by] : undefined;
+  const agent = agentOf(work, by);
   return !!by && !work.names[by] && !agent?.seat && !!agent?.name;
 };
 export const asTitled = (title: string, say: Say) =>

@@ -281,7 +281,7 @@ Reads where the work of one project stands, from its Progress boards, its cards 
 The plain print is an overview for a person: without `--only` it names each purpose and each outcome and counts the questions. Answers, activity and outputs are in `--json` alone, which prints one object:
 
 - `root`, and `at`, the time of the read.
-- `boards`, or `null` with `--only work`: `purposes` with their `steps`, `activity` and `outputs`; `tickets` without recorded steps; `questions` with their `options` and `answer`; by agent ID, `people` and `agents`; and `agents_read`, which says whether the list of open agents was read whole. Only then is an agent that is not in `people` known to be gone.
+- `boards`, or `null` with `--only work`: `purposes` with their `steps`, `activity` and `outputs`; `tickets` without recorded steps; `questions` with their `options` and `answer`; by agent ID, `agents`, every open agent, and `people`, those of them that a row of a board names; and `agents_read`, which says whether the list of open agents was read whole. Only then is an agent that is not in `agents` known to be gone. That one is not in `people` says nothing about that.
 - `outcomes` of the map with their `bets` and `pieces`, and `loose`, unfinished cards that name no map card. Both are `null` with `--only boards`, which skips the cards' history.
 - `names`, from the files `bin/de_fleet_says.py` describes.
 - `failed`, lines of text on what could not be read.

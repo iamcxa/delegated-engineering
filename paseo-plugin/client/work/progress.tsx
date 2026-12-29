@@ -63,7 +63,7 @@ export function useIds() {
 export function useMover() {
   const { chinese, say, work } = useScreen();
   return ({ by, waits_for, stage }: Step) => {
-    const name = whoOf(work, by);
+    const name = whoOf(work, by) ?? (by && work.boards.agents[by] && say('unnamed'));
     const who = name
       ? say('moverIs', { name })
       : say(!by ? 'noMover' : work.boards.agents_read ? 'moverGone' : 'agentsUnread');
