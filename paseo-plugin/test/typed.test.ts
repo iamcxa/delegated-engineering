@@ -9,6 +9,7 @@ import * as whose from '../client/work/whose.ts';
 import * as shapes from '../shared/answer.ts';
 import type { Given } from '../shared/answer.ts';
 import type { Question } from '../shared/work.ts';
+import * as away from '../shared/away.ts';
 import { compiled } from './compiled.ts';
 import { agent, at, question, workOf } from './work-harness.ts';
 
@@ -225,6 +226,8 @@ async function popUpOf(
     ...{ './options.tsx': { Options: nothing } },
     './grounds.tsx': { Asking: nothing, Background: nothing, Holds: nothing, QuestionQuiet: nothing },
     ...{ './earlier.tsx': { Earlier: nothing } },
+    '../../shared/away.ts': away,
+    './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
     './waiting-list.tsx': {
       useAsker: () => () => 'agent',
       useRound: () => ({ waits: [], others: [], sent: [] }),
@@ -586,6 +589,8 @@ test('after he sent an answer the next question comes by itself, and with none l
         ...{ PopView: 'PopView', besideOf: nothing, useStoodOn: nothing },
         useGoOnTo: () => (pop: unknown) => opened.push(pop),
       },
+      '../../shared/away.ts': away,
+      './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
       './waiting-list.tsx': {
         useAsker: () => () => 'agent',
         useRound: () => ({ waits: [...rows], others: [], sent: [] }),
@@ -635,6 +640,9 @@ test('the next question is the first that still waits by the newest read, in the
         useGoOnTo: () => (pop: { question: Question } | null) => pop && opened.push(pop),
       },
       './counting.tsx': { useWays: () => [] },
+      '../../shared/away.ts': away,
+      './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
+      './taking.tsx': { useIsTaken: () => () => false },
     };
     type Provider = (props: object) => { props: { value: object } };
     const { RoundProvider } = (await compiled('waiting-list.tsx', shared)) as { RoundProvider: Provider };
@@ -689,6 +697,8 @@ async function talkWith(row?: Row, asking?: Row) {
   const { TalkView } = (await compiled('talk.tsx', {
     react: { useState: (value: unknown) => [value, nothing] },
     ...{ 'react/jsx-runtime': jsx, './model.ts': model, './talking.ts': talking },
+    '../../shared/away.ts': away,
+    './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
     './parts.tsx': {
       Words: 'Words',
       useScreen: () => ({ colors: {}, say: (key: string) => key, work: workOf({ people }) }),

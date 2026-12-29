@@ -12,6 +12,8 @@ import { Words, useScreen } from './parts.tsx';
 import { AskedRow, useSaidOf } from './question.tsx';
 import { Dot, Row, Small, rowStyle } from './rows.tsx';
 import { useCalled, useNumbered } from './stands.tsx';
+import { pieceThing } from '../../shared/away.ts';
+import { useTaking } from './taking.tsx';
 import { TalkRow, useSaid, useTalks } from './talks.tsx';
 import { belongsTo, madeIn, movesIn, movesOfStep, type Move, type Place } from './view.ts';
 import { useAsked, useRound } from './waiting-list.tsx';
@@ -170,6 +172,17 @@ function useTalked({ place, step }: Of, limit: number): Part & { unread: boolean
   };
 }
 
+// On the page of a piece of work: the last time he took it away, or put it back.
+function useDid({ place, step }: Of): Entry[] {
+  const { say, work } = useScreen();
+  const { of } = useTaking();
+  const last = !step && place.kind === 'work' ? of(pieceThing(place.unit.id)) : undefined;
+  if (!last || last.state === 'held') return [];
+  const word = say(last.act === 'away' ? 'youTookIt' : 'youPutBack');
+  const row = () => <Row key="did" lead={<Dot />} title={word} bits={[dayTime(last.at, work.at, say)]} />;
+  return [{ kind: 'move', at: last.at, row }];
+}
+
 // What was made, what was noted, and each move of the steps.
 function useMade(of: Of): Record<'outputs' | 'moves', Entry[]> {
   const { popped, work } = useScreen();
@@ -179,6 +192,7 @@ function useMade(of: Of): Record<'outputs' | 'moves', Entry[]> {
   const has = <Made extends { row: { ticket?: string | null } }>(made: Made) => !step || made.row.ticket === step.id;
   const moves = step && place.kind === 'work' ? movesOfStep(place.unit, step) : movesIn(work, place);
   const own = popped ? ownStep(of) : undefined;
+  const did = useDid(of);
   return {
     outputs: outputs.filter(has).map(made => ({
       ...{ kind: 'output', at: made.row.at },
@@ -187,6 +201,7 @@ function useMade(of: Of): Record<'outputs' | 'moves', Entry[]> {
       ),
     })),
     moves: [
+      ...did,
       ...activity.filter(has).map(
         (made): Entry => ({
           ...{ kind: 'move', at: made.row.at },

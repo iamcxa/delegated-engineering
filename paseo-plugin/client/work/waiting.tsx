@@ -16,7 +16,9 @@ import { headOf, isAnswered, isHeard, isHis, isListed, isUnknown, standingOf, ty
 import { Small } from './rows.tsx';
 import { Section } from './section.tsx';
 import { useRound } from './waiting-list.tsx';
-import { nextIn, othersIn, turnIn } from './whose.ts';
+import { questionThing } from '../../shared/away.ts';
+import { useAwayTool } from './away.tsx';
+import { isGone, nextIn, othersIn, turnIn } from './whose.ts';
 import type { Word } from './words.ts';
 import { NotSaved, OwnBox } from './writing.tsx';
 
@@ -351,6 +353,17 @@ function ToList({ question }: { question: Question }) {
   return <IconButton act="list" look="small" testID="work-turn-list" word={word} short={word} onPress={go} />;
 }
 
+// What it means to take a question away: who hears of it, and what waits for it.
+function useQuestionAway() {
+  const { say, work } = useScreen();
+  return (question: Question) => {
+    if (isGone(work, question)) return say('awayNobody');
+    const name = calledOf(work, question.by, say) ?? say('anAgent');
+    if (!question.holds?.length || !question.ticket) return say('awayQuestion', { name });
+    return say('awayQuestionHolds', { name, step: `${say('step')} ${question.ticket}` });
+  };
+}
+
 // A question he can answer, one at a time, in the order of the list; or one he answered, and how far that is.
 export function WaitingView({ question }: { question: Question }) {
   const { phone, say, work } = useScreen();
@@ -359,6 +372,10 @@ export function WaitingView({ question }: { question: Question }) {
   const turn = useTurn(question);
   const { away, sent, shut } = standOf(question, lost, given, reach);
   const { go, ...button } = useSending(question, shut);
+  const { tool, box } = useAwayTool(questionThing(question), {
+    number: question.id,
+    first: useQuestionAway()(question),
+  });
   const when = (answered: boolean) => {
     const time = ago(question.asked, work.at, say);
     if (!answered || !given) return phone ? time : say('waited', { time });
@@ -369,7 +386,13 @@ export function WaitingView({ question }: { question: Question }) {
       title={question.title ?? question.question ?? question.id}
       under={<Asking question={question} />}
       quiet={<QuestionQuiet question={question} when={when(sent && reach !== 'nobody')} />}
-      tools={<ToList question={question} />}
+      tools={
+        <View style={{ flexDirection: 'row' }}>
+          <ToList question={question} />
+          {!sent && tool}
+        </View>
+      }
+      above={!sent && box}
       foot={{
         unit: 'unitQuestion',
         beside: turn && besideOf(turn.rows, turn.at, asPop),

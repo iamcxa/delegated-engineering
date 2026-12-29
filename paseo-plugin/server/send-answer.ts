@@ -30,10 +30,11 @@ export const handOverText = ({ id, title, folder, workspace }: AnswerTarget, { s
 
 type Agent = ReturnType<Paseo['agents']['ref']>;
 // Without a word on it Paseo interrupts a running turn. A steer joins it, but would drop a permission it waits for.
-// `asker`: it is the one that asked, whoever he named.
-export async function tell(agent: Agent, text: string, asker = false) {
+// `asker`: it is the one that asked, whoever he named. `stops`: its turn ends here, and it goes on from these words.
+export async function tell(agent: Agent, text: string, asker = false, stops = false) {
+  const joins = agent.pendingPermissions?.length ? 'queue' : 'steer';
   try {
-    await agent.send(text, { activeTurnBehavior: agent.pendingPermissions?.length ? 'queue' : 'steer' });
+    await agent.send(text, { activeTurnBehavior: stops ? 'interrupt' : joins });
   } catch (cause) {
     throw new Unsure(asker, cause);
   }
@@ -55,7 +56,7 @@ export async function isAtWork(paseo: Paseo, id: string, since: number) {
 }
 
 // Paseo would open an archived agent again.
-async function reached(paseo: Paseo, id: string | null, workspace?: string) {
+export async function reached(paseo: Paseo, id: string | null, workspace?: string) {
   const agent = id ? paseo.agents.ref(id) : undefined;
   return agent && (await agent.refresh()) && isThere(agent, workspace) ? agent : undefined;
 }

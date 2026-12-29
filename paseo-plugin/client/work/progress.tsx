@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { View } from 'react-native';
+import { nameOfNeed } from '../../shared/need.ts';
+import { pieceThing } from '../../shared/away.ts';
+import { AwayCount } from './away.tsx';
+import { useTaking } from './taking.tsx';
 import { nameOf } from './model.ts';
+import { AskMe, NeedCount } from './need.tsx';
+import { useNeedIn, useNeeding } from './needing.tsx';
 import { Press, Words, useScreen, type Pop, type Tone } from './parts.tsx';
 import { usePieces } from './pieces.ts';
 import { CoursePart } from './purpose.tsx';
@@ -18,6 +24,13 @@ export function PieceRow({ piece }: { piece: Piece }) {
   const { unit, state } = piece;
   const whole = unit.kind === 'purpose';
   const id = whole ? say('whole') : unit.row.id;
+  const pop = pieceAsPop(piece);
+  const inNeed = useNeedIn()(piece);
+  const { held, mayTell } = useNeeding();
+  const told = held.find(row => inNeed && nameOfNeed(row) === nameOfNeed(inNeed.need));
+  const going = useTaking().of(pieceThing(unit.id));
+  if (going?.state === 'held') return <AwayCount last={going} id={id} out="away" />;
+  if (told) return <NeedCount told={told} id={id} title={nameOf(unit.row)} by={inNeed?.step.by ?? null} pop={pop} />;
   return (
     <Row
       testID={`work-unit-${unit.id}`}
@@ -26,7 +39,8 @@ export function PieceRow({ piece }: { piece: Piece }) {
       title={nameOf(unit.row)}
       bits={asBits(stands)}
       sign={signOf(state)}
-      pop={pieceAsPop(piece)}
+      act={state === 'needs' && inNeed && !inNeed.away && mayTell(inNeed.need) && <AskMe row inNeed={inNeed} />}
+      pop={pop}
     />
   );
 }
@@ -156,7 +170,9 @@ export function ProgressPart() {
   const [pressed, setPressed] = useState<Stand>();
   const chosen = pressed && groups[pressed].length ? pressed : undefined;
   const rows = chosen ? groups[chosen] : groups.open;
-  const course = courseOf(work, place);
+  const { isGone } = useTaking();
+  const last = courseOf(work, place);
+  const course = last && !isGone(pieceThing(last.id)) ? last : undefined;
   return (
     <Section testID="work-progress" name={say('progress')} count={groups.open.length}>
       <Bar groups={groups} chosen={chosen} choose={setPressed} />

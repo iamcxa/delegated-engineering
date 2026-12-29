@@ -14,6 +14,10 @@ import { Words, useScreen } from './parts.tsx';
 import { isAnswered, isBack, isHis, isListed, isNoted, standingOf, type Noted, type Reach } from './reach.ts';
 import { AllLine, Empty, QuestionRow, type Bit } from './rows.tsx';
 import { Heading, Section } from './section.tsx';
+import { questionThing } from '../../shared/away.ts';
+import { AwayCount } from './away.tsx';
+import { useIsTaken, useTaking } from './taking.tsx';
+import { useNeeding } from './needing.tsx';
 import { usePieces } from './pieces.ts';
 import { belongsTo } from './view.ts';
 import { asItIs, isGone, isUnread, placed, roundOf, type Round, type Seen } from './whose.ts';
@@ -71,12 +75,13 @@ export function RoundProvider({
   const { place, work } = useScreen();
   const reach = useReach();
   const kept = useRef<Round>(undefined);
+  const isTaken = useIsTaken();
   const known = useRef<Seen[]>([]);
   const gaps = known.current.filter(seen => isUnread(work, seen));
   const read = work.boards.questions.filter(row => row.waits);
   known.current = [...read.map(question => ({ question, failed: work.failed })), ...gaps];
   const unread = gaps.map(({ question }) => question);
-  const rows = [...read, ...unread];
+  const rows = [...read, ...unread].filter(row => !isTaken(row));
   const sent = new Set(rows.filter(row => !isListed(standingOf(row, reach(row)))).map(row => row.key));
   const shown = belongsTo(place);
   const wrote = new Set(rows.filter(row => isBack(row, reach(row).given)).map(row => row.key));
@@ -106,7 +111,9 @@ export function useAsked() {
   const { work } = useScreen();
   const reachOf = useReach();
   const { unread = [] } = useContext(RoundContext) ?? {};
-  const waits = [...work.boards.questions.filter(row => row.waits), ...unread];
+  const isTaken = useIsTaken();
+  const all = [...work.boards.questions.filter(row => row.waits), ...unread];
+  const waits = all.filter(row => !isTaken(row));
   const noted = new Map<string, Noted>();
   const told = new Set<string>();
   const asks = new Set<string>();
@@ -126,7 +133,10 @@ export function useAsked() {
     // Those of these steps that wait for him.
     rowsOf: (steps: Of[]) =>
       waits.filter(({ key }) => asks.has(key) && steps.some(step => step.questions.includes(key))),
-    // Whether he answered all of what it asked him.
+    pressed: useNeeding().told,
+    dropped: new Set(all.filter(isTaken).map(({ key }) => key)),
+    // Whether he took away what it asked him; and whether he answered all of it.
+    isDropped: (step: Of) => all.some(row => step.questions.includes(row.key) && isTaken(row)),
     isTold: (step: Of) => has(step, told) && !has(step, asks) && !has(step, noted),
     // How the last of his answers for these steps stands with the host, once nothing of theirs waits for him.
     notedIn: (steps: Of[]) => (steps.some(step => has(step, asks)) ? undefined : notedOf(steps, noted)),
@@ -228,6 +238,8 @@ export function WaitingRow({ question, lead }: { question: Question; lead?: bool
   const counts = useWays().some(row => row.question.key === question.key);
   const over = !isHis(standing);
   const waiting: Bit = { text: say('waiting'), tone: 'his' };
+  const going = useTaking().of(questionThing(question));
+  if (going?.state === 'held') return <AwayCount last={going} id={question.id} out="away" />;
   if (counts) return <AnswerRow question={question} />;
   return (
     <QuestionRow

@@ -11,6 +11,7 @@ import { FilesProvider } from './files.tsx';
 import { FollowingProvider } from './following.tsx';
 import { HintSurface } from './hints.tsx';
 import { clock, nameOf, openUnits, sameDay, signersOf, timeOf, type Unit } from './model.ts';
+import { NeedingProvider } from './needing.tsx';
 import { useOpenAgent } from './open-agent.ts';
 import { ScreenProvider, Tabs, Words, useScreen, type Screen } from './parts.tsx';
 import { Aside, PopUp } from './popups.tsx';
@@ -20,7 +21,9 @@ import { FootRows, useCounts } from './counts.tsx';
 import { Sight } from './sight.tsx';
 import { overAll } from './talking.ts';
 import { TalksPage, useTalker, useTalks } from './talks.tsx';
+import { TakingProvider } from './taking.tsx';
 import { TimelinePart } from './timeline.tsx';
+import { AwayButton } from './away.tsx';
 import { namedOf, placeOf, type Place } from './view.ts';
 import { RoundProvider, WaitingCard } from './waiting-list.tsx';
 import { isChinese, sayIn, words, type Word } from './words.ts';
@@ -230,6 +233,7 @@ function Pages({ visit, alone, children, ...ways }: Ways & { visit: string; alon
           <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
             {tab === 'work' ? <WorkFilter {...ways} /> : <TalksFilter talks={talks} {...ways} />}
           </View>
+          <AwayButton />
         </View>
         <View style={{ height: 4 }} />
         <Tabs tabs={[...tabs]} chosen={tab} choose={setTab} edge={side} />
@@ -361,22 +365,26 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
         <ScreenProvider value={screen}>
           <AnsweringProvider hostId={host.id} workspaceId={workspaceId} openAgent={navigation && goTo}>
             <FollowingProvider hostId={host.id} workspaceId={workspaceId}>
-              <RoundProvider still={stack.length > 0} over={over}>
-                <FilesProvider>
-                  <HintSurface style={{ flex: 1 }}>
-                    <Pages
-                      visit={shown.visit}
-                      setOff={shown.filter}
-                      close={shown.close}
-                      behind={behind}
-                      alone={!stack.length}
-                    >
-                      <Aside stack={aside} comeBack={comeBack} putAway={putAway} />
-                    </Pages>
-                  </HintSurface>
-                  <PopUp stack={stack} turnTo={turnTo} back={back} goOn={goOn} keep={keep} scrolled={scrolled} />
-                </FilesProvider>
-              </RoundProvider>
+              <TakingProvider hostId={host.id} workspaceId={workspaceId}>
+                <NeedingProvider hostId={host.id} workspaceId={workspaceId}>
+                  <RoundProvider still={stack.length > 0} over={over}>
+                    <FilesProvider>
+                      <HintSurface style={{ flex: 1 }}>
+                        <Pages
+                          visit={shown.visit}
+                          setOff={shown.filter}
+                          close={shown.close}
+                          behind={behind}
+                          alone={!stack.length}
+                        >
+                          <Aside stack={aside} comeBack={comeBack} putAway={putAway} />
+                        </Pages>
+                      </HintSurface>
+                      <PopUp stack={stack} turnTo={turnTo} back={back} goOn={goOn} keep={keep} scrolled={scrolled} />
+                    </FilesProvider>
+                  </RoundProvider>
+                </NeedingProvider>
+              </TakingProvider>
             </FollowingProvider>
           </AnsweringProvider>
         </ScreenProvider>

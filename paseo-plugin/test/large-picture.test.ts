@@ -54,6 +54,8 @@ test('what closes a pop-up takes away the picture over it first', async () => {
     './parts.tsx': { keyOf: () => '', useScreen: () => ({ open: () => done.push('closed'), say: String, work: {} }) },
     './answering.tsx': { useReach: nothing, useAnswering: nothing },
     './following.tsx': { useFollowing: () => ({}) },
+    './needing.tsx': { useNeeding: nothing },
+    './taking.tsx': { useTaking: nothing },
     './files.tsx': { useFiles: nothing },
     './waiting-list.tsx': { useAsked: () => ({}), useRound: nothing },
     '@getpaseo/plugin/client/ui': { Modal: { Content: 'content' } },

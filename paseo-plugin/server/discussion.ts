@@ -32,7 +32,8 @@ export class DiscussionCommand {
 }
 
 // `taken`: the entries that stand in a thread of the panel. `from`: those a thread hangs on and the record dropped.
-export type Hung = { taken: Set<string>; from: Talk[] };
+// `hidden`: those he took away.
+export type Hung = { taken: Set<string>; from: Talk[]; hidden?: Set<string> };
 export type Asked = { line: string[]; off: boolean; find: string; limit: number };
 const newest = (rows: Talk[]) => [...rows].sort((a, b) => Date.parse(b.asked) - Date.parse(a.asked));
 
@@ -40,7 +41,7 @@ const newest = (rows: Talk[]) => [...rows].sort((a, b) => Date.parse(b.asked) - 
 export function talksOf(
   data: Discussion,
   { line, off, find, limit }: Asked,
-  { taken, from }: Hung,
+  { taken, from, hidden = new Set() }: Hung,
   numbersOf: (talks: Talk[]) => Record<string, number> = () => ({}),
 ): Talks {
   const { agents, older_dropped, why, failed } = data;
@@ -49,7 +50,9 @@ export function talksOf(
     return newest(rows).map(row => ({ ...row, number: numbers[row.id] ?? null }));
   };
   if (!data.entries) return { why: why ?? 'no reason given', agents, kept: numbered(from) };
-  const entries = numbered([...data.entries.filter(row => !taken.has(row.id)), ...from]);
+  const entries = numbered([...data.entries.filter(row => !taken.has(row.id)), ...from]).filter(
+    row => !hidden.has(row.id),
+  );
   const of = line.find(id => entries.some(row => row.agent === id)) ?? null;
   const all = of && !off ? entries.filter(row => row.agent === of) : entries;
   const wanted = find.trim().toLowerCase();

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
+import { nameOfNeed, needOf } from '../../shared/need.ts';
 import type { Step } from '../../shared/work.ts';
 import { useNext } from './answering.tsx';
 import {
@@ -19,6 +20,7 @@ import {
   stepAt,
   type Unit,
 } from './model.ts';
+import { useNeeding } from './needing.tsx';
 import { useScreen, type Tone } from './parts.tsx';
 import { Pulse } from './pulse.tsx';
 import type { Bit } from './rows.tsx';
@@ -83,26 +85,38 @@ export function useDoing() {
 export type Stands = { state: Bit; who?: string; when?: string | false; more: Bit[] };
 export const asBits = ({ state, who, when, more }: Stands): Bit[] => [state, who, when, ...more];
 
+// Of a step that needs him while nobody has asked him.
+function useNeedStands() {
+  const { say, work } = useScreen();
+  const { of, told } = useNeeding();
+  return (board: string, step: Step): Stands | undefined => {
+    const need = needOf(board, step);
+    if (!need) return undefined;
+    const went = told.has(nameOfNeed(need));
+    const when = ago(went ? (of(need)?.at ?? work.at) : need.since, work.at, say);
+    const unsure = of(need)?.state === 'unsure' && { text: say('unsureRow'), tone: 'danger' as const };
+    return { state: went ? say('toldToAsk') : { text: say('needsYou'), tone: 'his' }, when, more: [unsure] };
+  };
+}
 export function useStepStands() {
   const { chinese, say, work } = useScreen();
-  const { asks, isTold, notedIn } = useAsked();
+  const { asks, isDropped, isTold, notedIn } = useAsked();
   const [idsOf, called, behind, next] = [useIds(), useCalled(), useBehind(), useNext()];
   const loud = (text: string, tone: Tone): Bit => ({ text, tone });
+  const needStands = useNeedStands();
   return (board: string, step: Step): Stands => {
     const { by, ended, eta, note, outputs, stage, started, state, state_since: since, updated, waits_for_stuck } = step;
     const who = called(by);
     const long = since ? ago(since, work.at, say) : undefined;
     const doing = stage ? stageName(stage, chinese) : (note ?? undefined);
-    // It needs him, and nobody has asked him.
-    if (step.needs) {
-      const { since: from, what } = step.needs;
-      return { state: loud(say('needsYou'), 'his'), who, when: ago(from, work.at, say), more: [what] };
-    }
+    const need = needStands(board, step);
+    if (need) return { ...need, who };
     // One that needs him stands as that, not as stuck.
     const stuckAhead = waits_for_stuck && !stepAt(work, board, step.waits_for_id)?.step.needs;
     const held: Bit[] = [behind(board, step), stuckAhead && loud(say('thatIsStuck'), 'danger')];
     const waiting = (): Stands => {
       const taken = next(step);
+      if (isDropped(step)) return { state: say('youDropped'), who, more: [say('goesOn')] };
       if (isTold(step)) return { state: say('youAnswered'), who, more: [taken && say('goesOn')] };
       const noted = notedIn([step]);
       if (noted) return { state: say(noted), who, more: [] };
@@ -151,7 +165,7 @@ export function usePieceStands() {
     const who = signers(unit);
     const there = signersOf(unit.row).signers.some(by => work.boards.agents[by]);
     const step =
-      state === 'needs'
+      state === 'needs' || state === 'asking'
         ? steps.find(row => row.needs && !isOver(row.state))
         : steps.find(row => lead[state]?.includes(row.state));
     if (step) return stepStands(board, step);
@@ -178,6 +192,7 @@ export function usePieceStands() {
         when: since ? ago(since, work.at, say) : undefined,
         more: [there && say('askedGone')],
       }),
+      dropped: (): Stands => ({ state: say('youDropped'), who, more: [say('goesOn')] }),
       noting: (): Stands => ({ state: say(notedIn(steps) ?? 'taking'), who, more: [] }),
       told: (): Stands => ({ state: say('youAnswered'), who, more: [taken && say('goesOn')] }),
       old: (): Stands => ({ state: say('untouched'), who, when: say('lastMove', { time: last }), more: [] }),

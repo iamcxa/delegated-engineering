@@ -3,6 +3,8 @@ import { View } from 'react-native';
 import { boxOf } from '../../shared/answer.ts';
 import type { FollowUp } from '../../shared/follow-up.ts';
 import { CopyButton, IconButton } from './acts.tsx';
+import { talkThing } from '../../shared/away.ts';
+import { useAwayFoot, useAwayTool } from './away.tsx';
 import { useAnswering } from './answering.tsx';
 import { Counting } from './counting.tsx';
 import { useFollowing } from './following.tsx';
@@ -286,14 +288,32 @@ function Rounds({ talk }: { talk: Said }) {
   );
 }
 
-// Over the buttons at its foot: the place to go on, or why there is none.
-function TalkEnd({ talk, write, send }: { talk: Said; write?: boolean; send?: () => void }) {
+// Over the buttons at its foot: the place to go on, or why there is none. `taken`: when he took it away.
+function TalkEnd({
+  talk,
+  write,
+  box,
+  taken,
+  send,
+}: {
+  talk: Said;
+  write?: boolean;
+  box: ReactNode;
+  taken?: string;
+  send?: () => void;
+}) {
   const { say } = useScreen();
-  if (!talk.closed) return <Box key={talk.key} talk={talk} write={write} send={send} />;
   return (
-    <Words as="note" tone="muted" style={{ paddingBottom: 8 }}>
-      {say('closedNoMore')}
-    </Words>
+    <>
+      {box}
+      {taken || talk.closed ? (
+        <Words as="note" tone="muted" style={{ paddingBottom: 8 }}>
+          {taken ? say('youTook', { time: taken }) : say('closedNoMore')}
+        </Words>
+      ) : (
+        <Box key={talk.key} talk={talk} write={write} send={send} />
+      )}
+    </>
   );
 }
 
@@ -306,6 +326,9 @@ export function TalkView({ talk, write }: { talk: Said; write?: boolean }) {
   const asking = askingOf(key);
   const beside = useTalksBeside();
   const { go, ...button } = useSending(talk);
+  const thing = talkThing(key);
+  const { tool, box } = useAwayTool(thing, { number: talk.id ?? null, first: say('awayTalk') });
+  const away = useAwayFoot(thing);
   const several = rows.length > 0 || !!asking;
   const count = [...rows, asking, kind === 'talk'].filter(Boolean).length;
   // What reached nobody, because the agent is gone, can only be copied.
@@ -321,11 +344,22 @@ export function TalkView({ talk, write }: { talk: Said; write?: boolean }) {
       title={said}
       end={several}
       quiet={<TalkQuiet talk={talk} at={newest} />}
-      above={<TalkEnd talk={talk} write={write} send={canSend && !button.off ? go : undefined} />}
+      tools={kind === 'talk' && !away && tool}
+      above={
+        <TalkEnd
+          talk={talk}
+          write={write}
+          box={!away && box}
+          taken={away?.when}
+          send={canSend && !button.off ? go : undefined}
+        />
+      }
       foot={{
         unit: 'unitTalk',
         beside: turn,
-        act: canSend && <IconButton act="send" look="main" testID="work-go-on-send" {...button} onPress={go} />,
+        act: away
+          ? away.act
+          : canSend && <IconButton act="send" look="main" testID="work-go-on-send" {...button} onPress={go} />,
       }}
     >
       {kind === 'question' && <From talk={talk} />}
