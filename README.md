@@ -33,6 +33,8 @@ Where each part lives and how the parts connect: [docs/architecture.md](docs/arc
 
     curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
 
+It needs `git`, `node` 22.13 or later, `npm`, `python3`, `curl`, and `claude` or `codex` on PATH; if one is missing it says which and changes nothing.
+
 The installer defaults to `de-next`, the marketplace on the `stable` branch. To install `de-edge` from `next`, run:
 
     curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | DE_CHANNEL=edge bash
