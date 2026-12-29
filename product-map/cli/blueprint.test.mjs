@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
@@ -1653,6 +1653,62 @@ const depMap = () => {
 let deadService
 before(async () => { deadService = `http://127.0.0.1:${await freePort()}` })
 const offline = (mapFile, ...args) => starmap('--map', mapFile, '--service', deadService, ...args)
+
+// Blocks the requests whose address holds `part`, or only the first of them, as a sandbox without network access does.
+const blockedAt = (part, ...args) => blocked({ part }, ...args)
+const blocked = ({ part, first, env = process.env }, ...args) => new Promise((done) => {
+  const blocks = `const real = fetch; let left = ${first ? 1 : Infinity}; globalThis.fetch = async (url, more) => { if (String(url).includes(${JSON.stringify(part)}) && left-- > 0) throw new TypeError('fetch failed', { cause: Object.assign(new Error(), { code: 'EPERM' }) }); return real(url, more) }`
+  execFile(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(blocks)}`, script, ...args], { env }, (error, stdout) => done(parsed({ status: error?.code ?? 0, stdout, stderr: '' })))
+})
+
+test('a sandbox that blocks the connection proves nothing about a canvas: no command writes, with a canvas and without one', async () => {
+  const none = join(dir, 'no-canvas.json')
+  writeFileSync(none, JSON.stringify(svcModel))
+  for (const [service, mapFile] of [[main.service, main.mapFile], [deadService, none]]) {
+    const before = bytes(mapFile)
+    for (const given of [['add', '--parent', 'star', '--text', 'In a sandbox', '--key', 'sandbox', '--apply'], ['depend', 's1', 's2'], ['start']]) {
+      const { code, out } = await blockedAt('', '--map', mapFile, '--service', service, ...given)
+      assert.deepEqual([code, out.cause, out.next.endsWith(given.at(-1))], [1, 'EPERM', true])
+    }
+    assert.equal(bytes(mapFile), before)
+  }
+  const { code, out } = await blockedAt('', '--service', main.service, 'selected')
+  assert.deepEqual([code, out.cause, out.next.endsWith('selected')], [1, 'EPERM', true])
+})
+
+test('a connection blocked after a write began is not told as nothing written: an import undoes itself, a saved edit stays', async () => {
+  const { service, mapFile } = await startService('blocked-late'), at = ['--map', mapFile, '--service', service], file = join(dir, 'blocked-late.tldr')
+  const ids = async () => (await (await fetch(`${service}/doc?room=product-map`)).json()).snapshot.documents.map(({ state }) => state.id).sort()
+  assert.equal((await post(service, 'load')).ok, true)
+  assert.equal((await apply(service, mapFile, 'export', '--out', file)).code, 0)
+  const drawn = JSON.parse(readFileSync(file, 'utf8')), before = await ids()
+  writeFileSync(file, JSON.stringify({ ...drawn, records: [...drawn.records, { ...drawn.records.find(({ typeName }) => typeName === 'page'), id: 'page:extra', name: 'Extra', index: 'a9' }] }))
+  const imported = await blockedAt('/load', ...at, 'import', '--in', file, '--apply')
+  assert.deepEqual([imported.code, imported.out.cause, await ids()], [1, undefined, before])
+
+  const given = ['edit', '--card', 's1', '--text', 'Saved all the same']
+  const edited = await blockedAt('/publish', ...at, ...given, '--revision', String((await apply(service, mapFile, ...given)).out.change.edit.revision), '--apply')
+  assert.deepEqual([edited.code, edited.out.cause, edited.out.next.includes(' show ')], [1, undefined, true])
+  assert.equal(JSON.parse(readFileSync(mapFile, 'utf8')).cards.find(({ id }) => id === 's1').text, 'Saved all the same')
+})
+
+test('start waits on when the canvas it has just launched is blocked once', async () => {
+  const { mapFile, apiPort, pagePort, env, cli } = await background('blocked-start')
+  try {
+    const { code, out } = await blocked({ part: `:${pagePort}/`, first: true, env }, '--map', mapFile, '--service', `http://127.0.0.1:${apiPort}`, 'start')
+    assert.deepEqual([code, out.running, out.started], [0, true, true])
+  } finally { await cli('stop') }
+})
+
+test('stop keeps the record of the canvas when ps cannot run', async () => {
+  const mapFile = join(dir, 'no-ps.json'), env = { ...launchEnv(await freePort()), PATH: join(dir, 'nothing-here') }
+  writeFileSync(mapFile, JSON.stringify(svcModel))
+  const record = join(dir, 'home', '.cache', 'starmap', createHash('sha256').update(realpathSync(mapFile)).digest('hex').slice(0, 16), 'canvas.pid')
+  mkdirSync(join(record, '..'), { recursive: true })
+  writeFileSync(record, JSON.stringify({ pid: process.pid, service: deadService, page: deadService }))
+  const { code, out } = await timed(env, '--map', mapFile, '--service', deadService, 'stop')
+  assert.deepEqual([code, out.next.endsWith(' stop'), existsSync(record)], [1, true, true])
+})
 
 test('depend and undepend write the map file and show lists blocks and blockedBy', () => {
   const mapFile = depMap()
