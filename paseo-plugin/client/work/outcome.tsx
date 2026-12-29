@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Outcome, Piece } from '../../shared/work.ts';
-import { Close, FootBar, PopView, besideOf } from './frame.tsx';
+import { PopView, besideOf } from './frame.tsx';
 import { clock, daysBetween, finished, nameOf, placed, stageName, stepsOf } from './model.ts';
 import { Mark, Words, useScreen, type Pop } from './parts.tsx';
 import { Fact, Group, Row } from './rows.tsx';
@@ -58,11 +58,7 @@ export function OutcomeView({ outcome }: { outcome: Outcome }) {
         say('piecesDone', { done, all: pieces.length }),
         still ? `${still}${say('noReason')}` : moved && say('lastMove', { time: clock(moved) }),
       ]}
-      foot={
-        <FootBar unit="unitOutcome" beside={besideOf(rows, at, outcomeAsPop)}>
-          <Close />
-        </FootBar>
-      }
+      foot={{ unit: 'unitOutcome', beside: besideOf(rows, at, outcomeAsPop) }}
     >
       <Fact label={say('reached')}>{say('reachedUnknown')}</Fact>
       <Fact label={say('whyTitle')}>

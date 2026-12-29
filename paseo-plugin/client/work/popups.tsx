@@ -1,21 +1,23 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Icon, Modal } from '@getpaseo/plugin/client/ui';
+import { Modal } from '@getpaseo/plugin/client/ui';
 import type { Question } from '../../shared/work.ts';
+import { IconButton } from './acts.tsx';
 import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
 import { AskedListView } from './asked.tsx';
 import { MapView, OffView } from './everyone.tsx';
 import { FilesCarrier, FileView, useFiles } from './files.tsx';
 import { FollowingCarrier, useFollowing } from './following.tsx';
 import { FrameProvider } from './frame.tsx';
+import { HintSurface } from './hints.tsx';
 import { ActivitiesView, ActivityView, OutputsView } from './lists.tsx';
 import { askedName, everyUnit, nameOf, placed, stepAt } from './model.ts';
 import { OutcomeView } from './outcome.tsx';
-import { Press, ScreenProvider, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
+import { ScreenProvider, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { WorksView } from './progress.tsx';
 import { isAnswered, isMoving, isOpen } from './reach.ts';
 import { StepsView } from './purpose.tsx';
 import { AskedView } from './question.tsx';
-import { KeptProvider, type Entry } from './stack.tsx';
+import { KeptProvider, large, type Entry } from './stack.tsx';
 import { StepView } from './step.tsx';
 import { TalkView } from './talk.tsx';
 import { TalksView } from './talks.tsx';
@@ -42,9 +44,12 @@ function useFound() {
   };
 }
 
-type Names = { head: string; name: string };
-// What a pop-up says it is, in the line over it; and its name, for the way back to it. Nothing when the records no
-// longer hold it.
+// `id`: the number he knows it by, when it has one.
+type Names = { head: string; name: string; id?: string };
+const cut = (text: string, length: number) => (text.length > length ? `${text.slice(0, length)}…` : text);
+const brief = ({ id, name }: Names, length: number) => id ?? cut(name, length);
+// What a pop-up says it is, in the line over it; and its name, for the ways to it from another one. Nothing when the
+// records no longer hold it.
 function useNames() {
   const { say, work } = useScreen();
   const found = useFound();
@@ -55,9 +60,9 @@ function useNames() {
     const { row, turn, open } = found.question(question);
     const name = askedName(row);
     if (!open || !row.waits || told.has(row.key) || noted.has(row.key))
-      return { head: `${say('asked')} · ${row.id}`, name };
+      return { head: `${say('asked')} · ${row.id}`, name, id: row.id };
     const all = turn?.rows.length ?? 0;
-    return { head: `${say('waiting')} · ${all > 1 ? say('turnOf', { id: row.id, all }) : row.id}`, name };
+    return { head: `${say('waiting')} · ${all > 1 ? say('turnOf', { id: row.id, all }) : row.id}`, name, id: row.id };
   };
   return (pop: Pop): Names | undefined => {
     switch (pop.kind) {
@@ -65,14 +70,14 @@ function useNames() {
         return waiting(pop.question);
       case 'step': {
         const step = found.step(pop.board, pop.id);
-        return step && { head: `${say('step')} · ${nameOf(step.at.row)}`, name: nameOf(step.step) };
+        return step && { head: `${say('step')} · ${nameOf(step.at.row)}`, name: nameOf(step.step), id: step.step.id };
       }
       case 'work': {
         const unit = found.unit(pop.id);
         if (!unit) return undefined;
         // A step on a shared board has a number he knows it by; a whole purpose has none.
-        const head = unit.kind === 'lone' ? `${say('piece')} · ${unit.row.id}` : say('piece');
-        return { head, name: nameOf(unit.row) };
+        const id = unit.kind === 'lone' ? unit.row.id : undefined;
+        return { head: id ? `${say('piece')} · ${id}` : say('piece'), name: nameOf(unit.row), id };
       }
       case 'steps':
         return found.unit(pop.id) && alone(say('stepsEvery'));
@@ -183,24 +188,20 @@ function useCarried() {
   );
 }
 
-// The way back, in the bar of the pop-up. It has no look of its own for the focus: the browser draws a ring there only
-// for who goes by the keyboard.
-function BackArrow({ name, go }: { name: string; go: () => void }) {
-  const { colors, say } = useScreen();
+// The way back, in the bar of the pop-up.
+function Back({ to, go }: { to?: Names; go: () => void }) {
+  const { phone, say } = useScreen();
+  const word = say('backTo', { name: to ? brief(to, 10) : '' });
   return (
-    <Press
+    <IconButton
+      shown
+      act="back"
       testID="work-back"
-      label={say('backTo', { name })}
-      reach={6}
+      word={word}
+      short={word}
       onPress={go}
-      hover={colors.surface2}
-      style={{
-        ...({ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' } as const),
-        ...{ marginLeft: -8, borderRadius: 8 },
-      }}
-    >
-      <Icon name="ArrowLeft" size={18} color={colors.foreground} />
-    </Press>
+      style={{ height: phone ? 44 : 32, marginLeft: -8, marginRight: 4 }}
+    />
   );
 }
 
@@ -234,14 +235,22 @@ export function PopUp({
   }, [lost, open]);
   if (!entry || !names) return null;
   const { pop } = entry;
-  const arrow = before && carried(<BackArrow name={namesOf(before.pop)?.name ?? ''} go={back} />);
+  const arrow = before && carried(<Back to={namesOf(before.pop)} go={back} />);
+  const briefly = (other: Pop) => {
+    const found = namesOf(other);
+    return found ? brief(found, 16) : '';
+  };
+  // A way back that Paseo gives to every pop-up at once takes away the picture over this one, and this one stays.
+  const shut = () => (typeof entry.kept[large] === 'number' ? keep(large, null) : open(null));
   return (
-    <Modal title={names.head} icon={arrow} open onOpenChange={next => next || open(null)}>
+    <Modal title={names.head} icon={arrow} open onOpenChange={next => next || shut()}>
       <Modal.Content key={entry.id} scrollable={false} contentContainerStyle={flush}>
         {carried(
           <KeptProvider value={{ kept: entry.kept, keep }}>
-            <FrameProvider value={{ turnTo, at: pop.kind, stood }}>
-              <View key={keyOf(pop)} pop={pop} />
+            <FrameProvider value={{ turnTo, at: pop.kind, stood, brief: briefly }}>
+              <HintSurface free style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
+                <View key={keyOf(pop)} pop={pop} />
+              </HintSurface>
             </FrameProvider>
           </KeptProvider>,
         )}

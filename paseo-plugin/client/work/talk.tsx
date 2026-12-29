@@ -1,10 +1,10 @@
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { View } from 'react-native';
-import { copyText } from '@getpaseo/plugin/client/ui';
 import type { FollowUp } from '../../shared/follow-up.ts';
+import { CopyButton, IconButton } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
 import { useFollowing } from './following.tsx';
-import { FootBar, PopView, besideOf } from './frame.tsx';
+import { PopView, besideOf } from './frame.tsx';
 import { clock } from './model.ts';
 import { Words, useScreen, type Pop, type Said } from './parts.tsx';
 import type { Bit } from './rows.tsx';
@@ -12,10 +12,11 @@ import { Held, heldArgs } from './strips.tsx';
 import { newestOf, nextMove } from './talking.ts';
 import { useTalksBeside } from './talks.tsx';
 import type { Word } from './words.ts';
-import { Button, NotSaved, OwnBox } from './writing.tsx';
+import { NotSaved, OwnBox } from './writing.tsx';
 
 const far: Partial<Record<FollowUp['state'], Word>> = {
   held: 'farSending',
+  sending: 'onItsWay',
   waiting: 'farWaiting',
   unseen: 'farUnseen',
   unsure: 'farUnseen',
@@ -69,40 +70,66 @@ function Told({ text, loud, children }: { text: string; loud?: boolean; children
   );
 }
 
+function Again({ testID, onPress }: { testID: string; onPress: () => void }) {
+  const { say } = useScreen();
+  return (
+    <IconButton
+      act="send"
+      side="above"
+      testID={testID}
+      word={say('sendAgain')}
+      short={say('sendAgain')}
+      onPress={onPress}
+    />
+  );
+}
+
 // How far his follow-up is, when no answer stands under it.
 function Far({ row, talk }: { row: FollowUp; talk: Said }) {
   const { say } = useScreen();
   const { openAgent } = useAnswering();
   const { ask, leftOf, takeBack } = useFollowing();
-  const [copied, setCopied] = useState<'copied' | 'notCopied'>();
   if (row.state === 'held') {
     const back = () => takeBack(row.id);
-    return <Held testID="work-follow" text={say('sentHeld', heldArgs)} left={leftOf(row)} onBack={back} />;
+    return (
+      <Held
+        testID="work-follow"
+        text={say('sentHeld', heldArgs)}
+        back={say('takeBack')}
+        left={leftOf(row)}
+        onBack={back}
+      />
+    );
   }
+  if (row.state === 'sending') return <Told text={say('onItsWay')} />;
   if (row.state === 'waiting') return <Told text={say('waitsForReply', { name: talk.name })} />;
   const move = nextMove(row);
   if (move === 'again') {
     return (
       <Told loud text={say('talkFailed')}>
-        <Button testID="work-follow-again" label={say('sendAgain')} onPress={() => ask(talk, row.said)} />
+        <Again testID="work-follow-again" onPress={() => ask(talk, row.said)} />
       </Told>
     );
   }
   if (move === 'copy' || row.state === 'unsure') {
-    const copy = () =>
-      copyText(row.said).then(
-        () => setCopied('copied'),
-        () => setCopied('notCopied'),
-      );
     return (
       <Told loud text={say(move === 'copy' ? 'talkGone' : 'unsure')}>
-        <Button testID="work-follow-copy" label={say(copied ?? 'copy')} onPress={copy} />
+        <CopyButton testID="work-follow-copy" side="above" text={row.said} does="copyWritten" />
       </Told>
     );
   }
   return (
     <Told text={say(row.state === 'chat' ? 'talkChat' : 'talkUnseen')}>
-      {openAgent && <Button testID="work-follow-see" label={say('seeThere')} onPress={() => openAgent(talk.agent)} />}
+      {openAgent && (
+        <IconButton
+          act="talk"
+          side="above"
+          testID="work-follow-see"
+          word={say('goTo', { name: talk.name })}
+          short={say('goToShort')}
+          onPress={() => openAgent(talk.agent)}
+        />
+      )}
     </Told>
   );
 }
@@ -153,9 +180,9 @@ function Box({ talk, write }: { talk: Said; write?: boolean }) {
   const { of, boxOf, lostOf, unsavedOf, askingOf } = useFollowing();
   const { key, name } = talk;
   const last = of(key).at(-1);
+  const waits = last?.state === 'waiting' ? 'goOnWait' : 'goOnHint';
   // Taking the last one back puts its words into this box, so nothing else may stand there.
   const shut = !!askingOf(key) || last?.state === 'held';
-  const busy = shut || last?.state === 'waiting';
   return (
     <>
       {lostOf(key) && (
@@ -168,7 +195,7 @@ function Box({ talk, write }: { talk: Said; write?: boolean }) {
         box={shut ? { value: '' } : boxOf(key)}
         testID="work-go-on-words"
         label={say('goOn')}
-        hint={busy ? say('goOnWait', { name }) : say('goOnHint')}
+        hint={say(shut || last?.state === 'sending' ? 'goOnOut' : waits, { name })}
         focus={write}
         editable={!shut}
       />
@@ -179,19 +206,22 @@ function Box({ talk, write }: { talk: Said; write?: boolean }) {
 }
 
 function Send({ talk }: { talk: Said }) {
-  const { open, say } = useScreen();
+  const { say } = useScreen();
   const { of, draftOf, ask, askingOf } = useFollowing();
-  const { key } = talk;
-  const last = of(key).at(-1);
+  const { key, name } = talk;
   const text = draftOf(key);
-  const move = nextMove(last);
-  if (talk.closed || move === 'copy') return <Button label={say('close')} onPress={() => open(null)} />;
+  const empty = !text.trim();
+  const last = of(key).at(-1);
+  const out = !!askingOf(key) || last?.state === 'held' || last?.state === 'sending';
+  const why = out ? 'cannotSendOut' : !nextMove(last) ? 'cannotSendTalk' : empty && 'cannotSendEmpty';
   return (
-    <Button
+    <IconButton
+      act="send"
+      look="main"
       testID="work-go-on-send"
-      main
-      label={say('send')}
-      disabled={!text.trim() || !!askingOf(key) || !move}
+      word={say(why || 'sendTalkDoes', { name })}
+      short={say('send')}
+      off={!!why}
       onPress={() => ask(talk, text)}
     />
   );
@@ -207,6 +237,8 @@ export function TalkView({ talk, write }: { talk: Said; write?: boolean }) {
   const beside = useTalksBeside();
   const word = !answer && state && states[state];
   const several = rows.length > 0 || !!asking;
+  // What reached nobody, because the agent is gone, can only be copied.
+  const canSend = !closed && nextMove(rows.at(-1)) !== 'copy';
   const turn = besideOf(
     beside,
     beside.findIndex(row => row.key === key),
@@ -221,20 +253,16 @@ export function TalkView({ talk, write }: { talk: Said; write?: boolean }) {
         closed ? say('agentClosed') : say(kind === 'talk' ? 'talkTo' : 'askedByName', { name }),
         say('begunAt', { time: clock(at) }),
       ]}
-      foot={
-        <>
-          {closed ? (
-            <Words as="note" tone="muted" style={{ paddingBottom: 8 }}>
-              {say('closedNoMore')}
-            </Words>
-          ) : (
-            <Box key={key} talk={talk} write={write} />
-          )}
-          <FootBar unit="unitTalk" beside={turn}>
-            <Send talk={talk} />
-          </FootBar>
-        </>
+      above={
+        closed ? (
+          <Words as="note" tone="muted" style={{ paddingBottom: 8 }}>
+            {say('closedNoMore')}
+          </Words>
+        ) : (
+          <Box key={key} talk={talk} write={write} />
+        )
       }
+      foot={{ unit: 'unitTalk', beside: turn, act: canSend && <Send talk={talk} /> }}
     >
       <Round
         number={several ? 1 : undefined}
@@ -243,7 +271,7 @@ export function TalkView({ talk, write }: { talk: Said; write?: boolean }) {
       >
         {word && (
           <Told text={say(word)} loud={state === 'failed'}>
-            {state === 'failed' && !several && <Button label={say('sendAgain')} onPress={() => ask(talk, said)} />}
+            {state === 'failed' && !several && <Again testID="work-again" onPress={() => ask(talk, said)} />}
           </Told>
         )}
       </Round>

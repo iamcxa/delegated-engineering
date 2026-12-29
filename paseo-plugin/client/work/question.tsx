@@ -2,9 +2,10 @@ import { useEffect } from 'react';
 import { View } from 'react-native';
 import { boxOf, type Given } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
+import { IconButton } from './acts.tsx';
 import { useAskedOf } from './asked.tsx';
 import { useOwnWords, useReach } from './answering.tsx';
-import { Close, FootBar, PopView, besideOf } from './frame.tsx';
+import { PopView, besideOf } from './frame.tsx';
 import { useFiles } from './files.tsx';
 import { Asking, Background, Grounds, QuestionMeta } from './grounds.tsx';
 import { answerText, clock, whoOf } from './model.ts';
@@ -17,7 +18,6 @@ import { useKept } from './stack.tsx';
 import { useAsker, useMissedBit, useWaitBit } from './waiting-list.tsx';
 import { NotKnown, Unsent, Unsure, asPop } from './waiting.tsx';
 import { isGone, type Turn } from './whose.ts';
-import { Button } from './writing.tsx';
 
 // A question he was asked, in one line: what he answered, or how far his answer is; and who asked, when another of
 // these `rows` has its number.
@@ -104,6 +104,7 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
   const said = answerText(question);
   // The records may hold an answer that this read did not bring.
   const never = !answer && work.boards.questions.includes(question);
+  const name = whoOf(work, by) ?? say('anAgent');
   const goOn = () =>
     by &&
     open({
@@ -111,7 +112,7 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
       write: true,
       talk: {
         ...({ kind: 'question', id, key: boxOf(question), agent: by, at, closed: isGone(work, question) } as const),
-        name: whoOf(work, by) ?? say('anAgent'),
+        name,
         said: question.question ?? title ?? id,
         answer: own ?? ([said?.picked, said?.words].filter(Boolean).join('。') || null),
       },
@@ -121,11 +122,19 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
       spaced
       title={title ?? question.question ?? id}
       meta={<QuestionMeta question={question} when={answer && say('youAnsweredAt', { time: clock(answer.at) })} />}
-      foot={
-        <FootBar unit="unitQuestion" beside={beside}>
-          {by ? <Button testID="work-go-on" label={say('goOn')} onPress={goOn} /> : <Close />}
-        </FootBar>
-      }
+      foot={{
+        unit: 'unitQuestion',
+        beside,
+        act: by && (
+          <IconButton
+            act="ask"
+            testID="work-go-on"
+            word={say('goOnDoes', { name })}
+            short={say('goOn')}
+            onPress={goOn}
+          />
+        ),
+      }}
     >
       <OwnWords question={question} />
       {!answer && (

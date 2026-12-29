@@ -165,7 +165,7 @@ test('a read that fails leaves the last answer in place, and after two minutes t
     './words.ts': { isChinese: () => false, sayIn: () => (word: string) => word },
   })) as { WorkPanel: (props: object) => Node };
   const old = () => {
-    const page = WorkPanel({ host: { id: 'here' }, theme: { colors: {} }, workspaceId: 'ws0' });
+    const page = WorkPanel({ host: { id: 'here' }, theme: { colors: {} }, layout: {}, workspaceId: 'ws0' });
     const screen = [page.props.children].flat().find(child => (child as Node)?.type === 'Screen') as
       | { props: { value: { old?: string } } }
       | undefined;

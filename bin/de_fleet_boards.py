@@ -192,7 +192,11 @@ class Told:
         run = self.runs[-1]
         thing, verb = kind.split(".")
         things = {"ticket": run.tickets, "question": questions, "stuck": run.stuck, "activity": run.activity, "deliverable": run.outputs}.get(thing)
-        about = event if thing == "ticket" else {**(things or {}).get(event.get("id"), {}), **event}
+        known = (things or {}).get(event.get("id"), {})
+        if thing == "question" and known.get("run") is not run:
+            known = {}  # asked in an earlier run, whose steps had the same numbers
+        elsewhere = thing == "question" and verb != "ask" and not known
+        about = event if thing == "ticket" else {**known, **event}
         about = about.get("id" if thing == "ticket" else "ticket")
         if kind == "run.finish":
             run.finished = event["ts"]
@@ -217,6 +221,8 @@ class Told:
             else:
                 known.update({key: event[key] for key in ("question", "background", "recommend") if key in event})
                 known["files"] = [*(known.get("files") or []), *(event.get("files") or [])]
+        if elsewhere:
+            return
         # Only now: a line that was refused above is no sign of life.
         run.last = event["ts"]
         if about and event.get("by"):  # what nobody signs is an alarm, not a word about the work
@@ -337,7 +343,9 @@ class Board:
         ahead = self.ahead(ticket)
         report = ticket["report"] or {}
         return {
-            **{key: ticket[key] for key in ("id", "title", "stage", "since", "started", "ended", "note", "estimate", "line", "updated")},
+            **{key: ticket[key] for key in ("id", "title", "stage", "since", "started", "ended", "note", "estimate", "line")},
+            # What an agent said of a step moves it too, as the judge of silence has it.
+            "updated": max(ticket["updated"], self.word(ticket)[0], key=when),
             "state": state, "state_since": since, "by": ticket["by"],
             "waits_for": ahead["title"] if ahead else None, "waits_for_id": ahead["id"] if ahead else None,
             "waits_for_stuck": bool(ahead) and self.state(ahead)[0] == "stuck",
@@ -351,7 +359,7 @@ class Board:
     def purpose(self, key, title, tickets, root, whole):
         """`whole`: the board is this purpose's own, so its ticker, activity and outputs are too."""
         steps = [self.steps[t["id"]] for t in tickets]
-        last = self.run.last if whole else max((t["updated"] for t in tickets), key=when)
+        last = self.run.last if whole else max((s["updated"] for s in steps), key=when)
         writers = Counter(t["by"] for t in tickets if t["by"]).most_common(1)
         named = {source_of(t, self.cards) for t in tickets} if whole else {root}
         return {

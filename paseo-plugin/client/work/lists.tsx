@@ -4,7 +4,7 @@ import type { Activity, Deliverable } from '../../shared/work.ts';
 import { askedIn, useAskedOf } from './asked.tsx';
 import { Card } from './card.tsx';
 import { FileRow } from './files.tsx';
-import { Close, FootBar, PopView, besideOf } from './frame.tsx';
+import { PopView, besideOf } from './frame.tsx';
 import { clock, nameOf, stepAt } from './model.ts';
 import { Tabs, Words, useScreen, type Pop } from './parts.tsx';
 import { AskedRow } from './question.tsx';
@@ -60,15 +60,7 @@ export function ActivitiesView() {
   const { say } = useScreen();
   const { activity } = useMade();
   return (
-    <PopView
-      title={say('activityCount', { count: activity.length })}
-      bits={[say('newestFirst')]}
-      foot={
-        <FootBar>
-          <Close />
-        </FootBar>
-      }
-    >
+    <PopView title={say('activityCount', { count: activity.length })} bits={[say('newestFirst')]}>
       {activity.map(made => (
         <ActivityRow key={`${made.board}#${made.row.id}`} {...made} />
       ))}
@@ -80,15 +72,7 @@ export function OutputsView() {
   const { say } = useScreen();
   const { outputs } = useMade();
   return (
-    <PopView
-      title={say('outputsCount', { count: outputs.length })}
-      bits={[say('newestFirst')]}
-      foot={
-        <FootBar>
-          <Close />
-        </FootBar>
-      }
-    >
+    <PopView title={say('outputsCount', { count: outputs.length })} bits={[say('newestFirst')]}>
       {outputs.map(made => (
         <OutputRow key={`${made.board}#${made.row.id}`} {...made} />
       ))}
@@ -110,11 +94,7 @@ export function ActivityView({ id }: { id: string }) {
     <PopView
       title={stepName(made.board, made.row.ticket) ?? say('activity')}
       bits={[clock(made.row.at)]}
-      foot={
-        <FootBar unit="unitActivity" beside={besideOf(shown, at, asPop)}>
-          <Close />
-        </FootBar>
-      }
+      foot={{ unit: 'unitActivity', beside: besideOf(shown, at, asPop) }}
     >
       <Words>{made.row.text}</Words>
     </PopView>

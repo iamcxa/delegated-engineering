@@ -23,7 +23,8 @@ function Tag({ word }: { word: Word }) {
   );
 }
 
-function Letter({ own, text, ink, ground }: { own?: boolean; text: string; ink: string; ground: string }) {
+type Marked = { own?: boolean; text?: string; ink: string; ground: string };
+export function Letter({ own, text, ink, ground }: Marked) {
   const circle = { width: 22, height: 22, marginTop: -1, borderRadius: 11, backgroundColor: ground };
   return (
     <View style={{ ...circle, alignItems: 'center', justifyContent: 'center' }}>
@@ -38,12 +39,31 @@ function Letter({ own, text, ink, ground }: { own?: boolean; text: string; ink: 
   );
 }
 
+// `goes`: at its right end, what goes out when he sends it.
+function Name({ text, bold, tag, goes }: { text: string | null; bold: boolean; tag?: Word; goes?: Word }) {
+  const { say } = useScreen();
+  return (
+    <View style={{ flexDirection: 'row', gap: 10 }}>
+      <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8 }}>
+        <Words style={{ lineHeight: 20, fontWeight: bold ? '600' : '500' }}>{text}</Words>
+        {tag && <Tag word={tag} />}
+      </View>
+      {goes && (
+        <Words testID="work-goes" as="small" tone="soft" style={{ lineHeight: 20 }}>
+          {say(goes)}
+        </Words>
+      )}
+    </View>
+  );
+}
+
 type Option = { letter: string | null; label: string | null; consequence?: string | null };
 function Choice({
   option: { letter, label, consequence },
   own,
   on,
   tag,
+  goes,
   choose,
 }: {
   option: Option;
@@ -51,6 +71,7 @@ function Choice({
   own?: boolean;
   on: boolean;
   tag?: Word;
+  goes?: Word;
   choose?: () => void;
 }) {
   const { colors } = useScreen();
@@ -72,10 +93,7 @@ function Choice({
         ground={on ? fill : colors.surface2}
       />
       <View style={{ flex: 1, minWidth: 0 }}>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8 }}>
-          <Words style={{ lineHeight: 20, fontWeight: own && !on ? '500' : '600' }}>{label}</Words>
-          {tag && <Tag word={tag} />}
-        </View>
+        <Name text={label} bold={!own || on} tag={tag} goes={goes} />
         {consequence && (
           <Words as="small" tone="muted">
             {consequence}
@@ -99,14 +117,16 @@ function Choice({
 }
 
 // The options as he is shown them, before he answers and after. `choose`: he can still choose, his own words with them;
-// an empty one undoes it.
+// an empty one undoes it. `goes`: what the chosen one says goes out.
 export function Options({
   question: { options, recommend },
   chosen,
+  goes,
   choose,
 }: {
   question: Question;
   chosen: string | null;
+  goes?: Word;
   choose?: (choice: string) => void;
 }) {
   const { say } = useScreen();
@@ -122,6 +142,7 @@ export function Options({
             key={letter ?? label}
             option={option}
             on={letter !== null && letter === chosen}
+            goes={letter !== null && letter === chosen ? goes : undefined}
             tag={advised ? (choose ? 'advises' : 'advised') : undefined}
             choose={letter === null ? undefined : press(letter)}
           />
@@ -132,6 +153,7 @@ export function Options({
           option={{ letter: inOwnWords, label: say('noneOfThese') }}
           own
           on={chosen === inOwnWords}
+          goes={chosen === inOwnWords ? goes : undefined}
           choose={press(inOwnWords)}
         />
       )}

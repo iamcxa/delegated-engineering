@@ -15,6 +15,7 @@ import {
   sendFollowUp,
   talkedAs,
   threadsOf,
+  waitsIn,
 } from '../server/follow-ups.ts';
 import { discussion, talk, type Talk } from '../shared/discussion.ts';
 import { newestOf, nextMove, overAll } from '../client/work/talking.ts';
@@ -310,10 +311,23 @@ test('taken back within the hold it is never sent, and his words are in the box 
   assert.deepEqual([drafts, sent, await told()], [{ red: 'And how many coats?' }, 0, []]);
 });
 
+test('while a follow-up is being handed over it is on its way, however long that takes, and only then waits for the agent', async t => {
+  let arrive: () => void = () => {};
+  const { kept, ask, sendOut, told } = await panelAt(t, () => new Promise(resolve => (arrive = () => resolve('sent'))));
+  await ask(red, 'And how many coats?');
+  t.mock.timers.tick(holdFor);
+  assert.deepEqual(await told('running'), [['red', 'sending', null]]);
+  const next = await kept.ask(talkedAs('red', project, [red], [])!, 'And then?', waitsIn(paseoWith('idle').paseo));
+  assert.equal(next.refused, true);
+  arrive();
+  await sendOut();
+  assert.deepEqual(await told('running'), [['red', 'waiting', null]]);
+});
+
 test('after a follow-up there is one way on at most: a new one, the same again, or his words when the agent is gone', () => {
   const ways = Object.fromEntries(followStates.map(state => [state, nextMove({ state })]));
   assert.deepEqual(ways, {
-    ...{ held: undefined, waiting: undefined, failed: 'again', gone: 'copy' },
+    ...{ held: undefined, sending: undefined, waiting: undefined, failed: 'again', gone: 'copy' },
     ...{ unseen: 'goOn', unsure: 'goOn', answered: 'goOn', chat: 'goOn' },
   });
   assert.equal(nextMove(), 'goOn');

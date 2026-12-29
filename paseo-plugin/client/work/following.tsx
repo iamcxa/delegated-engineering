@@ -38,7 +38,7 @@ export function useFollowing() {
   return following;
 }
 
-const moving: FollowUp['state'][] = ['held', 'waiting'];
+const moving: FollowUp['state'][] = ['held', 'sending', 'waiting'];
 const isMoving = (row?: FollowUp) => !!row && moving.includes(row.state);
 
 export function FollowingProvider({
@@ -62,7 +62,7 @@ export function FollowingProvider({
     queryFn: () => read({ workspaceId }),
     // One on its way changes by itself.
     refetchInterval: ({ state }) => {
-      if (state.data?.rows.some(row => row.state === 'held')) return 1000;
+      if (state.data?.rows.some(row => row.state === 'held' || row.state === 'sending')) return 1000;
       return state.data?.rows.some(isMoving) ? 4000 : 20_000;
     },
   });

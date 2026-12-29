@@ -7,6 +7,12 @@ type Keep = (name: string, value: unknown) => void;
 const KeptContext = createContext<{ kept: Record<string, unknown>; keep: Keep }>({ kept: {}, keep: () => {} });
 export const KeptProvider = KeptContext.Provider;
 
+// The picture that stands large over this pop-up is kept under this name.
+export const large = 'picture';
+
+// What he pressed for it, to lead him back there: one page may have a row and a block for the same step.
+export const leftAt = (pop: Pop) => (pop.kind === 'step' && pop.block ? `block ${keyOf(pop)}` : keyOf(pop));
+
 const none: Entry[] = [];
 const change = (entries: Entry[], next: (last: Entry) => Entry) =>
   entries.map((entry, index) => (index === entries.length - 1 ? next(entry) : entry));
@@ -14,7 +20,7 @@ const change = (entries: Entry[], next: (last: Entry) => Entry) =>
 export function opened(entries: Entry[], pop: Pop): Entry[] {
   const before = entries.at(-2);
   if (before && keyOf(before.pop) === keyOf(pop)) return entries.slice(0, -1);
-  const left = change(entries, last => ({ ...last, kept: { ...last.kept, row: keyOf(pop) } }));
+  const left = change(entries, last => ({ ...last, kept: { ...last.kept, row: leftAt(pop) } }));
   return [...left, { id: (entries.at(-1)?.id ?? 0) + 1, pop, kept: {} }];
 }
 
