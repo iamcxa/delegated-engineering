@@ -1257,7 +1257,7 @@ test('the file after a command edit and add is byte-for-byte what the screen pat
 
 const printed = (out) => {
   const commands = [out.next, out.more].filter(Boolean)
-  for (const command of commands) assert.doesNotMatch(command.replace('--map MAP_FILE', ''), /\b[A-Z][A-Z_]{3,}\b/, `a placeholder is left in: ${command}`)
+  for (const command of commands) assert.doesNotMatch(command.replace('--map MAP_FILE', '').replaceAll(dir, '/tmp/fixture'), /\b[A-Z][A-Z_]{3,}\b/, `a placeholder is left in: ${command}`)
   return commands
 }
 const runPrinted = (command) => {
