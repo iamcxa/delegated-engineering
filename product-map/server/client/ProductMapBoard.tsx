@@ -34,11 +34,12 @@ import {
 import { ProductMapMilestoneFrames, ProductMapMindMap, syncProjectFrames, type LiveCanvasDrag } from './ProductMapFrames'
 import { ProductMapOutline, type OutlineCreate } from './ProductMapOutline'
 import { BesideColumns } from './BesideColumns'
-import { addBoard, columnOf, columnsOf } from './columns'
+import { AddButton, AddLine, type Adding } from './AddLine'
+import { addBoard, columnOf, columnsOf, takesLine } from './columns'
 import { cardDoors } from './CardFace'
 import { GoalsBet } from './GoalsBet'
 import { guardCards, waitWithReplays } from './cards'
-import { choosePages, joinLevels, levelsOf, linked, onReplayBeside, showColumn, takeWay, type On } from './levels'
+import { choosePages, joinLevels, levelsOf, linked, onReplayBeside, showBox, showColumn, takeWay, workOn, type On } from './levels'
 import { LevelHeading } from './LevelHeading'
 import { MapButton, MapInput, MapLocaleProvider, MapPanel, type MapIconName } from './ProductMapUI'
 import { useGoalsRecord } from './goals-record'
@@ -66,7 +67,8 @@ type SavePayload = {
  revision: number
 }
 type NewCard = { id: string; board: string; text: string }
-type CreateForm = { card: NewCard; failure?: { text: string; retry: boolean }; pending?: boolean }
+// `column`: written on the line in its column, which keeps the words; this is only their way to the map.
+type CreateForm = { card: NewCard; failure?: { text: string; retry: boolean }; pending?: boolean; column?: boolean }
 type View = 'board' | 'tree' | 'list' | 'time'
 type AgentView = { view: 'tree' | 'list' | 'canvas'; focus: string | null; targets: string[]; at: string }
 type BoardPath = TLPageId[]
@@ -300,6 +302,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const listCreateRef = useRef(listCreate)
  listCreateRef.current = listCreate
  const typed = () => Boolean(createFormRef.current?.card.text.trim())
+ const line = useValue('line of the new card', () => columnsOf(editor).line.get()?.board, [editor])
+ const left = () => typed() || Object.values(columnsOf(editor).drafts.get()).some(text => text.trim())
  const sentForm = () => { const form = createFormRef.current; return form && !listCreateRef.current && (form.pending || form.failure) ? form : undefined }
  const sentTo = sentForm()?.card.board
  useLayoutEffect(() => { columnsOf(editor).sent.set(sentTo) }, [editor, sentTo])
@@ -402,6 +406,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const perform = useCallback((next: Intent) => {
   if ('confirm' in next) {
    setCreateForm(null)
+   columnsOf(editor).drafts.set({})
+   columnsOf(editor).line.set(undefined)
    setListCreate(null)
    setDetail(null)
    setPendingSwitch(null)
@@ -484,7 +490,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   }
   editor.complete()
   editor.menus.clearOpenMenus()
-  if (unsaved() || 'confirm' in next && typed()) {
+  if (unsaved() || 'confirm' in next && left()) {
    const previousIntent = intentRef.current
    if (previousIntent && 'confirm' in previousIntent) previousIntent.confirm(false)
    setIntent(next)
@@ -534,7 +540,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    request({ path: next, way, alone: readAlone(), history: unsaved() ? 'replace' : 'none' })
   }
   function beforeUnload(event: BeforeUnloadEvent) {
-   if (unsaved() || typed()) event.preventDefault()
+   if (unsaved() || left()) event.preventDefault()
   }
   bindRoomGuard(() => new Promise<boolean>(confirm => request({ confirm })))
   const container = editor.getContainer()
@@ -717,19 +723,77 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
 
  function closeCreateForm() {
   const restore = listCreate?.trigger
+  const inColumn = createFormRef.current?.column
   setCreateForm(null)
   setListCreate(null)
+  if (inColumn) return
   requestAnimationFrame(() => {
    if (restore?.isConnected) restore.focus()
    else editor.getContainer().querySelector<HTMLButtonElement>('[data-testid="product-map.add"]')?.focus()
   })
  }
 
- async function createCard(card: NewCard) {
+ // The words of a new goal or bet, and the one line they are typed on.
+ const write = (board: string, text?: string) => columnsOf(editor).drafts.update(({ [board]: _old, ...rest }) => text === undefined ? rest : { ...rest, [board]: text })
+ const closeLine = (board: string) => { write(board); if (columnsOf(editor).line.get()?.board === board) columnsOf(editor).line.set(undefined) }
+ function openLine(board: string) {
+  if (addUnavailable || busy.current || locked || sentForm()) return
+  const { line, drafts } = columnsOf(editor)
+  if (line.get()?.board === board) { document.querySelector<HTMLTextAreaElement>('.add-line textarea')?.focus({ preventScroll: true }); return }
+  setFeedback(null)
+  // Words from the form of another column come along to the line, as they do between boards.
+  if (typed() && !drafts.get()[board]) write(board, createFormRef.current!.card.text)
+  setCreateForm(null)
+  setListCreate(null)
+  const page = pageId(board) as TLPageId, { way } = levelsOf(editor)
+  if (!way.get().includes(page)) {
+   const next = wayFrom([root, page])
+   choosePages(editor, next)
+   writeHistory(pathRef.current, 'push', next)
+  }
+  workOn(editor, page)
+  line.set({ board, height: 0 })
+ }
+ // A press elsewhere closes a line without words. One of a goal he no longer looks at closes too, and its words wait there.
+ useEffect(() => {
+  const { line: open, drafts } = columnsOf(editor)
+  if (line && !levels.includes(pageId(line) as TLPageId)) { open.set(undefined); return }
+  const press = (event: PointerEvent) => {
+   if (line && !drafts.get()[line]?.trim() && !(event.target as Element).closest('.add-line, .add-card, .map-tool-shelf, .map-canvas-header')) closeLine(line)
+  }
+  window.addEventListener('pointerdown', press, true)
+  return () => window.removeEventListener('pointerdown', press, true)
+ }, [editor, line, levels.join()])
+
+ // Takes back the card he added last, and shows again what he saw before it.
+ const before = useRef<BoardPath>([])
+ async function undoAdd(card: string) {
+  const found = liveMeta(card)
+  if (!found || locked || busy.current) return
+  setFeedback(null)
+  setBusy(true)
+  try {
+   await mapRequest('take-away', { card, revision: found.info.revision })
+   await waitForProjection(editor, () => !editor.getPage(pageId(card) as TLPageId), mt('board.syncTimeout'))
+   columnsOf(editor).added.set(undefined)
+   write(card)
+   const next = wayFrom(before.current)
+   if (levels.length && next.join() !== levelsOf(editor).way.get().join()) {
+    choosePages(editor, next)
+    writeHistory(pathRef.current, 'replace', next)
+   }
+  } catch (error) {
+   setFeedback({ kind: 'error', text: error instanceof ProductMapRequestError ? error.localizedMessage(userLocale) : mt('board.saveFailed') })
+  } finally {
+   setBusy(false)
+  }
+ }
+
+ async function createCard(card: NewCard, column = false) {
   if (locked || switching || editor.getIsReadonly() || busy.current || !card.text.trim()) return
   setBusy(true)
   creating.current = true
-  setCreateForm({ card, pending: true })
+  setCreateForm({ card, pending: true, column })
   try {
    await mapRequest('create', card)
    const createdPage = pageId(card.id) as TLPageId
@@ -738,7 +802,15 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    await waitForProjection(editor, () => Boolean(editor.getPage(createdPage) &&
     projectedNoteMeta(editor.getShape(createdShape))?.placement === placement), mt('board.syncTimeout'))
    syncProjectFrames(editor, card.board)
-   if (card.board === star) columnsOf(editor).open.set(true)
+   columnsOf(editor).added.set(card.id)
+   before.current = levelsOf(editor).way.get()
+   if (column) {
+    closeLine(card.board)
+    // The next thing he adds is a bet of this goal.
+    if (card.board === star) { const next = [root, createdPage]; choosePages(editor, next); writeHistory(pathRef.current, 'push', next) }
+    const stands = columnOf(editor, card.board).items.find(item => item.card === card.id)
+    if (stands) showBox(editor, pageId(card.board) as TLPageId, stands.slot, 100)
+   }
    if (createFormRef.current?.card.id === card.id) closeCreateForm()
    setFeedback({ kind: 'saved', text: mt('board.cardCreated') })
   } catch (error) {
@@ -750,6 +822,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     const retry = !response || response.code === 'unavailable'
     setCreateForm({
      card,
+     column,
      failure: {
       retry,
       text: retry ? mt('board.createConfirmFailed') : response.localizedMessage(userLocale),
@@ -981,6 +1054,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     icon: childIcon,
     disabled: locked || full || !childTypeKey,
     run: !locked && !full && childTypeKey ? () => {
+     if (childTypeKey === 'bet' && viewRef.current === 'board' && !chain && levels.length) { openLine(shapeMeta.card); return }
      setOutlineOpen(true)
      setExpandTrigger({ chain: targetChain, nonce: ++detailNonce.current })
      startListCreate(targetChain.join('>'), shapeMeta.card, trigger)
@@ -995,6 +1069,17 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  }, [feedback])
 
  const addUnavailable = full || switching || Boolean(createForm?.pending)
+ const adding: Adding = {
+  unavailable: addUnavailable,
+  sending: createForm?.column ? createForm : undefined,
+  open: openLine,
+  write: (board, text) => { if (createForm?.column) setCreateForm(null); write(board, text) },
+  put: board => {
+   const text = (columnsOf(editor).drafts.get()[board] ?? '').replace(/\s+/g, ' ').trim()
+   if (text) void createCard(createForm?.column ? createForm.card : { id: 'card-' + crypto.randomUUID(), board, text }, true)
+  },
+  cancel: board => { if (!creating.current) { if (createForm?.column) setCreateForm(null); closeLine(board) } },
+ }
  const toggleLeftPanel = (targetPanel: 'list' | 'batch') => {
   setLeftPanel(prev => {
    const next = prev === targetPanel ? null : targetPanel
@@ -1056,6 +1141,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const newCard = createForm && { ...createForm.card, board: addTo ?? createForm.card.board }
  const openAddForm = () => {
   if (addUnavailable || busy.current || locked || !board) return
+  if (takesLine(editor, addTo ?? board)) { openLine(addTo ?? board); return }
   if (createForm && !listCreate) {
    if (typed()) document.getElementById('product-map-new-text')?.focus()
    else closeCreateForm()
@@ -1250,7 +1336,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const [agreed, setAgreed] = useState<{ bet: string; by: HTMLElement } | null>(null)
  const overBoard = useRef<HTMLDivElement>(null)
  const agreedBet = agreed ? goalsRead.record?.bets.find(bet => bet.id === agreed.bet) : undefined
- cardDoors(editor).current = { agreed: (bet, by) => setAgreed(now => now?.bet === bet ? null : { bet, by }), days: bet => { setAgreed(null); showDays(bet) } }
+ cardDoors(editor).current = { agreed: (bet, by) => setAgreed(now => now?.bet === bet ? null : { bet, by }), days: bet => { setAgreed(null); showDays(bet) }, undo: card => void undoAdd(card), half: openLine }
  const switchView = (next: View) => {
   if (next === viewRef.current) return
   if (next === 'list' || next === 'time') {
@@ -1325,7 +1411,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   }
   setAgentNotice({ label, before })
  }
- const agentHeld = detailHeld || createForm !== null || isBusy
+ const agentHeld = detailHeld || createForm !== null || line !== undefined || isBusy
  useEffect(() => {
   if (!agentView || agentHeld || agentView.at <= appliedAtRef.current) return
   appliedAtRef.current = agentView.at
@@ -1596,7 +1682,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    : undefined
   productMapControls(editor).set({
    add: !locked && board ? {
-    unavailable: addUnavailable, full, expanded: Boolean(createForm && !listCreate),
+    unavailable: addUnavailable, full, expanded: Boolean(createForm && !listCreate) || line !== undefined,
     open: openAddForm,
     where: columnName(addTo ?? board),
    } : undefined,
@@ -1774,6 +1860,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    {(levels.length ? levels.map(cardOfPage) : [board]).map(level => <Fragment key={level}>
     {level && <LevelHeading editor={editor} board={level}>
      <BesideColumns editor={editor} board={level} open={alone => request({ path: levels.length ? levels.slice(0, levels.findIndex(id => cardOfPage(id) === level) + 1) : path, alone })} />
+     {level === star && line !== star && !locked && takesLine(editor, star) && <AddButton editor={editor} board={star} adding={adding} />}
     </LevelHeading>}
     <ProductMapMindMap
      editor={editor}
@@ -1783,6 +1870,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
      onReorder={handleBoardReorder}
      onClearFeedback={clearFeedbackCallback}
      onDragPreview={updateLiveCanvasDrag}
+     add={level && !locked && <AddLine editor={editor} board={level} name={storeGraph.cards.get(level)?.text ?? ''} adding={adding} />}
     />
     <ProductMapMilestoneFrames
      editor={editor}
@@ -1940,7 +2028,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     <MapButton variant="ghost" size="sm" icon="close" aria-label={mt('agent.dismiss')} title={mt('agent.dismiss')} onClick={() => setAgentNotice(null)} />
    </div>}
    {full && !loadError && <span id="product-map-full" role="status">{mt('board.capacityReached', { limit: pageLimit })}</span>}
-   {createForm && newCard && !listCreate && !locked && <form id="product-map-create" className="product-map-edit product-map-create" onSubmit={event => {
+   {createForm && !createForm.column && newCard && !listCreate && !locked && <form id="product-map-create" className="product-map-edit product-map-create" onSubmit={event => {
     event.preventDefault()
     if (!createForm.failure || createForm.failure.retry) void createCard(newCard)
    }} onKeyDown={event => {

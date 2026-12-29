@@ -130,6 +130,9 @@ export const partsWords = (statuses) => {
   return done === statuses.length ? ['card.allDone', { n: done }] : ['card.parts', { n: statuses.length, done }]
 }
 
+// He has only just begun on a goal: it was not set aside, and nothing under it was taken or worked on.
+const isFresh = ({ goal, bars, others }) => goal.run !== 'aside' && goal.status === 'not-started' && [...bars, ...others].every(({ bet }) => standing(bet) === 'open')
+
 // What a goal, a bet and a waiting piece say on their card, as the timeline reads the record: [words, values, tone].
 // A bet somebody took is filled, one that nobody took is an outline, and one that was never taken but worked on is older and quiet.
 export function faces(record, today) {
@@ -139,7 +142,7 @@ export function faces(record, today) {
   const after = (blockers, moves) => blockers.map(({ text }) => ['time.after', { name: text }, moves ? 'stuck' : undefined])
   for (const row of [...other, ...running]) {
     const { goal } = row
-    out[goal.id] = { look: 'goal', runs: running.includes(row), lines: [goal.reached ? [goal.agreed ? 'time.reached' : 'time.notAgreed', { text: goal.reached }] : ['time.noReached', {}, 'blank'], ...after(goal.blockers)] }
+    out[goal.id] = { look: 'goal', inSight: running.includes(row) || isFresh(row), lines: [goal.reached ? [goal.agreed ? 'time.reached' : 'time.notAgreed', { text: goal.reached }] : ['time.noReached', {}, 'blank'], ...after(goal.blockers)] }
     const aside = goal.run === 'aside'
     for (const { bet, state, left = null, start } of [...row.bars, ...row.others]) {
       const parts = bet.pieces.map(({ status }) => status)

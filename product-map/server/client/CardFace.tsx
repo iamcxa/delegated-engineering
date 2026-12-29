@@ -22,7 +22,7 @@ export function CardBox({ width, height, scale, children, ...card }: { width: nu
  </div>
 }
 
-type Doors = { agreed: (bet: string, by: HTMLElement) => void; days: (bet: string) => void }
+type Doors = { agreed: (bet: string, by: HTMLElement) => void; days: (bet: string) => void; undo: (card: string) => void; half: (goal: string) => void }
 const doorsByEditor = new WeakMap<Editor, { current?: Doors }>()
 export function cardDoors(editor: Editor) {
  let doors = doorsByEditor.get(editor)
@@ -31,11 +31,13 @@ export function cardDoors(editor: Editor) {
 }
 
 // Kind and order are said by the column; what is left for the card is its name and how it stands.
-export function CardFace({ card, doors, title, face, parts, blockers, moves, chips, workload, locale }: {
+export function CardFace({ card, doors, title, face, offer, parts, blockers, moves, chips, workload, locale }: {
  card: string
  doors: { current?: Doors }
  title: string
  face?: Face
+ // What he can do with it now that he could not a moment ago: take it back, or go on with the words he left under it.
+ offer?: 'undo' | 'half'
  parts?: FaceLine
  blockers: string[]
  moves?: boolean
@@ -46,9 +48,10 @@ export function CardFace({ card, doors, title, face, parts, blockers, moves, chi
  const minutes = workload.hasValue && <span className="product-map-card-plan" data-over-appetite={workload.over ? 'true' : undefined} role={workload.over ? 'status' : undefined}
   title={workload.full} aria-label={workload.full}>{workload.text}</span>
  const after: FaceLine[] = face?.look === 'piece' ? [] : blockers.map(name => ['time.after', { name }, moves ? 'stuck' : undefined])
- const door = (key: 'card.agreed' | 'card.days', open: (by: HTMLElement) => void) => <button type="button" className="card-door" data-open-bet={key === 'card.agreed' ? card : undefined}
+ const door = (key: 'card.agreed' | 'card.days' | 'card.undo' | 'card.half', open: (by: HTMLElement) => void) => <button type="button" className="card-door" data-open-bet={key === 'card.agreed' ? card : undefined}
   onPointerDown={event => event.stopPropagation()} onClick={event => open(event.currentTarget)}>{t(key, undefined, locale)}</button>
- const doorOf = (row: number) => face?.look !== 'taken' ? null : row === 0 ? door('card.agreed', by => doors.current?.agreed(card, by)) : door('card.days', () => doors.current?.days(card))
+ const offered = offer && door(`card.${offer}`, () => doors.current?.[offer](card))
+ const doorOf = (row: number) => face?.look !== 'taken' ? row === 0 && offered : row === 0 ? door('card.agreed', by => doors.current?.agreed(card, by)) : door('card.days', () => doors.current?.days(card))
  return <>
   <strong className="ia-canvas-title">{title}</strong>
   {face && face.look !== 'piece' ? <>
@@ -57,7 +60,7 @@ export function CardFace({ card, doors, title, face, parts, blockers, moves, chi
    {face ? face.lines.map(line => <Line key={line[0]} line={line} locale={locale} />) : <CardState chips={chips} waits={after.length > 0} locale={locale} />}
    {after.map(line => <Line key={JSON.stringify(line)} line={line} locale={locale} />)}
    {parts && <Line line={parts} locale={locale} />}
-   {minutes}
+   {minutes}{offered}
   </div>}
  </>
 }

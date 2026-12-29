@@ -1,17 +1,18 @@
 import { atom, computed, type Atom, type Computed, type Editor, type TLPageId, type TLShapeId } from 'tldraw'
 import { MINDMAP_CARD_X, pageId, projectedNoteMeta, star } from '../../lib/product-map.mjs'
 import type { Face } from '../../lib/timeline.mjs'
-import { spaceOf } from './cards.ts'
+import { kindOf, spaceOf } from './cards.ts'
 import { levelsOf } from './levels.ts'
 
 type Item = { id: TLShapeId; card: string; rank: number; x: number; y: number; slot: number; second: boolean }
 // The cards of a board from the top down. The goals that run stand first and the others are folded away under a line;
 // of the bets the older ones, which were worked on without being taken, stand under a line of their own.
-export type Column = { items: Item[]; folded: Item[]; ordered: string[]; line?: { kind: 'goals' | 'bets'; y: number; n: number; open: boolean }; end: number }
+export type Column = { items: Item[]; folded: Item[]; ordered: string[]; line?: { kind: 'goals' | 'bets'; y: number; n: number; open: boolean }; add?: number; end: number }
 
 const LINE = 34
+const GAP = 12
 
-type Own = { sent: Atom<string | undefined>; faces: Atom<Record<string, Face>>; open: Atom<boolean>; seek: Atom<boolean>; goals: Computed<Column>; hidden: Computed<ReadonlySet<TLShapeId>> }
+type Own = { sent: Atom<string | undefined>; line: Atom<{ board: string; height: number } | undefined>; drafts: Atom<Record<string, string>>; added: Atom<string | undefined>; faces: Atom<Record<string, Face>>; open: Atom<boolean>; seek: Atom<boolean>; goals: Computed<Column>; hidden: Computed<ReadonlySet<TLShapeId>> }
 const byEditor = new WeakMap<Editor, Own>()
 export function columnsOf(editor: Editor): Own {
  let own = byEditor.get(editor)
@@ -20,6 +21,11 @@ export function columnsOf(editor: Editor): Own {
   own = {
    // The board of a new card that is on its way to the map.
    sent: atom<string | undefined>('board of the card sent', undefined),
+   // The line he writes a new goal or bet on, where its card will stand; `drafts` holds the words of each board that are not sent yet.
+   line: atom<{ board: string; height: number } | undefined>('line of the new card', undefined),
+   drafts: atom<Record<string, string>>('words of new cards', {}),
+   // The card he added last, as long as it can be taken back on the card itself.
+   added: atom<string | undefined>('card just added', undefined),
    // What each goal, bet and waiting piece says on its card, as the timeline reads it.
    faces: atom<Record<string, Face>>('card faces', {}),
    open: atom('the other goals are unfolded', false),
@@ -36,16 +42,21 @@ export function addBoard(editor: Editor): string | undefined {
  const page = editor.getCurrentPageId()
  return columnsOf(editor).sent.get() ?? (page === pageId(star) ? star : page.startsWith('page:product-') ? page.slice('page:product-'.length) : undefined)
 }
+// Goals and bets are added in their column; a board shown alone has the form.
+export const takesLine = (editor: Editor, board: string) => {
+ const page = pageId(board) as TLPageId
+ return (board === star || kindOf(editor, page) === 'outcome') && levelsOf(editor).levels().some(level => level.page === page)
+}
 export const isFolded = (editor: Editor, id: TLShapeId) => columnsOf(editor).hidden.get().has(id)
 
 export function columnOf(editor: Editor, board: string): Column {
- const { faces, open, seek } = columnsOf(editor)
+ const { faces, open, seek, line } = columnsOf(editor)
  const known = faces.get(), page = pageId(board) as TLPageId
  const cards = editor.getSortedChildIdsForParent(page).flatMap(id => {
   const shape = editor.getShape(id)!, meta = projectedNoteMeta(shape)
   if (!meta?.placement || meta.board !== board) return []
   const face = known[meta.card]
-  return [{ id, card: meta.card, rank: meta.rank ?? Infinity, x: shape.x, y: shape.y, slot: 0, second: board === star ? !face?.runs : face?.look === 'older' }]
+  return [{ id, card: meta.card, rank: meta.rank ?? Infinity, x: shape.x, y: shape.y, slot: 0, second: board === star ? Boolean(face && !face.inSight) : face?.look === 'older' }]
  }).sort((a, b) => a.rank - b.rank)
  const ordered = cards.map(({ card }) => card)
  const first = cards.filter(({ second }) => !second), second = cards.filter(({ second }) => second)
@@ -55,13 +66,16 @@ export function columnOf(editor: Editor, board: string): Column {
  const kept = (item: Item) => levelsOf(editor).way.get()[1] === pageId(item.card) || editor.getSelectedShapeIds().includes(item.id)
  const unfolded = board !== star || !lined || open.get() || seek.get()
  const [seen, folded] = [second.filter(item => unfolded || kept(item)), second.filter(item => !unfolded && !kept(item))]
- const under = first.length * stride + (lined ? LINE : 0)
+ const add = first.length * stride, written = line.get()?.board === board ? line.get()!.height + GAP : undefined
+ const row = !takesLine(editor, board) ? 0 : written ?? (board === star ? 0 : LINE)
+ const under = add + row + (lined ? LINE : 0)
  const items = [...first, ...seen], all = [...items, ...folded]
  all.forEach((item, at) => { item.slot = at < first.length ? at * stride : under + (at - first.length) * stride })
  return {
   items, folded, ordered,
-  ...(lined ? { line: { kind: board === star ? 'goals' : 'bets', y: first.length * stride, n: second.length, open: open.get() } } : {}),
-  end: items.length ? items.at(-1)!.slot + height : 0,
+  ...(lined ? { line: { kind: board === star ? 'goals' : 'bets', y: add + row, n: second.length, open: open.get() } } : {}),
+  ...(row ? { add } : {}),
+  end: Math.max(items.length ? items.at(-1)!.slot + height : 0, row ? add + row - GAP : 0),
  }
 }
 

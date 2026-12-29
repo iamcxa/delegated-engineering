@@ -23,7 +23,7 @@ export function readRecord(model: any): GoalsRecord
 export function timeline(record: GoalsRecord, today: string): { days: string[]; today: number; running: Row[]; other: Row[]; yours: Yours[]; ideas: { place: 'into' | 'bet' | 'goal' | 'unsaid'; ideas: Idea[] }[]; gone: Idea[] }
 export type FaceLine = [key: string, values?: Record<string, string | number>, tone?: 'blank' | 'owner' | 'stuck']
 // `moves`: work on the bet should go on now, so that whatever holds it up is said in red.
-export type Face = { look: 'goal' | 'taken' | 'open' | 'older' | 'piece'; runs?: boolean; lines: FaceLine[]; more?: FaceLine[]; moves?: boolean }
+export type Face = { look: 'goal' | 'taken' | 'open' | 'older' | 'piece'; inSight?: boolean; lines: FaceLine[]; more?: FaceLine[]; moves?: boolean }
 export function standing(bet: RecordBet): 'taken' | 'done' | 'older' | 'open'
 export function lacks(bet: RecordBet): { id: string; for: string; line: FaceLine }[]
 export function partsWords(statuses: string[]): FaceLine

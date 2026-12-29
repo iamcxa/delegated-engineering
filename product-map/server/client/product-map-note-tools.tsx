@@ -288,14 +288,15 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
   const searchMatch = query.trim() ? cardMatchesSearchQuery(this.editor, card.card, query) : true
   const chosen = levelsOf(this.editor).way.get().slice(1).includes(pageId(card.card) as never)
   const { chips, blockers } = treeDataSignal(this.editor).get()
-  const known = columnsOf(this.editor).faces.get()
+  const { faces, added, drafts } = columnsOf(this.editor), known = faces.get()
+  const half = drafts.get()[card.card]?.trim()
   const face = known[card.card]
   const parts = [...storeGraph.children.get(card.card) ?? []].map(id => chips[id]?.status ?? 'not-started')
   return <CardBox width={width} height={height} scale={scale} data-type={cardType ?? 'unplaced'} data-selected={selected ? 'true' : undefined} data-chosen={chosen ? 'true' : undefined}
    data-look={face?.look} data-search-match={searchMatch ? undefined : 'false'} data-space={space}
    data-map-card={card.card}>
    <SharedParentsBadge parents={parents} className="product-map-card-shared" stopPropagation />
-   <CardFace card={card.card} doors={cardDoors(this.editor)} title={card.renderedText} face={face} parts={parts.length ? partsWords(parts) : undefined} blockers={blockers[card.card] ?? []} moves={known[card.board]?.moves}
+   <CardFace card={card.card} doors={cardDoors(this.editor)} title={card.renderedText} face={face} offer={half ? chosen ? undefined : 'half' : added.get() === card.card ? 'undo' : undefined} parts={parts.length ? partsWords(parts) : undefined} blockers={blockers[card.card] ?? []} moves={known[card.board]?.moves}
     chips={chips[card.card]} workload={workload} locale={locale} />
   </CardBox>
  }

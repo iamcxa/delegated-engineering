@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom'
-import { useEffect, useRef, useState, type MutableRefObject } from 'react'
+import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { useValue, type Editor, type TLPageId, type TLShapeId } from 'tldraw'
 import {
  FRAME_COLS, FRAME_GAP_Y, FRAME_PAD_BOTTOM, FRAME_PAD_TOP, FRAME_PAD_X,
@@ -673,6 +673,7 @@ export function ProductMapMindMap({
  onReorder,
  onClearFeedback,
  onDragPreview,
+ add,
 }: {
  editor: Editor
  board: string | null
@@ -681,6 +682,8 @@ export function ProductMapMindMap({
  onReorder: (board: string, ordered: string[]) => void
  onClearFeedback: () => void
  onDragPreview?: (drag: LiveCanvasDrag | null) => void
+ // Where a new goal or bet is added in its column.
+ add?: ReactNode
 }) {
  const mt = useMapT()
  const locale = useMapLocale()
@@ -773,6 +776,7 @@ export function ProductMapMindMap({
    nativeDrag,
    together: levelsOf(editor).levels().length > 0,
    parent: parentAnchor(editor, board),
+   writing: columnsOf(editor).line.get()?.board === board ? columnsOf(editor).line.get()!.height : 0,
   }
  }, [editor, board, readonly])
 
@@ -857,12 +861,12 @@ export function ProductMapMindMap({
  ])
 
  if (!projection || !board) return null
- const { boardTitle, boardCardType, items, chosen, column, left, top, zoom, nativeDrag, together, parent, space } = projection
+ const { boardTitle, boardCardType, items, chosen, column, left, top, zoom, nativeDrag, together, parent, space, writing } = projection
  const rootY = 16
  const rootAnchorX = parent?.x ?? MINDMAP_ROOT_WIDTH
  const rootAnchorY = parent?.y ?? rootY + 34
  const svgWidth = Math.max(MINDMAP_CARD_X, ...items.map(it => it.x + space.width + 20))
- const maxBranchY = Math.max(rootAnchorY + 40, ...items.map(it => it.y + space.height + 40))
+ const maxBranchY = Math.max(rootAnchorY + 40, ...items.map(it => it.y + space.height + 40), (column.add ?? 0) + writing + 40)
  const dragDot = (() => {
   if (!nativeDrag) return null
   const dragged = items.find(it => it.card === nativeDrag.card)
@@ -879,7 +883,7 @@ export function ProductMapMindMap({
      : null)
   : null
 
- const branchesEl = items.length > 0 && (parent || !together) ? (
+ const branchesEl = (items.length > 0 || writing > 0) && (parent || !together) ? (
   <svg className="ia-mindmap-branches" width={svgWidth} height={maxBranchY} aria-hidden="true">
    {items.map((item) => {
     const isDragged = nativeDrag?.card === item.card
@@ -898,6 +902,7 @@ export function ProductMapMindMap({
      />
     )
    })}
+   {parent && writing > 0 && <path className="ia-mindmap-branch" data-dragging="true" d={branch({ x: rootAnchorX, y: rootAnchorY }, { x: MINDMAP_CARD_X, y: column.add! + writing / 2 })} />}
    {dragDot && (
     <circle
      cx={dragDot.endX}
@@ -937,6 +942,7 @@ export function ProductMapMindMap({
     </div>
     <strong className="ia-mindmap-root-title" title={boardTitle}>{boardTitle}</strong>
    </div>}
+   {add && column.add !== undefined && <div className="column-add" style={{ left: MINDMAP_CARD_X, top: column.add, width: space.width }}>{add}</div>}
    {column.line && <div className="column-line" style={{ left: MINDMAP_CARD_X, top: column.line.y, width: space.width }}>
     {column.line.kind === 'bets' ? mt('column.older') : <button type="button" data-testid="product-map.other-goals" aria-expanded={column.line.open}
      onPointerDown={event => event.stopPropagation()} onClick={() => columnsOf(editor).open.set(!column.line!.open)}>{mt(column.line.open ? 'column.fold' : 'time.other', { n: column.line.n })}</button>}
