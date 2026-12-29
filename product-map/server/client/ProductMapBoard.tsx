@@ -34,7 +34,7 @@ import {
 import { ProductMapMilestoneFrames, ProductMapMindMap, syncProjectFrames, type LiveCanvasDrag } from './ProductMapFrames'
 import { ProductMapOutline, type OutlineCreate } from './ProductMapOutline'
 import { BesideColumns } from './BesideColumns'
-import { AddButton, AddLine, type Adding } from './AddLine'
+import { AddButton, AddLine, short, type Adding } from './AddLine'
 import { addBoard, columnOf, columnsOf, takesLine } from './columns'
 import { cardDoors } from './CardFace'
 import { GoalsBet } from './GoalsBet'
@@ -1138,6 +1138,12 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
 
  const addTo = useValue('where a new card goes', () => addBoard(editor), [editor])
  const columnName = (of: string) => of === star ? mt('level.goals') : normalizeCardType(storeGraph.types.get(of)) === 'outcome' ? mt('level.bets') : storeGraph.cards.get(of)?.text ?? ''
+ // What a new card there is, and under which card it goes.
+ const newCardIn = (of: string) => {
+  if (of === star) return mt('level.goals')
+  const type = normalizeCardType(storeGraph.types.get(of)), child = type && childTypeMap[type]
+  return mt('add.to', { kind: child === 'bet' ? mt('level.bets') : child ? cardTypeLabel(child, userLocale) : mt('add.card'), name: short(storeGraph.cards.get(of)?.text ?? '') })
+ }
  const newCard = createForm && { ...createForm.card, board: addTo ?? createForm.card.board }
  const openAddForm = () => {
   if (addUnavailable || busy.current || locked || !board) return
@@ -1685,6 +1691,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     unavailable: addUnavailable, full, expanded: Boolean(createForm && !listCreate) || line !== undefined,
     open: openAddForm,
     where: columnName(addTo ?? board),
+    what: newCardIn(addTo ?? board),
    } : undefined,
    card: selection && meta ? {
     id: selection.id,

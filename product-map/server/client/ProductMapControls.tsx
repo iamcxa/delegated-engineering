@@ -106,7 +106,7 @@ export type CommandPaletteCommandItem = {
 export type CommandPaletteCardAction = { label: (card: string) => string; run: (card: CommandPaletteCardItem) => void }
 
 type BoardControls = {
- add?: { where: string; unavailable: boolean; full: boolean; expanded: boolean; open: () => void }
+ add?: { where: string; what: string; unavailable: boolean; full: boolean; expanded: boolean; open: () => void }
  card?: CardActions
  back?: { name: string; run: () => void }
  breadcrumbs?: BreadcrumbSegment[]
@@ -1886,19 +1886,19 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
    >
     {add && !treeOpen && (
      <MapButton
-      variant="primary"
+      variant={add.expanded ? undefined : 'primary'}
       icon="add"
-      className="map-shelf-icon-btn"
+      className="map-shelf-add"
       tooltip={mt('chrome.addIn', { where: add.where })}
       data-testid="product-map.add"
-      aria-label={mt('chrome.addCardAria')}
+      aria-label={`＋ ${add.what}`}
       aria-disabled={add.unavailable || undefined}
       aria-describedby={add.full ? 'product-map-full' : undefined}
       aria-expanded={add.expanded}
       aria-controls={add.expanded ? 'product-map-create' : undefined}
       disabled={add.unavailable}
       onClick={add.open}
-     />
+     ><span>{add.what}</span></MapButton>
     )}
     <MapButton
      icon="select"

@@ -282,6 +282,7 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 
 .map-tool-shelf { bottom: 18px; align-items: center; gap: 4px; padding: 4px; }
 .map-shelf-icon-btn { min-width: 38px; min-height: 36px; padding: 0; }
+.map-shelf-add { min-height: 36px; padding: 0 12px 0 10px; font-weight: 600; white-space: nowrap; }
 .map-legend-popover {
  top: auto; bottom: calc(100% + 8px); left: 50%; right: auto; transform: translateX(-50%);
  width: min(440px, calc(100vw - 24px)); position: absolute;
@@ -379,7 +380,7 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
  height: 22px; max-width: 100%; padding: 0 7px; border: 0; border-radius: 6px; background: none; color: var(--ia-accent);
  font: 600 12px/22px system-ui, -apple-system, sans-serif; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; pointer-events: auto;
 }
-.add-card:hover { background: var(--ia-accent-bg); }
+.add-card:is(:hover, [data-next]) { background: var(--ia-accent-bg); }
 .add-card[data-half] { font-weight: 500; line-height: 20px; border: 1px dashed var(--ia-accent); background: var(--ia-panel); }
 .level-heading-row .add-card { flex: 0 1 auto; min-width: 0; margin: 0 0 -1px auto; }
 .level-heading-row .beside-columns + .add-card { margin-left: 0; }
@@ -923,6 +924,8 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
  }
  .map-header-spacer { display: none; }
  .map-tool-shelf { bottom: 60px; }
+ .map-shelf-add { padding: 0; }
+ .map-shelf-add span { display: none; }
  .product-map-notices { bottom: 120px; max-height: calc(100% - 188px); }
 
  .map-control:not(.map-canvas-header .map-control), .map-menu-item, .map-pill-interactive,
