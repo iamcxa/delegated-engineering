@@ -174,6 +174,15 @@ class FleetProgress(unittest.TestCase):
         self.assertIsNone(needs(done, again), "it ended with the step")
         for later in ([done, update(20, status="working", stage="等你決定顏色")], [update(30, stage="paint"), update(20, stage="等你決定顏色")]):
             self.assertEqual(needs(asked, answered, *later), {**needed, "since": ago(20)}, "entered again")
+        for over in ("done", "skipped"):
+            ended, edited = update(30, status=over), update(25, stage="等你：確認會議")
+            self.assertIsNone(needs(ended, edited), over)
+            self.assertIsNone(needs(ended, edited, again), f"{over}: written while it was over")
+            self.assertIsNone(needs(update(30, status=over, stage="等你：確認會議"), again), f"{over}: written as it ended")
+            self.assertIsNone(needs(ended, update(25, status="skipped", stage="等你：確認會議"), again), f"{over}: ended otherwise")
+            reopened = update(20, status="working", stage="等你：確認會議")
+            self.assertEqual(needs(ended, edited, reopened), {"what": "確認會議", "since": ago(20)}, f"{over}: given as it began again")
+            self.assertIsNone(needs(ended, reopened, update(15, status=over), update(10, status="working")), f"{over}: twice")
 
     def test_a_question_he_answered_settles_a_need_also_when_it_is_removed(self):
         def needs(*between):

@@ -178,10 +178,9 @@ class Run:
             ticket["since"] = event["ts"]
             ticket["line"].append({"at": event["ts"], "by": event.get("by"), "stage": status if status in FINISHED else ticket["stage"] or status, "notes": []})
             ticket["ended"] = event["ts"] if status in FINISHED else None
-        ending, reopened = status in FINISHED and before[0] not in FINISHED, before[0] in FINISHED and status not in FINISHED
-        if ending:
+        if status in FINISHED:
             ticket["entered"] = None
-        elif ticket["stage"] != before[1] or reopened and "stage" in event:
+        elif ticket["stage"] != before[1] or before[0] in FINISHED and "stage" in event:
             ticket["entered"], ticket["settled"] = event["ts"], still_open
         if event.get("note"):
             ticket["line"][-1]["notes"].append({"at": event["ts"], "text": event["note"]})
