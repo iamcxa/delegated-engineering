@@ -14,8 +14,9 @@ export function readRecord(model) {
   const statusOf = (id) => chips[id]?.status ?? 'not-started'
   const under = (board, level) => piecesOf(model, board).filter(({ id }) => levels.get(id) === level)
   const inside = (id, seen = new Set([id])) => piecesOf(model, id).flatMap((piece) => seen.has(piece.id) ? [] : (seen.add(piece.id), [piece, ...inside(piece.id, seen)]))
+  const named = (ids) => ids.map((id) => ({ id, text: cards.get(id)?.text ?? id }))
   // Only what is recorded on the card itself: a blocker of the goal is said once, at the goal, not on every bet under it.
-  const blockersOf = (id) => openBlockers(model, chips, id, effective).direct.map((blocker) => ({ id: blocker, text: cards.get(blocker)?.text ?? blocker }))
+  const blockersOf = (id) => named(openBlockers(model, chips, id, effective).direct)
   const readBet = ({ id, text }) => {
     const { bet = {}, waits = null } = readGoals(model, id)
     const pieces = piecesOf(model, id).map((piece) => ({ ...piece, status: statusOf(piece.id) }))
@@ -23,8 +24,8 @@ export function readRecord(model) {
     return {
       ...bet, id, text, revision: revisionOf(cards.get(id)), status: statusOf(id), waits, pieces,
       start: plan.start ?? null, end: plan.target_day ?? plan.end ?? null, days: bet.days ?? null, taken: bet.taken ?? null,
-      waiting: inside(id).flatMap((piece) => cards.get(piece.id)?.waits && statusOf(piece.id) !== 'done' ? [{ ...piece, ...cards.get(piece.id).waits }] : []),
-      blockers: blockersOf(id),
+      waiting: inside(id).flatMap((piece) => cards.get(piece.id)?.waits && statusOf(piece.id) !== 'done' ? [{ ...piece, status: statusOf(piece.id), ...cards.get(piece.id).waits }] : []),
+      blockers: blockersOf(id), above: named(openBlockers(model, chips, id, effective).inherited),
       ...(bet.taken ? {} : { seen: seenBy(model, { kind: 'card', card: id, set: { taken: true } }) }),
       trades: (bet.trades ?? []).map((trade) => trade.back ? trade : { ...trade, seen: seenBy(model, { kind: 'trade', bet: id, [trade.agreed ? 'back' : 'agree']: trade.id }) }),
     }
@@ -39,14 +40,17 @@ export function readRecord(model) {
   return { rules: model.product?.rules ?? [], goals, bets, ideas: (model.ideas ?? []).map(readIdea), toConfirm }
 }
 
-// What a bet nobody has taken cannot be reached without: whom it waits for itself, and each piece of it that waits for somebody.
-export const lacks = (bet) => bet.taken || bet.status === 'done' ? [] : [...(bet.waits ? [{ id: bet.id, ...bet.waits }] : []), ...bet.waiting].map(({ id, text: name, for: who, since }) => {
+// What a bet nobody has taken cannot be reached without: whom it waits for itself, and each piece of it that waits for somebody. `going` is work begun all the same.
+export const lacks = (bet) => bet.taken || bet.status === 'done' ? [] : [...(bet.waits ? [{ id: bet.id, status: bet.status, ...bet.waits }] : []), ...bet.waiting].map(({ id, text: name, for: who, since, status }) => {
   const [key, values] = [name ? 'time.lacks' : 'time.waits', { ...(name ? { name } : {}), day: monthDay(since) }]
-  return { id, for: who, line: who === 'owner' ? [`${key}You`, values, 'owner'] : [key, { ...values, who }] }
+  return { id, for: who, going: status === 'in-progress', line: who === 'owner' ? [`${key}You`, values, 'owner'] : [key, { ...values, who }] }
 })
 
 // How a bet stands that has no days to show: taken, done, worked on without ever being taken, or not taken yet.
 export const standing = (bet) => bet.status === 'done' ? 'done' : bet.taken ? 'taken' : bet.status === 'not-started' ? 'open' : 'older'
+
+// What should go on now: a bet somebody took whose first day has come or was never said, and whatever was begun.
+export const shouldMove = (bet, state) => ['running', 'over', 'taken'].includes(state) || (state !== 'done' && bet.status === 'in-progress')
 
 const DAY = 864e5
 const BEFORE = 6
@@ -91,7 +95,7 @@ export function timeline(record, today) {
         return {
           bet, state, start: startOf(bet), ...cut(start, end), before: start < first, after: end > last,
           left: bet.end ? dayNumber(bet.end) - now : null,
-          stuck: (state === 'running' || state === 'over') && (bet.blockers.length > 0 || Boolean(bet.waits && bet.waits.for !== 'owner')),
+          stuck: shouldMove(bet, state) && (bet.blockers.length > 0 || Boolean(bet.waits && bet.waits.for !== 'owner')),
         }
       }),
       others: mine.filter((item) => !drawn(item)).map((item) => live(item) ? { ...item, state: 'taken' } : item),
@@ -148,23 +152,56 @@ export function faces(record, today) {
     for (const { bet, state, left = null, start } of [...row.bars, ...row.others]) {
       const parts = bet.pieces.map(({ status }) => status)
       const taken = Boolean(bet.taken) && state !== 'done'
-      const moves = !aside && (state === 'running' || state === 'over')
+      const red = !aside && shouldMove(bet, state)
+      // The pieces of a bet should move with it only once somebody took it.
+      const moves = red && Boolean(bet.taken) && state !== 'next'
       const older = ['done', 'older'].includes(standing(bet))
-      // The card has one line for it; the first of them, and how many more there are.
-      const holds = state === 'done' ? [] : [...(bet.waits && bet.taken ? [waits(bet.waits.for, bet.waits.since, moves)] : []), ...lacks(bet).map(({ line }) => line), ...after(bet.blockers, moves)]
-      const rest = aside || state === 'taken' ? [] : state === 'over' ? [['time.over', { n: -left }, 'owner']] : state === 'next' ? [['time.starts', { day: monthDay(start) }]]
+      // Its card, unlike the timeline, stands without its goal in sight, so what holds up only the goal is said there too.
+      const turns = after(bet.blockers.length ? bet.blockers : bet.above ?? [], red)
+      const holds = state === 'done' ? [] : [...(bet.waits && bet.taken ? [waits(bet.waits.for, bet.waits.since, red)] : []), ...lacks(bet).map(({ going, line: [key, values, tone] }) => [key, values, tone ?? (red && going ? 'stuck' : undefined)]), ...turns]
+      // The card has one line for it: the first, the first card it comes after, and how many more there are.
+      const said = holds.filter((line, at) => at === 0 || line === turns[0]), rest = holds.filter((line) => !said.includes(line))
+      const time = aside || state === 'taken' ? [] : state === 'over' ? [['time.over', { n: -left }, 'owner']] : state === 'next' ? [['time.starts', { day: monthDay(start) }]]
         : left === null ? [] : left === 0 ? [['time.lastDay', {}]] : [['time.left', { n: left }]]
       out[bet.id] = {
         look: taken ? 'taken' : older ? 'older' : 'open',
         lines: [
-          ...(taken ? [bet.end ? ['card.until', { day: monthDay(bet.end) }] : ['time.noEnd', {}], ...rest] : older ? [] : [bet.days ? ['time.days', { n: bet.days }] : ['time.noDays', {}]]),
+          ...(taken ? [bet.end ? ['card.until', { day: monthDay(bet.end) }] : ['time.noEnd', {}], ...time] : older ? [] : [bet.days ? ['time.days', { n: bet.days }] : ['time.noDays', {}]]),
         ],
-        more: holds.length ? [holds[0], ...(holds.length > 1 ? [['card.more', { n: holds.length - 1 }, holds[0][2]]] : [])]
+        more: holds.length ? [...said, ...(rest.length ? [[said.length > 1 ? 'card.plus' : 'card.more', { n: rest.length }, (rest.find(([, , tone]) => tone === 'stuck') ?? rest[0])[2]]] : [])]
           : parts.length ? [partsWords(parts)] : state === 'done' ? [['status.done', {}]] : [],
-        moves,
+        moves, aside,
       }
-      for (const piece of bet.waiting) out[piece.id] = { look: 'piece', lines: [waits(piece.for, piece.since, moves)] }
+      for (const piece of bet.waiting) out[piece.id] = { look: 'piece', lines: [waits(piece.for, piece.since)] }
     }
   }
   return out
+}
+
+// How a card stands, said once for every view. Whom it waits for hides no card it comes after: with one of them gone it would still not go on.
+function cardSays({ face, chips, blockers = [], moves }) {
+  if (face && face.look !== 'piece') return { chips: { ...chips, startable: false }, lines: face.look === 'goal' ? face.lines.slice(1) : chips?.status === 'done' ? [] : face.more ?? [] }
+  const red = moves ? 'stuck' : undefined
+  const after = blockers.map((name) => ['time.after', { name }, red])
+  if (face) return { lines: [...face.lines.map(([key, values, tone]) => [key, values, tone ?? red]), ...after] }
+  if (chips?.status === 'not-started' && !chips.startable) return { lines: after.length ? after : [['status.notStarted']] }
+  return { chips, lines: after }
+}
+
+// The same for every card of the map. A card, however deep, should move when one of the bets it is under should, or once it was begun; under a goal set aside nothing should.
+export function mapSays({ model, chips }, seen) {
+  const effective = effectiveBlockers(model), texts = new Map(model.cards.map(({ id, text }) => [id, text]))
+  // What holds up only a card above it holds it up as well.
+  const blockers = (id) => {
+    const { direct, inherited } = openBlockers(model, chips, id, effective)
+    return (direct.length ? direct : inherited).map((blocker) => texts.get(blocker) ?? blocker)
+  }
+  const boards = new Map()
+  for (const { board, card } of model.placements) boards.set(card, [...boards.get(card) ?? [], board])
+  const moves = (id) => {
+    const bets = [], past = new Set([id])
+    for (const at of past) for (const board of boards.get(at) ?? []) if (seen[board]?.moves === undefined) past.add(board); else bets.push(seen[board])
+    return bets.some((bet) => bet.moves) || (chips[id]?.status === 'in-progress' && !(bets.length && bets.every((bet) => bet.aside)))
+  }
+  return Object.fromEntries(model.cards.map(({ id }) => [id, cardSays({ face: seen[id], chips: chips[id], blockers: blockers(id), moves: moves(id) })]))
 }

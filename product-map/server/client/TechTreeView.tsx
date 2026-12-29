@@ -1,14 +1,15 @@
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
- cardChips, compactLayout, focusLayout, pathHighlight, COMPACT_GAP, COMPACT_MAX_W, COMPACT_MIN_W, PAD,
- type Chips, type CompactPoint, type Lane,
+ compactLayout, focusLayout, pathHighlight, COMPACT_GAP, COMPACT_MAX_W, COMPACT_MIN_W, PAD,
+ type CompactPoint, type Lane,
 } from '../../lib/tech-tree.mjs'
 import { containmentPath, dependencyRoutes, laneRoutes, roundedPath, type Box } from '../../lib/tech-tree-lines.mjs'
 import { t } from '../../lib/product-map-labels.mjs'
 import { star } from '../../lib/product-map.mjs'
 import { MapButton, MapIcon, MapTypeIcon } from './ProductMapUI'
-import { CardChips } from './TechTreeChips'
+import type { Says } from '../../lib/timeline.mjs'
+import { CardSays } from './CardFace'
 import { TechTreeLink, type LinkDrag } from './TechTreeLink'
 import type { Link } from './dependency-lines'
 
@@ -34,6 +35,7 @@ const HEADER = 104
 type Props = {
  target: Element
  model: TreeModel
+ says: Record<string, Says>
  types: Record<string, string | undefined>
  ranks: Record<string, number>
  locale: string
@@ -67,7 +69,7 @@ const coverOf = (room: Element | null) => leftCover(room) + panelWidth(room, '.p
 const behavior = (instant?: boolean): ScrollBehavior => instant || matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
 
 export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeView(props, ref) {
- const { target, model, types, ranks, locale, selected, focus, zoom, onZoom, onSelect, onFocus, onBack, onStep, canStep, onMenu, targets, onToggleTarget, readonly, onLink, onUnlink, hand, pick, onPick, onTogglePick, onCancelPick } = props
+ const { target, model, says, types, ranks, locale, selected, focus, zoom, onZoom, onSelect, onFocus, onBack, onStep, canStep, onMenu, targets, onToggleTarget, readonly, onLink, onUnlink, hand, pick, onPick, onTogglePick, onCancelPick } = props
  const mt = (key: string, values?: Record<string, string | number | undefined>) => t(key, values, locale)
  const stageRef = useRef<HTMLDivElement>(null)
  const zoomRef = useRef(zoom)
@@ -122,7 +124,6 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
  })
 
  const cardMap = useMemo(() => new Map(model.cards.map(card => [card.id, card])), [model])
- const chips = useMemo(() => cardChips(model) as Record<string, Chips>, [model])
  const focusOk = focus !== null && cardMap.has(focus)
  const liveTargets = targets.filter(id => cardMap.has(id))
  const pathOn = !focusOk && liveTargets.length > 0
@@ -405,7 +406,7 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
     <div className="tt-cc-title"><MapTypeIcon type={type as never} /><span title={text}>{text}</span></div>
     <div className="tt-cc-foot">
      {highlight?.looks[id] === 'target' && <span className="map-tag" data-tone="target">{mt('path.targetTag')}</span>}
-     <CardChips chips={chips[id]} locale={locale} />
+     <CardSays says={says[id]} locale={locale} />
      {ranks[id] !== undefined && <span className="ia-canvas-rank" aria-label={mt('card.rankAria', { rank: ranks[id] })}>#{ranks[id]}</span>}
     </div>
    </div>
@@ -426,8 +427,7 @@ export const TechTreeView = forwardRef<TreeViewHandle, Props>(function TechTreeV
     onClick={event => { event.stopPropagation(); (pick ? onPick : onFocus)(c.card) }}
     onKeyDown={event => { if (event.key === 'Enter') (pick ? onPick : onFocus)(c.card) }}>
     <div className="tt-lane-head"><MapTypeIcon type={types[c.card] as never} /><strong title={nameOf(c.card)}>{nameOf(c.card)}</strong><span className="tt-go" aria-hidden="true">↗</span></div>
-    <div className="tt-lane-foot">{chips[c.card] && (chips[c.card].status !== 'not-started' || chips[c.card].blocked || chips[c.card].startable)
-     ? <CardChips chips={chips[c.card]} locale={locale} /> : <span className="tt-loc">{mt('status.notStarted')}</span>}</div>
+    <div className="tt-lane-foot"><CardSays says={says[c.card]} locale={locale} /></div>
     {c.others > 0 && <div className="tt-loc">{mt('focus.otherBlockers', { n: c.others })}</div>}
    </div>)}
    {data.more > 0 && <div className="tt-lane-card more" style={{ left: data.x, top: data.moreY, height: 60 }}>{mt('focus.more', { n: data.more })}</div>}

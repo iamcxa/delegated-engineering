@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
-import type { FastifyInstance } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { TLSocketRoom } from '@tldraw/sync-core'
 import { TLDOCUMENT_ID } from '@tldraw/tlschema'
 import { patchRoom, prepareDoc } from './host/core'
@@ -82,6 +82,26 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
  // The last card a person took away on a page, until that person adds or takes away another or closes the page. It is out of the file already.
  let last: { key: string; card: ReturnType<typeof takeAway>; ties: ReturnType<typeof clearOut>['ties'] } | undefined
 
+ // What each open page last said that he has open and selected there. It is never written anywhere.
+ const looks = new Map<string, { tab: string; at: number; touched: number }>()
+ // When each page last connected, and who waits for the pages to say it anew.
+ const joined = new Map<string, number>(), asking = new Map<string, { left: Set<string>; done: () => void }>()
+ // The one picture that is being made now, and the page that was asked for it.
+ let asked: { key: string; tab: string; done: (made: { png: unknown; look?: unknown }) => void } | undefined
+ const LOOK_LIMIT = 256 * 1024, ANSWER_MS = 2000
+ // A page of another address that points its name at this computer reaches this service too, under that name.
+ const here = (request: FastifyRequest) => [`127.0.0.1:${request.socket.localPort}`, `localhost:${request.socket.localPort}`, new URL(host.origin).host].includes(request.headers.host ?? '')
+
+ // What a page said before its connection was replaced no longer stands, also when it comes in late; it says it anew.
+ app.addHook('onRequest', async request => {
+  const { pathname, searchParams } = new URL(request.url, host.origin)
+  if (!pathname.startsWith('/connect/')) return
+  const tab = searchParams.get('sessionId') ?? ''
+  looks.delete(tab)
+  joined.set(tab, Date.now())
+  if (asked?.tab === tab) asked.done({ png: null })
+ })
+
  // Checked on the request that writes: the address may have gone to another map's canvas since the command asked whose it is.
  app.addHook('onRequest', async (request, response) => {
   const meant = request.headers[MAP_HEADER]
@@ -89,18 +109,58 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
   return response.code(409).send({ code: 'other-map', messageCode: 'unavailable', error: `This canvas serves ${file}, another map than the one the command names.` })
  })
 
- app.post<{ Params: { action: string } }>('/product-map-api/:action', async (request, response) => {
+ const act = async (request: FastifyRequest<{ Params: { action?: string } }>, response: FastifyReply) => {
   const origin = request.headers.origin
   if (origin && origin !== host.origin) {
    return response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
   }
-  const action = request.params.action
-  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record', 'goals', 'take-away', 'bring-back', 'forget'].includes(action)) {
+  const action = request.params.action ?? 'look'
+  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record', 'goals', 'take-away', 'bring-back', 'forget', 'look', 'looks', 'picture', 'pictured'].includes(action)) {
    return response.code(404).send()
   }
   // Only a browser names this page as its origin; the command says so itself after a person typed yes in a terminal.
   const page = origin ? 'page' : undefined
   if (action === 'identity') return { file, page: host.origin }
+  if (['look', 'looks', 'picture', 'pictured'].includes(action)) {
+   const refused = () => response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
+   // Only the page itself says what is on it: these words go to an agent.
+   if (!here(request) || (!page && ['look', 'pictured'].includes(action))) return refused()
+   const said = request.body ? JSON.parse(String(request.body)) : {}, canvas = await host.openRoom(room)
+   const connected = () => new Set(canvas.getSessions().flatMap(({ sessionId, isConnected }) => isConnected ? [sessionId] : []))
+   let open = connected()
+   if (action === 'looks') {
+    // Each page is asked now: what it last said by itself may be behind what he sees.
+    const key = randomUUID(), left = new Set(open), since = new Map(joined)
+    if (left.size) await new Promise<void>(done => { asking.set(key, { left, done }); setTimeout(done, ANSWER_MS).unref(); for (const tab of open) canvas.sendCustomMessage(tab, { look: key }) })
+    asking.delete(key)
+    // An answer stands for the connection that was asked, not for one that has taken its place.
+    const told = [...open].filter(tab => !left.has(tab) && since.get(tab) === joined.get(tab))
+    open = connected()
+    return { open: open.size, looks: [...looks.values()].filter(({ tab }) => open.has(tab)).sort((a, b) => b.touched - a.touched).map(look => ({ ...look, fresh: told.includes(look.tab) })) }
+   }
+   if (action === 'picture') {
+    if (asked) return { png: null, busy: true }
+    if (!open.has(said.tab)) return { png: null }
+    const key = randomUUID()
+    try {
+     return await new Promise(done => { asked = { key, tab: said.tab, done }; setTimeout(done, 15000, { png: null }).unref(); canvas.sendCustomMessage(said.tab, { picture: key }) })
+    } finally { asked = undefined }
+   }
+   if (action === 'pictured') {
+    if (asked?.key === said.picture && asked?.tab === said.look?.tab && Buffer.byteLength(JSON.stringify(said.look)) <= LOOK_LIMIT) asked!.done({ png: said.png, look: said.look })
+   }
+   else {
+    const known = new Set(canvas.getSessions().map(({ sessionId }) => sessionId))
+    for (const tab of looks.keys()) if (!known.has(tab)) looks.delete(tab)
+    // One that is connecting now is not known yet.
+    for (const [tab, since] of joined) if (!known.has(tab) && Date.now() - since > 60_000) joined.delete(tab)
+    if (!(said.at >= (joined.get(said.tab) ?? Infinity))) return {}
+    if (said.at >= (looks.get(said.tab)?.at ?? 0)) looks.set(said.tab, said)
+    const waiting = asking.get(said.asked)
+    if (waiting?.left.delete(said.tab) && !waiting.left.size) waiting.done()
+   }
+   return {}
+  }
   // A read of the file alone: it takes neither a turn in the queue nor the lock, so an open timeline never delays a write.
   const run = action === 'goals' ? Promise.resolve().then(() => ({ ...readRecord(readProductMap(file)), map: file })) : queue.then(async () => withMapLock(file, async (file: string) => {
    if (!recorded.has(file)) {
@@ -312,5 +372,8 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    request.log.error(error)
    return response.code(503).send({ code: 'unavailable', messageCode: 'unavailable', error: t('error.unavailable') })
   }
- })
+ }
+ // What a page says of itself is small: a larger one is refused before it is read in.
+ app.post('/product-map-api/look', { bodyLimit: LOOK_LIMIT }, act)
+ app.post('/product-map-api/:action', act)
 }

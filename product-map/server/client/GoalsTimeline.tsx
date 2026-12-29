@@ -2,8 +2,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { createPortal } from 'react-dom'
 import { t } from '../../lib/product-map-labels.mjs'
 import { LIST_VIEWS, type ListView } from '../../lib/blueprint-list.mjs'
-import { lacks, standing, timeline, type Bar, type RecordBet, type Row } from '../../lib/timeline.mjs'
+import { lacks, shouldMove, standing, timeline, type Bar, type RecordBet, type Row } from '../../lib/timeline.mjs'
 import { GoalsBet, monthDay, type Words } from './GoalsBet'
+import type { Shown } from './looking'
 import { GoalsIdeas, GoalsYours, keptIdeas } from './GoalsFolder'
 import type { Read } from './goals-record'
 import { ProductMapRequestError } from './product-map-api'
@@ -23,6 +24,7 @@ type Props = {
  onOpenBet: (bet: string) => void
  onShowOnBoard: (card: string) => void
  onList: (view: ListView) => void
+ onSelected: (cards: Shown[]) => void
 }
 
 const LABEL_WIDTH = 34
@@ -37,7 +39,7 @@ const widthOf = (text: string) => {
  return ruler.measureText(text).width
 }
 
-export function GoalsTimeline({ target, read: { record, error, day, readAt }, locale, counts, place, from, onOpenBet, onShowOnBoard, onList }: Props) {
+export function GoalsTimeline({ target, read: { record, error, day, readAt }, locale, counts, place, from, onOpenBet, onShowOnBoard, onList, onSelected }: Props) {
  const mt: Words = (key, values) => t(key, values, locale)
  const rows = useMemo(() => record && timeline(record, day), [record, day])
  const scroller = useRef<HTMLElement>(null)
@@ -81,6 +83,7 @@ export function GoalsTimeline({ target, read: { record, error, day, readAt }, lo
  const leave = (go: (card: string) => void) => (bet: string, by: HTMLElement) => { place.pressed = { bet, goal: by.closest('.gt-sheet') ? opened?.goal : goalOf(by) }; go(bet) }
  const wordsIn = (goal?: string) => ({ mt, locale, openBet: leave(onOpenBet), showOnBoard: leave(onShowOnBoard), ringed: left?.goal && left.goal !== goal ? undefined : ringed, openSheet, opened: opened?.bet, day })
  const sheet = opened?.map === record?.map ? record?.bets.find(bet => bet.id === opened?.bet) : undefined
+ useEffect(() => { onSelected(sheet ? [{ card: sheet.id, board: opened?.goal }] : []); return () => onSelected([]) }, [sheet?.id, opened?.goal])
  const open = fold ?? rows?.running.length === 0
  const step = rows && width ? width / rows.days.length : 0
  const every = step ? Math.max(1, Math.ceil(LABEL_WIDTH / step)) : 1
@@ -160,11 +163,11 @@ function Waiting({ bet, stuck, words: { mt } }: { bet: RecordBet; stuck?: boolea
  const waits = (who: string, day: string) => who === 'owner' ? mt('time.waitsYou', { day: monthDay(day) }) : mt('time.waits', { who, day: monthDay(day) })
  const lines = [
   ...(bet.waits && bet.taken ? [{ key: 'bet', who: bet.waits.for, text: waits(bet.waits.for, bet.waits.since) }] : []),
-  ...lacks(bet).map(({ id, for: who, line: [key, values] }) => ({ key: id, who, text: mt(key, values) })),
+  ...lacks(bet).map(({ id, for: who, going, line: [key, values] }) => ({ key: id, who, going, text: mt(key, values) })),
   ...(bet.taken ? bet.waiting : []).map(piece => ({ key: piece.id, who: piece.for, text: mt('time.piece', { name: piece.text, waits: waits(piece.for, piece.since) }) })),
   ...bet.blockers.map(blocker => ({ key: blocker.id, who: '', text: mt('time.after', { name: blocker.text }) })),
  ]
- return <>{lines.map(({ key, who, text }) => <span key={key} className="gt-waits" data-for={who === 'owner' ? 'owner' : undefined} data-stuck={stuck && who !== 'owner' ? true : undefined}>{text}</span>)}</>
+ return <>{lines.map(({ key, who, text, going = true }: { key: string; who: string; text: string; going?: boolean }) => <span key={key} className="gt-waits" data-for={who === 'owner' ? 'owner' : undefined} data-stuck={stuck && going && who !== 'owner' ? true : undefined}>{text}</span>)}</>
 }
 
 function Inside({ bet, words: { mt, openBet, showOnBoard } }: { bet: RecordBet; words: RowWords }) {
@@ -202,19 +205,19 @@ function BetBar({ bar, days, today: now, width, words }: { bar: Bar; days: strin
    {!nameIn && <Opens bet={bet} words={words} className="gt-name">{name}</Opens>}
    {!untilIn && <span>{until}</span>}
    {!restBeside && rest && <span className="gt-rest">{rest}</span>}
-   <Waiting bet={bet} stuck={state !== 'next'} words={words} />
+   <Waiting bet={bet} stuck={shouldMove(bet, state)} words={words} />
    <Inside bet={bet} words={words} />
   </div>
  </div>
 }
 
 // A bet without agreed days stands off the day columns, so that nothing about it looks placed in time.
-export function PlainBet({ bet, state, words }: { bet: RecordBet; state: 'open' | 'done' | 'taken'; words: RowWords }) {
+export function PlainBet({ bet, state, aside, words }: { bet: RecordBet; state: 'open' | 'done' | 'taken'; aside?: boolean; words: RowWords }) {
  const { mt } = words
  return <li className="gt-plain" data-bet={bet.id} data-state={state} data-ringed={words.ringed === bet.id || undefined}>
   <Opens bet={bet} words={words} className="gt-name">{bet.text}</Opens>
   <span>{!bet.taken && bet.status !== 'not-started' ? !bet.start && !bet.end ? mt('time.noDaysKept') : state === 'done' ? mt('status.done') : bet.end ? mt('time.planned', { day: monthDay(bet.end) }) : mt('time.noEnd') : state === 'open' ? bet.days ? mt('time.days', { n: bet.days }) : mt('time.noDays') : state === 'done' ? mt('status.done') : bet.end ? mt('time.until', { day: monthDay(bet.end) }) : mt('time.noEnd')}</span>
-  {state !== 'done' && <Waiting bet={bet} words={words} />}
+  {state !== 'done' && <Waiting bet={bet} stuck={!aside && shouldMove(bet, state)} words={words} />}
   <Inside bet={bet} words={words} />
  </li>
 }
@@ -223,6 +226,6 @@ function OtherBets({ row, words }: { row: Row; words: RowWords }) {
  const bets = [...(row.goal.run === 'aside' ? row.bars.map(({ bet }) => ({ bet, state: 'taken' as const })) : []), ...row.others]
  return <>
   {row.noneTaken ? <p className="gt-none" data-testid="goals-timeline.none-taken">{words.mt('time.noneTaken')}</p> : !bets.length && !row.bars.length && <p className="gt-none">{words.mt('time.noBets')}</p>}
-  {bets.length > 0 && <ul className="gt-bets">{bets.map(({ bet, state }) => <PlainBet key={bet.id} bet={bet} state={state} words={words} />)}</ul>}
+  {bets.length > 0 && <ul className="gt-bets">{bets.map(({ bet, state }) => <PlainBet key={bet.id} bet={bet} state={state} aside={row.goal.run === 'aside'} words={words} />)}</ul>}
  </>
 }

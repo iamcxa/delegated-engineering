@@ -91,7 +91,7 @@ export function CardRelations({ model, chips, types, card, locale, readonly, sub
    <div>{ids.length === 0 ? <div className="tt-rel-row"><span className="tt-empty">{mt('relations.none')}</span></div>
     : ids.map(id => <div key={id} className="tt-rel-row">
      <button type="button" className="tt-link" data-rel-card={id} title={names.get(id)} onClick={() => onSelect(id)}>{names.get(id) ?? id}</button>
-     <CardChips chips={chips[id] && { ...chips[id], blocked: false, startable: false }} locale={locale} />
+     <CardChips chips={chips[id] && { ...chips[id], startable: false }} locale={locale} />
      {!readonly && <MapButton variant="ghost" size="sm" className="tt-rel-x" data-rel-remove={id} disabled={busy}
       aria-label={mt('relations.remove')} title={mt('relations.remove')} onClick={() => { void remove(linkTo(id)) }}>✕</MapButton>}
     </div>)}</div>
