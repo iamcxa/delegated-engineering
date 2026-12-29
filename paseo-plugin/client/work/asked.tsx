@@ -1,10 +1,11 @@
 import { View } from 'react-native';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
-import { Icon, TextInput } from '@getpaseo/plugin/client/ui';
+import { TextInput } from '@getpaseo/plugin/client/ui';
 import { askedRead } from '../../shared/asked.ts';
-import { Close, FootBar, PopView } from './frame.tsx';
-import { Press, type, useScreen, type AskedOf } from './parts.tsx';
+import { IconButton } from './acts.tsx';
+import { PopView } from './frame.tsx';
+import { type, useScreen, type AskedOf } from './parts.tsx';
 import { AskedRow } from './question.tsx';
 import { Empty, More } from './rows.tsx';
 import { useKept } from './stack.tsx';
@@ -56,14 +57,15 @@ function Find({ value, onChange }: { value: string; onChange: (text: string) => 
         style={{ ...type.note, flex: 1, height: 36, color: colors.foreground }}
       />
       {value !== '' && (
-        <Press
-          label={say('findClear')}
+        <IconButton
+          act="clear"
+          look="small"
+          testID="work-find-clear"
+          word={say('findClear')}
+          short={say('findClear')}
           onPress={() => onChange('')}
-          hover="transparent"
-          style={{ width: 38, height: 36, alignItems: 'center', justifyContent: 'center' }}
-        >
-          <Icon name="X" size={14} color={colors.foregroundMuted} />
-        </Press>
+          style={{ height: 32, marginRight: 2 }}
+        />
       )}
     </View>
   );
@@ -81,11 +83,6 @@ export function AskedListView() {
     <PopView
       title={say('askedCount', { count: all })}
       bits={[find.trim() ? say(found ? 'found' : 'foundNone', { count: found }) : say('newestFirst')]}
-      foot={
-        <FootBar>
-          <Close />
-        </FootBar>
-      }
     >
       <Find value={find} onChange={setFind} />
       {rows.map(row => (

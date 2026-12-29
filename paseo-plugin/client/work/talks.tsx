@@ -3,8 +3,9 @@ import { ScrollView, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import { discussionRead, type Talk, type Talks } from '../../shared/discussion.ts';
+import { IconButton } from './acts.tsx';
 import { useFollowing } from './following.tsx';
-import { Close, FootBar, PopView } from './frame.tsx';
+import { PopView } from './frame.tsx';
 import { clock, whoOf } from './model.ts';
 import { Arrow, Press, Words, useScreen, type Said } from './parts.tsx';
 import { AllLine, Empty, More, Row, Small } from './rows.tsx';
@@ -44,12 +45,12 @@ export function useSaid(agents: Talks['agents'] = {}) {
 // One question of his with one line of what came of it: the answer, or his newest question when there were several. A press
 // opens the whole talk; the button opens it ready to write.
 function Entry({ talk }: { talk: Said }) {
-  const { colors, open, say } = useScreen();
+  const { colors, open, phone, say } = useScreen();
   const { of } = useFollowing();
   const newest = newestOf(talk.answer, of(talk.key));
   const bits = useTalkBits()(talk);
   const line = newest.said ? say('newestRound', { said: newest.said }) : newest.answer;
-  const button = { height: 26, justifyContent: 'center', paddingHorizontal: 9, borderRadius: 7 } as const;
+  const high = phone ? 44 : 32;
   return (
     <View testID="work-talk" style={{ marginBottom: 11 }}>
       <Press
@@ -72,21 +73,21 @@ function Entry({ talk }: { talk: Said }) {
           </View>
           <Arrow to="right" />
         </View>
-        <View style={{ justifyContent: 'center', minHeight: 26, marginTop: 2, paddingRight: talk.closed ? 0 : 74 }}>
+        <View style={{ justifyContent: 'center', minHeight: high, paddingRight: talk.closed ? 0 : 92 }}>
           <Small bits={bits} tone="faint" lines={2} />
         </View>
       </Press>
       {!talk.closed && (
-        <Press
+        <IconButton
+          shown
+          act="ask"
+          look="small"
           testID="work-go-on"
+          word={say('goOn')}
+          short={say('goOn')}
           onPress={() => open({ kind: 'talk', talk, write: true })}
-          hover={colors.surface2}
-          style={{ ...button, position: 'absolute', right: 0, bottom: 4, borderWidth: 1, borderColor: colors.border }}
-        >
-          <Words as="small" tone="soft">
-            {say('goOn')}
-          </Words>
-        </Press>
+          style={{ position: 'absolute', right: -8, bottom: 4 }}
+        />
       )}
     </View>
   );
@@ -148,15 +149,7 @@ export function TalksView() {
   const rows = read?.rows.map(said) ?? [];
   const left = (read?.found ?? 0) - rows.length;
   return (
-    <PopView
-      title={say('talksCount', { count: read?.found ?? 0 })}
-      bits={[say('talksNoted')]}
-      foot={
-        <FootBar>
-          <Close />
-        </FootBar>
-      }
-    >
+    <PopView title={say('talksCount', { count: read?.found ?? 0 })} bits={[say('talksNoted')]}>
       {rows.map(talk => (
         <Row key={talk.key} testID="work-talk-row" title={talk.said} bits={bitsOf(talk)} pop={{ kind: 'talk', talk }} />
       ))}

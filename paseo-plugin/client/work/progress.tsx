@@ -4,7 +4,7 @@ import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Step } from '../../shared/work.ts';
 import { useNext } from './answering.tsx';
 import { Card, Head } from './card.tsx';
-import { Close, FootBar, PopView } from './frame.tsx';
+import { PopView } from './frame.tsx';
 import {
   clock,
   counted as countedIn,
@@ -178,11 +178,6 @@ export function WorksView() {
         const count = of(state).length;
         return count > 0 && say(counts[state], { count });
       })}
-      foot={
-        <FootBar>
-          <Close />
-        </FootBar>
-      }
     >
       {rowsOf(now)}
       {(['lost', 'next', 'old', 'done'] as const).map(state => {

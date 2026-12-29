@@ -1,5 +1,5 @@
 import { View } from 'react-native';
-import { Close, FootBar, PopView } from './frame.tsx';
+import { PopView } from './frame.tsx';
 import { SeeMap } from './map.tsx';
 import {
   byState,
@@ -102,12 +102,7 @@ export function MapView() {
     <PopView
       title={say('outcomesDone', { done, all: outcomes.length })}
       bits={[say('squares')]}
-      foot={
-        <FootBar>
-          <SeeMap />
-          <Close />
-        </FootBar>
-      }
+      foot={{ act: <SeeMap /> }}
     >
       <Squares />
       <Legend />
@@ -171,15 +166,7 @@ export function OffView() {
     },
   ] as const;
   return (
-    <PopView
-      title={say('off')}
-      bits={[say('offCount', { count: countOf(off) })]}
-      foot={
-        <FootBar>
-          <Close />
-        </FootBar>
-      }
-    >
+    <PopView title={say('off')} bits={[say('offCount', { count: countOf(off) })]}>
       {parts.map(
         ({ word, rows }) =>
           rows.length > 0 && (

@@ -2,7 +2,7 @@ import { View } from 'react-native';
 import type { Purpose, Step } from '../../shared/work.ts';
 import { useNext } from './answering.tsx';
 import { Card, Head } from './card.tsx';
-import { Close, FootBar, PopView } from './frame.tsx';
+import { PopView } from './frame.tsx';
 import { ago, clock, counted, day, isActive, lasted, nameOf, stageName } from './model.ts';
 import { Press, Words, faded, useScreen, Arrow, type Pop, type Tone } from './parts.tsx';
 import { marks, useEdge, useIds, useMover } from './progress.tsx';
@@ -133,15 +133,7 @@ export function StepsView({ purpose }: { purpose: Purpose }) {
   const { say } = useScreen();
   const { all, done } = counted(purpose.steps);
   return (
-    <PopView
-      title={nameOf(purpose)}
-      bits={[say('stepsOfDone', { all, done })]}
-      foot={
-        <FootBar>
-          <Close />
-        </FootBar>
-      }
-    >
+    <PopView title={nameOf(purpose)} bits={[say('stepsOfDone', { all, done })]}>
       {inTurn(purpose.steps).map(step => (
         <StepRow key={step.id} purpose={purpose} step={step} />
       ))}

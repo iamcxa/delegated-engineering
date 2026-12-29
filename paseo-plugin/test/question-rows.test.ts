@@ -57,8 +57,8 @@ async function rowsOf(questions: Question[], place = everywhere, stands: Stands 
       useAnswering: () => ({ draftOf: () => '', pickOf: () => '', lostOf: () => false }),
     },
     './files.tsx': { useFiles: () => ({ openOf: nothing }) },
-    './frame.tsx': { PopView: 'PopView', FootBar: 'FootBar', Close: nothing, useTurnTo: nothing },
-    './writing.tsx': { Button: 'Button' },
+    './acts.tsx': { IconSign: ({ word }: { word: string }) => word },
+    './frame.tsx': { PopView: 'PopView', useTurnTo: nothing },
     './strips.tsx': { useWays: () => [] },
     './stack.tsx': { useLeft: nothing },
   };
@@ -73,12 +73,12 @@ async function rowsOf(questions: Question[], place = everywhere, stands: Stands 
   return Object.assign(shown, { asked: () => (waiting as { useAsked: () => view.Asked }).useAsked() });
 }
 
-test('a waiting question stands by its own number alone, on the page and in the list of all, whose button names it', async () => {
+test('a waiting question stands by its own number alone, on the page and in the list of all, where the first is the one to answer', async () => {
   const shown = await rowsOf([row, twin]);
   const painter = ['Q41', 'Which red?', 'askedByName painter', ' · ', 'waited hours 1'];
   assert.deepEqual(shown('WaitingRow', { question: row }), painter);
-  const all = [...painter, 'Q41', 'Which nail?', 'askedByName joiner', ' · ', 'waited hours 1'];
-  assert.deepEqual(shown('AsksView'), [...all, 'startAt Q41']);
+  const joiner = ['Q41', 'Which nail?', 'askedByName joiner', ' · ', 'waited hours 1'];
+  assert.deepEqual(shown('AsksView'), [...painter, 'answerOne Q41', ...joiner]);
 });
 
 test('an asked question stands by its number, and names who asked only beside another of the same number', async () => {

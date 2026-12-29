@@ -1,21 +1,22 @@
 import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
-import { copyText } from '@getpaseo/plugin/client/ui';
 import type { Given } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
+import { CopyButton, IconButton } from './acts.tsx';
 import { useAnswering, useReach } from './answering.tsx';
 import { Earlier } from './earlier.tsx';
-import { Close, FootBar, PopView, besideOf } from './frame.tsx';
+import { PopView, besideOf } from './frame.tsx';
 import { Asking, Background, Grounds, QuestionMeta } from './grounds.tsx';
-import { ago, answerText, choiceOf, clock, inOwnWords, sayings, whoOf } from './model.ts';
-import { Options } from './options.tsx';
-import { Words, useScreen, type Pop } from './parts.tsx';
+import { ago, answerText, choiceOf, clock, inOwnWords, sayings, sending, whoOf } from './model.ts';
+import { Letter, Options } from './options.tsx';
+import { Words, his, useScreen, type Pop } from './parts.tsx';
 import { Pictures } from './pictures.tsx';
 import { isAnswered, isUnknown, type Reach } from './reach.ts';
 import { Small } from './rows.tsx';
 import { useRound } from './waiting-list.tsx';
 import { nextIn, turnIn } from './whose.ts';
-import { Button, NotSaved, OwnBox, buttons } from './writing.tsx';
+import type { Word } from './words.ts';
+import { NotSaved, OwnBox } from './writing.tsx';
 
 export const asPop = (question: Question): Pop => ({ kind: 'question', question });
 
@@ -38,7 +39,7 @@ function useGoOn(question: Question) {
 // How it stands with what he sent, and what he can do about it.
 function Status({ text, loud, children }: { text: string; loud?: boolean; children?: ReactNode }) {
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10, marginTop: 8 }}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4, marginTop: 8 }}>
       <Words as="note" tone={loud ? 'warning' : 'soft'} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 120 }}>
         {text}
       </Words>
@@ -47,15 +48,9 @@ function Status({ text, loud, children }: { text: string; loud?: boolean; childr
   );
 }
 
-function Copy({ text }: { text: string }) {
-  const { say } = useScreen();
-  const [copied, setCopied] = useState<'copied' | 'notCopied'>();
-  const copy = () =>
-    copyText(text).then(
-      () => setCopied('copied'),
-      () => setCopied('notCopied'),
-    );
-  return <Button testID="work-copy" label={say(copied ?? 'copy')} onPress={copy} />;
+// `did`: he pressed to send it; else it never went out.
+function Copy({ text, did }: { text: string; did?: boolean }) {
+  return <CopyButton testID="work-copy" side="above" text={text} does={did ? 'copySent' : 'copyWritten'} />;
 }
 
 const textIn = ({ said, words }: Given) => [said, words].filter(Boolean).join('\n');
@@ -85,38 +80,69 @@ export function Unsent({ question, held }: { question: Question; held?: Given })
 
 // Nobody has his words: he can copy them or, while the question waits, name another agent. Nothing goes out by itself.
 function Nobody({ question, given }: { question: Question; given: Given }) {
-  const { say, work } = useScreen();
+  const { colors, say, work } = useScreen();
   const { give } = useAnswering();
   const goOn = useGoOn(question);
   const [handing, setHanding] = useState(false);
   const people = question.waits ? Object.entries(work.boards.people) : [];
   const others = people.filter(([id, agent]) => id !== question.by && agent.seat);
   const words = given.choice === null ? given.said : (given.words ?? '');
-  if (!handing || !others.length) {
-    return (
-      <Status text={say('nobody')} loud>
-        <Copy text={textIn(given)} />
-        {others.length > 0 && <Button testID="work-hand" label={say('handOver')} onPress={() => setHanding(true)} />}
-      </Status>
-    );
-  }
+  const hand = handing && others.length > 0;
+  const what: Word =
+    given.choice === null || given.choice === undefined ? 'handOwn' : words.trim() ? 'handBoth' : 'handLetter';
   return (
     <>
-      <Status text={say('handTo')} />
-      <View style={{ ...buttons, marginTop: 6 }}>
-        {others.map(([id]) => (
-          <Button
-            key={id}
-            main
-            label={whoOf(work, id) ?? id}
-            onPress={() => {
-              give(question, { choice: given.choice, words }, id);
-              goOn();
-            }}
+      <Status text={say('nobody')} loud>
+        <Copy did text={textIn(given)} />
+        {hand && (
+          <IconButton
+            shown
+            act="fold"
+            side="above"
+            testID="work-hand-not"
+            word={say('notNowDoes')}
+            short={say('notNow')}
+            onPress={() => setHanding(false)}
           />
-        ))}
-        <Button label={say('notNow')} onPress={() => setHanding(false)} />
-      </View>
+        )}
+        {!hand && others.length > 0 && (
+          <IconButton
+            act="give"
+            side="above"
+            testID="work-hand"
+            word={say('handOverDoes')}
+            short={say('handOver')}
+            onPress={() => setHanding(true)}
+          />
+        )}
+      </Status>
+      {hand && (
+        <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderColor: colors.border }}>
+          <Words as="small" tone="muted">
+            {say('handTo')}
+          </Words>
+          {others.map(([id]) => {
+            const name = whoOf(work, id) ?? id;
+            return (
+              <View key={id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Words style={{ flex: 1, fontWeight: '500' }}>{name}</Words>
+                <IconButton
+                  act="send"
+                  side="left"
+                  tone="his"
+                  testID="work-hand-to"
+                  word={say(what, { name, letter: given.choice ?? '' })}
+                  short={say('send')}
+                  onPress={() => {
+                    give(question, { choice: given.choice, words }, id);
+                    goOn();
+                  }}
+                />
+              </View>
+            );
+          })}
+        </View>
+      )}
     </>
   );
 }
@@ -136,14 +162,24 @@ function Recorded({ question }: { question: Question }) {
 }
 
 function Before({ question, given }: { question: Question; given: Given }) {
-  const { say } = useScreen();
+  const { say, work } = useScreen();
   const { openAgent } = useAnswering();
   const { by } = question;
+  const there = say('goTo', { name: whoOf(work, by) ?? say('anAgent') });
   return (
     <>
       <Status text={say(question.answer ? 'before' : 'beforeEnded')} loud>
         <Copy text={textIn(given)} />
-        {by && openAgent && <Button label={say('goThere')} onPress={() => openAgent(by)} />}
+        {by && openAgent && (
+          <IconButton
+            shown
+            act="talk"
+            testID="work-go-there"
+            word={there}
+            short={there}
+            onPress={() => openAgent(by)}
+          />
+        )}
       </Status>
       <Recorded question={question} />
     </>
@@ -155,7 +191,7 @@ export function Unsure({ given }: { given: Given }) {
   const { say } = useScreen();
   return (
     <Status text={say('unsure')} loud>
-      <Copy text={textIn(given)} />
+      <Copy did text={textIn(given)} />
     </Status>
   );
 }
@@ -203,6 +239,8 @@ function Ask({ question, failed, beside }: { question: Question; failed: boolean
   const [asked, setAsked] = useState(0);
   const chosen = choiceOf(pickOf(question), draftOf(question));
   const { label, hint } = sayings(chosen, question.options.length > 0);
+  const words = !!draftOf(question).trim();
+  const { goes } = sending(chosen, words, question.options.length > 0);
   const choose = (choice: string) => {
     pick(question, choice);
     if (choice === inOwnWords) setAsked(asked + 1);
@@ -218,7 +256,7 @@ function Ask({ question, failed, beside }: { question: Question; failed: boolean
       <Pictures question={question} />
       <Background question={question} />
       <View style={{ gap: 8 }}>
-        <Options question={question} chosen={chosen} choose={choose} />
+        <Options question={question} chosen={chosen} goes={goes} choose={choose} />
         <OwnBox
           box={boxOf(question)}
           testID="work-own-words"
@@ -226,6 +264,7 @@ function Ask({ question, failed, beside }: { question: Question; failed: boolean
           named
           hint={say(hint)}
           focus={asked}
+          goes={!!goes && words}
         />
         {unsavedOf(question) && <NotSaved />}
       </View>
@@ -233,27 +272,38 @@ function Ask({ question, failed, beside }: { question: Question; failed: boolean
   );
 }
 
-// What he sends, as soon as there is something to send. `shut`: another answer to it is on its way.
-function Main({ question, sent, shut }: { question: Question; sent: boolean; shut: boolean }) {
+// What he sends, as soon as there is something to send; the button carries the marks of what goes out. `shut`: another
+// answer to it is on its way.
+function Send({ question, shut }: { question: Question; shut: boolean }) {
   const { say } = useScreen();
   const { draftOf, pickOf, give } = useAnswering();
   const goOn = useGoOn(question);
-  if (sent) return <Close />;
   const words = draftOf(question);
   const chosen = choiceOf(pickOf(question), words);
   const choice = chosen === inOwnWords ? null : chosen;
-  const send = sayings(chosen, question.options.length > 0)[words.trim() ? 'sendBoth' : 'send'];
+  const { off, does, short } = sending(chosen, !!words.trim(), question.options.length > 0);
+  const label = question.options.find(({ letter }) => letter === chosen)?.label ?? '';
+  const mark = { ink: his.fill, ground: his.on };
   return (
-    <Button
+    <IconButton
+      act="send"
+      look="main"
       testID="work-send"
-      main
-      label={say(send, { letter: chosen })}
-      disabled={shut || !(choice || words.trim())}
+      word={say(shut ? 'cannotSendYet' : does, { letter: chosen, label })}
+      short={say(short, { letter: chosen })}
+      off={shut || off}
       onPress={() => {
         give(question, { choice, words });
         goOn();
       }}
-    />
+    >
+      {!off && (
+        <View style={{ flexDirection: 'row', gap: 4 }}>
+          {choice && <Letter text={choice} {...mark} />}
+          {words.trim() !== '' && <Letter own {...mark} />}
+        </View>
+      )}
+    </IconButton>
   );
 }
 
@@ -274,11 +324,12 @@ export function WaitingView({ question }: { question: Question }) {
       meta={
         <QuestionMeta question={question} when={sent && reach !== 'nobody' ? !isUnknown(reach) && answered : waited} />
       }
-      foot={
-        <FootBar unit="unitQuestion" beside={turn && besideOf(turn.rows, turn.at, asPop)} list={{ kind: 'asks' }}>
-          <Main question={question} sent={sent} shut={away} />
-        </FootBar>
-      }
+      foot={{
+        unit: 'unitQuestion',
+        beside: turn && besideOf(turn.rows, turn.at, asPop),
+        list: { pop: { kind: 'asks' }, count: turn?.rows.length ?? 1 },
+        act: !sent && <Send question={question} shut={away} />,
+      }}
     >
       {sent ? (
         <>

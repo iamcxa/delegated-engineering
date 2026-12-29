@@ -209,7 +209,8 @@ async function popUpOf(
     },
     './frame.tsx': { PopView: 'PopView', FootBar: 'FootBar', Close: nothing, besideOf: nothing, useTurnTo: nothing },
     './rows.tsx': { Small: 'Small', Folded: nothing },
-    './writing.tsx': { Button: 'Button', OwnBox: 'OwnBox', NotSaved: nothing },
+    './acts.tsx': { CopyButton: 'Copy', IconButton: 'IconButton' },
+    './writing.tsx': { OwnBox: 'OwnBox', NotSaved: nothing },
     ...{ './options.tsx': { Options: nothing }, './grounds.tsx': { Grounds: nothing, StepFact: nothing } },
     ...{ './earlier.tsx': { Earlier: nothing } },
     './waiting-list.tsx': {
@@ -454,6 +455,7 @@ test('after he sent an answer the next question comes by itself, and with none l
       ...{ react: { useState: (value: unknown) => [value, nothing], useEffect: nothing }, 'react/jsx-runtime': jsx },
       ...{ './model.ts': model, './reach.ts': reaches, './whose.ts': whose },
       './parts.tsx': {
+        his: {},
         useScreen: () => ({
           ...{ colors: {}, say: (key: string) => key, place: {} },
           work: workOf({ questions: [...rows], people: { [agent]: { name: null, seat: null } } }),
@@ -464,14 +466,13 @@ test('after he sent an answer the next question comes by itself, and with none l
         useReach: () => () => ({ reach: 'open' }),
         useAnswering: () => ({ draftOf: () => 'Dark', pickOf: () => '', lostOf: nothing, give: nothing }),
       },
-      './frame.tsx': { PopView: 'PopView', FootBar: 'FootBar', besideOf: nothing },
-      './writing.tsx': { Button: 'Button' },
+      './frame.tsx': { PopView: 'PopView', besideOf: nothing },
       './waiting-list.tsx': {
         useAsker: () => () => 'agent',
         useRound: () => ({ waits: rows, elsewhere: [], idle: [], gone: [], sent: [] }),
       },
-    })) as { WaitingView: (props: object) => { props: { foot: { props: { children: Pressable } } } } };
-    const main = WaitingView({ question: first }).props.foot.props.children;
+    })) as { WaitingView: (props: object) => { props: { foot: { act: Pressable } } } };
+    const main = WaitingView({ question: first }).props.foot.act;
     main.type(main.props).props.onPress();
     assert.deepEqual(opened, then);
   }
@@ -501,6 +502,7 @@ test('the next question is the first that still waits by the newest read, in the
         './view.ts': { belongsTo: () => () => true },
       },
       './parts.tsx': {
+        his: {},
         useScreen: () => ({
           ...{ colors: {}, say: (key: string) => key, place: { kind: 'all' } },
           work: workOf({ questions: reading, people: { [agent]: { name: null, seat: null } } }),
@@ -511,8 +513,8 @@ test('the next question is the first that still waits by the newest read, in the
         useReach: () => () => ({ reach: 'open' }),
         useAnswering: () => ({ draftOf: () => 'Dark', pickOf: () => '', lostOf: nothing, give: nothing }),
       },
-      ...{ './frame.tsx': { PopView: 'PopView', FootBar: 'FootBar', besideOf: nothing } },
-      ...{ './writing.tsx': { Button: 'Button' }, './strips.tsx': { useWays: () => [] } },
+      ...{ './frame.tsx': { PopView: 'PopView', besideOf: nothing } },
+      ...{ './strips.tsx': { useWays: () => [] } },
     };
     type Provider = (props: object) => { props: { value: object } };
     const { RoundProvider } = (await compiled('waiting-list.tsx', shared)) as { RoundProvider: Provider };
@@ -522,8 +524,8 @@ test('the next question is the first that still waits by the newest read, in the
     const { WaitingView } = (await compiled('waiting.tsx', {
       ...shared,
       './waiting-list.tsx': { useAsker: () => nothing, useRound: () => round },
-    })) as { WaitingView: (props: object) => { props: { foot: { props: { children: Pressable } } } } };
-    const main = WaitingView({ question: from }).props.foot.props.children;
+    })) as { WaitingView: (props: object) => { props: { foot: { act: Pressable } } } };
+    const main = WaitingView({ question: from }).props.foot.act;
     main.type(main.props).props.onPress();
     return opened.map(pop => pop.question.id);
   };
@@ -537,14 +539,20 @@ test('the next question is the first that still waits by the newest read, in the
 type Pressable = { type: (props: object) => { props: { onPress: () => void } }; props: object };
 
 test('what he writes with nothing chosen is his own answer, and a letter he chose keeps it as an addition', () => {
-  const { choiceOf, sayings } = model;
-  const said = (picked: string, words: string) => sayings(choiceOf(picked, words), true);
+  const { choiceOf, sayings, sending } = model;
+  const said = (picked: string, words: string) => {
+    const chosen = choiceOf(picked, words);
+    return { ...sayings(chosen, true), ...sending(chosen, !!words, true) };
+  };
   assert.deepEqual([choiceOf('', ' '), choiceOf('', 'grey'), choiceOf('A', 'grey')], ['', 'own', 'A']);
-  assert.deepEqual([said('', 'grey').send, said('own', '').send], ['sendOwn', 'sendOwn']);
+  assert.deepEqual([said('', 'grey').does, said('', 'grey').goes], ['sendOwnDoes', 'goesOwn']);
   assert.deepEqual(
-    [said('A', 'grey').label, said('A', 'grey').sendBoth, said('A', '').send],
-    ['wordsBeside', 'sendLetterBoth', 'sendLetter'],
+    [said('A', 'grey').label, said('A', 'grey').does, said('A', 'grey').goes, said('A', '').does, said('A', '').goes],
+    ['wordsBeside', 'sendLetterBothDoes', 'goesBoth', 'sendLetterDoes', 'goesAlone'],
   );
+  // With nothing to send the button says what is missing.
+  assert.deepEqual([said('', '').off, said('', '').does], [true, 'cannotSend']);
+  assert.deepEqual([said('own', '').off, said('own', '').does], [true, 'cannotSendOwn']);
 });
 
 test('a follow-up that broke off on its way says so, with the way to copy it, and is not offered again', async () => {
@@ -562,9 +570,10 @@ test('a follow-up that broke off on its way says so, with the way to copy it, an
         ...{ unsavedOf: nothing, boxOf: nothing },
       }),
     },
-    './frame.tsx': { PopView: 'PopView', FootBar: 'FootBar', besideOf: nothing },
+    './frame.tsx': { PopView: 'PopView', besideOf: nothing },
     './talks.tsx': { useTalksBeside: () => [] },
-    './writing.tsx': { Button: 'Button', OwnBox: 'OwnBox', NotSaved: nothing },
+    './acts.tsx': { CopyButton: 'Copy', IconButton: 'IconButton' },
+    './writing.tsx': { OwnBox: 'OwnBox', NotSaved: nothing },
   })) as { TalkView: (props: object) => unknown };
   const shown = partsOf(TalkView({ talk }));
   for (const part of ['unsure', row.said, 'work-follow-copy']) assert.ok(shown.includes(part), part);

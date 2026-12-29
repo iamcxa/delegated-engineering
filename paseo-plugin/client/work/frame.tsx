@@ -1,15 +1,21 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { View, type ScrollView as Scroll } from 'react-native';
 import { ScrollView } from '@getpaseo/plugin/client/ui';
-import { Press, Words, useScreen, type Pop } from './parts.tsx';
+import { IconButton } from './acts.tsx';
+import { Words, useScreen, type Pop } from './parts.tsx';
 import { Small, type Bit } from './rows.tsx';
-import { Strips } from './strips.tsx';
+import { Strips, useWays } from './strips.tsx';
 import type { Word } from './words.ts';
-import { Button } from './writing.tsx';
 
 // `at`: what stands in the pop-up; nothing outside of one. `stood`: a pop-up stood open before this one came.
-type Frame = { turnTo: (pop: Pop) => void; at?: Pop['kind']; stood?: RefObject<boolean> };
-const FrameContext = createContext<Frame>({ turnTo: () => {} });
+// `brief`: a number or a few words for what another pop-up holds.
+type Frame = {
+  turnTo: (pop: Pop) => void;
+  at?: Pop['kind'];
+  stood?: RefObject<boolean>;
+  brief: (pop: Pop) => string;
+};
+const FrameContext = createContext<Frame>({ turnTo: () => {}, brief: () => '' });
 export const FrameProvider = FrameContext.Provider;
 export const useTurnTo = () => useContext(FrameContext).turnTo;
 // Opens a question from wherever he is: in the place of another question, else over what he looks at.
@@ -20,11 +26,12 @@ export function useShow() {
 }
 
 // Every pop-up in one order: its title and a small line, what it holds, which alone moves, and at the foot what he can
-// do. `end`: it opens on its newest part, at the end.
+// do, if anything. `above`: over the actions of the foot. `end`: it opens on its newest part, at the end.
 export function PopView({
   title,
   bits,
   meta,
+  above,
   foot,
   end,
   spaced,
@@ -34,7 +41,8 @@ export function PopView({
   bits?: Bit[];
   // In the place of `bits`, when it holds something he can press.
   meta?: ReactNode;
-  foot: ReactNode;
+  above?: ReactNode;
+  foot?: Foot;
   end?: boolean;
   // Its parts stand apart by the same distance.
   spaced?: boolean;
@@ -44,6 +52,9 @@ export function PopView({
   const scroll = useRef<Scroll>(null);
   const top = useRef<View>(null);
   const { stood } = useContext(FrameContext);
+  const strips = useWays().length > 0;
+  const { act, beside, list } = foot ?? {};
+  const acts = !!(act || beside || list);
   // What he pressed went with the pop-up before this one, so the keyboard goes on from the title.
   useEffect(() => {
     // Without a scroll: a phone's sheet is still on its way up, and would be pushed too high.
@@ -70,78 +81,79 @@ export function PopView({
       >
         {children}
       </ScrollView>
-      <View
-        testID="work-pop-foot"
-        style={{
-          flexShrink: 0,
-          paddingHorizontal: 24,
-          paddingTop: 10,
-          paddingBottom: 12,
-          borderTopWidth: 1,
-          borderColor: colors.border,
-        }}
-      >
-        <Strips />
-        {foot}
-      </View>
+      {(strips || above || acts) && (
+        <View
+          testID="work-pop-foot"
+          style={{
+            flexShrink: 0,
+            paddingHorizontal: 24,
+            paddingTop: 10,
+            paddingBottom: 12,
+            borderTopWidth: 1,
+            borderColor: colors.border,
+          }}
+        >
+          <Strips />
+          {above}
+          {foot && acts && <FootBar {...foot} />}
+        </View>
+      )}
     </>
   );
 }
 
-function Turn({ word, args, to, testID }: { word: Word; args?: Record<string, string>; to?: Pop; testID: string }) {
-  const { colors, say } = useScreen();
-  const turnTo = useTurnTo();
+function Turn({ to, unit, pop, testID }: { to: 'previous' | 'next'; unit: Word; pop?: Pop; testID: string }) {
+  const { say } = useScreen();
+  const { brief, turnTo } = useContext(FrameContext);
+  const args = { unit: say(unit), name: pop ? brief(pop) : '' };
+  const [named, none, short] = turns[to];
   return (
-    <Press
+    <IconButton
+      act={to}
       testID={testID}
-      disabled={!to}
-      onPress={() => to && turnTo(to)}
-      hover={colors.surface2}
-      style={{ height: 38, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 9, opacity: to ? 1 : 0.35 }}
-    >
-      <Words as="note" tone="soft">
-        {say(word, args)}
-      </Words>
-    </Press>
+      word={say(pop ? named : none, args)}
+      short={say(short, args)}
+      off={!pop}
+      onPress={() => pop && turnTo(pop)}
+    />
   );
 }
+const turns = {
+  previous: ['turnBefore', 'turnFirst', 'turnBeforeShort'],
+  next: ['turnAfter', 'turnLast', 'turnAfterShort'],
+} as const satisfies Record<string, Word[]>;
 
 // Longer words, or a narrow phone, take a second line.
 const line = { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' } as const;
 export type Beside = { before?: Pop; after?: Pop };
-// The way to the one before and after it, and at the right the one thing to do here. `list`: the way to all of them.
-export function FootBar({
-  unit,
-  beside,
-  list,
-  children,
-}: {
-  unit?: Word;
-  beside?: Beside;
-  list?: Pop;
-  children?: ReactNode;
-}) {
-  const { say } = useScreen();
-  const args = unit && { unit: say(unit) };
+// The way to the one before and after it, and at the right the one thing to do here. `list`: the way to all of them, and
+// how many those are.
+type Foot = { unit?: Word; beside?: Beside; list?: { pop: Pop; count: number }; act?: ReactNode };
+function FootBar({ unit, beside, list, act }: Foot) {
+  const { phone, say } = useScreen();
+  const turnTo = useTurnTo();
   return (
-    <View style={{ ...line, justifyContent: 'space-between', gap: 6 }}>
-      <View style={{ ...line, flexGrow: 1, gap: 6, marginLeft: -10 }}>
-        {args && beside && (
+    <View style={{ ...line, justifyContent: 'space-between', gap: phone ? 0 : 6 }}>
+      <View style={{ ...line, flexGrow: 1, gap: phone ? 0 : 4, marginLeft: phone ? -5 : -9 }}>
+        {unit && beside && (
           <>
-            <Turn testID="work-turn-before" word="turnBefore" args={args} to={beside.before} />
-            <Turn testID="work-turn-after" word="turnAfter" args={args} to={beside.after} />
+            <Turn testID="work-turn-before" to="previous" unit={unit} pop={beside.before} />
+            <Turn testID="work-turn-after" to="next" unit={unit} pop={beside.after} />
           </>
         )}
-        {list && <Turn testID="work-turn-list" word="turnList" to={list} />}
+        {list && (
+          <IconButton
+            act="list"
+            testID="work-turn-list"
+            word={list.count > 1 ? say('asksAll', { count: list.count }) : say('turnList')}
+            short={say('turnListShort')}
+            onPress={() => turnTo(list.pop)}
+          />
+        )}
       </View>
-      <View style={{ marginLeft: 'auto' }}>{children}</View>
+      {act && <View style={{ ...line, marginLeft: 'auto', maxWidth: '100%' }}>{act}</View>}
     </View>
   );
-}
-
-export function Close() {
-  const { open, say } = useScreen();
-  return <Button testID="work-close" label={say('close')} onPress={() => open(null)} />;
 }
 
 // The rows beside one, as pop-ups to turn to.

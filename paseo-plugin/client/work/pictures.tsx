@@ -15,23 +15,28 @@ const inRow = ({ width, height }: Picture['size']) => Math.min(3, Math.max(0.45,
 function Thumb({
   question,
   picture,
+  many,
   onPress,
   hold,
 }: {
   question: Question;
   picture: Picture;
+  // Too many in one row for a word on each.
+  many: boolean;
   onPress: () => void;
   hold: (place: View | null) => void;
 }) {
-  const { colors, say } = useScreen();
+  const { colors, phone, say } = useScreen();
   const { bad, source, spoil } = usePicture(question, picture.index);
   const name = fileName(picture.file);
   const ratio = inRow(picture.size);
+  const worded = phone && !many;
   return (
     <Press
       hold={hold}
       testID={`work-picture-${picture.index}`}
       label={say(bad ? 'pictureBadDoes' : 'pictureDoes', { name })}
+      hint={{ word: say('pictureLarge'), side: 'on' }}
       onPress={onPress}
       hover="transparent"
       style={{ flexGrow: ratio, flexShrink: 1, flexBasis: 0, maxWidth: ratio * 85, minWidth: 0, borderRadius: 6 }}
@@ -50,11 +55,17 @@ function Thumb({
         <View
           aria-hidden
           style={{
-            ...{ position: 'absolute', right: 4, bottom: 4, width: 22, height: 22, borderRadius: 6 },
-            ...{ alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(20,20,19,0.82)' },
+            ...{ position: 'absolute', right: 4, bottom: 4, minWidth: 22, height: 22, borderRadius: 6 },
+            ...{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },
+            ...{ backgroundColor: 'rgba(20,20,19,0.82)', paddingHorizontal: worded ? 6 : 0 },
           }}
         >
           <Icon name={icons.large} size={14} color="#fafafa" />
+          {worded && (
+            <Words as="small" style={{ color: '#fafafa' }}>
+              {say('pictureLarge')}
+            </Words>
+          )}
         </View>
       </View>
       <Words as="small" tone="muted" style={{ marginTop: 4 }}>
@@ -90,6 +101,7 @@ export function Pictures({ question }: { question: Question }) {
               key={picture.key}
               question={question}
               picture={picture}
+              many={row.length > 2}
               onPress={() => show(picture.index)}
               hold={place => places.current.set(picture.index, place)}
             />

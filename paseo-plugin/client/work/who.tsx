@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
+import { icons } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
+import type { Hint, Side } from './hints.tsx';
 import { whoOf } from './model.ts';
 import { Arrow, Press, Words, useScreen } from './parts.tsx';
 
@@ -9,18 +11,22 @@ import { Arrow, Press, Words, useScreen } from './parts.tsx';
 export function Way({
   text,
   to,
+  hint,
   onPress,
   testID,
 }: {
   text: string;
   to: 'talk' | 'right';
+  hint?: Hint;
   onPress: () => void;
   testID?: string;
 }) {
-  const { colors } = useScreen();
+  const { colors, phone, say } = useScreen();
   return (
     <Press
       testID={testID}
+      label={hint?.word}
+      hint={hint}
       reach={10}
       onPress={onPress}
       hover={colors.surface2}
@@ -33,7 +39,10 @@ export function Way({
         {text}
       </Words>
       {to === 'talk' ? (
-        <Icon name="MessageSquare" size={13} color={colors.foregroundMuted} />
+        <>
+          <Icon name={icons.talk} size={14} color={colors.foregroundMuted} />
+          {phone && <Words as="note">{say('goToShort')}</Words>}
+        </>
       ) : (
         <Arrow to="right" style={{ height: 20 }} />
       )}
@@ -43,7 +52,7 @@ export function Way({
 
 // An agent by its name: a press goes to its conversation. One that is gone, or that no record names, is plain text that
 // says so.
-export function Who({ by, gone }: { by: string | null; gone: string }) {
+export function Who({ by, gone, side = 'above' }: { by: string | null; gone: string; side?: Side }) {
   const { say, work } = useScreen();
   const { openAgent } = useAnswering();
   const name = whoOf(work, by);
@@ -56,7 +65,15 @@ export function Who({ by, gone }: { by: string | null; gone: string }) {
   }
   const text = name ?? say('anAgent');
   if (!openAgent) return <Words as="note">{text}</Words>;
-  return <Way testID="work-who" to="talk" text={text} onPress={() => openAgent(by)} />;
+  return (
+    <Way
+      testID="work-who"
+      to="talk"
+      text={text}
+      hint={{ word: say('goTo', { name: text }), side }}
+      onPress={() => openAgent(by)}
+    />
+  );
 }
 
 // The small line under the title of a pop-up, when it holds something he can press.

@@ -3,7 +3,8 @@ import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Step } from '../../shared/work.ts';
 import { useNext } from './answering.tsx';
-import { Close, FootBar, PopView, besideOf } from './frame.tsx';
+import { IconButton } from './acts.tsx';
+import { PopView, besideOf } from './frame.tsx';
 import { servedBy } from './served.ts';
 import {
   ago,
@@ -29,7 +30,6 @@ import { askedBy, inTurn, movesOf, piecesOf, type Piece, type State } from './vi
 import { AskBlock, useAsked } from './waiting-list.tsx';
 import { Way, Who } from './who.tsx';
 import type { Word } from './words.ts';
-import { Button } from './writing.tsx';
 
 // Its state in the first line under the name, with its mark and what goes with it.
 function Standing({ mark, text, tone, more }: { mark?: ReactNode; text: string; tone?: Tone; more?: string | false }) {
@@ -175,7 +175,7 @@ function Whole({ piece, stuck }: { piece: Piece & { unit: { kind: 'purpose' } };
         {now && (doing || piece.state !== 'his') && <Fact label={say('nowDoing')}>{doing ?? say('noDoing')}</Fact>}
         <For piece={piece} />
         <Fact label={say('who')}>
-          <Who by={row.by} gone={say(row.by ? 'moverGone' : 'notWritten')} />
+          <Who side="right" by={row.by} gone={say(row.by ? 'moverGone' : 'notWritten')} />
         </Fact>
       </Known>
       <Group text={say('stepsTitle')}>
@@ -211,18 +211,24 @@ export function WorkView({ whole }: { whole: Unit }) {
         unit.kind === 'purpose' && say('stepsOfDone', { all, done }),
         say('lastMove', { time: whenOf(lastOf(unit), work.at, say) }),
       ]}
-      foot={
-        <FootBar
-          unit="unitWork"
-          beside={besideOf(
-            now,
-            now.findIndex(entry => entry.unit.id === id),
-            pieceAsPop,
-          )}
-        >
-          {alone ? <Close /> : <Button testID="work-only-this" label={say('only')} onPress={goThere} />}
-        </FootBar>
-      }
+      foot={{
+        unit: 'unitWork',
+        beside: besideOf(
+          now,
+          now.findIndex(entry => entry.unit.id === id),
+          pieceAsPop,
+        ),
+        act: !alone && (
+          <IconButton
+            shown
+            act="only"
+            testID="work-only-this"
+            word={say('onlyDoes')}
+            short={say('only')}
+            onPress={goThere}
+          />
+        ),
+      }}
     >
       <Now piece={piece} stuck={stuck} />
       {unit.kind === 'purpose' && <Whole piece={{ ...piece, unit }} stuck={stuck} />}

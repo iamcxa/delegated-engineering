@@ -1,13 +1,13 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import { openExternalUrl, useWorkspace, useWorkspaceLayout } from '@getpaseo/plugin/client';
-import { copyText } from '@getpaseo/plugin/client/ui';
+import { View } from 'react-native';
 import type { Question } from '../../shared/work.ts';
-import { Close, FootBar, PopView } from './frame.tsx';
+import { CopyButton } from './acts.tsx';
+import { PopView } from './frame.tsx';
 import { askedName } from './model.ts';
 import { Words, useLit, useScreen, type FilePlace, type Pop } from './parts.tsx';
 import { Fact, Row, type Bit } from './rows.tsx';
 import type { Word } from './words.ts';
-import { Button } from './writing.tsx';
 
 type Files = {
   isOpen: (place: FilePlace) => boolean;
@@ -101,7 +101,14 @@ export function FileRow({
         ...bits,
       ]}
       lit={inFront(place) && lit}
-      {...(trouble ? { pop } : { onPress: go, away: true })}
+      trail={
+        trouble === 'fileTooBig' && (
+          <Words as="note" tone="muted">
+            {say('seePlace')}
+          </Words>
+        )
+      }
+      {...(trouble ? { pop } : { onPress: go, to: url ? 'outside' : 'beside' })}
     />
   );
 }
@@ -109,27 +116,21 @@ export function FileRow({
 const fileAddress = (path: string) => `file://${path.split('/').map(encodeURIComponent).join('/')}`;
 export function FileView({ name, about, place }: Extract<Pop, { kind: 'file' }>) {
   const { say } = useScreen();
-  const [copied, setCopied] = useState<'copied' | 'notCopied'>();
   const { open, path, too_big } = place;
   const trouble = troubleOf(place) ?? 'fileGone';
-  const copy = () =>
-    void copyText(fileAddress(open ?? '')).then(
-      () => setCopied('copied'),
-      () => setCopied('notCopied'),
-    );
   return (
-    <PopView
-      title={name}
-      bits={[about]}
-      foot={
-        <FootBar>
-          {too_big && open && <Button testID="work-copy" label={say(copied ?? 'copyAddress')} onPress={copy} />}
-          <Close />
-        </FootBar>
-      }
-    >
+    <PopView title={name} bits={[about]}>
       <Words>{say(too_big ? 'fileTooBigHow' : trouble)}</Words>
-      <Fact label={say('fileAt')}>{open ?? path ?? say('notWritten')}</Fact>
+      <Fact label={say('fileAt')}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Words as="note" style={{ flex: 1 }}>
+            {open ?? path ?? say('notWritten')}
+          </Words>
+          {too_big && open && (
+            <CopyButton testID="work-copy" side="above" text={fileAddress(open)} does="copyAddress" />
+          )}
+        </View>
+      </Fact>
     </PopView>
   );
 }

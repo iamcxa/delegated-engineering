@@ -54,7 +54,7 @@ export function Row({
   trail,
   pop,
   onPress,
-  away,
+  to = 'right',
   lit,
   testID,
 }: {
@@ -66,7 +66,8 @@ export function Row({
   trail?: ReactNode;
   pop?: Pop;
   onPress?: () => void;
-  away?: boolean;
+  // Where a press leads: into the pop-up, or out of the pane.
+  to?: 'right' | 'beside' | 'outside';
   lit?: ViewStyle | false;
   testID?: string;
 }) {
@@ -90,7 +91,7 @@ export function Row({
         </View>
       </View>
       {trail}
-      {press && <Arrow to={away ? 'away' : 'right'} />}
+      {press && <Arrow to={to} />}
     </>
   );
   return (
@@ -130,14 +131,16 @@ export function QuestionRow({
   );
 }
 
-// The one line of a block to all of what it counts; `note` says what of it does not stand above.
+// The one line of a block to all of what it counts; `note` says what of it does not stand above. `to`: it shows more in
+// its place, or less.
 export function AllLine({
   text,
   note,
+  to,
   pop,
   onPress,
   testID,
-}: { text: string; note?: string; testID: string } & (
+}: { text: string; note?: string; to?: 'down' | 'up'; testID: string } & (
   | { pop: Pop; onPress?: undefined }
   | { pop?: undefined; onPress: () => void }
 )) {
@@ -147,8 +150,9 @@ export function AllLine({
       testID={testID}
       onPress={onPress ?? (() => open(pop))}
       hover={colors.surface2}
-      style={{ ...rowStyle, gap: 12, ...(!wide && { flexDirection: 'column', gap: 0 }) }}
+      style={{ ...rowStyle, gap: to ? 6 : 12, ...(!wide && !to && { flexDirection: 'column', gap: 0 }) }}
     >
+      {to && <Arrow to={to} style={{ height: 20 }} />}
       <Words as="note" tone="soft" style={{ flexShrink: note && wide ? 0 : 1 }}>
         {text}
       </Words>
@@ -217,7 +221,7 @@ export function Folded({
   return (
     <View>
       <Press testID={testID} open={shown} onPress={() => setShown(!shown)} hover="transparent" style={foldLine}>
-        <Arrow to={shown ? 'down' : 'right'} style={{ height: 20, marginLeft: -4 }} />
+        <Arrow to={shown ? 'up' : 'down'} style={{ height: 20, marginLeft: -4 }} />
         <Words as="note" tone="soft">
           {label}
         </Words>
@@ -228,13 +232,8 @@ export function Folded({
 }
 
 export function More({ left, step, show }: { left: number; step: number; show: (count: number) => void }) {
-  const { colors, say } = useScreen();
+  const { say } = useScreen();
   if (left <= 0) return null;
-  return (
-    <Press testID="work-more" onPress={() => show(step)} hover={colors.surface2} style={rowStyle}>
-      <Words as="note" tone="soft">
-        {say('more', { count: Math.min(left, step), left })}
-      </Words>
-    </Press>
-  );
+  const text = say('more', { count: Math.min(left, step), left });
+  return <AllLine testID="work-more" to="down" text={text} onPress={() => show(step)} />;
 }

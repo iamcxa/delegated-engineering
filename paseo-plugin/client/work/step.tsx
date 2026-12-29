@@ -1,8 +1,7 @@
 import { Fragment, type ReactNode } from 'react';
 import { View } from 'react-native';
 import type { Step, Work } from '../../shared/work.ts';
-import { Button } from './writing.tsx';
-import { FootBar, PopView, besideOf } from './frame.tsx';
+import { PopView, besideOf } from './frame.tsx';
 import { ActivityRow, OutputRow } from './lists.tsx';
 import {
   ago,
@@ -26,7 +25,7 @@ import { AllLine, Fact, Group } from './rows.tsx';
 import { useKept } from './stack.tsx';
 import { inTurn, type Row } from './view.ts';
 import { AskBlock, useAsked } from './waiting-list.tsx';
-import { Who } from './who.tsx';
+import { Way, Who } from './who.tsx';
 import type { Say, Word } from './words.ts';
 
 // What stands at the time of an entry: how long ago it began and how long it took; of the newest, what holds it.
@@ -145,6 +144,7 @@ function Timeline({ step }: { step: Step }) {
         <View style={{ marginTop: 8 }}>
           <AllLine
             testID="work-line-all"
+            to={all ? 'up' : 'down'}
             text={all ? say('lineLess') : say('lineEarlier', { count: rows.length - few })}
             onPress={() => setAll(!all)}
           />
@@ -213,7 +213,7 @@ export function Facts({ step, stands }: { step: Step; stands?: boolean }) {
       )}
       <Flow step={step} />
       <Fact label={say('who')}>
-        <Who by={step.by} gone={say(step.by ? 'moverGone' : 'notWritten')} />
+        <Who side="right" by={step.by} gone={say(step.by ? 'moverGone' : 'notWritten')} />
       </Fact>
       <Fact label={say('took')}>{took(step, work, say)}</Fact>
     </>
@@ -305,11 +305,20 @@ export function StepView({ found }: { found: Found }) {
     <PopView
       title={nameOf(step)}
       bits={[step.id, ...bitsOf(step).slice(0, ['queued', 'paused'].includes(step.state) ? 2 : 1), begun]}
-      foot={
-        <FootBar unit="unitStep" beside={beside}>
-          <Button testID="work-whole" label={say('seeWork')} onPress={() => open({ kind: 'work', id: at.id })} />
-        </FootBar>
-      }
+      foot={{
+        unit: 'unitStep',
+        beside,
+        act: (
+          <View style={{ paddingHorizontal: 6 }}>
+            <Way
+              testID="work-whole"
+              to="right"
+              text={say('seeWork')}
+              onPress={() => open({ kind: 'work', id: at.id })}
+            />
+          </View>
+        ),
+      }}
     >
       <AskBlock questions={waits} />
       <StepBody found={found}>

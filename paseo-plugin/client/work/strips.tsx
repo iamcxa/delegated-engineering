@@ -2,12 +2,12 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Animated, Easing, View } from 'react-native';
 import { boxOf, holdFor, idIn, type Given } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
+import { IconButton } from './acts.tsx';
 import { useAnswering, type Pressed } from './answering.tsx';
 import { useShow } from './frame.tsx';
 import { Words, faded, useScreen } from './parts.tsx';
 import { asItIs } from './whose.ts';
 import type { Word } from './words.ts';
-import { Button } from './writing.tsx';
 
 const seconds = holdFor / 1000;
 
@@ -67,12 +67,15 @@ function Line({
 // reply that took long made it shorter than it is, and a quicker one may say so later.
 export function Held({
   text,
+  back,
   left,
   grows,
   onBack,
   testID,
 }: {
   text: string;
+  // What a press on it takes back.
+  back: string;
   left: number;
   grows?: boolean;
   onBack: () => void;
@@ -91,7 +94,15 @@ export function Held({
   if (over === until) return null;
   return (
     <Line testID={testID} text={text} until={until}>
-      <Button height={34} testID={`${testID}-back`} label={say('takeBack')} onPress={onBack} />
+      <IconButton
+        act="undo"
+        look="strip"
+        side="above"
+        testID={`${testID}-back`}
+        word={back}
+        short={say('takeBack')}
+        onPress={onBack}
+      />
     </Line>
   );
 }
@@ -163,6 +174,7 @@ function AnswerStrip({ question, given, way }: { question: Question; given?: Giv
         grows
         testID="work-strip"
         text={say('sentOne', { id, ...heldArgs })}
+        back={say('takeBackOne', { id: question.id })}
         left={leftOf(given.due)}
         onBack={back}
       />
@@ -182,7 +194,17 @@ function AnswerStrip({ question, given, way }: { question: Question; given?: Giv
         </>
       }
     >
-      {over && <Button height={34} testID="work-strip-open" label={say('openOne', { id: question.id })} onPress={go} />}
+      {over && (
+        <IconButton
+          act="open"
+          look="strip"
+          side="above"
+          testID="work-strip-open"
+          word={say('openOne', { id: question.id })}
+          short={say('openShort')}
+          onPress={go}
+        />
+      )}
     </Line>
   );
 }
