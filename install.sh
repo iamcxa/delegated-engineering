@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One line installs delegated-engineering for Claude Code, Blueprint (the blueprint command) and, when Paseo is here, its watcher panel:
+# One line installs delegated-engineering for Claude Code and Codex (each that is on PATH), Blueprint (the blueprint command) and, when Paseo is here, its watcher panel:
 #   curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
 # Running it again updates what is installed. The default channel is de-next from stable. Set DE_CHANNEL=edge for de-edge from next.
 # DE_REF=<tag or branch> pins the plugin and the panel to that revision; a plugin registered at another source is removed and added again.
@@ -9,8 +9,10 @@ set -euo pipefail
 repo=iamcxa/delegated-engineering
 panel=watcher-activity
 
-if ! command -v claude >/dev/null 2>&1; then
-  echo "Claude Code (claude) is not on PATH; install it first: https://claude.com/claude-code" >&2
+has_claude=; command -v claude >/dev/null 2>&1 && has_claude=1
+has_codex=; command -v codex >/dev/null 2>&1 && has_codex=1
+if [ -z "$has_claude$has_codex" ]; then
+  echo "Neither Claude Code (claude) nor Codex (codex) is on PATH; install one of them and run this again." >&2
   exit 1
 fi
 # See docs/adr/0007-two-release-channels.md.
@@ -34,7 +36,7 @@ case "$(uname -s)" in
   *) timer_log= ;;
 esac
 timer_job() {
-  python3 - "$1" "$2" <<'PY'
+  python3 -I - "$1" "$2" <<'PY'
 import shlex, sys
 claude, path = sys.argv[1:]
 q = shlex.quote
@@ -52,7 +54,7 @@ timer_install() {
   case "$(uname -s)" in
     Darwin)
       mkdir -p "$(dirname "$timer_file")" "$(dirname "$timer_log")"
-      python3 - "$timer_file" "$timer_label" "$job" "$timer_log" <<'PY'
+      python3 -I - "$timer_file" "$timer_label" "$job" "$timer_log" <<'PY'
 import plistlib, sys
 path, label, job, log = sys.argv[1:]
 with open(path, "wb") as f:
@@ -66,7 +68,7 @@ PY
       ;;
     Linux)
       mkdir -p "$(dirname "$timer_log")"
-      line=$(python3 - "$job" "$timer_tag" "$timer_log" <<'PY'
+      line=$(python3 -I - "$job" "$timer_tag" "$timer_log" <<'PY'
 import shlex, sys
 job, tag, log = sys.argv[1:]
 text = f"0 * * * * /bin/sh -c {shlex.quote(job)} {tag} >> {shlex.quote(log)} 2>&1"
@@ -101,19 +103,46 @@ timer_remove() {
       ;;
   esac
 }
-registered=$(claude plugin marketplace list --json | python3 -c '
+other_plugin="delegated-engineering@$other_marketplace"
+report() {
+  local label=$1 before=$2 after=$3 version=$4 changed=$5
+  if [ -z "$before" ]; then
+    echo "$label: installed $plugin${version:+ $version}."
+  elif [ "$before" != "$after" ]; then
+    echo "$label: updated $plugin${version:+ to $version}."
+  elif [ -n "$changed" ]; then
+    echo "$label: $plugin $version is installed."
+  else
+    echo "$label: $plugin $version was already up to date; nothing changed."
+  fi
+}
+claude_state() {
+  claude plugin list --json | python3 -I -c '
+import json, sys
+for e in json.load(sys.stdin):
+    if e.get("id") == sys.argv[1] and e.get("scope") == "user":
+        print(e.get("version", ""), e.get("installPath", ""))
+        break
+' "$plugin"
+}
+
+claude_side() {
+before=$(claude_state)
+changed=
+registered=$(claude plugin marketplace list --json | python3 -I -c '
 import json, sys
 entry = next((e for e in json.load(sys.stdin) if e.get("name") == sys.argv[1]), None)
 print("" if entry is None else (entry.get("repo") or "?") + "#" + (entry.get("ref") or ""))
 ' "$marketplace")
 if [ -n "$registered" ] && [ "$registered" != "$repo#$source_ref" ]; then
   claude plugin marketplace remove "$marketplace"
+  changed=1
   printf 'Removed marketplace %s. Reinstall its project-scope plugins and reapply saved plugin options.\n' "$marketplace"
 fi
 claude plugin marketplace add "$repo#$source_ref"
 if [ "$marketplace" = de-edge ]; then
   # Claude Code has no command for auto-update; it reads autoUpdate on the entry in user settings.
-  python3 - "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "$marketplace" <<'PY'
+  python3 -I - "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" "$marketplace" <<'PY'
 import json, sys
 path, name = sys.argv[1:]
 try:
@@ -134,8 +163,7 @@ claude plugin marketplace update "$marketplace"
 claude plugin install "$plugin"
 claude plugin update --scope user "$plugin"
 
-other_plugin="delegated-engineering@$other_marketplace"
-other_installed=$(claude plugin list --json | python3 -c '
+other_installed=$(claude plugin list --json | python3 -I -c '
 import json, sys
 plugin = sys.argv[1]
 entries = json.load(sys.stdin)
@@ -144,15 +172,104 @@ print("yes" if any(e.get("id") == plugin and e.get("scope") == "user" for e in e
 if [ -n "$other_installed" ]; then
   claude plugin uninstall "$other_plugin" --scope user
   printf 'Removed user-scope plugin %s.\n' "$other_plugin"
+  changed=1
 fi
 if [ "$marketplace" = de-edge ]; then
   timer_install
 else
   timer_remove
 fi
+after=$(claude_state)
+report "Claude Code" "$before" "$after" "${after%% *}" "$changed"
+}
+
+# The tree of one Codex plugin install, as a digest: on edge the version stays the same while the files change.
+tree_digest() {
+  python3 -I - "$1" <<'PY'
+import hashlib, os, sys
+digest, found = hashlib.sha256(), False
+for folder, dirs, files in os.walk(sys.argv[1]):
+    dirs[:] = sorted(d for d in dirs if d != ".git")
+    for name in sorted(files):
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                digest.update(os.path.relpath(path, sys.argv[1]).encode() + b"\0" + hashlib.sha256(f.read()).digest())
+            found = True
+print(digest.hexdigest() if found else "")
+PY
+}
+codex_has() {
+  local list
+  list=$(codex plugin list --json) || return
+  python3 -I -c '
+import json, sys
+print("yes" if any(e.get("pluginId") == sys.argv[2] for e in json.loads(sys.argv[1])["installed"]) else "")
+' "$list" "$1"
+}
+codex_side() {
+  before= changed=
+  installed_before=$(codex_has "$plugin")
+  [ -z "$installed_before" ] || before=$(tree_digest "${CODEX_HOME:-$HOME/.codex}/plugins/cache/$marketplace/delegated-engineering")
+  if ! out=$(codex plugin marketplace add "$repo" --ref "$source_ref" --json 2>&1); then
+    if ! grep -q "already added from a different source" <<< "$out"; then
+      printf '%s\n' "$out" >&2
+      return 1
+    fi
+    codex plugin marketplace remove "$marketplace"
+    changed=1
+    codex plugin marketplace add "$repo" --ref "$source_ref" --json >/dev/null
+  fi
+  out=$(codex plugin marketplace upgrade "$marketplace" --json)
+  if ! python3 -I -c 'import json, sys; sys.exit(1 if json.loads(sys.argv[1]).get("errors") else 0)' "$out"; then
+    printf '%s\n' "$out" >&2
+    return 1
+  fi
+  out=$(codex plugin add "$plugin" --json)
+  path=$(python3 -I -c 'import json, sys; print(json.loads(sys.argv[1])["installedPath"])' "$out")
+  version=$(python3 -I -c 'import json, sys; print(json.loads(sys.argv[1])["version"])' "$out")
+  other_installed=$(codex_has "$other_plugin")
+  if [ -n "$other_installed" ]; then
+    codex plugin remove "$other_plugin" >/dev/null
+    printf 'Codex: removed plugin %s.\n' "$other_plugin"
+    changed=1
+  fi
+  after=$(tree_digest "$(dirname "$path")")
+  report Codex "$before" "$after" "$version" "$changed"
+  if [ "$marketplace" = de-edge ]; then
+    echo "Codex: this installer sets up no automatic update for Codex; run it again to update."
+  fi
+  printf '%s\n' "$path" > "$codex_path_file"
+}
+
+failed=
+codex_path_file=$(mktemp)
+finish() {
+  status=$?
+  rm -f "$codex_path_file"
+  if [ -n "$failed" ]; then
+    echo "Failed: $failed. See the error above, then run this again." >&2
+    exit 1
+  fi
+  exit "$status"
+}
+trap finish EXIT
+claude_ok= codex_ok=
+if [ -n "$has_claude" ]; then
+  set +e; (set -e; claude_side); status=$?; set -e
+  if [ "$status" = 0 ]; then claude_ok=1; else failed="Claude Code"; echo "Claude Code: failed." >&2; fi
+else
+  echo "Claude Code: skipped (claude is not on PATH)."
+fi
+if [ -n "$has_codex" ]; then
+  set +e; (set -e; codex_side); status=$?; set -e
+  if [ "$status" = 0 ]; then codex_ok=1; else failed="${failed:+$failed and }Codex"; echo "Codex: failed." >&2; fi
+else
+  echo "Codex: skipped (codex is not on PATH)."
+fi
 
 user_install() {
-  claude plugin list --json | python3 -c '
+  claude plugin list --json | python3 -I -c '
 import json, os, shlex, sys
 target, plugin = sys.argv[1:]
 entries = [e for e in json.load(sys.stdin) if e["id"] == plugin]
@@ -166,13 +283,12 @@ if not paths:
 print(paths[0])
 ' "$1" "$plugin"
 }
-installed=
-if [ -n "${DE_PROJECT:-}" ]; then
+if [ -n "${DE_PROJECT:-}" ] && [ -n "$claude_ok$codex_ok" ]; then
   if ! target=$(cd "$DE_PROJECT" 2>/dev/null && pwd -P); then
     echo "DE_PROJECT is not a folder: $DE_PROJECT" >&2
     exit 1
   fi
-  installed=$(user_install "$target")
+  if [ -n "$claude_ok" ]; then installed=$(user_install "$target"); else installed=$(cat "$codex_path_file"); fi
   "$installed/bin/de" pages write "$target"
 fi
 

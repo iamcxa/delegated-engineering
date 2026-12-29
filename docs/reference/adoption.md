@@ -49,7 +49,7 @@ An edge install also adds one user-level timer that updates `de-edge` every hour
 | `paseo-plugin/` | the Paseo panel plugin `watcher-activity`; not described here |
 | `blueprint-plugin/` | the Paseo plugin `blueprint`: each agent's Blueprint card in a side pane, a center tab and a composer pill; not described here |
 | `product-map/` | Blueprint, a separate Node package with its own `install.sh` and changelog |
-| `install.sh` | one-line install of the plugin, Blueprint and, when `paseo` is on PATH, the panel |
+| `install.sh` | one-line install of the plugin for Claude Code and Codex, Blueprint and, when `paseo` is on PATH, the panel |
 
 The Claude manifest lists the folders `workflows/*/skills/`, `watcher/skills/`, `extensions/adr/skills/`, `extensions/anchor/skills/` and `skills/`; the Codex manifest lists the same except `skills/`.
 
@@ -76,7 +76,7 @@ To upgrade, update the plugin and rewrite the pages in one line:
 
     curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | DE_PROJECT=<path of the project> bash
 
-Then commit the settings file and the pages. After editing a setting, `<plugin installPath>/bin/de pages write <path>` rewrites the pages without an upgrade (`claude plugin list --json` shows the `installPath`). The first run on a project without the settings file writes it from the `state:` and `extensions:` lines of the existing pages; each page also gains a `generated-from:` line.
+With Codex and no Claude Code on PATH, the pages are written from the Codex install. Then commit the settings file and the pages. After editing a setting, `<plugin installPath>/bin/de pages write <path>` rewrites the pages without an upgrade (`claude plugin list --json` shows the `installPath`). The first run on a project without the settings file writes it from the `state:` and `extensions:` lines of the existing pages; each page also gains a `generated-from:` line.
 
 An upgrade always overwrites the five pages. A page that was edited by hand, or written by a release this project never recorded, is first copied to `.delegated-engineering-backup/<UTC time>/<w>.README.md`, and `de pages write` prints the page, its backup path and its first differing line; the backup folder ignores itself (it holds a `.gitignore` of `*`), so git never lists it. The rewritten pages and `.delegated-engineering.yaml` are not committed: commit them on their own, before other work, as the command's last line says. Move what you need out of the backup into `.delegated-engineering.yaml` or back into the source repository. Only `state` and `extensions` survive in the settings: a changed `trunk:`, `adr-path:` or `migrations-path:` line is replaced by the plugin's, and it is in the backup. `--force` is accepted and does nothing ([de-command.md](de-command.md)).
 
