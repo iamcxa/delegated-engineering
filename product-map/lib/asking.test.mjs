@@ -93,7 +93,7 @@ test('another board with nothing selected is another subject, and a question nam
   assert.deepEqual([box.now.words, box.now.failed.why], ['and now', 'other-map'])
 })
 
-test('the page asks before it is left while there are words or a question that can be taken back, and a question goes out all the same', async () => {
+test('the page asks before it is left while there are words or a question without an answer, and a question goes out all the same', async () => {
   const box = await openBox()
   assert.equal(leaves(), true)
   await box.act(() => box.now.write('a draft'))
@@ -103,6 +103,67 @@ test('the page asks before it is left while there are words or a question that c
   await box.act(() => window.dispatchEvent(new Event('pagehide')))
   assert.deepEqual(box.sent.map(({ question, keepalive }) => [question, keepalive]), [['a draft', true]])
   assert.equal(leaves(), true)
+  let answer
+  box.answers.push(new Promise((done) => { answer = done }))
+  await box.ask('on its way')
+  await box.pass(5000)
+  assert.deepEqual([box.sent.length, leaves()], [2, false])
+  await box.act(() => answer(Response.json({ id: 'main', name: 'Main' })))
+  assert.equal(leaves(), true)
+})
+
+// `before`: the box as it was drawn last when the answer came in.
+for (const [does, run, stays] of [
+  ['closes the box', ({ before }) => before.close(), ['why', 'A', 'unsure']],
+  ['moves the words', ({ before }) => before.move(), ['why', 'B', undefined]],
+  ['writes on', ({ now }) => now.write(`${now.words} now`), ['why now', 'A', 'unsure']],
+]) {
+  test(`words that come back are not lost when the person ${does} at that moment`, async () => {
+    const box = await openBox()
+    let answer
+    box.answers.push(new Promise((done) => { answer = done }))
+    await box.ask('why')
+    await box.pass(5000)
+    await box.select(other)
+    box.before = box.now
+    await box.act(async () => { answer(new Response('', { status: 502 })); await new Promise(setImmediate); run(box) })
+    await box.act(() => box.now.show())
+    assert.deepEqual([box.now.words, box.now.kept.name, box.now.failed?.why], stays)
+  })
+}
+
+test('the warning that a question may have gone out stays with its words until they are sent again or emptied', async () => {
+  const box = await openBox(), failed = () => box.now.failed?.why
+  box.answers.push(new Response('', { status: 502 }))
+  await box.ask('why')
+  await box.pass(5000)
+  await box.act(() => box.now.close())
+  await box.act(() => box.now.show())
+  assert.deepEqual([box.now.words, failed()], ['why', 'unsure'])
+  await box.act(() => box.now.send())
+  assert.equal(failed(), undefined)
+  // Taken back, they were not sent again.
+  await box.act(() => box.now.takeBack())
+  assert.deepEqual([box.now.words, failed()], ['why', 'unsure'])
+  await box.act(() => box.now.write(''))
+  assert.equal(failed(), undefined)
+})
+
+test('a question taken back beside words with a warning does not take the warning away', async () => {
+  const box = await openBox()
+  let answer
+  box.answers.push(new Promise((done) => { answer = done }))
+  await box.ask('why')
+  await box.pass(5000)
+  await box.select(other)
+  await box.act(() => box.now.write('about B'))
+  await box.act(() => answer(new Response('', { status: 502 })))
+  await box.act(() => box.now.write(''))
+  await box.select(first)
+  await box.ask('and how')
+  await box.act(() => box.now.resume(0))
+  await box.act(() => box.now.takeBack())
+  assert.deepEqual([box.now.words, box.now.failed?.why, box.now.aside.map(({ words }) => words)], ['why', 'unsure', ['and how']])
 })
 
 test('only a known refusal is headed as not sent', async () => {

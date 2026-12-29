@@ -3,14 +3,14 @@ import { realpathSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { inAgentShell, load, printed, quote, standing } from '../cli/blueprint.mjs'
 
-type Ran = { missing?: boolean; exit?: number | null; out: string }
+type Ran = { missing?: boolean; exit?: number | null; out: string; said?: string }
 const paseo = (args: string[], words = '') => new Promise<Ran>(done => {
  const child = spawn(process.env.PASEO_CLI || 'paseo', [...args, '--json'], { timeout: 20_000 })
- let out = ''
+ let out = '', said = ''
  child.stdout.on('data', data => { out += data })
- child.stderr.resume()
+ child.stderr.on('data', data => { said += data })
  child.on('error', () => done({ missing: true, out }))
- child.on('close', exit => done({ exit, out }))
+ child.on('close', exit => done({ exit, out, said }))
  // It may end before it has read them.
  child.stdin.on('error', () => {})
  child.stdin.end(words)
@@ -29,15 +29,16 @@ export async function whoAnswers(file: string) {
  // A message from here reads as typed by the person, so only a service that `blueprint start` started in their own terminal sends one.
  if (process.env.BLUEPRINT_OWN_TERMINAL !== '1' || inAgentShell()) return { why: 'not-yours', command: `${command(file)} stop && ${command(file)} start` }
  const list = (...more: string[]) => paseo(['ls', '--global', '--label', 'seat=main-fo', ...more])
- // An older Paseo does not know this flag and stops.
- const [listed, daemon] = await Promise.all([list('--background').then(all => all.exit ? list() : all), paseo(['daemon', 'status'])])
+ const [all, daemon] = await Promise.all([list('--background'), paseo(['daemon', 'status'])])
+ // An older Paseo does not know this flag. What it lists may lack the officer of this project, so nobody else is named from it.
+ const older = Boolean(all.exit && all.said?.includes("unknown option '--background'")), listed = older ? await list() : all
  if (listed.missing) return { why: 'no-paseo' }
  if (listed.exit !== 0) return { why: 'paseo-off' }
  const agents: { id: string; name: string; status: string; cwd: string }[] = JSON.parse(listed.out)
  const [mapIn, ...theirs] = await Promise.all([dirname(file), ...agents.map(({ cwd }) => cwd)].map(repositories))
  const project = mapIn.find(one => theirs.some(all => all.includes(one)))
- const own = agents.filter((_, at) => project && theirs[at].includes(project)), asked = own.length ? own : agents
- if (asked.length !== 1) return { why: asked.length ? 'several' : 'nobody' }
+ const own = agents.filter((_, at) => project && theirs[at].includes(project)), asked = own.length || older ? own : agents
+ if (asked.length !== 1) return { why: asked.length ? 'several' : older ? 'old-paseo' : 'nobody' }
  const [{ id, name, status }] = asked
  let server: string | undefined
  try { server = JSON.parse(daemon.out).serverId } catch {}

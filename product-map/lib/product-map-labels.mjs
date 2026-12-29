@@ -496,6 +496,7 @@ export const LABELS = {
   'ask.why.other-map': { 'zh-TW': '這個網址現在是另一張地圖的白板，所以不送。先把你寫的抄下來，再重新整理這一頁。', en: 'Another map stands at this address now, so nothing is sent. Copy your words, then reload this page.' },
   'ask.why.no-paseo': { 'zh-TW': '這台電腦上找不到 Paseo 的指令，沒有路可以送。', en: 'The Paseo command is not on this computer, so there is no way to send.' },
   'ask.why.paseo-off': { 'zh-TW': '現在連不到 Paseo。打開它，再回來問。', en: 'Paseo does not answer now. Open it, then ask again.' },
+  'ask.why.old-paseo': { 'zh-TW': '這台電腦上的 Paseo 太舊，看不到在背景工作的主統籌，而這張地圖的專案裡沒看到別的，所以不送。更新 Paseo，再回來問。', en: 'This Paseo is too old to show agents in the background, and it shows no main first officer for the project of this map, so nothing is sent. Update Paseo, then ask again.' },
   'ask.why.nobody': { 'zh-TW': '現在沒有主統籌可以問。', en: 'There is no main first officer to ask now.' },
   'ask.why.several': { 'zh-TW': '有不只一個主統籌，不知道該問哪一個，所以不送。', en: 'There is more than one main first officer. It is not clear whom to ask, so nothing is sent.' },
   'ask.why.other': { 'zh-TW': '主統籌剛換了人。看一下現在是誰，再送一次。', en: 'The main first officer has just changed. See who it is now, then send again.' },

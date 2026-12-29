@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { post } from './looking'
 import { MapButton, MapPanel, MapPanelHeader, MapTextArea, useMapT } from './ProductMapUI'
 import type { LabelKey } from '../../lib/product-map-labels.mjs'
@@ -9,9 +10,9 @@ export type About = { board: string; key: string; what: string; kind: string; na
 type Then = About & { look: unknown; map?: string }
 // Who gets it, or why nobody does.
 type Whom = { id?: string; name?: string; busy?: boolean; link?: string; why?: string; command?: string }
-type Asked = { words: string; about: Then; to: string }
-// Words stay with the thing they were begun on, as it was then. `failed`: why they came back.
+// Words stay with the thing they were begun on, as it was then. `failed`: why they came back; it stays with them too.
 type Draft = { words: string; about?: Then; failed?: Whom }
+type Asked = { words: string; about: Then; to: string; failed?: Whom }
 const same = (one?: About, other?: About) => one?.board === other?.board && one?.key === other?.key
 // As long as the line of .map-toast-countdown runs.
 const HOLD = 5000
@@ -22,7 +23,7 @@ export function useAsking(about: () => About, look: () => unknown, map?: string)
  const [open, setOpen] = useState(false)
  // `aside`: words that came back while he had begun on something else.
  const [{ draft, aside }, setText] = useState<{ draft: Draft; aside: Draft[] }>({ draft: { words: '' }, aside: [] })
- const { words, about: kept, failed } = draft, setDraft = (draft: Draft) => setText(({ aside }) => ({ draft, aside }))
+ const { words, about: kept, failed } = draft, change = (to: (draft: Draft) => Draft) => setText(({ draft, aside }) => ({ draft: to(draft), aside }))
  const [whom, setWhom] = useState<Whom>()
  const [held, setHeld] = useState<Asked>()
  const [sending, setSending] = useState<Asked>()
@@ -43,7 +44,7 @@ export function useAsking(about: () => About, look: () => unknown, map?: string)
  }, [open, find])
 
  const back = ({ words, about }: Asked, failed?: Whom) => {
-  setText(({ draft, aside }) => draft.words.trim() && !same(draft.about, about)
+  setText(({ draft, aside }) => draft.words.trim() && (draft.failed || !same(draft.about, about))
    ? { draft, aside: [...aside, { words, about, failed }] }
    : { draft: { words: [words, draft.words].filter(text => text.trim()).join('\n'), about, failed }, aside })
   setOpen(true)
@@ -57,14 +58,18 @@ export function useAsking(about: () => About, look: () => unknown, map?: string)
    // An answer of 500 and more says nothing about what happened before it.
    answer = response.ok ? await response.json() : { why: response.status === 409 ? 'other-map' : response.status < 500 ? 'not-sent' : 'unsure' }
   } catch { answer = { why: 'unsure' } }
-  setHeld(current => current === asked ? undefined : current)
-  if (answer.why) { back(asked, answer); void find() } else setTold({ ...asked, ...answer })
+  // Drawn at once: what he does next is done to what he sees.
+  flushSync(() => {
+   setHeld(current => current === asked ? undefined : current)
+   if (answer.why) back(asked, answer); else setTold({ ...asked, ...answer })
+  })
+  if (answer.why) void find()
  }
  const send = () => {
   if (!words.trim() || !whom?.id || held) return
-  const here = now(), asked = { words: words.trim(), about: kept && !same(kept, here) ? kept : here, to: whom.id }
+  const here = now(), asked = { words: words.trim(), about: kept && !same(kept, here) ? kept : here, to: whom.id, failed }
   waiting.current = { asked, timer: window.setTimeout(() => void deliver(asked), HOLD) }
-  setHeld(asked); setTold(undefined); setDraft({ words: '' })
+  setHeld(asked); setTold(undefined); change(() => ({ words: '' }))
  }
  const takeBack = () => {
   if (!waiting.current) return
@@ -72,7 +77,7 @@ export function useAsking(about: () => About, look: () => unknown, map?: string)
   window.clearTimeout(timer)
   waiting.current = undefined
   setHeld(undefined)
-  back(asked)
+  back(asked, asked.failed)
  }
  // He was told that it goes after five seconds, so it goes too when he closes the page before.
  useEffect(() => {
@@ -88,7 +93,9 @@ export function useAsking(about: () => About, look: () => unknown, map?: string)
   return () => { window.removeEventListener('pagehide', leave); leave() }
  }, [])
  // It can be taken back only while it waits here.
- const waits = held !== sending, unsent = Boolean(words.trim() || aside.length || held && waits)
+ const waits = held !== sending
+ // On its way it may still come back, and only to this page.
+ const unsent = Boolean(words.trim() || aside.length || held)
  useEffect(() => {
   if (!unsent) return
   const stay = (event: BeforeUnloadEvent) => event.preventDefault()
@@ -97,12 +104,12 @@ export function useAsking(about: () => About, look: () => unknown, map?: string)
  }, [unsent])
  return {
   open, words, kept, aside, whom, held, told, failed, waits, send, takeBack,
-  write: (text: string) => setDraft(text.trim() ? { ...draft, words: text, about: kept ?? now() } : { words: text }),
-  move: () => setDraft({ ...draft, about: now() }),
+  write: (text: string) => change(draft => text.trim() ? { ...draft, words: text, about: draft.about ?? now() } : { words: text }),
+  move: () => change(({ words }) => ({ words, about: now() })),
   // What stands in the box changes places with it.
   resume: (at: number) => setText(({ draft, aside }) => ({ draft: aside[at], aside: aside.flatMap((one, n) => n !== at ? [one] : draft.words.trim() ? [draft] : []) })),
   show: () => setOpen(true),
-  close: () => { setOpen(false); setTold(undefined); setDraft({ ...draft, failed: undefined }) },
+  close: () => { setOpen(false); setTold(undefined) },
  }
 }
 type Asking = ReturnType<typeof useAsking>

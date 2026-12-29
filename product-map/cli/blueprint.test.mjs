@@ -1879,7 +1879,8 @@ test('a question from the board goes to the one main first officer of the map wi
   writeFileSync(paseo, `#!${process.execPath}
 import { readFileSync, writeFileSync } from 'node:fs'
 const [command, id, ...flags] = process.argv.slice(2), now = JSON.parse(readFileSync(${JSON.stringify(said)}, 'utf8')), all = flags.includes('--background')
-if (now.exit || (command === 'ls' && all && now.older)) process.exit(1)
+if (command === 'ls' && all && now.older) { console.error("error: unknown option '--background'"); process.exit(1) }
+if (now.exit || (command === 'ls' && all && now.unlisted)) process.exit(1)
 if (command === 'send' && now.fails) { console.log(JSON.stringify({ error: { code: now.fails } })); process.exit(1) }
 if (command === 'ls') console.log(JSON.stringify(now.agents.filter(({ background }) => all || !background)))
 if (command === 'daemon') console.log('{"serverId":"srv_x"}')
@@ -1926,7 +1927,9 @@ if (command === 'send') writeFileSync(${JSON.stringify(said)}, JSON.stringify({ 
 
   paseoSays({ agents: [far] })
   assert.equal((await asks()).id, 'far')
-  for (const [now, why] of [[{ agents: [far, { ...far, id: 'third' }] }, 'several'], [{ agents: [near, { ...near, id: 'third' }] }, 'several'], [{ agents: [] }, 'nobody'], [{ exit: 1 }, 'paseo-off']]) {
+  for (const [now, why] of [[{ agents: [far, { ...far, id: 'third' }] }, 'several'], [{ agents: [near, { ...near, id: 'third' }] }, 'several'], [{ agents: [] }, 'nobody'], [{ exit: 1 }, 'paseo-off'],
+    // The officer of the map works in the background, and only the short list, without it, is to be had.
+    [{ agents: [far, { ...near, background: true }], unlisted: true }, 'paseo-off'], [{ agents: [far, { ...near, background: true }], older: true }, 'old-paseo']]) {
     paseoSays(now)
     assert.deepEqual([(await asks()).why, (await ask('near')).why, sent()], [why, why, undefined])
   }
