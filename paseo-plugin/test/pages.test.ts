@@ -28,9 +28,14 @@ test('a page leads back to the two before it, never to one twice, and to the lis
   const list: Pop = { kind: 'asks' };
   assert.deepEqual(names(wentOn(open(work('a'), list, work('q')), work('r'))), ['work a', 'asks', 'work r']);
   assert.deepEqual(names(wentOn(open(work('a'), list, work('q')), null)), ['work a']);
+  assert.deepEqual(
+    names(wentOn(open(work('a'), list, work('q')), null, true)),
+    ['work a', 'asks'],
+    'others wait there',
+  );
   // The next one may be the page he came from: he is back on it, as he left it.
   for (const next of [wentOn, turnedTo]) {
-    const back = next(open(work('q'), list, work('r')), work('q'));
+    const back: Entry[] = next(open(work('q'), list, work('r')), work('q'));
     assert.deepEqual([names(back), back[0].kept.y], [['work q'], 7]);
   }
 });
@@ -142,7 +147,7 @@ test('the talks and their filter name an agent as a question does', async () => 
 });
 
 test('an entry of a run that is over is marked, because its number was given again since', () => {
-  const made = { id: 'A1', at: at(1), text: 'sanded', ticket: 'T01' };
+  const made = { id: 'A1', at: at(1), by: null, text: 'sanded', ticket: 'T01' };
   const steps = [stepOf('done', { id: 'T01', activity: [made] })];
   const past = (finished: string | null) => {
     const work = workOf({ purposes: [{ ...purposeOf('shed', steps), activity: [made], finished }] });

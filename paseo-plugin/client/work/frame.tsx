@@ -16,8 +16,9 @@ type Frame = {
   at?: Pop['kind'];
   stood?: RefObject<boolean>;
   brief: (pop: Pop) => string;
-  // Another one in the place of this, or with none back to what this one stood on. `on`: what that is.
-  goOn: (pop: Pop | null) => void;
+  // Another one in the place of this, or with none back to what this one stood on. `left`: others wait in the list of
+  // them. `on`: what it stood on.
+  goOn: (pop: Pop | null, left: boolean) => void;
   on?: Pop['kind'];
   // How far down this one is.
   scrolled?: RefObject<number>;
