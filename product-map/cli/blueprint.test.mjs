@@ -1657,17 +1657,19 @@ const offline = (mapFile, ...args) => starmap('--map', mapFile, '--service', dea
 
 test('a sandbox that blocks the connection proves nothing about a canvas: no command writes, with a canvas and without one', () => {
   const blocked = `data:text/javascript,${encodeURIComponent("globalThis.fetch = async () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error(), { code: 'EPERM' }) }) }")}`
+  const inSandbox = (...args) => parsed(spawnSync(process.execPath, ['--import', blocked, script, ...args], { encoding: 'utf8' }))
   const none = join(dir, 'no-canvas.json')
   writeFileSync(none, JSON.stringify(svcModel))
   for (const [service, mapFile] of [[main.service, main.mapFile], [deadService, none]]) {
     const before = bytes(mapFile)
     for (const given of [['add', '--parent', 'star', '--text', 'In a sandbox', '--key', 'sandbox', '--apply'], ['depend', 's1', 's2'], ['start']]) {
-      const args = ['--map', mapFile, '--service', service, ...given]
-      const { code, out } = parsed(spawnSync(process.execPath, ['--import', blocked, script, ...args], { encoding: 'utf8' }))
+      const { code, out } = inSandbox('--map', mapFile, '--service', service, ...given)
       assert.deepEqual([code, out.cause, out.next.endsWith(given.at(-1))], [1, 'EPERM', true])
     }
     assert.equal(bytes(mapFile), before)
   }
+  const { code, out } = inSandbox('--service', main.service, 'selected')
+  assert.deepEqual([code, out.cause, out.next.endsWith('selected')], [1, 'EPERM', true])
 })
 
 test('depend and undepend write the map file and show lists blocks and blockedBy', () => {

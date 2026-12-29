@@ -553,7 +553,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   const walkFirst = (board) => board === star ? {} : { before_the_owner_sees_it: cmd('walk') }
   let flags
   let map
-  const named = () => ({ [MAP_HEADER]: mapName(mapFile) })
+  const named = () => mapFile === undefined ? {} : { [MAP_HEADER]: mapName(mapFile) }
   const call = async (service, action, body) => {
     const result = await post(service, action, body, named())
     // Nothing on disk settles it either: only a canvas that start started leaves a record of its process.
@@ -1548,7 +1548,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       return { code: 0, out: { walk, now: 'Walk each person through what is on the map, step by step, as if you had not cut it. Write down every step that no line below answers, and repair the map before the owner sees it.', on_the_map, next: cmd('levels') } }
     }
     if (mapFile === undefined && command === 'selected') {
-      const { origin } = serviceUrl(), identity = await post(origin, 'identity', {})
+      const { origin } = serviceUrl(), identity = await call(origin, 'identity', {})
       if (typeof identity.body?.file !== 'string') throw new Refusal(`No Blueprint service answers at ${origin}, so nothing says what is selected. Name the map file: with --map FILE, start opens its canvas.`, cmd('start'))
       mapFile = identity.body.file
     }
