@@ -123,14 +123,15 @@ export const isGone = ({ boards, failed }: Work, question: Question) =>
   !hasReader(boards.people, question) && (!failed.length || boards.questions.some(({ key }) => key === question.key));
 
 // The waiting questions as he should meet them: the one that frees most steps first, then the oldest; those nothing presses
-// about come after them, and the ones whose asker is gone last.
-export function inOrder(work: Work, rows: Question[]): InTurn[] {
+// about come after them, and the ones whose asker is gone last. `wrote`: those he wrote back on; they wait for him also
+// when nobody is there any more.
+export function inOrder(work: Work, rows: Question[], wrote = new Set<string>()): InTurn[] {
   const steps = placedSteps(work);
   const facts = rows.map(row => {
     const step = steps.find(placed => placed.step.questions.includes(row.key))?.step;
     const moved = step && Date.parse(step.updated) > Date.parse(row.asked) ? step.updated : row.asked;
     const idle = !row.big && row.holds?.length === 0 && daysBetween(moved, work.at) >= idleDays;
-    const aside: Aside | undefined = isGone(work, row) ? 'gone' : idle ? 'idle' : undefined;
+    const aside: Aside | undefined = isGone(work, row) && !wrote.has(row.key) ? 'gone' : idle ? 'idle' : undefined;
     return { row, holds: row.holds?.length ?? 0, aside };
   });
   const rank = [undefined, 'idle', 'gone'];
@@ -157,10 +158,12 @@ export function roundOf(
   sent: Set<string>,
   shown: (row: Question) => boolean,
   alone = false,
+  wrote?: Set<string>,
 ): Round {
   const open = inOrder(
     work,
     rows.filter(({ key }) => !sent.has(key)),
+    wrote,
   );
   const part = (of?: Aside) => open.flatMap(({ row, aside }) => (aside === of ? [row] : []));
   const [own, others] = [part().filter(shown), part().filter(row => !shown(row))];

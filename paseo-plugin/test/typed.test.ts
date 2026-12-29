@@ -260,11 +260,28 @@ test('words that never went out stand as unsent, to copy, beside the answer on r
 
 test('where nobody knows whether his words arrived, the pop-up says so and lets him copy them, and nothing more', async () => {
   for (const waits of [true, false]) {
-    const shown = await popUpOf('WaitingView', question({ waits }), sentHere('sent', { unsure: true }));
+    const given = sentHere('sent', { choice: 'A', unsure: true });
+    const shown = await popUpOf('WaitingView', question({ waits }), given);
     for (const part of ['unsure', 'As dark as you can', 'work-copy']) assert.ok(shown.includes(part), part);
     for (const part of ['sent', 'work-send', 'work-own-words', 'work-hand']) assert.ok(!shown.includes(part), part);
   }
-  assert.ok((await popUpOf('WaitingView', question(), sentHere('sent'))).includes('sent'));
+  assert.ok((await popUpOf('WaitingView', question(), sentHere('sent', { choice: 'A' }))).includes('sent'));
+});
+
+test('what he wrote back stands over a question that still waits, and he can answer beside it', async () => {
+  const words = 'As dark as you can';
+  const cases = [
+    [sentHere('sent'), 'asking', 'askingNow'],
+    [sentHere('sent'), 'back', 'backAgain'],
+    [sentHere('sent', { unsure: true }), 'back', 'unsure'],
+    [sentHere('sent', { to: 'someone gone' }), 'back', 'backGone'],
+    [sentHere('gone'), 'back', 'nobody'],
+    [sentHere('closed'), 'back', 'unsent'],
+  ] as const;
+  for (const [given, reach, line] of cases) {
+    const shown = await popUpOf('WaitingView', question(), given, '', reach);
+    for (const part of [words, line, 'work-own-words', 'work-send']) assert.ok(shown.includes(part), `${line} ${part}`);
+  }
 });
 
 test('what copies an answer calls it an answer, since a chosen option is not what he wrote', async () => {
@@ -352,7 +369,12 @@ async function stripsOf(kept: Given[], records: Question[], arrives = true) {
     },
   };
   const views = (await compiled('answering.tsx', {
-    ...{ react, 'react/jsx-runtime': jsx, './parts.tsx': { useAway: nothing } },
+    ...{
+      react,
+      'react/jsx-runtime': jsx,
+      './parts.tsx': { useAway: nothing, useScreen: () => ({ work: workOf({ questions: records }) }) },
+      './reach.ts': reaches,
+    },
     '@tanstack/react-query': {
       useQueryClient: () => ({ setQueryData: nothing }),
       useQuery: () => ({ data: { given: kept, drafts: {}, now: 0 } }),

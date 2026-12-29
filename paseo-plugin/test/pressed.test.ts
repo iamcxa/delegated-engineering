@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
+import * as reaches from '../client/work/reach.ts';
 import * as jsx from 'react/jsx-runtime';
 import * as answers from '../shared/answer.ts';
 import * as followUps from '../shared/follow-up.ts';
 import { compiled } from './compiled.ts';
-import { at, question } from './work-harness.ts';
+import { at, question, workOf } from './work-harness.ts';
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
 const said = 'As dark as you can';
@@ -65,7 +66,8 @@ async function paneAt(t: TestContext, place: (typeof places)[keyof typeof places
   const host = { data: place.none as object };
   const presses: string[] = [];
   const modules = {
-    ...{ react, 'react/jsx-runtime': jsx, './parts.tsx': { useAway: () => {} } },
+    ...{ react, 'react/jsx-runtime': jsx, './reach.ts': reaches },
+    './parts.tsx': { useAway: () => {}, useScreen: () => ({ work: workOf({}) }) },
     ...{ '../../shared/answer.ts': answers, '../../shared/follow-up.ts': followUps },
     '@tanstack/react-query': {
       useQueryClient: () => ({

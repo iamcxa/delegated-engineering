@@ -6,16 +6,18 @@ import {
   idIn,
   draftAnswer,
   giveAnswer,
+  lookAtWork,
   lookForAnswer,
   optionOf,
   readAnswers,
+  settling,
   takeAnswerBack,
   type Given,
   type Kept,
 } from '../../shared/answer.ts';
 import type { Question, Step } from '../../shared/work.ts';
 import { whoOf } from './model.ts';
-import { reachIn, takenUp } from './reach.ts';
+import { isBack, reachIn, takenUp } from './reach.ts';
 import { useAway, useScreen } from './parts.tsx';
 
 // An option, his own words, or both.
@@ -33,6 +35,8 @@ type Answering = {
   // The questions he answered from this panel, as they were then, in that order. `see`: he looks at what became of one.
   here: Question[];
   see: (question: Asked) => void;
+  // Whether the agent it went to is still busy with it, or just got it.
+  isAtWork: (question: Question) => boolean;
   // What he just sent, until it is known whether the host has it.
   pressedOf: (question: Asked) => (Given & Pressed) | undefined;
   // His answer never reached the host; it stands again as he left it.
@@ -189,6 +193,31 @@ export async function timed<Data>(call: () => Promise<Data>) {
 }
 export type Timed<Data> = Data & { since: number };
 
+// Whether the agents he wrote back to are still busy with that, by the box of the question. One that Paseo cannot tell of
+// is not.
+function useAtWork(hostId: string, given: Given[]) {
+  const { work } = useScreen();
+  const look = useRpc(lookAtWork);
+  const rows = work.boards.questions.flatMap(question => {
+    const box = nameOf(question);
+    const row = given.find(one => nameOf(one) === box);
+    const agent = row?.to ?? question.by;
+    return row && agent && row.state === 'sent' && isBack(question, row) ? [{ box, agent, since: row.due }] : [];
+  });
+  const query = useQuery({
+    queryKey: ['work-at-work', hostId, rows],
+    queryFn: async () => {
+      const { at } = await look({ sent: rows.map(({ agent, since }) => ({ agent, since })) });
+      return Object.fromEntries(rows.map(({ box, since }, index) => [`${box} ${since}`, at[index]]));
+    },
+    enabled: rows.length > 0,
+    placeholderData: before => before,
+    retry: false,
+    refetchInterval: 5000,
+  });
+  return (box: string, due: number) => !query.isError && !!query.data?.[`${box} ${due}`];
+}
+
 export function AnsweringProvider({
   hostId,
   workspaceId,
@@ -225,6 +254,7 @@ export function AnsweringProvider({
       state.state.data?.given.some(row => row.state === 'held' || row.state === 'sending') ? 1000 : 5000,
   });
   const kept = query.data;
+  const atWork = useAtWork(hostId, kept?.given ?? []);
   const { typed, of, type, show, boxOf, forget, flush } = useTyped(
     (box, text) => timed(() => draftCall({ box, text })).then(take),
     kept?.drafts,
@@ -234,12 +264,19 @@ export function AnsweringProvider({
     kept,
     ({ given }, box) => given.filter(row => nameOf(row) === box).map(row => idIn(box, row))[0],
   );
+  const leftOf = (due: number) => leftBy(due, kept?.now, kept?.since);
+  const givenTo = (question: Question) =>
+    kept?.given.find(row => row.key === question.key && row.asked === question.asked);
   const answering: Answering = {
-    of: question => kept?.given.find(row => row.key === question.key && row.asked === question.asked),
+    of: givenTo,
+    isAtWork: question => {
+      const due = givenTo(question)?.due;
+      return due !== undefined && (leftOf(due) > -settling || atWork(nameOf(question), due));
+    },
     draftOf: question => of(nameOf(question)),
     pickOf: question => of(optionOf(nameOf(question))),
     held: kept?.given.filter(row => row.state === 'held') ?? [],
-    leftOf: due => leftBy(due, kept?.now, kept?.since),
+    leftOf,
     here,
     see: question => setHere(without(nameOf(question))),
     give: (question, { choice, words }, to) => {
@@ -287,12 +324,12 @@ export function AnsweringProvider({
 
 export function useReach() {
   const { work } = useScreen();
-  const { of, pressedOf } = useAnswering();
+  const { isAtWork, of, pressedOf } = useAnswering();
   return (question: Question) => {
     const pressed = pressedOf(question);
     if (pressed) return { given: pressed, reach: pressed.unheard ? ('unheard' as const) : ('taking' as const) };
     const given = of(question);
-    return { given, reach: reachIn(work, question, given) };
+    return { given, reach: reachIn(work, question, given, isAtWork(question)) };
   };
 }
 

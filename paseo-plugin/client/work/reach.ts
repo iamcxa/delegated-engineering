@@ -9,14 +9,25 @@ function holds({ answer, by }: Question, { choice, said, words, to, due, unsure 
   return answer.choice === choice && (!words || sameWords(answer.words, words));
 }
 
+// Whether what he sent named no option while the records still have the question open. It may have been a question of his
+// own, so the question stays among those that wait for him: `asking` while the agent is at it, `back` from then on.
+export const isBack = ({ waits, answer }: Question, given?: Pick<Given, 'choice'>) =>
+  waits && !answer && given?.choice === null;
+
 // How far an answer got: Progress alone can say that the agent has it, by holding a record of it.
 // `taking`: he pressed, and the host has not said yet that it holds the answer. `unheard`: its reply got lost. `otherwise`: it went out, and the board
 // holds another one.
 export type Reach =
-  'open' | 'taking' | 'unheard' | 'held' | 'sent' | 'received' | 'otherwise' | 'nobody' | 'before' | 'failed';
-// `there`: whether the one it is for can still be reached.
-export function reachOf(question: Question, given: Given | undefined, there: boolean): Reach {
+  | ('open' | 'taking' | 'unheard' | 'held' | 'sent' | 'received' | 'otherwise' | 'nobody' | 'before' | 'failed')
+  | ('asking' | 'back');
+// `there`: whether the one it is for can still be reached. `atWork`: whether that one is still busy with it.
+export function reachOf(question: Question, given: Given | undefined, there: boolean, atWork = false): Reach {
   if (!given) return 'open';
+  const { state, unsure } = given;
+  if (state === 'held' || state === 'failed' || !isBack(question, given)) return asAnswer(question, given, there);
+  return state === 'sending' || (state === 'sent' && !unsure && there && atWork) ? 'asking' : 'back';
+}
+function asAnswer(question: Question, given: Given, there: boolean): Reach {
   const { state } = given;
   if (state === 'held') return 'held';
   if (state === 'sending') return 'sent';
@@ -26,14 +37,19 @@ export function reachOf(question: Question, given: Given | undefined, there: boo
   return state === 'sent' && (there || given.unsure) ? 'sent' : 'nobody';
 }
 
-export const reachIn = ({ boards }: Work, question: Question, given?: Given) =>
-  reachOf(question, given, hasReader(boards.people, question, given?.to));
+// Whether the one it is for is there.
+export const isHeard = ({ boards }: Work, question: Question, given?: Given) =>
+  hasReader(boards.people, question, given?.to);
+export const reachIn = (work: Work, question: Question, given?: Given, atWork = false) =>
+  reachOf(question, given, isHeard(work, question, given), atWork);
 
-export type Noted = 'taking' | 'unheard';
-export const isUnknown = (reach: Reach): reach is Noted => reach === 'taking' || reach === 'unheard';
+type Unknown = 'taking' | 'unheard';
+export type Noted = Unknown | 'asking';
+export const isUnknown = (reach: Reach): reach is Unknown => reach === 'taking' || reach === 'unheard';
+export const isNoted = (reach: Reach): reach is Noted => isUnknown(reach) || reach === 'asking';
 // Whether nothing went wrong with it so far.
 export const isMoving = ({ state, unsure }: Given) => !unsure && ['held', 'sending', 'sent'].includes(state);
-export const isAnswered = (reach: Reach) => reach !== 'open' && reach !== 'failed';
+export const isAnswered = (reach: Reach) => !['open', 'failed', 'back'].includes(reach);
 // Whether a question's pop-up is about his answer: he can give one, or one from here is on its way. `going`: it stands
 // among those he goes through now, so how far his answer got comes before the record of it.
 export const isOpen = ({ waits, answer }: Question, reach: Reach, going: boolean) =>

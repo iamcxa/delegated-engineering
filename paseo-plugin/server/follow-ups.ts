@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
-import { boxOf, given, idIn, sameWords } from '../shared/answer.ts';
+import { boxOf, given, idIn, sameWords, settling } from '../shared/answer.ts';
 import type { Question } from '../shared/work.ts';
 import type { Discussion, Talk } from '../shared/discussion.ts';
 import { followed, type Followed, type FollowUp, type Threads } from '../shared/follow-up.ts';
@@ -120,7 +120,6 @@ export class FollowUps extends Kept<Followed, Row> {
   }
 }
 
-const settling = 8000;
 // `busy`: whether the agent is at work now.
 async function standOf(of: Row, busy: (agent: string) => Promise<boolean>, now: number): Promise<FollowUp['state']> {
   if (of.state !== 'sent' && of.state !== 'closed') return of.state;

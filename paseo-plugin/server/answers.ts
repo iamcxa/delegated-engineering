@@ -20,7 +20,7 @@ type Entry<Target> = Given & { target: Target };
 type Wrote = Pick<Given, 'key' | 'asked' | 'said' | 'choice' | 'words'>;
 type Sent = Exclude<Given['state'], 'held' | 'sending'>;
 export type Answer = Pick<Given, 'said' | 'choice' | 'words' | 'to'>;
-// `had`: the asker was sent this same answer before, option and words alike. `asker`: it went to the asker, whoever he named.
+// `had`: the asker was sent this same answer before, option and words alike, and now it goes to another. `asker`: it went to the asker, whoever he named.
 export type Deliver<Target = AnswerTarget> = (target: Target, answer: Answer, had: boolean) => Promise<Sent | 'asker'>;
 
 // The message was on its way when the line broke, so it may have arrived.
@@ -232,9 +232,10 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     const { given } = this.file;
     if (!given.includes(row)) return;
     const parts = ['key', 'asked', 'said', 'choice', 'words'] as const;
-    const had = given.find(
-      other => other.state === 'sent' && !other.to && parts.every(part => other[part] === row[part]),
-    );
+    // The same words to the asker itself may be the same question once more.
+    const had =
+      (row.to !== null || row.choice !== null) &&
+      given.find(other => other.state === 'sent' && !other.to && parts.every(part => other[part] === row[part]));
     let end: Sent | 'asker' = 'failed';
     let unsure: true | undefined;
     try {
@@ -252,7 +253,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     this.step(file => {
       row.state = end === 'asker' ? 'sent' : end;
       row.due = this.now();
-      if (end === 'asker') Object.assign(row, { to: null, unsure: unsure ?? had?.unsure });
+      if (end === 'asker') Object.assign(row, { to: null, unsure: unsure ?? (had ? had.unsure : undefined) });
       else if (unsure) row.unsure = unsure;
       if (end === 'failed') this.lost(file, row);
     });

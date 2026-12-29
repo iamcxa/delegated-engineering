@@ -30,13 +30,20 @@ const nothing = () => null;
 
 type Stands = { reach: reaches.Reach; given?: Given };
 const everywhere: Place = { kind: 'all', missing: false };
-async function rowsOf(questions: Question[], place = everywhere, stands: Stands = { reach: 'open' }) {
+async function rowsOf(
+  questions: Question[],
+  place = everywhere,
+  stands: Stands = { reach: 'open' },
+  there: Parameters<typeof workOf>[0] = {},
+) {
+  let round: object = { waits: questions, elsewhere: [], idle: [], gone: [], sent: [] };
   const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
-  const work = workOf({ questions, people });
+  const work = workOf({ questions, people, ...there });
   const shared = {
     react: {
       createContext: () => ({}),
-      useContext: () => ({ waits: questions, elsewhere: [], idle: [], gone: [], sent: [] }),
+      useContext: () => round,
+      useRef: (current: unknown) => ({ current }),
     },
     'react/jsx-runtime': jsx,
     'react-native': { View: 'View' },
@@ -60,6 +67,7 @@ async function rowsOf(questions: Question[], place = everywhere, stands: Stands 
     './acts.tsx': { IconSign: ({ word }: { word: string }) => word },
     './frame.tsx': { PopView: 'PopView', useTurnTo: nothing },
     './strips.tsx': { useWays: () => [] },
+    './card.tsx': { Card: 'Card', Head: ({ name }: { name: string }) => name },
     './stack.tsx': { useLeft: nothing },
   };
   const rows = { ...shared, './rows.tsx': await compiled('rows.tsx', shared) };
@@ -70,7 +78,13 @@ async function rowsOf(questions: Question[], place = everywhere, stands: Stands 
     ...(await compiled('earlier.tsx', rows)),
   } as Record<string, (props: object) => unknown>;
   const shown = (view: string, props: object = {}) => read(views[view](props));
-  return Object.assign(shown, { asked: () => (waiting as { useAsked: () => view.Asked }).useAsked() });
+  // The page as the panel itself sorts the questions.
+  const page = () => {
+    const { RoundProvider } = waiting as { RoundProvider: (props: object) => { props: { value: object } } };
+    round = RoundProvider({ still: false }).props.value;
+    return shown('WaitingCard');
+  };
+  return Object.assign(shown, { page, asked: () => (waiting as { useAsked: () => view.Asked }).useAsked() });
 }
 
 test('a waiting question stands by its own number alone, on the page and in the list of all, where the first is the one to answer', async () => {
@@ -111,6 +125,29 @@ test('until the host has his answer, its question neither waits for him nor is a
   assert.deepEqual(await stateWith('taking'), ['noting', true]);
   assert.deepEqual(await stateWith('unheard'), ['noting', true]);
   assert.deepEqual([(await stateWith('open'))[0], (await stateWith('sent'))[0]], ['his', 'told']);
+});
+
+test('a question he wrote back on stays in sight and is counted alike everywhere: not while its agent is at it, and again after', async () => {
+  const purposes = [purposeOf('shed', [stepOf('waiting', { questions: [row.key] })])];
+  const words = { key: row.key, asked: row.asked, said: 'Why red?', choice: null, words: null, to: null } as const;
+  const wrote: Given = { ...words, at: at(1), due: Date.parse(at(1)), state: 'sent' };
+  const cases: [string, Given, boolean, typeof people | Record<string, never>, string, string, boolean][] = [
+    ['at work', wrote, true, people, 'asking', 'noting', true],
+    ['stopped', wrote, false, people, 'asksWaiting 1', 'his', true],
+    ['gone', wrote, true, {}, 'asksWaiting 1', 'his', true],
+    ['an option', { ...wrote, said: 'Dark red', choice: 'A' }, false, people, 'asksNone', 'told', false],
+  ];
+  for (const [name, given, atWork, there, head, state, inSight] of cases) {
+    const work = workOf({ purposes, questions: [row], people: there });
+    const reach = reaches.reachIn(work, row, given, atWork);
+    const shown = await rowsOf([row], everywhere, { reach, given }, { purposes, people: there });
+    const page = shown.page();
+    assert.equal(page[0], head, name);
+    assert.equal(page.includes('youWroteBack Why red?'), inSight, name);
+    assert.equal(page.includes('agentBusy'), name === 'at work', name);
+    assert.equal(shown('AsksView').includes('answerOne Q41'), state === 'his', name);
+    assert.equal(view.piecesOf(work, everywhere, shown.asked())[0].state, state, name);
+  }
 });
 
 test('a question whose answer did not arrive says so in its row, also beside an answer that came on record', async () => {
