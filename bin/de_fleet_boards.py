@@ -20,6 +20,10 @@ FINISHED = ("done", "skipped")
 # What an agent may be busy with, by the state of the step.
 UNDER_WAY = ("waiting", "stuck", "working", "announced")
 CARD = re.compile(r"docs/(plan|dev|review)/\.spacedock-state/(?:_archive/)?(.+?)(?:/index)?\.md$")
+# A stage that says what is needed of him: what follows is that. One that names a question says that it is asked.
+NEEDS = re.compile(r"^(?:等你|要你[：:])[：:，,\s]*(.*)$", re.S)
+# The number may touch Chinese text; only a Latin letter, a digit or an underscore makes it part of another word.
+ASKED = re.compile(r"\bQ[0-9]+\b", re.A)
 EARLIER = re.compile(r"^(?:Before|之前談過)[:：] *(Q[0-9]+)", re.M)
 SHARED_PAGES = ("inbox", "rulings")
 # 2 MiB, less room for the few lines Paseo adds to a page.
@@ -145,15 +149,17 @@ class Run:
         self.words = {}  # ticket ID -> the last thing an agent said of it: when, and who
         self.signers = {}  # every agent that signed an event -> whether one of them was about a step
 
-    def add_ticket(self, event):
+    def add_ticket(self, event, still_open):
         status = event.get("status") or "not_started"
         self.tickets[event["id"]] = {
             "id": event["id"], "title": plain(event.get("title") or event["id"]), "estimate": event.get("estimateMin"), "status": status,
             "stage": event.get("stage"), "since": event["ts"], "added": event["ts"], "started": event["ts"] if status == "working" else None,
             "ended": None, "blocked": event["ts"] if status == "blocked" else None, "note": None, "waits_for": event.get("waitsFor"), "source": event.get("source") or None, "by": event.get("by"),
-            "report": None, "updated": event["ts"], "line": [{"at": event["ts"], "stage": event.get("stage") or status, "notes": []}]}
+            # When its stage was entered (None once the step ended in it), and the questions that settle what that stage needs of him.
+            "entered": None if status in FINISHED else event["ts"], "settled": still_open,
+            "report": None, "updated": event["ts"], "line": [{"at": event["ts"], "by": event.get("by"), "stage": event.get("stage") or status, "notes": []}]}
 
-    def update_ticket(self, ticket, event):
+    def update_ticket(self, ticket, event, still_open):
         before, changed = (ticket["status"], ticket["stage"]), {**ticket}
         for key, name in (("title", "title"), ("estimateMin", "estimate"), ("status", "status"), ("stage", "stage"), ("note", "note"),
                           ("waitsFor", "waits_for"), ("source", "source"), ("by", "by")):
@@ -170,8 +176,12 @@ class Run:
             ticket["blocked"] = event["ts"] if status == "blocked" else None
         if (status, ticket["stage"]) != before:
             ticket["since"] = event["ts"]
-            ticket["line"].append({"at": event["ts"], "stage": status if status in FINISHED else ticket["stage"] or status, "notes": []})
+            ticket["line"].append({"at": event["ts"], "by": event.get("by"), "stage": status if status in FINISHED else ticket["stage"] or status, "notes": []})
             ticket["ended"] = event["ts"] if status in FINISHED else None
+        if status in FINISHED:
+            ticket["entered"] = None
+        elif ticket["stage"] != before[1] or before[0] in FINISHED and "stage" in event:
+            ticket["entered"], ticket["settled"] = event["ts"], still_open
         if event.get("note"):
             ticket["line"][-1]["notes"].append({"at": event["ts"], "text": event["note"]})
         if status in FINISHED:
@@ -198,24 +208,30 @@ class Told:
         elsewhere = thing == "question" and verb != "ask" and not known
         about = event if thing == "ticket" else {**known, **event}
         about = about.get("id" if thing == "ticket" else "ticket")
+        still_open = {q["id"] for q in questions.values() if q["run"] is run and q["answer"] is None and q.get("ticket") == about} if thing == "ticket" else None
         if kind == "run.finish":
             run.finished = event["ts"]
         elif thing == "ticker":
             run.now = {"at": event["ts"], "text": event.get("text") or ""} if verb == "set" else None
         elif verb in ("remove", "clear"):
             things.pop(event["id"], None)
+            # One he answered has settled its need for good. One taken back without his answer has not.
+            if thing == "question" and about in run.tickets and known and known["answer"] is None:
+                run.tickets[about]["settled"].discard(event["id"])
         elif kind == "ticket.add":
-            run.add_ticket(event)
+            run.add_ticket(event, still_open)
         elif kind in ("stuck.set", "activity.add", "deliverable.add"):
             things[event["id"]] = event
         elif kind == "question.ask":
             questions[event["id"]] = {**event, "run": run, "answer": None}
+            if about in run.tickets:
+                run.tickets[about]["settled"].add(event["id"])
         elif things and event["id"] in things:
             known = things[event["id"]]
             if kind == "ticket.update":
-                run.update_ticket(known, event)
+                run.update_ticket(known, event, still_open)
             elif kind == "activity.update":
-                things[event["id"]] = {**known, "text": event.get("text")}
+                things[event["id"]] = {**known, "text": event.get("text"), "by": event.get("by")}
             elif kind == "question.answer":
                 known["answer"] = {"at": event["ts"], **{key: event.get(key) for key in ("choice", "words", "by")}}
             else:
@@ -336,6 +352,15 @@ class Board:
             return "working", ticket["started"]
         return "announced" if eta and when(eta) > self.now else "stuck", word
 
+    def needs(self, ticket):
+        """What a step needs of him while nobody asked him: what it is, and since when; else None. It begins when the stage is
+        entered. It is over when the stage changes, when the step ends, and when a question on it is asked after that or was
+        still open then."""
+        found = NEEDS.match(ticket["stage"] or "")
+        if not found or not ticket["entered"] or ticket["settled"] or ASKED.search(ticket["stage"]) or self.over(ticket) or self.run.finished:
+            return None
+        return {"what": found[1].strip() or None, "since": ticket["entered"]}
+
     def step(self, ticket):
         asked = self.asked(ticket)
         state, since = self.state(ticket)
@@ -346,14 +371,14 @@ class Board:
             **{key: ticket[key] for key in ("id", "title", "stage", "since", "started", "ended", "note", "estimate", "line")},
             # What an agent said of a step moves it too, as the judge of silence has it.
             "updated": max(ticket["updated"], self.word(ticket)[0], key=when),
-            "state": state, "state_since": since, "by": ticket["by"],
+            "state": state, "state_since": since, "by": ticket["by"], "needs": self.needs(ticket),
             "waits_for": ahead["title"] if ahead else None, "waits_for_id": ahead["id"] if ahead else None,
             "waits_for_stuck": bool(ahead) and self.state(ahead)[0] == "stuck",
             "percent": report.get("progress") if type(report.get("progress")) in (int, float) else None,
             "eta": report.get("eta") or None, "detail": report.get("detail") or None,
             "card": "/".join(card) if card else None, "stage_of_card": self.cards[card]["head"].get("status") if card else None,
             "questions": ["%s#%s" % (self.key, q["id"]) for q in asked],
-            "activity": [{"id": a["id"], "at": a["ts"], "text": a.get("text")} for a in self.run.activity.values() if a.get("ticket") == ticket["id"]],
+            "activity": [noted(a) for a in self.run.activity.values() if a.get("ticket") == ticket["id"]],
             "outputs": [d for d in self.outputs if d["ticket"] == ticket["id"]]}
 
     def purpose(self, key, title, tickets, root, whole):
@@ -370,7 +395,7 @@ class Board:
             "pieces": ["/".join(card) for card in named if isinstance(card, tuple) and card[0] != "plan"],
             "by": writers[0][0] if writers else None, "last": last, "now": self.run.now if whole else None,
             "steps": steps,
-            "activity": [{"id": a["id"], "at": a["ts"], "text": a.get("text"), "ticket": a.get("ticket")} for a in self.run.activity.values()] if whole
+            "activity": [{**noted(a), "ticket": a.get("ticket")} for a in self.run.activity.values()] if whole
             else [{**a, "ticket": s["id"]} for s in steps for a in s["activity"]],
             "outputs": self.outputs if whole else [d for s in steps for d in s["outputs"]]}
 
@@ -395,9 +420,13 @@ def attached(item, folder):
     return {"path": path, "url": url, "open": there, "gone": bool(full) and not os.path.exists(full), "too_big": bool(there) and too_big(there)}
 
 
+def noted(event):
+    return {"id": event["id"], "at": event["ts"], "by": event.get("by"), "text": event.get("text")}
+
+
 def output(event, board):
     ticket = event.get("ticket")
-    return {"id": event["id"], "at": event["ts"], "title": event.get("title"), "ticket": ticket if ticket in board.run.tickets else None,
+    return {"id": event["id"], "at": event["ts"], "by": event.get("by"), "title": event.get("title"), "ticket": ticket if ticket in board.run.tickets else None,
             **attached(event, board.folder)}
 
 

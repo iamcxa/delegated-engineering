@@ -290,6 +290,8 @@ The `state` of a step or a ticket is `done`, `skipped`, `waiting`, `stuck`, `wor
 
 `working` is a step that began and gives a sign of life. `stuck` is one that somebody has to move: it was reported so, or it went silent. `paused` is one that began and waits for another; `announced` is one that is silent and gave a time that is still ahead. `unfinished` is one that its run left when it ended. For a step that went silent, `state_since` is the time of the last word about it. `updated` is the time of the last change of a step's ticket, or of the last signed record that names the step in the same run: a question, an answer, an activity line, an output or an alarm. One that nobody signed does not count.
 
+`needs` of a step says what it needs of the Captain while nobody asked him, and since when: its `stage` begins with `等你`, or with `要你` and a colon, and what follows is `what`, or `null` when nothing follows. Only entering a stage begins a need, not a change of status. `needs` is `null` when the stage names a question, whichever one, when the step or its run ended, and when a question on the step was asked after the stage was entered or was still open then. Withdrawing an unanswered question restores the need only if no other question suppresses it and the stage still qualifies. Each `line` entry, activity and output has `by`, the agent that signed it, or `null`; for an activity that was written anew, that is the agent whose words are shown.
+
 A read can be partial, also when `failed` is empty. So an empty list or a `null` is no proof that nothing is there, and a `working` step is no proof that it gets on.
 
 How steps are grouped, named, timed and judged is held by `scripts/test_de_fleet_progress.py`.
