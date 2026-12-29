@@ -3,6 +3,7 @@ import json
 import os
 import plistlib
 import resource
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -49,7 +50,7 @@ FAKE_CURL = textwrap.dedent("""\
 FAKE_CODEX = textwrap.dedent("""\
     #!/bin/bash
     echo "codex $*" >> "$CALLS"
-    state="$HOME/fake-codex"; mkdir -p "$state"
+    state="${CODEX_HOME:-$HOME/.codex}/fake-codex"; mkdir -p "$state"
     name=de-next; case "$*" in *"--ref next"*|*de-edge*) name=de-edge ;; esac
     case "$1 $2 $3" in
       "plugin marketplace add")
@@ -57,8 +58,13 @@ FAKE_CODEX = textwrap.dedent("""\
         if [ -f "$state/$name.ref" ] && [ "$(cat "$state/$name.ref")" != "$6" ]; then
           echo "Error: marketplace '$name' is already added from a different source; remove it before adding this source" >&2; exit 1
         fi
-        echo "$6" > "$state/$name.ref" ;;
+        rm -f "$state/$name.local"; echo "$6" > "$state/$name.ref" ;;
       "plugin marketplace remove") rm -f "$state/$4.ref" ;;
+      "plugin marketplace list")
+        found=; for f in "$state"/*.ref "$state"/*.local; do [ -f "$f" ] || continue
+          n=${f##*/}; source=https://github.com/iamcxa/delegated-engineering.git; [ "${f##*.}" = local ] && source=/a/local/folder
+          found="$found${found:+,}{\\"name\\": \\"${n%.*}\\", \\"marketplaceSource\\": {\\"source\\": \\"$source\\"}}"; done
+        echo "{\\"marketplaces\\": [$found]}" ;;
       "plugin marketplace upgrade") echo "{\\"errors\\": [${UPGRADE_ERROR:-}]}" ;;
       "plugin list --json")
         entries=; for f in "$state"/*.installed; do [ -f "$f" ] && entries="$entries${entries:+,}{\\"pluginId\\": \\"$(cat "$f")\\", \\"enabled\\": ${ENABLED:-true}}"; done
@@ -578,7 +584,37 @@ class Install(unittest.TestCase):
         for line in printed:
             again = subprocess.run(["/bin/bash", "-c", line], env=env, cwd=home, capture_output=True, text=True)
             self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertEqual((home / "fake-codex/de-next.ref").read_text().split(), ["v0.6.0"])
+        self.assertEqual((home / ".codex/fake-codex/de-next.ref").read_text().split(), ["v0.6.0"])
+
+    def test_codex_registered_from_a_local_folder_is_read_and_never_written(self):
+        home = self.shared_home()
+        record = home / ".codex/fake-codex/de-next.local"
+        record.parent.mkdir(parents=True)
+        record.write_text("note = keep me\n")
+        before = record.read_bytes()
+        run, _ = self.run_script(claude=False, codex=True, home=home)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(self.codex_calls(), [])
+        self.assertEqual(record.read_bytes(), before)
+
+    def test_printed_lines_act_on_the_profiles_the_run_used(self):
+        home = self.shared_home()
+        first, second = home / "first profile", home / "second profile"
+        for profile in (first, second):
+            self.run_script(claude=False, codex=True, home=home, extra={"CODEX_HOME": str(profile)})
+        config = home / "claude profile"
+        run, _ = self.run_script(codex=True, home=home,
+                                 extra={"CODEX_HOME": str(second), "CLAUDE_CONFIG_DIR": str(config), "DE_REF": "v0.6.0"},
+                                 markets=[{"name": "de-next", "repo": "iamcxa/delegated-engineering", "ref": "stable"}],
+                                 plugins=[{"id": "add-on@de-next", "scope": "user"}])
+        printed = [line.strip() for line in run.stderr.splitlines() if line.startswith("  ")]
+        claude, remove, again = printed
+        subprocess.run(["/bin/bash", "-c", remove], env={**self.env, "CODEX_HOME": str(first)},
+                       check=True, capture_output=True)
+        self.assertTrue((first / "fake-codex/de-next.ref").exists())
+        self.assertFalse((second / "fake-codex/de-next.ref").exists())
+        for line in (claude, again):
+            self.assertIn(f"CLAUDE_CONFIG_DIR={config}", shlex.split(line))
 
     def test_a_piped_script_never_prints_a_local_file_to_run(self):
         home = self.shared_home()

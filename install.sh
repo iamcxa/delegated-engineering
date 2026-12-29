@@ -164,16 +164,16 @@ if [ -n "$registered" ] && [ "$registered" != "$repo#$source_ref" ]; then
   # Removing a marketplace uninstalls every plugin that came from it, in every scope.
   lost=$(claude plugin list --json | python3 -I -c '
 import json, shlex, sys
-marketplace, own = sys.argv[1:]
+marketplace, own, profile = sys.argv[1:]
 for e in json.load(sys.stdin):
     name, scope = e.get("id", ""), e.get("scope")
     if not name.endswith("@" + marketplace) or (scope == "user" and name == own):
         continue
-    command = "claude plugin uninstall " + shlex.quote(name) + " --scope " + str(scope)
+    command = profile + "claude plugin uninstall " + shlex.quote(name) + " --scope " + str(scope)
     if scope != "user":
         command = "cd " + shlex.quote(e.get("projectPath", "?")) + " && " + command
     print("  " + command)
-' "$marketplace" "$plugin")
+' "$marketplace" "$plugin" "$(assignments CLAUDE_CONFIG_DIR)")
   if [ -n "$lost" ]; then
     echo "Claude Code was left as it is: reaching $source_ref replaces the marketplace $marketplace, which would remove these installs. Run each line, run this installer again, then install those plugins again:" >&2
     printf '%s\n' "$lost" >&2
@@ -267,23 +267,41 @@ import json, sys
 print("yes" if any(e.get("pluginId") == sys.argv[2] and e.get("enabled") is False for e in json.loads(sys.argv[1])["installed"]) else "")
 ' "$list" "$1"
 }
-# The installer command that repeats this run, from any folder and with the same settings.
-rerun_line() {
-  local settings= name value
-  for name in DE_CHANNEL DE_REF DE_PROJECT; do
+# NAME=value for each named variable that is set, a folder made absolute, for a command printed to be run elsewhere.
+assignments() {
+  local name value
+  for name in "$@"; do
     value=${!name:-}
     [ -n "$value" ] || continue
-    [ "$name" != DE_PROJECT ] || value=$(cd "$value" 2>/dev/null && pwd -P) || value=$DE_PROJECT
-    settings="$settings$name=$(printf '%q' "$value") "
+    case $name in DE_CHANNEL | DE_REF) ;; *) [[ $value = /* ]] || value=$PWD/$value ;; esac
+    printf '%s=%q ' "$name" "$value"
   done
+}
+# The installer command that repeats this run, from any folder and with the same settings.
+rerun_line() {
+  local settings
+  settings=$(assignments DE_CHANNEL DE_REF DE_PROJECT CODEX_HOME CLAUDE_CONFIG_DIR)
   if [ -f "$script_file" ]; then
     printf '%sbash %q\n' "$settings" "$(cd "$(dirname "$script_file")" && pwd -P)/$(basename "$script_file")"
   else
     printf 'curl -fsSL https://raw.githubusercontent.com/%s/main/install.sh | %sbash\n' "$repo" "$settings"
   fi
 }
+codex_conflict() {
+  echo "Codex was left as it is: the marketplace $marketplace is registered from another source or ref. To replace it, run these two lines; settings recorded for that marketplace go with the removal:" >&2
+  printf '  %scodex plugin marketplace remove %s\n  %s\n' "$(assignments CODEX_HOME)" "$marketplace" "$(rerun_line)" >&2
+}
 codex_side() {
   before= changed=
+  # Codex's add replaces some registrations without refusing, so the source is read first. The list names no ref:
+  # a different ref is left to that refusal.
+  listed=$(codex plugin marketplace list --json)
+  if ! python3 -I -c 'import json, sys
+sys.exit(any(m["name"] == sys.argv[2] and m.get("marketplaceSource", {}).get("source") != sys.argv[3] for m in json.loads(sys.argv[1])["marketplaces"]))' \
+    "$listed" "$marketplace" "https://github.com/$repo.git"; then
+    codex_conflict
+    return 1
+  fi
   installed_before=$(codex_has "$plugin")
   [ -z "$installed_before" ] || before=$(tree_digest "${CODEX_HOME:-$HOME/.codex}/plugins/cache/$marketplace/delegated-engineering")
   if ! out=$(codex plugin marketplace add "$repo" --ref "$source_ref" --json 2>&1); then
@@ -291,8 +309,7 @@ codex_side() {
       printf '%s\n' "$out" >&2
       return 1
     fi
-    echo "Codex was left as it is: the marketplace $marketplace is registered from another source or ref. To replace it, run these two lines; settings recorded for that marketplace go with the removal:" >&2
-    printf '  codex plugin marketplace remove %s\n  %s\n' "$marketplace" "$(rerun_line)" >&2
+    codex_conflict
     return 1
   fi
   disabled=$(codex_disabled "$plugin")
@@ -351,17 +368,17 @@ fi
 user_install() {
   claude plugin list --json | python3 -I -c '
 import json, os, shlex, sys
-target, plugin = sys.argv[1:]
+target, plugin, profile = sys.argv[1:]
 entries = [e for e in json.load(sys.stdin) if e["id"] == plugin]
 if target and any(e["scope"] == "project" and os.path.realpath(e.get("projectPath", "")) == target for e in entries):
     sys.exit("A project-scope install in this project takes precedence over the updated one; no page or schedule was written.\n"
              "Remove it, then run this install again: cd " + shlex.quote(target)
-             + " && claude plugin uninstall " + shlex.quote(plugin) + " --scope project")
+             + " && " + profile + "claude plugin uninstall " + shlex.quote(plugin) + " --scope project")
 paths = [e["installPath"] for e in entries if e["scope"] == "user"]
 if not paths:
     sys.exit(f"claude plugin list shows no user-scope {plugin}; no page or schedule was written.")
 print(paths[0])
-' "$1" "$plugin"
+' "$1" "$plugin" "$(assignments CLAUDE_CONFIG_DIR)"
 }
 if [ -n "${DE_PROJECT:-}" ] && [ -n "$claude_ok$codex_ok" ]; then
   if ! target=$(cd "$DE_PROJECT" 2>/dev/null && pwd -P); then
