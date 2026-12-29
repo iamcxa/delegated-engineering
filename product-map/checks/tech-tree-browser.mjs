@@ -31,13 +31,17 @@ const picked = ids.find(id => !kidsOf(id).length && parentOf(id) !== bet && pare
 const listed = ids.find(id => id !== bet && parentOf(id) !== 'star' && kidsOf(id).length)
 const other = kidsOf(listed).find(id => id !== picked)
 assert(bet && picked && listed && other, 'the map lacks the cards this check needs')
+const dayFrom = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10)
 model.dependencies = []
+model.schema_version ??= 2
 for (const card of model.cards) {
   if (Object.values(slice).includes(card.id)) card.state = null
   if (card.id === slice.stores) card.state = 'done'
   if (card.id === slice.lays) card.state = 'in-progress'
   if (card.id === picked) card.state = 'waiting'
   if (card.id === other) card.state = null
+  // Taken and in its days, so that what holds up its cards is red.
+  if (card.id === bet) { card.bet = { ...card.bet, days: 5, taken: { day: dayFrom(-1), by: 'terminal' } }; card.plan = { ...card.plan, start: dayFrom(-1), target_day: dayFrom(3) } }
 }
 for (const [blocker, blocked] of [['stores', 'lays'], ['lays', 'view'], ['stores', 'lights'], ['view', 'lights'], ['view', 'agent'], ['lights', 'agent']]) {
   addDependency(model, slice[blocker], slice[blocked])
@@ -144,8 +148,8 @@ try {
       for (const e of chain.slice(chain.findIndex(e => e.classList.contains('product-map-room')))) paint(getComputedStyle(e).backgroundColor)
       const behind = read(); paint(getComputedStyle(el).color)
       const [hi, lo] = [light(read()), light(behind)].sort((a, b) => b - a)
-      const chip = el.closest('.map-tag')
-      found.push({ role: chip ? `chip ${chip.dataset.tone ?? 'plain'}` : el.closest('.tt-link') ? 'link' : 'text', ratio: (hi + 0.05) / (lo + 0.05), text: el.textContent.trim().slice(0, 20) })
+      const chip = el.closest('.map-tag'), line = el.closest('.card-line')
+      found.push({ role: chip ? `chip ${chip.dataset.tone ?? 'plain'}` : line ? `line ${line.dataset.tone ?? 'plain'}` : el.closest('.tt-link') ? 'link' : 'text', ratio: (hi + 0.05) / (lo + 0.05), text: el.textContent.trim().slice(0, 20) })
     }
     return found
   }
@@ -203,7 +207,7 @@ try {
     for (const [role, m] of Object.entries(lowest)) console.log(`${scheme} lowest ${role}: ${m.ratio.toFixed(2)} (${m.text})`)
   }
   for (const [scheme, { lowest, seen }] of Object.entries(measured)) {
-    const missing = ['chip wip', 'chip waiting', 'chip done', 'chip blocked', 'chip accent', 'chip target', 'link'].filter(role => !lowest[role])
+    const missing = ['chip wip', 'chip waiting', 'chip done', 'line stuck', 'chip accent', 'chip target', 'link'].filter(role => !lowest[role])
     check(`${scheme}: every kind of chip and a link were measured`, missing.length === 0, missing.join())
     const low = Object.entries(lowest).filter(([, m]) => m.ratio < 4.5)
     check(`${scheme}: every chip, link and text is at AA`, low.length === 0, low.map(([role, m]) => `${role} ${m.ratio.toFixed(2)} ${m.text}`).join(' | '))
@@ -253,6 +257,8 @@ try {
   const shot = name => tab.screenshot({ path: resolve(shots, `${name}.png`) })
   const node = id => tab.locator(`.tt-node[data-id="${id}"]`)
   const chipsOf = id => node(id).locator('.map-tag').evaluateAll(list => list.map(tag => tag.dataset.tone))
+  // The whiteboard's own words for what a card waits for: the name of the other card, red when this one should be moving.
+  const waitsFor = (id, on) => node(id).locator('.card-line').evaluateAll((lines, name) => lines.filter(line => line.textContent.includes(name)).map(line => line.dataset.tone ?? 'quiet').join(), model.cards.find(card => card.id === on).text)
   const titleOf = id => model.cards.find(card => card.id === id).text
   const shows = async (locator, id) => (await locator.textContent()).includes(titleOf(id))
   const modebar = () => tab.getByTestId('tech-tree.modebar')
@@ -273,7 +279,7 @@ try {
   check('the 白板 breadcrumb is not drawn in 全圖', await tab.locator('.map-breadcrumbs').count() === 0)
   check('a done card reads 完成', (await chipsOf(slice.stores)).join() === 'done', (await chipsOf(slice.stores)).join('/'))
   check('an in-progress card reads 進行中', (await chipsOf(slice.lays)).join() === 'wip')
-  check('a card waiting for an unfinished card reads 受阻 and not 可直接做', (await chipsOf(slice.view)).join() === 'blocked')
+  check('a card of a running bet names in red the unfinished card it waits for, and does not read 可直接做', await waitsFor(slice.view, slice.lays) === 'stuck' && !(await chipsOf(slice.view)).length)
   check('a childless card with nothing to wait for reads 可直接做', await tab.locator('.tt-cc-foot .map-tag[data-tone="accent"]').count() > 0)
   check('no parent card reads 可直接做', !(await chipsOf(bet)).includes('accent'))
   const arrows = await tab.locator('.tt-lines .tt-dep').count()
@@ -294,7 +300,7 @@ try {
   check('a click slides the map just far enough to clear the panel', opened.r <= panelLeft - 6 && panelLeft - opened.r <= 60, `gap ${Math.round(panelLeft - opened.r)}`)
   await tab.locator('.product-map-detail').waitFor()
   check('clicking a card opens the detail panel on it', await shows(tab.locator('.product-map-detail'), slice.view))
-  check('the panel header carries the same chips', await tab.locator('.product-map-detail-header .map-tag[data-tone="blocked"]').count() === 1)
+  check('the panel header says the same', await tab.locator('.product-map-detail-header .card-line[data-tone="stuck"]').count() === 1)
   await shot('tree-detail')
   const before = await boxes()
   const relations = tab.getByTestId('product-map.detail-relations')
@@ -427,7 +433,7 @@ try {
   await tab.locator('.ia-legend-toggle').click()
   check('the 圖例 in 全圖 explains the lines and the F key', await tab.getByTestId('tech-tree.legend-marks').count() === 1 && await tab.getByTestId('tech-tree.legend-focus').count() === 1)
   check('the legend swatch uses the 全圖 selection colour', await tab.evaluate(() => getComputedStyle(document.querySelector('.ia-legend-card-swatch')).outlineColor === getComputedStyle(document.querySelector('.tt-node[data-selected="true"]'), '::after').borderTopColor))
-  check('the legend draws the line, chip and key samples', await tab.evaluate(() => ['.tt-legend-line', '.tt-legend-line.dep', '.map-tag[data-tone="blocked"]', '.map-tag[data-tone="accent"]', '.tt-kbd'].every(s => document.querySelector(`[data-testid="tech-tree.legend-marks"] ${s}`))))
+  check('the legend draws the line, chip and key samples', await tab.evaluate(() => ['.tt-legend-line', '.tt-legend-line.dep', '.card-line[data-tone="stuck"]', '.map-tag[data-tone="accent"]', '.tt-kbd'].every(s => document.querySelector(`[data-testid="tech-tree.legend-marks"] ${s}`))))
   check('the open 圖例 is not covered by its button tooltip', await tab.locator('.ia-legend-toggle .map-tooltip').count() === 0 && await tab.getByTestId('tech-tree.legend-marks').evaluate(el => {
     const row = el.lastElementChild.getBoundingClientRect()
     return el.contains(document.elementFromPoint(row.left + 12, row.top + row.height / 2))
@@ -605,18 +611,18 @@ try {
   await panel.waitFor({ state: 'detached' })
   while (await tab.locator('.product-map-detail').count()) await tab.keyboard.press('Escape')
 
-  check('before the drag the card is not 受阻', !(await chipsOf(other)).includes('blocked'))
+  check('before the drag the card names no blocker', !await waitsFor(other, slice.lays))
   await dragLink(slice.lays, other, 'drag-progress')
   await note.waitFor()
   await settled(7)
   check('dragging adds the link to the map file', linked(slice.lays, other))
-  check('the card turns 受阻 and the arrow is drawn', (await chipsOf(other)).includes('blocked') && await tab.locator(`.tt-dep[data-f="${slice.lays}"][data-t="${other}"]`).count() === 1)
+  check('the card names what it waits for, not in red while nobody took its bet, and the arrow is drawn', await waitsFor(other, slice.lays) === 'quiet' && await tab.locator(`.tt-dep[data-f="${slice.lays}"][data-t="${other}"]`).count() === 1)
   check('the drop opens no panel', await tab.locator('.product-map-detail').count() === 0)
   await pause(400)
   await shot('drag-result')
   await tab.getByTestId('tech-tree.link-undo').click()
   await settled(6)
-  check('復原 removes the link, the arrow and the 受阻', !linked(slice.lays, other) && !(await chipsOf(other)).includes('blocked') && await tab.locator(`.tt-dep[data-f="${slice.lays}"][data-t="${other}"]`).count() === 0)
+  check('復原 removes the link, the arrow and the words', !linked(slice.lays, other) && !await waitsFor(other, slice.lays) && await tab.locator(`.tt-dep[data-f="${slice.lays}"][data-t="${other}"]`).count() === 0)
   await shot('drag-undone')
   await dragLink(slice.lays, other)
   await tab.getByTestId('tech-tree.link-undo').waitFor()
