@@ -369,7 +369,7 @@ finish() {
   fi
   if [ "$status" = 0 ]; then
     echo "Next: start a new session in your project."
-    echo "Ask first: \"Set up delegated-engineering here as https://github.com/$repo/blob/main/docs/reference/adoption.md says, then plan <what you want built>.\""
+    echo "Ask first: \"Use the blueprint command (blueprint --help) to cut <what you want built> into goals, bets and pieces.\""
   fi
   exit "$status"
 }
