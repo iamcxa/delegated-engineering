@@ -36,10 +36,20 @@ export type Hung = { taken: Set<string>; from: Talk[] };
 export type Asked = { line: string[]; off: boolean; find: string; limit: number };
 const newest = (rows: Talk[]) => [...rows].sort((a, b) => Date.parse(b.asked) - Date.parse(a.asked));
 
-export function talksOf(data: Discussion, { line, off, find, limit }: Asked, { taken, from }: Hung): Talks {
+// `numbersOf`: the number of each talk, by its ID.
+export function talksOf(
+  data: Discussion,
+  { line, off, find, limit }: Asked,
+  { taken, from }: Hung,
+  numbersOf: (talks: Talk[]) => Record<string, number> = () => ({}),
+): Talks {
   const { agents, older_dropped, why, failed } = data;
-  if (!data.entries) return { why: why ?? 'no reason given', agents, kept: newest(from) };
-  const entries = newest([...data.entries.filter(row => !taken.has(row.id)), ...from]);
+  const numbered = (rows: Talk[]) => {
+    const numbers = numbersOf(rows);
+    return newest(rows).map(row => ({ ...row, number: numbers[row.id] ?? null }));
+  };
+  if (!data.entries) return { why: why ?? 'no reason given', agents, kept: numbered(from) };
+  const entries = numbered([...data.entries.filter(row => !taken.has(row.id)), ...from]);
   const of = line.find(id => entries.some(row => row.agent === id)) ?? null;
   const all = of && !off ? entries.filter(row => row.agent === of) : entries;
   const wanted = find.trim().toLowerCase();

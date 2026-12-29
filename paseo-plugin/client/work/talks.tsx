@@ -8,9 +8,10 @@ import { useFollowing } from './following.tsx';
 import { PopView } from './frame.tsx';
 import { clock, whoOf } from './model.ts';
 import { Arrow, Press, Words, useScreen, type Said } from './parts.tsx';
-import { AllLine, Empty, More, Row, Small } from './rows.tsx';
+import { AllLine, Empty, More, Numbered, Row, Small } from './rows.tsx';
 import { useKept } from './stack.tsx';
 import { newestOf } from './talking.ts';
+import { TalkCount, useTalkBack } from './talk-count.tsx';
 import { TalkState, useTalkBits } from './talk.tsx';
 
 const page = 20;
@@ -36,9 +37,10 @@ export function useTalker(agents: Talks['agents'] = {}) {
 // An entry of the record as something he can go on from.
 export function useSaid(agents: Talks['agents'] = {}) {
   const nameOf = useTalker(agents);
-  return ({ id: key, agent, said, answer, asked: at, state }: Talk): Said => {
+  return ({ id: key, agent, said, answer, asked: at, state, number }: Talk): Said => {
     const closed = agents[agent]?.closed ?? false;
-    return { kind: 'talk', key, agent, name: nameOf(agent), closed, said, answer, at, state };
+    const id = number === null ? undefined : `C${number}`;
+    return { kind: 'talk', id, key, agent, name: nameOf(agent), closed, said, answer, at, state };
   };
 }
 
@@ -51,6 +53,13 @@ function Entry({ talk }: { talk: Said }) {
   const bits = useTalkBits()(talk);
   const line = newest.said ? say('newestRound', { said: newest.said }) : newest.answer;
   const high = phone ? 44 : 32;
+  if (useTalkBack(talk)) {
+    return (
+      <View style={{ marginBottom: 11 }}>
+        <TalkCount talk={talk} />
+      </View>
+    );
+  }
   return (
     <View testID="work-talk" style={{ marginBottom: 11 }}>
       <Press
@@ -60,6 +69,7 @@ function Entry({ talk }: { talk: Said }) {
         style={{ marginHorizontal: -8, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 }}
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          {talk.id && <Numbered id={talk.id} />}
           <View style={{ flex: 1, minWidth: 0 }}>
             <Words as="title" bold lines={2}>
               {talk.said}
@@ -73,13 +83,19 @@ function Entry({ talk }: { talk: Said }) {
           </View>
           <Arrow to="right" />
         </View>
-        <View style={{ justifyContent: 'center', minHeight: high, paddingRight: talk.closed ? 0 : 92 }}>
+        <View
+          style={{
+            justifyContent: 'center',
+            minHeight: high,
+            paddingRight: talk.closed ? 0 : 92,
+            paddingLeft: talk.id ? 48 : 0,
+          }}
+        >
           <Small bits={bits} tone="faint" lines={2} />
         </View>
       </Press>
       {!talk.closed && (
         <IconButton
-          shown
           act="ask"
           look="small"
           testID="work-go-on"
@@ -139,19 +155,25 @@ export function TalksPage({ talks }: { talks?: Talks }) {
   );
 }
 
+function TalkRow({ talk }: { talk: Said }) {
+  const bits = useTalkBits()(talk);
+  if (useTalkBack(talk)) return <TalkCount talk={talk} />;
+  const lead = talk.id && <Numbered id={talk.id} />;
+  return <Row testID="work-talk-row" lead={lead} title={talk.said} bits={bits} pop={{ kind: 'talk', talk }} />;
+}
+
 export function TalksView() {
   const { say } = useScreen();
   const [limit, setLimit] = useKept('limit', page);
   const talks = useTalks(limit);
   const said = useSaid(talks?.agents);
-  const bitsOf = useTalkBits();
   const read = talks?.why === null ? talks : undefined;
   const rows = read?.rows.map(said) ?? [];
   const left = (read?.found ?? 0) - rows.length;
   return (
     <PopView title={say('talksCount', { count: read?.found ?? 0 })} bits={[say('talksNoted')]}>
       {rows.map(talk => (
-        <Row key={talk.key} testID="work-talk-row" title={talk.said} bits={bitsOf(talk)} pop={{ kind: 'talk', talk }} />
+        <TalkRow key={talk.key} talk={talk} />
       ))}
       <More left={left} step={50} show={count => setLimit(limit + count)} />
       {!left && read?.since && (

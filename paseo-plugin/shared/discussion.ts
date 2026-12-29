@@ -16,6 +16,8 @@ export const talk = z.object({
   about: text,
   before: text,
   error: text,
+  // The one he knows it by, given by the panel; none when that could not be read or saved.
+  number: z.number().nullable().default(null),
 });
 export type Talk = z.infer<typeof talk>;
 const people = z.record(z.string(), z.object({ name: text, closed: z.boolean() }));

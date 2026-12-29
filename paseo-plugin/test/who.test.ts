@@ -5,7 +5,7 @@ import * as model from '../client/work/model.ts';
 import { compiled } from './compiled.ts';
 import { agent, workOf } from './work-harness.ts';
 
-type Node = { type: unknown; props: { by: string | null; children?: unknown; onPress?: () => void } };
+type Node = { props: { name?: string; after?: string; go?: { press: () => void } } };
 const away = '3'.repeat(8);
 
 test('the name of an agent goes to its conversation, and one that is gone cannot be pressed', async () => {
@@ -16,6 +16,7 @@ test('the name of an agent goes to its conversation, and one that is gone cannot
     'react-native': { View: 'View' },
     '@getpaseo/plugin/client/ui': { Icon: 'Icon' },
     './model.ts': model,
+    './acts.tsx': { icons: {} },
     './answering.tsx': { useAnswering: () => ({ openAgent: (id: string) => opened.push(id) }) },
     './parts.tsx': {
       Words: 'Words',
@@ -23,12 +24,12 @@ test('the name of an agent goes to its conversation, and one that is gone cannot
       useScreen: () => ({ colors: {}, say: (word: string) => word, work }),
     },
   })) as { Who: (props: { by: string | null; gone: string }) => Node };
-  Who({ by: agent, gone: 'nobody' }).props.onPress?.();
+  Who({ by: agent, gone: 'nobody' }).props.go?.press();
   assert.deepEqual(opened, [agent]);
   const told = (by: string | null) => {
     const { props } = Who({ by, gone: 'nobody' });
-    assert.equal(props.onPress, undefined);
-    return props.children;
+    assert.equal(props.go, undefined);
+    return `${props.name}${props.after ?? ''}`;
   };
-  assert.deepEqual([told(away), told('4'.repeat(8)), told(null)], ['joiner · agentAway', 'nobody', 'nobody']);
+  assert.deepEqual([told(away), told('4'.repeat(8)), told(null)], ['joiner\u00a0· agentAway', 'nobody', 'nobody']);
 });

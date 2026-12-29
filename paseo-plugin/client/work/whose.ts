@@ -151,7 +151,7 @@ export function inOrder(work: Work, rows: Question[], wrote = new Set<string>())
 const groups = ['waits', 'elsewhere', 'idle', 'gone', 'sent'] as const;
 type Part = (typeof groups)[number];
 type Parts = Record<Part, Question[]>;
-// `live`: the same by the newest read. Every number comes from it, the rest says only where a row stands.
+// `live`: the same by the newest read, from which the numbers come; the rest says only where a row stands.
 export type Round = Parts & { live: Parts };
 export function roundOf(
   work: Work,
@@ -198,6 +198,10 @@ export function placed(now: Parts, before?: Parts): Round {
   const [waits, elsewhere, idle, gone, sent] = groups.map(rowsIn);
   return { waits, elsewhere, idle, gone, sent, live: now };
 }
+
+// Whether another question than this one is open, whatever group it is in.
+export const othersIn = ({ waits, elsewhere, idle, gone }: Parts, key: string) =>
+  [...waits, ...elsewhere, ...idle, ...gone].some(row => row.key !== key);
 
 // The group a question stands in, with those of it that still are his to answer.
 export function turnIn(round: Round, key: string, answered: (row: Question) => boolean) {

@@ -2,21 +2,14 @@ import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Question } from '../../shared/work.ts';
 import { inOwnWords } from './model.ts';
-import { Press, Words, faded, his, useScreen } from './parts.tsx';
+import { Press, Words, advice, faded, his, useScreen } from './parts.tsx';
 import type { Word } from './words.ts';
 
 function Tag({ word }: { word: Word }) {
   const { colors, say } = useScreen();
   return (
-    <View
-      style={{
-        borderWidth: 1,
-        borderColor: faded(colors.foregroundMuted, '66'),
-        borderRadius: 4,
-        paddingHorizontal: 5,
-      }}
-    >
-      <Words tone="soft" style={{ fontSize: 11, lineHeight: 16 }}>
+    <View style={{ borderRadius: 5, paddingHorizontal: 6, backgroundColor: advice(colors).ground }}>
+      <Words as="small" bold style={{ color: advice(colors).ink }}>
         {say(word)}
       </Words>
     </View>
@@ -76,26 +69,25 @@ function Choice({
 }) {
   const { colors } = useScreen();
   const line = faded(colors.foregroundMuted, '66');
-  // His colour while he chooses; what he chose waits for nobody.
-  const [fill, onFill] = choose ? [his.fill, his.on] : [colors.foreground, colors.surface0];
-  // The line is drawn inside, so that a thicker one moves nothing.
+  // The line is drawn inside, so that a thicker one moves nothing. Once he answered there is nothing to choose, so none.
+  const edge = `inset 0 0 0 ${on ? 1.5 : 1}px ${on ? his.fill : line}`;
   const style = {
     ...({ flexDirection: 'row', gap: 12, paddingVertical: 7, paddingHorizontal: 12, borderRadius: 9 } as const),
-    boxShadow: `inset 0 0 0 ${on ? 1.5 : 1}px ${on ? fill : line}`,
-    backgroundColor: on ? faded(fill, choose ? '1f' : '14') : undefined,
+    boxShadow: choose && edge,
+    backgroundColor: on ? faded(his.fill, '1f') : choose ? undefined : colors.surface1,
   };
   const body = (
     <>
       <Letter
         own={own}
         text={letter ?? ''}
-        ink={on ? onFill : colors.foreground}
-        ground={on ? fill : colors.surface2}
+        ink={on ? his.on : colors.foreground}
+        ground={on ? his.fill : colors.surface2}
       />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Name text={label} bold={!own || on} tag={tag} goes={goes} />
         {consequence && (
-          <Words as="small" tone="muted">
+          <Words as="small" tone={on && choose ? 'soft' : 'muted'}>
             {consequence}
           </Words>
         )}

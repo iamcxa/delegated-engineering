@@ -72,7 +72,8 @@ export const purpose = z.object({
   outputs: z.array(deliverable),
   ...served,
 });
-export const lone = step.extend({ board: z.string(), root: text, ...served });
+// `finished`: when the run of its board ended.
+export const lone = step.extend({ board: z.string(), root: text, finished: text.default(null), ...served });
 export const question = z.object({
   key: z.string(),
   board: z.string(),

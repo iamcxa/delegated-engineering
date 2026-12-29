@@ -79,6 +79,18 @@ export function whoOf(work: Work, by: string | null, owner?: string | null) {
   return (by && work.names[by]) || (seat && (work.names[seat] ?? seat)) || agent?.name || undefined;
 }
 
+// Whether an agent has no name but the title of its conversation, which may be the first words he wrote there.
+export const isTitled = (work: Work, by: string | null) => {
+  const agent = by ? work.boards.people[by] : undefined;
+  return !!by && !work.names[by] && !agent?.seat && !!agent?.name;
+};
+// An agent as a line of words calls it.
+export function calledOf(work: Work, by: string | null, say: Say) {
+  const name = whoOf(work, by);
+  if (!name || !isTitled(work, by)) return name;
+  return say('titled', { name: name.length > 16 ? `${name.slice(0, 16)}…` : name });
+}
+
 export type Unit =
   | { kind: 'purpose'; id: string; row: Purpose; state: Step['state'] }
   | { kind: 'lone'; id: string; row: Lone; state: Step['state'] };
@@ -235,13 +247,17 @@ export function sayings(chosen: string, options: boolean): Record<'label' | 'hin
   if (chosen === inOwnWords) return { label: 'wordsOwn', hint: 'ownOnly' };
   return { label: 'wordsBeside', hint: 'wordsMay' };
 }
-// What a press on the button sends (`does`), or why it cannot (`off`); in short, for a phone; and what the chosen
-// option says goes out with it.
+// What a press on the button sends (`does`), or why it cannot (`off`); the same in short, as it stands on the button;
+// and what the chosen option says goes out with it.
 export type Sending = { off?: true; does: Word; short: Word; goes?: Word };
 export function sending(chosen: string, words: boolean, options: boolean): Sending {
-  if (!chosen) return { off: true, does: options ? 'cannotSend' : 'cannotSendEmpty', short: 'send' };
+  if (!chosen) {
+    return options
+      ? { off: true, does: 'cannotSend', short: 'sendNothing' }
+      : { off: true, does: 'cannotSendEmpty', short: 'sendNoWords' };
+  }
   if (chosen === inOwnWords) {
-    if (!words) return { off: true, does: 'cannotSendOwn', short: 'send', goes: 'goesNothing' };
+    if (!words) return { off: true, does: 'cannotSendOwn', short: 'sendNoWords', goes: 'goesNothing' };
     return { does: 'sendOwnDoes', short: 'sendOwn', goes: 'goesOwn' };
   }
   if (words) return { does: 'sendLetterBothDoes', short: 'sendLetterBoth', goes: 'goesBoth' };

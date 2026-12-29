@@ -165,7 +165,8 @@ test('an answered question shows what he sent beside what the agent noted, when 
       },
       ...{ './asked.tsx': { useAskedOf: () => undefined }, './stack.tsx': { useKept: () => [20, () => {}] } },
       ...{ './frame.tsx': { besideOf: () => undefined }, './waiting-list.tsx': { useAsker: () => () => 'agent' } },
-      './waiting.tsx': { textOf: () => '' },
+      './waiting.tsx': {},
+      './section.tsx': { Section: ({ children }: { children: unknown }) => children },
     })) as { AskedView: (props: { question: typeof row }) => unknown };
     assert.deepEqual(read(AskedView({ question: row })), shown);
   }
@@ -195,8 +196,7 @@ async function popUpOf(
     react: { useState: (value: unknown) => [value, nothing], useEffect: nothing },
     'react/jsx-runtime': jsx,
     './parts.tsx': {
-      Words: 'Words',
-      his: {},
+      ...{ Words: 'Words', softGround: nothing },
       useScreen: () => ({ colors: {}, say: (key: string) => key, work, place: {} }),
     },
     ...{ './model.ts': model, './reach.ts': reaches, './whose.ts': whose, '../../shared/answer.ts': shapes },
@@ -211,14 +211,18 @@ async function popUpOf(
         unsavedOf: nothing,
       }),
     },
-    './frame.tsx': { PopView: 'PopView', FootBar: 'FootBar', Close: nothing, besideOf: nothing, useTurnTo: nothing },
-    './rows.tsx': { Small: 'Small', Folded: nothing },
+    './frame.tsx': { PopView: 'PopView', besideOf: nothing, useGoOnTo: nothing, useStoodOn: nothing },
+    './rows.tsx': { Small: 'Small' },
+    './section.tsx': { Section: ({ name, children }: { name: string; children: unknown }) => [name, children] },
+    './files-part.tsx': { FilesPart: nothing },
+    './counting.tsx': { useWays: () => [] },
     './acts.tsx': {
       CopyButton: ({ testID, does }: { testID: string; does: string }) => [testID, does],
       IconButton: 'IconButton',
     },
     './writing.tsx': { OwnBox: 'OwnBox', NotSaved: nothing },
-    ...{ './options.tsx': { Options: nothing }, './grounds.tsx': { Grounds: nothing, StepFact: nothing } },
+    ...{ './options.tsx': { Options: nothing } },
+    './grounds.tsx': { Asking: nothing, Background: nothing, Holds: nothing, QuestionQuiet: nothing },
     ...{ './earlier.tsx': { Earlier: nothing } },
     './waiting-list.tsx': {
       useAsker: () => () => 'agent',
@@ -285,19 +289,22 @@ test('what he wrote back stands over a question that still waits, and he can ans
   }
 });
 
-test('what is on its way stands as what he wrote or answered, and as sent only once it went out', async () => {
-  for (const [given, reach, head] of [
-    [sentHere('held'), 'held', 'youWrote'],
-    [sentHere('held'), 'taking', 'youWrote'],
-    [sentHere('held'), 'unheard', 'youWrote'],
-    [sentHere('sending'), 'going', 'youWrote'],
-    [sentHere('held', { choice: 'A' }), 'held', 'yourAnswer'],
-    [sentHere('sent'), 'asking', 'youSent'],
-    [sentHere('sent'), 'back', 'youSent'],
+test('nothing says that he sent an answer before it went out', async () => {
+  const answer = { choice: null, words: 'Light', by: agent, at: at(5) };
+  const row = question({ waits: false, options: [], answer });
+  for (const reach of ['taking', 'unheard'] as const) {
+    const shown = await popUpOf('AskedView', row, sentHere('held'), '', reach);
+    assert.deepEqual([shown.includes('youWrote'), shown.includes('youSent')], [true, false], reach);
+  }
+  assert.ok((await popUpOf('AskedView', row, sentHere('sent'))).includes('youSent'));
+  for (const [state, reach, head] of [
+    ['sending', 'going', 'youWrote'],
+    ['sent', 'asking', 'youSent'],
+    ['gone', 'back', 'nobodyHas'],
   ] as const) {
-    const shown = await popUpOf('WaitingView', question(), given, '', reach);
+    const shown = await popUpOf('WaitingView', question(), sentHere(state), '', reach);
     assert.deepEqual(
-      ['youWrote', 'yourAnswer', 'youSent'].filter(word => shown.includes(word)),
+      shown.filter(part => ['youWrote', 'youSent', 'nobodyHas'].includes(part)),
       [head],
       reach,
     );
@@ -370,12 +377,12 @@ test('a press nobody knows about yet shows with its words, wherever the question
   }
   const known = await popUpOf('AskedView', row, press, 'but matt');
   assert.ok(known.includes('unsent'));
-  for (const part of ['yourAnswer', 'Dark', 'taking', 'unheard']) assert.ok(!known.includes(part), part);
+  for (const part of ['Dark', 'taking', 'unheard']) assert.ok(!known.includes(part), part);
 });
 
-type Way = { question: Question; given?: Given; way: string };
-// The strips over what he sent, with these answers at the host; `answer`: he answers one from here, which `arrives` or not.
-async function stripsOf(kept: Given[], records: Question[], arrives = true) {
+type Way = { question: Question; ways: string[] };
+// What is said of the answers he sent, with these answers at the host; `answer`: he answers one from here, which `arrives` or not.
+async function saidOf(kept: Given[], records: Question[], arrives = true) {
   const nothing = () => {};
   const none = { given: arrives ? [] : kept, drafts: {}, now: 0, refused: !arrives };
   const held: unknown[] = [];
@@ -411,45 +418,35 @@ async function stripsOf(kept: Given[], records: Question[], arrives = true) {
     next = 0;
     return views.AnsweringProvider({}).props.value;
   };
-  const { useWays, useStripName } = (await compiled('strips.tsx', {
+  const { useWays } = (await compiled('counting.tsx', {
     ...{ react, 'react/jsx-runtime': jsx, '../../shared/answer.ts': shapes, './whose.ts': whose },
     './answering.tsx': { useAnswering: answering },
     './parts.tsx': {
       useScreen: () => ({
         work: workOf({ questions: records }),
-        say: (_: string, { id, title }: { id: string; title: string }) => `${id} ${title}`,
       }),
     },
-  })) as { useWays: () => Way[]; useStripName: () => (row: Question) => string };
+  })) as { useWays: () => Way[] };
   return {
-    ways: () => useWays().map(({ question, way }) => [question, way]),
+    ways: () => useWays().map(({ question, ways }) => [question, ...ways]),
     answer: (row: Question) => answering().give(row, { choice: null, words: 'As dark as you can' }),
     see: (row: Question) => answering().see(row),
-    name: (row: Question) => useStripName()(row),
   };
 }
 
-test('a strip names the question he answered, never a later one with its key, and none of another project', async () => {
+test('what is said of an answer is of the question he answered, never a later one with its key, and none of another project', async () => {
   const first = question();
   const later = question({ asked: at(9), title: 'Which blue?' });
   const far = { ...sentHere('held'), key: 'elsewhere#Q1' };
-  const { ways, answer } = await stripsOf([sentHere('held'), far], [later]);
+  const { ways, answer } = await saidOf([sentHere('held'), far], [later]);
   assert.deepEqual(ways(), []);
   answer(first);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(ways(), [[{ ...first, waits: false }, 'held']]);
-  assert.deepEqual((await stripsOf([sentHere('held'), far], [first])).ways(), [[first, 'held']]);
+  assert.deepEqual((await saidOf([sentHere('held'), far], [first])).ways(), [[first, 'held']]);
 });
 
-test('a strip says which question it means where another board has one of its number', async () => {
-  const [mine, other] = [question(), question({ key: 'other:w#Q1', board: 'other:w', title: 'Which gate?' })];
-  const nameWith = async (...rows: Question[]) => (await stripsOf([], rows)).name(mine);
-  assert.equal(await nameWith(mine, other), 'Q1 Which red?');
-  assert.equal(await nameWith(mine, { ...other, id: 'Q2' }), 'Q1');
-  assert.equal(await nameWith(mine, { ...other, waits: false }), 'Q1 Which red?');
-});
-
-test('an answer that did not arrive, or may not have, keeps its strip until he looks at it; one that did has none', async () => {
+test('an answer that did not arrive, or may not have, is said so until he looks at it; of one that did nothing is', async () => {
   const row = question();
   for (const [state, more, way] of [
     ...([
@@ -463,7 +460,7 @@ test('an answer that did not arrive, or may not have, keeps its strip until he l
       ['sending', {}, undefined],
     ] as const),
   ] as const) {
-    const { ways, answer, see } = await stripsOf([sentHere(state, more)], [row]);
+    const { ways, answer, see } = await saidOf([sentHere(state, more)], [row]);
     assert.deepEqual(ways(), [], `${state} from another day`);
     answer(row);
     await new Promise(resolve => setImmediate(resolve));
@@ -475,13 +472,10 @@ test('an answer that did not arrive, or may not have, keeps its strip until he l
 
 test('beside what did not arrive stands the answer of another pane to take back, and alone once he looked', async () => {
   const row = question();
-  const { ways, answer, see } = await stripsOf([sentHere('held')], [row], false);
+  const { ways, answer, see } = await saidOf([sentHere('held')], [row], false);
   answer(row);
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(ways(), [
-    [row, 'missed'],
-    [row, 'held'],
-  ]);
+  assert.deepEqual(ways(), [[row, 'missed', 'held']]);
   see(row);
   assert.deepEqual(ways(), [[row, 'held']]);
 });
@@ -549,13 +543,10 @@ test('the time to take it back is told by the host, however wrong the clock of t
   assert.equal(leftBy(host + 5000, host, readAt), 3800);
 });
 
-test('after he sent an answer the next question comes by itself, and with none left the pop-up closes', async () => {
+test('after he sent an answer the next question comes by itself, and with none left he is back where he came from', async () => {
   const [first, second] = [question(), question({ key: 'project:w#Q2', id: 'Q2', asked: at(3) })];
   for (const [rows, then] of [
-    [
-      [first, second],
-      [null, { kind: 'question', question: second }],
-    ],
+    [[first, second], [{ kind: 'question', question: second }]],
     [[first], [null]],
   ] as const) {
     const opened: unknown[] = [];
@@ -563,26 +554,27 @@ test('after he sent an answer the next question comes by itself, and with none l
     const { WaitingView } = (await compiled('waiting.tsx', {
       ...{ react: { useState: (value: unknown) => [value, nothing], useEffect: nothing }, 'react/jsx-runtime': jsx },
       ...{ './model.ts': model, './reach.ts': reaches, './whose.ts': whose },
+      ...{ './counting.tsx': { useWays: () => [] }, './grounds.tsx': {} },
       './parts.tsx': {
-        his: {},
         useScreen: () => ({
           ...{ colors: {}, say: (key: string) => key, place: {} },
           work: workOf({ questions: [...rows], people: { [agent]: { name: null, seat: null } } }),
-          open: (pop: unknown) => opened.push(pop),
         }),
       },
       './answering.tsx': {
         useReach: () => () => ({ reach: 'open' }),
         useAnswering: () => ({ draftOf: () => 'Dark', pickOf: () => '', lostOf: nothing, give: nothing }),
       },
-      './frame.tsx': { PopView: 'PopView', besideOf: nothing },
+      './frame.tsx': {
+        ...{ PopView: 'PopView', besideOf: nothing, useStoodOn: nothing },
+        useGoOnTo: () => (pop: unknown) => opened.push(pop),
+      },
       './waiting-list.tsx': {
         useAsker: () => () => 'agent',
         useRound: () => whose.placed({ waits: [...rows], elsewhere: [], idle: [], gone: [], sent: [] }),
       },
     })) as { WaitingView: (props: object) => { props: { foot: { act: Pressable } } } };
-    const main = WaitingView({ question: first }).props.foot.act;
-    main.type(main.props).props.onPress();
+    WaitingView({ question: first }).props.foot.act.props.onPress();
     assert.deepEqual(opened, then);
   }
 });
@@ -611,19 +603,20 @@ test('the next question is the first that still waits by the newest read, in the
         './view.ts': { belongsTo: () => () => true },
       },
       './parts.tsx': {
-        his: {},
         useScreen: () => ({
           ...{ colors: {}, say: (key: string) => key, place: { kind: 'all' } },
           work: workOf({ questions: reading, people: { [agent]: { name: null, seat: null } } }),
-          open: (pop: { question: Question } | null) => pop && opened.push(pop),
         }),
       },
       './answering.tsx': {
         useReach: () => () => ({ reach: 'open' }),
         useAnswering: () => ({ draftOf: () => 'Dark', pickOf: () => '', lostOf: nothing, give: nothing }),
       },
-      ...{ './frame.tsx': { PopView: 'PopView', besideOf: nothing } },
-      ...{ './strips.tsx': { useWays: () => [] } },
+      './frame.tsx': {
+        ...{ PopView: 'PopView', besideOf: nothing, useStoodOn: nothing },
+        useGoOnTo: () => (pop: { question: Question } | null) => pop && opened.push(pop),
+      },
+      './counting.tsx': { useWays: () => [] },
     };
     type Provider = (props: object) => { props: { value: object } };
     const { RoundProvider } = (await compiled('waiting-list.tsx', shared)) as { RoundProvider: Provider };
@@ -634,8 +627,7 @@ test('the next question is the first that still waits by the newest read, in the
       ...shared,
       './waiting-list.tsx': { useAsker: () => nothing, useRound: () => round },
     })) as { WaitingView: (props: object) => { props: { foot: { act: Pressable } } } };
-    const main = WaitingView({ question: from }).props.foot.act;
-    main.type(main.props).props.onPress();
+    WaitingView({ question: from }).props.foot.act.props.onPress();
     return opened.map(pop => pop.question.id);
   };
   const seen = [first, second, third, idle];
@@ -645,7 +637,7 @@ test('the next question is the first that still waits by the newest read, in the
   assert.deepEqual(await after(third, seen, [over(first), over(second), third, idle]), ['Q5'], 'the older group');
   assert.deepEqual(await after(third, seen, [over(first), over(second), third, over(idle)]), []);
 });
-type Pressable = { type: (props: object) => { props: { onPress: () => void } }; props: object };
+type Pressable = { props: { onPress: () => void } };
 
 test('what he writes with nothing chosen is his own answer, and a letter he chose keeps it as an addition', () => {
   const { choiceOf, sayings, sending } = model;
@@ -660,19 +652,27 @@ test('what he writes with nothing chosen is his own answer, and a letter he chos
     ['wordsBeside', 'sendLetterBothDoes', 'goesBoth', 'sendLetterDoes', 'goesAlone'],
   );
   // With nothing to send the button says what is missing.
-  assert.deepEqual([said('', '').off, said('', '').does], [true, 'cannotSend']);
-  assert.deepEqual([said('own', '').off, said('own', '').does], [true, 'cannotSendOwn']);
+  assert.deepEqual([said('', '').off, said('', '').does, said('', '').short], [true, 'cannotSend', 'sendNothing']);
+  assert.deepEqual([said('own', '').off, said('own', '').short], [true, 'sendNoWords']);
+  assert.deepEqual(
+    [said('A', '').short, said('A', 'grey').short, said('', 'grey').short],
+    ['sendLetter', 'sendLetterBoth', 'sendOwn'],
+  );
 });
 
 type Row = { state: string; said: string };
 // What stands in a talk with this last follow-up of his: the names of its parts, and the words of its icons.
 async function talkWith(row?: Row, asking?: Row) {
   const nothing = () => undefined;
+  const people = { [agent]: { name: null, seat: 'painter' } };
   const talk = { kind: 'talk', key: 'k', agent, name: 'agent', said: 'Which red?', answer: 'Dark', at: at(0) };
   const { TalkView } = (await compiled('talk.tsx', {
     react: { useState: (value: unknown) => [value, nothing] },
     ...{ 'react/jsx-runtime': jsx, './model.ts': model, './talking.ts': talking },
-    './parts.tsx': { Words: 'Words', useScreen: () => ({ colors: {}, say: (key: string) => key }) },
+    './parts.tsx': {
+      Words: 'Words',
+      useScreen: () => ({ colors: {}, say: (key: string) => key, work: workOf({ people }) }),
+    },
     './answering.tsx': { useAnswering: () => ({}) },
     './following.tsx': {
       useFollowing: () => ({
@@ -686,7 +686,11 @@ async function talkWith(row?: Row, asking?: Row) {
     },
     './frame.tsx': { PopView: 'PopView', besideOf: nothing },
     './talks.tsx': { useTalksBeside: () => [] },
-    './strips.tsx': { Held: 'Held' },
+    './talk-count.tsx': { nameOfTalk: nothing, useTalkBack: nothing },
+    './counting.tsx': { Counting: ({ line }: { line: () => unknown }) => line() },
+    './section.tsx': { Section: 'Section' },
+    './who.tsx': { Mild: nothing, Quiet: nothing, Who: nothing },
+    '../../shared/answer.ts': shapes,
     './acts.tsx': {
       CopyButton: ({ testID, does }: { testID: string; does: string }) => [testID, does],
       IconButton: ({ testID, word }: { testID: string; word: string }) => [testID, word],

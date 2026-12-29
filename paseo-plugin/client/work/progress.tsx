@@ -138,7 +138,7 @@ export function PieceRow({ piece }: { piece: Piece }) {
       testID={`work-unit-${unit.id}`}
       title={nameOf(unit.row)}
       bits={bits}
-      mark={mark && <Pulse state={mark} />}
+      sign={mark && <Pulse state={mark} />}
       trail={unit.kind === 'purpose' && steps.length > 1 && <Ring steps={steps} state={state} />}
       pop={pieceAsPop(piece)}
     />

@@ -5,7 +5,7 @@ import { Words, useScreen } from './parts.tsx';
 
 // The map is another plugin's own tab, shown for an agent; Paseo opens it by name and throws when it is not there.
 export function SeeMap() {
-  const { open, say, workspaceId } = useScreen();
+  const { say, stepAside, workspaceId } = useScreen();
   const layout = useWorkspaceLayout(workspaceId);
   const [trouble, setTrouble] = useState<'noMap' | 'noAgentForMap'>();
   const go = () => {
@@ -15,7 +15,7 @@ export function SeeMap() {
     if (agentId === undefined) return setTrouble('noAgentForMap');
     try {
       layout.open({ panelId: 'blueprint/blueprint', params: { agentId } });
-      open(null);
+      stepAside();
     } catch {
       setTrouble('noMap');
     }

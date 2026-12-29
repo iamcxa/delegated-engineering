@@ -1,15 +1,15 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, View, type ViewStyle } from 'react-native';
 import { Icon, copyText } from '@getpaseo/plugin/client/ui';
 import { useHint, type Side } from './hints.tsx';
-import { Words, faded, his, useScreen, type Tone } from './parts.tsx';
+import { Words, his, softGround, useScreen, type Tone } from './parts.tsx';
 import type { Word } from './words.ts';
 
 // Every action has one icon, wherever it stands.
 export const icons = {
   all: 'FunnelX',
   ask: 'MessageSquarePlus',
-  back: 'ArrowLeft',
+  back: 'ChevronLeft',
   beside: 'Columns2',
   clear: 'Eraser',
   close: 'X',
@@ -25,8 +25,10 @@ export const icons = {
   open: 'ChevronRight',
   previous: 'CircleChevronLeft',
   send: 'Send',
+  step: 'Footprints',
   talk: 'MessageSquare',
   undo: 'Undo2',
+  unfold: 'ChevronDown',
   whole: 'ZoomOut',
 } as const;
 export type Act = keyof typeof icons;
@@ -42,55 +44,56 @@ export const takeFocus = (view: object | null) => {
 };
 
 const middle = { flexDirection: 'row', alignItems: 'center', justifyContent: 'center' } as const;
-// `main` sends his answer and `lead` goes to the question to begin with: they alone have his colour. `strip` stands on
-// a strip, `small` in a line of words.
-type Look = 'plain' | 'small' | 'main' | 'lead' | 'strip';
+// `main` sends what he answers or asks and `lead` goes to the question to begin with: they alone have his colour. `row`
+// stands on the row of what he sent, `small` in a line of words.
+type Look = 'plain' | 'small' | 'main' | 'lead' | 'row';
 const wide = {
-  plain: { width: 36, height: 36, borderRadius: 9 },
-  small: { width: 32, height: 32, borderRadius: 9 },
-  main: { minWidth: 52, height: 38, paddingHorizontal: 14, gap: 8, borderRadius: 9 },
-  lead: { width: 36, height: 32, borderRadius: 9 },
-  strip: { width: 36, height: 34, borderRadius: 8 },
+  plain: { height: 36, paddingHorizontal: 8, gap: 6, borderRadius: 9 },
+  small: { height: 32, paddingHorizontal: 8, gap: 6, borderRadius: 9 },
+  main: { height: 38, paddingHorizontal: 16, gap: 8, borderRadius: 9 },
+  lead: { height: 32, paddingLeft: 8, paddingRight: 12, gap: 4, borderRadius: 9 },
+  row: { height: 32, paddingHorizontal: 8, gap: 6, borderRadius: 8 },
 } as const satisfies Record<Look, ViewStyle>;
 const onPhone = {
   plain: { minWidth: 44, height: 44, paddingHorizontal: 5, gap: 4, borderRadius: 9 },
   small: { minWidth: 44, height: 44, paddingHorizontal: 6, gap: 4, borderRadius: 9 },
-  main: { minWidth: 52, height: 44, paddingHorizontal: 12, gap: 6, borderRadius: 9 },
+  main: { height: 44, paddingHorizontal: 12, gap: 6, borderRadius: 9 },
   lead: { height: 36, paddingHorizontal: 10, gap: 4, borderRadius: 9 },
-  strip: { minWidth: 44, height: 44, paddingHorizontal: 10, gap: 6, borderRadius: 8 },
+  row: { minWidth: 44, height: 44, paddingHorizontal: 8, gap: 6, borderRadius: 8 },
 } as const satisfies Record<Look, ViewStyle>;
 const isHis = (look: Look) => look === 'main' || look === 'lead';
 
-function useGround(look: Look, shown?: boolean): ViewStyle {
+function useGround(look: Look, off?: boolean): ViewStyle {
   const { colors, phone } = useScreen();
-  const size = phone ? onPhone[look] : wide[look];
   return {
     ...middle,
-    ...size,
-    ...(shown && !phone && ({ width: 'auto', paddingHorizontal: 8, gap: 6 } as const)),
-    ...(isHis(look) && { backgroundColor: his.fill }),
-    ...(look === 'strip' && {
-      backgroundColor: colors.surface0,
-      boxShadow: `inset 0 0 0 1px ${faded(colors.foregroundMuted, '66')}`,
-    }),
+    ...(phone ? onPhone : wide)[look],
+    ...(isHis(look) && { backgroundColor: off ? softGround(colors) : his.fill }),
+    ...(look === 'row' && { backgroundColor: colors.surface0 }),
   };
 }
 
-// The icon, and its word where nothing hovers or where the icon alone is not understood.
-function Face({ act, look, short, tone }: { act: Act; look: Look; short?: string; tone?: Tone }) {
+// The icon with its word beside it. `alone`: without it, where everybody knows the icon. No `act`: the word is all there
+// is room for.
+function Face(props: { act?: Act; look: Look; short: string; tone?: Tone; alone?: boolean; off?: boolean }) {
+  const { act, look, short, tone, alone, off } = props;
   const { colors } = useScreen();
   const own = isHis(look);
-  const color = own ? his.on : tone === 'his' ? his.fill : colors.foreground;
+  const color = own && !off ? his.on : tone === 'his' ? his.fill : colors.foreground;
   return (
     <>
-      <Icon name={icons[act]} size={look === 'small' ? 16 : 18} color={color} />
-      {short !== undefined && (
+      {act && (
+        <View style={own && off && { opacity: 0.6 }}>
+          <Icon name={icons[act]} size={look === 'small' ? 16 : 18} color={color} />
+        </View>
+      )}
+      {!alone && (
         <Words
           as={own ? 'body' : 'note'}
           tone={tone ?? 'soft'}
-          bold={own}
+          bold={own || look === 'row'}
           lines={1}
-          style={{ flexShrink: 1, ...(own && { color, opacity: 1 }) }}
+          style={{ flexShrink: 1, ...(own && !off && { color, opacity: 1 }) }}
         >
           {short}
         </Words>
@@ -99,14 +102,14 @@ function Face({ act, look, short, tone }: { act: Act; look: Look; short?: string
   );
 }
 
-// An action as its icon. `word` says what it does, on hover and to a screen reader; `short` stands beside it where
-// nothing hovers, and everywhere when the icon alone is not understood (`shown`). One that cannot be pressed now
-// (`off`) still says why, so the browser must not take it for disabled. `first`: the keyboard begins here.
+// An action as its icon with its word (`short`); `word` says the whole of it on hover and to a screen reader. `alone`:
+// the icon stands without its word where a pointer hovers. One that cannot be pressed now (`off`) still says why, so the
+// browser must not take it for disabled. `first`: the keyboard begins here.
 export function IconButton({
   act,
   word,
   short,
-  shown,
+  alone,
   off,
   onPress,
   testID,
@@ -115,12 +118,11 @@ export function IconButton({
   side,
   style,
   first,
-  children,
 }: {
   act: Act;
   word: string;
   short: string;
-  shown?: boolean;
+  alone?: boolean;
   off?: boolean;
   onPress: () => void;
   testID: string;
@@ -129,21 +131,19 @@ export function IconButton({
   side?: Side;
   style?: ViewStyle;
   first?: boolean;
-  // Stands before the icon, where there is no word.
-  children?: ReactNode;
 }) {
   const { colors, phone } = useScreen();
   const [over, setOver] = useState(false);
-  const told = phone || (shown && word === short) ? undefined : word;
+  const bare = alone && !phone;
+  const told = phone || (!bare && word === short) ? undefined : word;
   const { ref: button, onHoverIn, onHoverOut, ...focus } = useHint({ word: told, side });
-  const ground = useGround(look, shown);
+  const ground = useGround(look, off);
   useEffect(() => {
     asButton(button.current)?.setAttribute?.('aria-disabled', String(!!off));
   }, [button, off]);
   useEffect(() => {
     if (first) takeFocus(button.current);
   }, [button, first]);
-  const faint = isHis(look) ? 0.4 : 0.35;
   return (
     <Pressable
       ref={button}
@@ -162,22 +162,23 @@ export function IconButton({
       }}
       {...focus}
       style={{
-        ...{ flexShrink: shown ? 1 : 0, opacity: off ? faint : 1 },
+        ...{ flexShrink: bare ? 0 : 1, opacity: off && !isHis(look) ? 0.4 : 1 },
         ...ground,
+        ...(bare && ({ width: ground.height, paddingHorizontal: 0 } as ViewStyle)),
         ...(over && !off && !isHis(look) && { backgroundColor: colors.surface2 }),
         ...style,
       }}
     >
-      {!phone && children}
-      <Face act={act} look={look} short={phone || shown ? short : undefined} tone={tone} />
+      <Face act={act} look={look} short={short} tone={tone} alone={bare} off={off} />
     </Pressable>
   );
 }
 
 // Looks like a button and is a part of one: the whole row takes the press.
 export function IconSign({ act, word, short, look }: { act: Act; word: string; short: string; look: Look }) {
-  const { phone } = useScreen();
+  const { phone, popped, wide } = useScreen();
   const { ref, onHoverIn, onHoverOut } = useHint({ word: phone ? undefined : word, side: 'left' });
+  const narrow = !wide && !popped && !phone && ({ height: 24, paddingHorizontal: 9, borderRadius: 7 } as const);
   return (
     <View
       ref={ref}
@@ -186,9 +187,9 @@ export function IconSign({ act, word, short, look }: { act: Act; word: string; s
       accessibilityLabel={word}
       onPointerEnter={onHoverIn}
       onPointerLeave={onHoverOut}
-      style={{ flexShrink: 0, alignSelf: 'center', ...useGround(look) }}
+      style={{ flexShrink: 0, alignSelf: narrow ? 'flex-end' : 'center', ...useGround(look), ...narrow }}
     >
-      <Face act={act} look={look} short={phone ? short : undefined} />
+      <Face act={narrow ? undefined : act} look={look} short={short} />
     </View>
   );
 }
@@ -202,8 +203,6 @@ export function CopyButton({ text, does, side, testID }: { text: string; does: W
       () => setCopied('copied'),
       () => setCopied('notCopied'),
     );
-  // That it failed is said without a pointer over it.
-  const failed = copied === 'notCopied';
   const [word, short] = [say(copied ?? does), say(copied ?? 'copy')];
-  return <IconButton act="copy" word={word} short={short} shown={failed} side={side} testID={testID} onPress={copy} />;
+  return <IconButton act="copy" word={word} short={short} side={side} testID={testID} onPress={copy} />;
 }

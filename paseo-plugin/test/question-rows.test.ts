@@ -11,7 +11,7 @@ import type { Question } from '../shared/work.ts';
 import { compiled } from './compiled.ts';
 import { agent, at, purposeOf, question, stepOf, workOf } from './work-harness.ts';
 
-type Props = { testID?: string; children?: unknown; foot?: unknown; label?: string };
+type Props = { testID?: string; children?: unknown; foot?: unknown; tools?: unknown; label?: string };
 type Node = { type: unknown; props: Props };
 // The words on the screen from top to bottom, a button by its name.
 const read = (node: unknown): string[] => {
@@ -19,11 +19,11 @@ const read = (node: unknown): string[] => {
   if (Array.isArray(node)) return node.flatMap(read);
   const { type, props } = (node || {}) as Node;
   if (typeof type === 'function') return read(type(props));
-  return [props?.label ?? [], props?.children ?? [], props?.foot ?? []].flatMap(read);
+  return [props?.label ?? [], props?.tools ?? [], props?.children ?? [], props?.foot ?? []].flatMap(read);
 };
 
 const other = '2'.repeat(8);
-const people = { [agent]: { name: 'painter', seat: null }, [other]: { name: 'joiner', seat: null } };
+const people = { [agent]: { name: null, seat: 'painter' }, [other]: { name: null, seat: 'joiner' } };
 const row = question({ id: 'Q41', key: 'shed#Q41' });
 const twin = question({ id: 'Q41', key: 'roof#Q41', board: 'roof', by: other, title: 'Which nail?' });
 const nothing = () => null;
@@ -47,6 +47,7 @@ async function rowsOf(
     react: {
       createContext: () => ({}),
       useContext: () => round,
+      ...{ useEffect: nothing, useState: (first: unknown) => [first, nothing] },
       // The one that starts empty holds the order he sees.
       useRef: (current: unknown) => (current === undefined ? order : { current }),
     },
@@ -56,7 +57,7 @@ async function rowsOf(
     '@getpaseo/plugin/client': { useRpc: nothing },
     '@tanstack/react-query': { useQuery: () => ({ data: { rows: questions } }) },
     './parts.tsx': {
-      ...{ Words: 'Words', Press: 'Press', Arrow: nothing, keyOf: nothing, useSight: nothing },
+      ...{ Words: 'Words', Press: 'Press', Arrow: nothing, keyOf: nothing, useSight: nothing, softGround: nothing },
       useScreen: () => ({ colors: {}, say, work, place, wide: true }),
     },
     './model.ts': model,
@@ -66,19 +67,42 @@ async function rowsOf(
     './answering.tsx': {
       useReach: () => (question: Question) => standsOf(question),
       useOwnWords: () => nothing,
-      useAnswering: () => ({ draftOf: () => '', pickOf: () => '', lostOf: () => false }),
+      useAnswering: () => ({
+        draftOf: () => '',
+        pickOf: () => '',
+        lostOf: () => false,
+        unsavedOf: nothing,
+        boxOf: nothing,
+      }),
     },
     './files.tsx': { useFiles: () => ({ openOf: nothing }) },
-    './acts.tsx': { IconSign: ({ word }: { word: string }) => word },
-    './frame.tsx': { PopView: 'PopView', useTurnTo: nothing },
-    './strips.tsx': { useWays: () => [] },
+    './acts.tsx': {
+      IconSign: ({ word }: { word: string }) => word,
+      IconButton: ({ testID, short }: { testID: string; short: string }) => testID === 'work-turn-list' && short,
+      CopyButton: nothing,
+    },
+    './frame.tsx': {
+      ...{ PopView: 'PopView', useTurnTo: nothing, useGoOnTo: nothing, useStoodOn: nothing, besideOf: nothing },
+    },
+    './counting.tsx': {
+      ...{ useWays: () => [], isRunning: nothing, Numeral: ({ id }: { id: string }) => id },
+    },
     './card.tsx': { Card: 'Card', Head: ({ name }: { name: string }) => name },
     './stack.tsx': { useLeft: nothing },
   };
   const rows = { ...shared, './rows.tsx': await compiled('rows.tsx', shared) };
   const waiting = await compiled('waiting-list.tsx', rows);
+  const pop = await compiled('waiting.tsx', {
+    ...{ ...rows, './waiting-list.tsx': waiting, './earlier.tsx': { Earlier: nothing } },
+    ...{ './files-part.tsx': { FilesPart: nothing }, './options.tsx': { Options: nothing } },
+    './grounds.tsx': { Asking: nothing, Background: nothing, Holds: nothing, QuestionQuiet: nothing },
+    './section.tsx': { Section: ({ name, children }: { name: string; children: unknown }) => [name, children] },
+    './writing.tsx': { OwnBox: nothing, NotSaved: nothing },
+  });
+  const bar = await compiled('popups.tsx', { ...rows, './waiting-list.tsx': waiting });
   const views = {
     ...waiting,
+    ...pop,
     ...(await compiled('question.tsx', { ...rows, './waiting-list.tsx': waiting })),
     ...(await compiled('earlier.tsx', rows)),
   } as Record<string, (props: object) => unknown>;
@@ -102,6 +126,9 @@ async function rowsOf(
     asked: () => (waiting as { useAsked: () => view.Asked }).useAsked(),
     states: (asked: view.Asked) => view.piecesOf(work, everywhere, asked).map(({ state }) => state),
     round: () => round,
+    // What the bar of a question's pop-up says.
+    head: (question: Question) =>
+      (bar as { useNames: () => (pop: object) => { head: string } }).useNames()({ kind: 'question', question }).head,
   });
 }
 
@@ -194,24 +221,29 @@ test('the line to all counts what waits now, not the rows that keep their place 
 });
 
 // Every state an open question can be in: what its record says, what he sent, and what the panel knows of that.
-type State = { more?: Partial<Question>; given?: Partial<Given>; atWork?: boolean; pressed?: reaches.Reach };
+// `counts`: it is his to answer now; `settled`: nothing about it is, for as long as this lasts. Both are written by hand.
+type State = { more?: Partial<Question>; given?: Partial<Given>; atWork?: boolean; pressed?: reaches.Reach } & {
+  counts?: true;
+  settled?: true;
+};
 const long = { asked: at(-5000), holds: [] };
 const states: Record<string, State> = {
-  open: {},
-  taking: { pressed: 'taking' },
-  unheard: { pressed: 'unheard' },
-  held: { given: { state: 'held' } },
-  going: { given: { state: 'sending' } },
-  grey: { given: {}, atWork: true },
-  back: { given: {} },
-  unsure: { given: { unsure: true } },
-  failed: { given: { state: 'failed' } },
-  'an option': { given: { choice: 'A' } },
-  'an option nobody got': { given: { choice: 'A', state: 'gone' } },
+  open: { counts: true },
+  taking: { pressed: 'taking', settled: true },
+  unheard: { pressed: 'unheard', settled: true },
+  held: { given: { state: 'held' }, settled: true },
+  going: { given: { state: 'sending' }, settled: true },
+  grey: { given: {}, atWork: true, settled: true },
+  back: { given: {}, counts: true },
+  unsure: { given: { unsure: true }, counts: true },
+  failed: { given: { state: 'failed' }, counts: true },
+  'an option': { given: { choice: 'A' }, settled: true },
+  'an option nobody got': { given: { choice: 'A', state: 'gone' }, counts: true },
+  // These two are open, in groups of their own beside the number.
   old: { more: long },
-  'old, back': { more: long, given: {} },
   gone: { more: { by: 'nobody here' } },
-  'gone, back': { more: { by: 'nobody here' }, given: {} },
+  'old, back': { more: long, given: {}, counts: true },
+  'gone, back': { more: { by: 'nobody here' }, given: {}, counts: true },
 };
 // These questions, Q1 on, each with a step that waits for it alone.
 function recordsOf(names: string[]) {
@@ -248,22 +280,24 @@ test('whatever state his questions are in, the numbers are those of the work, an
     for (const { id } of questions) assert.ok(card.includes(id) || all.includes(id), `${told}: ${id}, one work alone`);
     shown.become(boards, standsOf);
     const page = linesOf(shown.page(still));
-    const count = Number(numberIn(page, 'asksWaiting') ?? 0);
+    const count = names.filter(name => states[name].counts).length;
+    assert.equal(Number(numberIn(page, 'asksWaiting') ?? 0), count, `${told}: the card`);
     const quiet = names.filter(name => name === 'old').length;
     // One he never wrote on and that nothing waits for has a number of its own.
-    assert.equal(count, shown.states(shown.asked()).filter(state => state === 'his').length - quiet, told);
+    const his = shown.states(shown.asked()).filter(state => state === 'his').length;
+    assert.equal(his, count + quiet, `${told}: the state of the work`);
     assert.equal(Number(numberIn(page, 'asksAll') ?? count), count, `${told}: the line to all`);
     assert.equal(Number(numberIn(page, 'asksIdle') ?? quiet), quiet, `${told}: the idle ones`);
     const list = page.some(isLink) ? shown('AsksView') : [];
     for (const { id } of questions) assert.ok(page.includes(id) || list.includes(id), `${told}: ${id} is out of reach`);
-    const { live, ...parts } = shown.round();
-    const his = live.waits.filter(row => !reaches.isSettled(standsOf(row).reach));
-    for (const { key } of his)
-      assert.equal(
-        whose.turnIn({ ...parts, live }, key, row => reaches.isSettled(standsOf(row).reach))?.rows.length,
-        count,
-        `${told}: the number over it`,
-      );
+    // The pop-up of each of them, also of one that stood in the number as he opened it and does not now.
+    questions.slice(0, 2).forEach((row, at) => {
+      const { settled } = states[names[at]];
+      assert.equal(shown.head(row), `${settled ? 'askedYou' : 'waiting'} · ${row.id}`, `${told}: the bar`);
+      const way = shown('WaitingView', { question: row }).find(text => /^asks(All|See)/.test(text));
+      const open = names.some((name, other) => other !== at && name !== 'an option');
+      assert.equal(way, open ? (count ? `asksAll ${count}` : 'asksSee') : undefined, `${told}: over ${row.id}`);
+    });
   };
   const names = Object.keys(states);
   for (let many = 0; many <= 6; many++)

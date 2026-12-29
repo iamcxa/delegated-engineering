@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Given } from '../../shared/answer.ts';
@@ -6,14 +6,14 @@ import type { Question, Step } from '../../shared/work.ts';
 import { IconSign } from './acts.tsx';
 import { useAnswering, useReach } from './answering.tsx';
 import { Card, Head } from './card.tsx';
-import { PopView, useTurnTo } from './frame.tsx';
-import { ago, whoOf } from './model.ts';
+import { AnswerRow, Numeral, isRunning, useWays } from './counting.tsx';
+import { PopView } from './frame.tsx';
+import { ago, calledOf } from './model.ts';
 import { Arrow, Press, Words, useScreen, useSight } from './parts.tsx';
 import { isAnswered, isBack, isNoted, isSettled, isUnknown, type Noted, type Reach } from './reach.ts';
 import { AllLine, Group, Small, rowStyle, type Bit } from './rows.tsx';
 import { useLeft } from './stack.tsx';
 import { belongsTo } from './view.ts';
-import { useWays } from './strips.tsx';
 import { isGone, placed, roundOf, type Round } from './whose.ts';
 import type { Say } from './words.ts';
 
@@ -25,9 +25,37 @@ export function useRound() {
   return round;
 }
 const away: Reach[] = ['sent', 'received', 'before'];
-// What waits for him now. While a pop-up is open, or something he sent can be taken back, the rows keep their places, so
-// that the order does not change under his hands.
-export function RoundProvider({ still, children }: { still: boolean; children: ReactNode }) {
+// How long the rows of what he sent stay after the last of them stopped counting.
+const linger = 900;
+// Whether they still stand there: for as long as one counts, a moment more, and while the pointer is where they would
+// move under it.
+function useStays(running: boolean, over: RefObject<boolean>) {
+  const stays = useRef(false);
+  const [, again] = useState(0);
+  if (running) stays.current = true;
+  useEffect(() => {
+    if (running || !stays.current) return;
+    const timer = setInterval(() => {
+      if (over.current) return;
+      clearInterval(timer);
+      stays.current = false;
+      again(count => count + 1);
+    }, linger);
+    return () => clearInterval(timer);
+  }, [running, over]);
+  return stays.current;
+}
+// What waits for him now. While a pop-up is open, or something he sent can be taken back, the rows keep their places,
+// so that the order does not change under his hands. `over`: the pointer is over the pane.
+export function RoundProvider({
+  still,
+  over,
+  children,
+}: {
+  still: boolean;
+  over: RefObject<boolean>;
+  children: ReactNode;
+}) {
   const { place, work } = useScreen();
   const reach = useReach();
   const kept = useRef<Round>(undefined);
@@ -36,8 +64,9 @@ export function RoundProvider({ still, children }: { still: boolean; children: R
   const shown = belongsTo(place);
   const wrote = new Set(rows.filter(row => isBack(row, reach(row).given)).map(row => row.key));
   const now = roundOf(work, rows, sent, shown, place.kind === 'work', wrote);
-  const ways = useWays();
-  const busy = still || ways.some(({ way }) => way !== 'missed' && way !== 'unsure');
+  const running = useWays().some(({ ways }) => isRunning(ways));
+  const stays = useStays(running, over);
+  const busy = still || stays;
   const round = placed(now, busy ? kept.current : undefined);
   kept.current = busy ? round : undefined;
   return <RoundContext.Provider value={round}>{children}</RoundContext.Provider>;
@@ -135,7 +164,7 @@ export function useWaitBit() {
 export function useAsker() {
   const { say, work } = useScreen();
   return ({ by }: Question) => {
-    const name = whoOf(work, by);
+    const name = calledOf(work, by, say);
     return name && say('askedByName', { name });
   };
 }
@@ -155,9 +184,11 @@ export function WaitingRow({
 }) {
   const { colors, open, say } = useScreen();
   const { asks, noted } = useAsked();
+  const counts = useWays().some(row => row.question.key === question.key);
   const over = !asks.has(question.key);
   const answered = over && !noted.has(question.key);
   const see = useSight(useLeft() === `question ${question.key}`);
+  if (counts) return <AnswerRow question={question} onPress={onPress} />;
   return (
     <View ref={see}>
       <Press
@@ -203,12 +234,9 @@ function Told({
     !over && say('waited', { time: ago(question.asked, work.at, say) }),
   ];
   const { id, title, question: text } = question;
-  const number = { width: 38, flexShrink: 0, lineHeight: 23, fontVariant: ['tabular-nums' as const] };
   return (
     <>
-      <Words as="note" bold tone={over ? 'muted' : 'his'} style={number}>
-        {id}
-      </Words>
+      <Numeral id={id} tone={over ? 'muted' : 'his'} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Words
           as="title"
@@ -244,19 +272,26 @@ export function AskBlock({ questions }: { questions: Question[] }) {
 }
 
 const few = 3;
+// The rows that stand on the page itself: the first three, but always what counts down there (`must`) and the one to
+// begin with, also when they are more than three.
+export function firstRows<Row>(rows: Row[], must: (row: Row) => boolean) {
+  const wanted = rows.filter(must);
+  const more = rows.filter(row => !must(row)).slice(0, Math.max(0, few - wanted.length));
+  return rows.filter(row => wanted.includes(row) || more.includes(row));
+}
 // The names of those who asked these, each once.
 function useAskers() {
   const { say, work } = useScreen();
-  return (rows: Question[]) => [...new Set(rows.flatMap(row => whoOf(work, row.by) ?? []))].join(say('and'));
+  return (rows: Question[]) => [...new Set(rows.flatMap(row => calledOf(work, row.by, say) ?? []))].join(say('and'));
 }
 // The one line to all that waits, for as long as any of it stands there and not on the page.
-function AllAsks() {
+function AllAsks({ shown }: { shown: Question[] }) {
   const { place, say } = useScreen();
-  const { waits, live } = useRound();
+  const { live } = useRound();
   const { elsewhere, idle, gone, sent } = live;
   const { asks, noted } = useAsked();
   const askers = useAskers();
-  const here = new Set(waits.slice(0, few).map(row => row.key));
+  const here = new Set(shown.map(row => row.key));
   const rest = live.waits.filter(row => !here.has(row.key));
   if (![...rest, ...elsewhere, ...idle, ...gone, ...sent].some(row => !here.has(row.key))) return null;
   const left = live.waits.filter(row => asks.has(row.key)).length;
@@ -277,21 +312,25 @@ function AllAsks() {
 
 // What waits for him, whoever asked: the first of it with the one button of the page, and one line to all of it.
 export function WaitingCard() {
-  const { say } = useScreen();
+  const { place, say } = useScreen();
   const { waits, live } = useRound();
   const { asks, noted } = useAsked();
   const left = live.waits.filter(row => asks.has(row.key));
+  const first = waits.find(row => left.includes(row));
+  const counting = new Set(useWays().map(({ question }) => question.key));
+  const shown = firstRows(waits, row => row === first || counting.has(row.key));
+  // The filter is on one agent, and these are not its own alone.
+  const mixed = left.length > 0 && place.kind === 'mine' && !left.every(belongsTo(place));
   const [going] = live.waits.flatMap(row => noted.get(row.key) ?? []);
   // A row that keeps its place may be one that he need not answer any more, and did not.
   const quiet = waits.some(row => [...live.idle, ...live.gone].some(({ key }) => key === row.key));
-  const first = waits.find(row => left.includes(row));
   if (!waits.length) {
     return (
       <View testID="work-waits">
         <Words as="note" tone="muted" style={{ paddingVertical: 8 }}>
           {say('asksNone')}
         </Words>
-        <AllAsks />
+        <AllAsks shown={[]} />
       </View>
     );
   }
@@ -302,11 +341,12 @@ export function WaitingCard() {
           left.length ? say('asksWaiting', { count: left.length }) : say(going ?? (quiet ? 'asksNone' : 'allAnswered'))
         }
         large
+        note={mixed && say('asksEvery')}
       />
-      {waits.slice(0, few).map(row => (
+      {shown.map(row => (
         <WaitingRow key={row.key} question={row} lead={row === first} />
       ))}
-      <AllAsks />
+      <AllAsks shown={shown} />
     </Card>
   );
 }
@@ -314,13 +354,11 @@ export function WaitingCard() {
 export function AsksView() {
   const { place, say } = useScreen();
   const { asks } = useAsked();
-  const turnTo = useTurnTo();
   const { waits, elsewhere, idle, gone, sent, live } = useRound();
   const shown = belongsTo(place);
-  const go = (question: Question) => turnTo({ kind: 'question', question });
   const first = waits.find(row => asks.has(row.key) && live.waits.includes(row));
   const rows = (questions: Question[]) =>
-    questions.map(row => <WaitingRow key={row.key} question={row} lead={row === first} onPress={() => go(row)} />);
+    questions.map(row => <WaitingRow key={row.key} question={row} lead={row === first} />);
   // His own come before those of others. One that came to wait while he looks stands behind both, with what came after it.
   const others = [...waits.map(row => !shown(row)), true].indexOf(true);
   const came = waits.findIndex((row, at) => at > others && shown(row));

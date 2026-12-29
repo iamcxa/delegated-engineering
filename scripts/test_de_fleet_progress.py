@@ -145,6 +145,9 @@ class FleetProgress(unittest.TestCase):
         purpose, = read["purposes"]
         self.assertEqual((purpose["card"], [s["id"] for s in purpose["steps"]], purpose["own_board"], purpose["now"]), ("plan/shed", ["T01", "T02"], False, None))
         self.assertEqual([(t["id"], t["root"], t["stage"]) for t in read["tickets"]], [("T03", "dev/fence", "step 2 of 6"), ("T05", None, None)])
+        self.assertEqual({t["finished"] for t in read["tickets"]}, {None})
+        self.board(event("run.start", 90, title="everything"), ticket("T01", source=at % "roof"), ticket("T02", source=at % "fence"), event("run.finish", 2))
+        self.assertEqual({t["finished"] for t in self.boards()["tickets"]}, {ago(2)})
 
     def test_a_purpose_names_the_piece_its_steps_belong_to_and_a_plan_leaves_that_to_each_step(self):
         self.card("plan", "shed")

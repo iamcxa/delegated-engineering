@@ -27,6 +27,7 @@ import {
 } from './shared/answer.ts';
 import { WorkCommand, answerTo, forScreen } from './server/work.ts';
 import { DiscussionCommand, talksOf } from './server/discussion.ts';
+import { TalkNumbers } from './server/talk-numbers.ts';
 import {
   FollowUps,
   askedAs,
@@ -283,9 +284,11 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     const [project] = await rootsOf(context, workspaceId, false);
     return threadsOf(followUps(context), project?.root, context.paseo);
   };
+  const numbers = new TalkNumbers(join(homedir(), FIXED_STATE, '..', 'pane', 'talk-numbers.json'));
   server.handle(discussionRead, async ({ workspaceId, ...asked }, context) => {
     const { data, project } = await talked(context, workspaceId);
-    return talksOf(data, asked, hungOn(await followUps(context).rows(project?.root), data));
+    const hung = hungOn(await followUps(context).rows(project?.root), data);
+    return talksOf(data, asked, hung, talks => numbers.of(talks));
   });
   server.handle(followRead, async ({ workspaceId }, context) => {
     if (await followUps(context).awaited()) await talked(context, workspaceId);

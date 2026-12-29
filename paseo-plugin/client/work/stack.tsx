@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useState, type RefObject } from 'react';
 import { keyOf, type Pop } from './parts.tsx';
 
 // `kept` is what he had chosen inside a pop-up, for when he comes back to it.
@@ -16,25 +16,55 @@ export const leftAt = (pop: Pop) => (pop.kind === 'step' && pop.block ? `block $
 const none: Entry[] = [];
 const change = (entries: Entry[], next: (last: Entry) => Entry) =>
   entries.map((entry, index) => (index === entries.length - 1 ? next(entry) : entry));
-// One pop-up more. What he came from is not opened a second time: that is the way back.
-export function opened(entries: Entry[], pop: Pop): Entry[] {
-  const before = entries.at(-2);
-  if (before && keyOf(before.pop) === keyOf(pop)) return entries.slice(0, -1);
-  const left = change(entries, last => ({ ...last, kept: { ...last.kept, row: leftAt(pop) } }));
-  return [...left, { id: (entries.at(-1)?.id ?? 0) + 1, pop, kept: {} }];
+const deep = 3;
+// One pop-up more. One that stands open below already is gone back to, never opened twice; and with more than two ways
+// back the oldest falls out.
+export function opened(entries: Entry[], pop: Pop, y = 0): Entry[] {
+  const at = entries.findIndex(entry => keyOf(entry.pop) === keyOf(pop));
+  if (at >= 0) return entries.slice(0, at + 1).map((entry, index) => (index === at ? { ...entry, pop } : entry));
+  const left = change(entries, last => ({ ...last, kept: { ...last.kept, row: leftAt(pop), y } }));
+  return [...left, { id: (entries.at(-1)?.id ?? 0) + 1, pop, kept: {} }].slice(-deep);
 }
 
-// The pop-ups of one turn; a new turn begins with none.
-export function useStack(turn: number) {
+// He is done with this one: the next takes its place, and what it stood on stays. Without a next one he is back there;
+// the list of what waits has nothing more to show then.
+export const wentOn = (entries: Entry[], pop: Pop | null): Entry[] =>
+  pop
+    ? change(entries, last => ({ ...last, pop, kept: {} }))
+    : entries.slice(0, -1).filter(entry => entry.pop.kind !== 'asks');
+
+// The pop-ups of one turn; a new turn begins with none. Something that comes to the front beside the pane would lie
+// under them, so they step `aside` and wait there until he comes back to them, opens another page or puts them away.
+// `scrolled`: how far down the one on top is.
+export function useStack(turn: number, scrolled: RefObject<number>) {
   const [held, setHeld] = useState({ turn, stack: none });
+  const [aside, setAside] = useState(none);
   const now = (state: typeof held) => (state.turn === turn ? state.stack : none);
   const setStack = (next: (entries: Entry[]) => Entry[]) => setHeld(state => ({ turn, stack: next(now(state)) }));
   return {
     stack: now(held),
-    open: (pop: Pop | null) => setStack(entries => (pop ? opened(entries, pop) : [])),
+    aside,
+    open: (pop: Pop | null) => {
+      const y = scrolled.current;
+      if (pop) setAside(none);
+      setStack(entries => (pop ? opened(entries, pop, y) : []));
+    },
+    // `row`: what he pressed for that.
+    stepAside: (row?: string) => {
+      const y = scrolled.current;
+      const stack = now(held);
+      if (stack.length) setAside(change(stack, last => ({ ...last, kept: { ...last.kept, row, y } })));
+      setStack(() => none);
+    },
+    comeBack: () => {
+      setStack(() => aside);
+      setAside(none);
+    },
+    putAway: () => setAside(none),
     // Another one in the place of this: the way back stays what it was.
     turnTo: (pop: Pop) => setStack(entries => change(entries, last => ({ ...last, pop, kept: {} }))),
     back: () => setStack(entries => entries.slice(0, -1)),
+    goOn: (pop: Pop | null) => setStack(entries => wentOn(entries, pop)),
     keep: ((name, value) =>
       setStack(entries =>
         change(entries, last => ({ ...last, kept: { ...last.kept, [name]: value } })),
