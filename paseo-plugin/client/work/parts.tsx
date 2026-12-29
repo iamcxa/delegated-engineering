@@ -47,6 +47,8 @@ export type Screen = {
   say: Say;
   chinese: boolean;
   wide: boolean;
+  // Paseo's narrow layout: nothing hovers there, and a pop-up is a sheet.
+  phone: boolean;
   // Inside a pop-up, where a row shows all of its title.
   popped?: boolean;
   work: Work;
@@ -148,6 +150,7 @@ export function Press({
   selected,
   checked,
   reach,
+  hold,
 }: {
   onPress: () => void;
   open?: boolean;
@@ -162,12 +165,14 @@ export function Press({
   checked?: boolean;
   // How far beyond its edge a finger still meets it.
   reach?: number;
+  hold?: (button: View | null) => void;
 }) {
   const { colors } = useScreen();
   const [over, setOver] = useState(false);
   const role = checked !== undefined ? 'radio' : selected !== undefined ? 'tab' : 'button';
   return (
     <Pressable
+      ref={hold}
       accessibilityRole={role}
       aria-checked={checked}
       accessibilityLabel={label}

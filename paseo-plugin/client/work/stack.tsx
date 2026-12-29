@@ -7,6 +7,9 @@ type Keep = (name: string, value: unknown) => void;
 const KeptContext = createContext<{ kept: Record<string, unknown>; keep: Keep }>({ kept: {}, keep: () => {} });
 export const KeptProvider = KeptContext.Provider;
 
+// The picture that stands large over this pop-up is kept under this name.
+export const large = 'picture';
+
 const none: Entry[] = [];
 const change = (entries: Entry[], next: (last: Entry) => Entry) =>
   entries.map((entry, index) => (index === entries.length - 1 ? next(entry) : entry));

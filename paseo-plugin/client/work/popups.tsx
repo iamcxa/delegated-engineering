@@ -15,7 +15,7 @@ import { WorksView } from './progress.tsx';
 import { isAnswered, isMoving, isOpen } from './reach.ts';
 import { StepsView } from './purpose.tsx';
 import { AskedView } from './question.tsx';
-import { KeptProvider, type Entry } from './stack.tsx';
+import { KeptProvider, large, type Entry } from './stack.tsx';
 import { StepView } from './step.tsx';
 import { TalkView } from './talk.tsx';
 import { TalksView } from './talks.tsx';
@@ -235,8 +235,10 @@ export function PopUp({
   if (!entry || !names) return null;
   const { pop } = entry;
   const arrow = before && carried(<BackArrow name={namesOf(before.pop)?.name ?? ''} go={back} />);
+  // A way back that Paseo gives to every pop-up at once takes away the picture over this one, and this one stays.
+  const shut = () => (typeof entry.kept[large] === 'number' ? keep(large, null) : open(null));
   return (
-    <Modal title={names.head} icon={arrow} open onOpenChange={next => next || open(null)}>
+    <Modal title={names.head} icon={arrow} open onOpenChange={next => next || shut()}>
       <Modal.Content key={entry.id} scrollable={false} contentContainerStyle={flush}>
         {carried(
           <KeptProvider value={{ kept: entry.kept, keep }}>

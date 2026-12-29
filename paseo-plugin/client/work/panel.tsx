@@ -267,7 +267,7 @@ function useOld(work: Work | undefined, readAt: number) {
   return work && now - readAt > fresh ? work.at : undefined;
 }
 
-export function WorkPanel({ theme, workspaceId, host, navigation }: PluginWorkspacePanelProps) {
+export function WorkPanel({ theme, layout, workspaceId, host, navigation }: PluginWorkspacePanelProps) {
   const { locale } = useTranslation(words);
   const chinese = isChinese(locale);
   const say = sayIn(chinese);
@@ -299,7 +299,7 @@ export function WorkPanel({ theme, workspaceId, host, navigation }: PluginWorksp
   asked.current = stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : []));
   const status = query.isError ? 'failed' : query.data ? 'noProject' : 'loading';
   const wide = width > 440;
-  const told = { old, colors, say, chinese, wide, workspaceId, line, off, open, show };
+  const told = { old, colors, say, chinese, wide, phone: layout.compact, workspaceId, line, off, open, show };
   const screen: Screen | undefined = work && place ? { ...told, work, place } : undefined;
   return (
     <View
