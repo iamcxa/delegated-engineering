@@ -309,7 +309,7 @@ export function StepView({ found }: { found: Found }) {
         unit: 'unitStep',
         beside,
         act: (
-          <View style={{ paddingHorizontal: 6 }}>
+          <View style={{ flexShrink: 1, paddingHorizontal: 6 }}>
             <Way
               testID="work-whole"
               to="right"

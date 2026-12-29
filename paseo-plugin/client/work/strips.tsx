@@ -97,7 +97,7 @@ export function Held({
       <IconButton
         act="undo"
         look="strip"
-        side="above"
+        side="left"
         testID={`${testID}-back`}
         word={back}
         short={say('takeBack')}
@@ -198,7 +198,7 @@ function AnswerStrip({ question, given, way }: { question: Question; given?: Giv
         <IconButton
           act="open"
           look="strip"
-          side="above"
+          side="left"
           testID="work-strip-open"
           word={say('openOne', { id: question.id })}
           short={say('openShort')}
