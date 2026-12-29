@@ -934,6 +934,7 @@ export const LABELS = {
   'error.held-ideas': { 'zh-TW': '有 {n} 個想法是給它的，所以它留著。', en: 'Ideas meant for it: {n}. So it stays.' },
   'error.held-trade': { 'zh-TW': '有交換提到它，所以它留著。', en: 'A trade names it, so it stays.' },
   'error.held-work': { 'zh-TW': '它有工作紀錄或討論，會留著。', en: 'Work or a discussion is recorded for it, so it stays.' },
+  'error.kept-drawings': { 'zh-TW': '以前有一張同識別的卡，它的畫還留著，所以沒加。換一個 key，或把那張卡拿回來。', en: 'A card with this id is gone, but what was drawn on it is kept, so no new card was added. Use another key, or bring that card back.' },
   'error.gone-already': { 'zh-TW': '這張卡已經不在了。', en: 'This card is not on the map any more.' },
   'error.back-late': { 'zh-TW': '已經不能復原了。要的話，再加一次。', en: 'It can no longer be brought back. Add it again if you want it.' },
   'error.back-exists': { 'zh-TW': '同一張卡已經在圖上了，所以沒有復原。', en: 'The same card is on the map again, so nothing was brought back.' },

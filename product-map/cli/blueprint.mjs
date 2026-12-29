@@ -133,7 +133,7 @@ const COMMANDS = {
   },
   add: {
     usage: 'add --parent CARD_ID --text TEXT --key KEY [--apply]',
-    returns: 'The card it would add under the parent (star for a new outcome); with --apply it adds the card through the running service, or to the map file directly when no canvas runs. The same KEY under the same parent never makes a second card.',
+    returns: 'The card it would add under the parent (star for a new outcome); with --apply it adds the card through the running service, or to the map file directly when no canvas runs. The same KEY under the same parent never makes a second card. When the card of that KEY was taken away and drawings on it are kept, the running service refuses: use another KEY, or bring that card back.',
   },
   edit: {
     usage: 'edit --card CARD_ID [--text TEXT] [--state STATE] [--revision N --apply] [--service URL] | edit --card CARD_ID FIELD_FLAGS [--revision N --apply]',
@@ -1038,7 +1038,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       const existed = map.cards.has(id)
       const created = await send('create', { id, board, text }, 'missing-board')
       if (!created.ok && !refusedBeforeWrite(created)) throw unsure(`answered ${created.status} without naming a refusal`)
-      if (!created.ok) throw new Refusal(`${created.body?.error ?? `The service answered ${created.status}.`} Nothing was written.`, cmd('add', previewFlags))
+      if (!created.ok) throw new Refusal(`${created.body?.error ?? `The service answered ${created.status}.`} Nothing was written.`, cmd('add', created.body.code === 'kept-drawings' ? `${flag('parent', board)} ${flag('text', text)} ${flag('key', `${key}-2`)}` : previewFlags))
       return { code: 0, out: { applied: true, created: !existed, card: { id, parent: board, text }, next: cmd('show', `${flag('card', id)}`) } }
     }
     const saved = await send('save', {

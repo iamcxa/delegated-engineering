@@ -1783,6 +1783,16 @@ test('remove takes a card away with and without a canvas, and what was drawn on 
   const done = await apply(svc.service, svc.mapFile, 'remove', '--card', 's1', ...preview.out.next.split(' ').slice(-3))
   assert.deepEqual([done.code, done.out.removed?.text, cardOf(svc.mapFile, 's1')], [0, 'Slice first', undefined])
 
+  // What was drawn on a card that is gone never comes to stand on a new card.
+  const add = (key, text) => apply(svc.service, svc.mapFile, 'add', '--parent', 'b1', '--text', text, '--key', key, '--apply')
+  const { id } = (await add('again', 'The first of this key')).out.card
+  assert.equal((await fetch(docUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ put: [connector({ id: 'shape:his', parentId: pageId(id) })] }) })).ok, true)
+  assert.equal((await apply(svc.service, svc.mapFile, 'remove', '--card', id, '--seen', seenOf(cardOf(svc.mapFile, id)), '--apply')).code, 0)
+  const without = bytes(svc.mapFile), refused = await add('again', 'Another card')
+  assert.deepEqual([refused.code, bytes(svc.mapFile)], [1, without])
+  assert.match(refused.out.next, /--key again-2/)
+  assert.equal((await add('again-2', 'Another card')).code, 0)
+
   // The canvas stops between the map file and its own records: once while a card goes, once while it comes back. A map of another branch looks the same.
   const drawn = async (service) => new Map((await (await fetch(`${service}/doc?room=product-map`)).json()).snapshot.documents.map(({ state }) => [state.id, state]))
   const inside = (await drawn(svc.service)).get('shape:inside'), whole = bytes(svc.mapFile)

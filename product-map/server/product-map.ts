@@ -50,6 +50,8 @@ async function createCard(file: string, canvas: CanvasRoom, { id, board, text }:
    const missing = project(model, records, id).filter(record => !records.has(record.id))
    return prepareDoc('PATCH', { put: missing })
   }
+  // What was drawn on a card that is gone belongs to that card, not to a new one of the same id.
+  if (drawnOn(records, pageId(id))) throw new ProductMapError('kept-drawings', t('error.kept-drawings'))
 
   const pages = new Set([pageId(star), ...model.cards.map(card => pageId(card.id)), pageId(id)])
   for (const record of records.values()) {
