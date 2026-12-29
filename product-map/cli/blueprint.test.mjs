@@ -1847,6 +1847,32 @@ test('selected asks the page at that moment, and says so when the page does not 
   for (const page of [one, two]) await page.close()
 })
 
+test('an answer or a picture of a connection that was replaced meanwhile is not told as what is selected now', async () => {
+  const svc = await startService('replaced'), ask = (...more) => apply(svc.service, svc.mapFile, 'selected', ...more)
+  const first = await openPage(svc, 'one'), two = await openPage(svc, 'two')
+  await first.look(Date.now(), [{ card: 's1' }])
+  await two.look(null, [])
+  // The first page has answered, the other keeps the command waiting.
+  two.silent = true
+  const asked = ask()
+  await first.wait('custom', 'look')
+  await new Promise((done) => setTimeout(done, 150))
+  const second = await openPage(svc, 'one')
+  await second.look(Date.now(), [{ card: 's2' }])
+  const { out } = await asked
+  assert.deepEqual([out.selected[0].id, Boolean(out.reported), out.pages_silent], ['s2', true, 1])
+  assert.equal((await ask()).out.reported, undefined)
+
+  const file = join(dir, 'replaced.png'), pictured = ask('--picture', file)
+  const { picture } = (await second.wait('custom', 'picture')).data
+  const third = await openPage(svc, 'one')
+  await third.look(Date.now(), [{ card: 'b1' }])
+  await second.say('pictured', { picture, png: 'AAAA', look: { ...second.last, at: Date.now() } })
+  const late = (await pictured).out
+  assert.deepEqual([late.picture.file, existsSync(file), Boolean(late.reported)], [null, false, true])
+  for (const page of [third, two]) await page.close()
+})
+
 test('through a running service depend writes the file, and a cycle answers coded and writes nothing', async () => {
   const svc = await startService('dep')
   assert.equal((await apply(svc.service, svc.mapFile, 'depend', 's1', 's2')).code, 0)

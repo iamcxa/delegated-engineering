@@ -148,7 +148,7 @@ test('a card says red only when something that should move cannot: a bet that wa
     placements: [['runs', 'piece'], ['old', 'half'], ['old', 'rest']],
     dependencies: [{ blocker: 'old', blocked: 'runs' }, { blocker: 'runs', blocked: 'later' }],
   })
-  const seen = faces(readRecord(model), '2030-03-01'), said = () => mapSays({ model, chips: cardChips(model), blockers: {} }, faces(readRecord(model), '2030-03-01')).piece.lines
+  const seen = faces(readRecord(model), '2030-03-01'), said = () => mapSays({ model, chips: cardChips(model) }, faces(readRecord(model), '2030-03-01')).piece.lines
   assert.deepEqual([seen.runs.look, seen.later.look, seen.old.look], ['taken', 'open', 'older'])
   const tone = (card, key) => [...seen[card].lines, ...seen[card].more ?? []].find(([name]) => name === key)?.[2]
   assert.equal(tone('runs', 'time.after'), 'stuck')
@@ -213,10 +213,10 @@ test('every view says of a card what the whiteboard says: a turn not come is no 
     dependencies: [{ blocker: 'runs', blocked: 'later' }, { blocker: 'free', blocked: 'held' }],
   })
   const chips = cardChips(model)
-  const says = mapSays({ model, chips, blockers: { held: ['free'], later: ['runs'] } }, faces(readRecord(model), '2030-03-01'))
+  const says = mapSays({ model, chips }, faces(readRecord(model), '2030-03-01'))
   const said = (id) => says[id].lines.map(([key, , tone]) => [key, tone])
   assert.equal(chips.inside.blocked && chips.yours.blocked, true)
-  assert.deepEqual([said('held'), said('inside'), said('yours')], [[['time.after', 'stuck']], [['status.notStarted', undefined]], [['time.waitsYou', 'owner']]])
+  assert.deepEqual([said('held'), said('inside'), said('yours')], [[['time.after', 'stuck']], [['time.after', undefined]], [['time.waitsYou', 'owner'], ['time.after', undefined]]])
   assert.equal(says.later.lines.some(([, , tone]) => tone === 'stuck'), false)
   assert.deepEqual([says.free.chips.startable, says.free.lines], [true, []])
 })
@@ -228,7 +228,7 @@ test('whom a card waits for does not hide the card it comes after: both are said
     placements: [['runs', 'piece'], ['runs', 'before']],
     dependencies: [{ blocker: 'before', blocked: 'piece' }, { blocker: 'first', blocked: 'runs' }, { blocker: 'second', blocked: 'runs' }],
   })
-  const says = mapSays({ model, chips: cardChips(model), blockers: { piece: ['before'] } }, faces(readRecord(model), '2030-03-01'))
+  const says = mapSays({ model, chips: cardChips(model) }, faces(readRecord(model), '2030-03-01'))
   assert.deepEqual(says.piece.lines.map(([key, , tone]) => [key, tone]), [['time.waitsYou', 'owner'], ['time.after', 'stuck']])
   assert.deepEqual(says.runs.lines.map(([key, { name, n }, tone]) => [key, name ?? n, tone]), [['time.waitsYou', undefined, 'owner'], ['time.after', 'first', 'stuck'], ['card.plus', 1, 'stuck']])
 })
@@ -240,8 +240,21 @@ test('work that was begun, and a piece of a taken bet without days, should move:
     placements: [['older', 'begun'], ['older', 'unbegun'], ['undated', 'in-undated'], ['undated', 'holder'], ['holder', 'deep'], ['fresh', 'in-fresh']],
     dependencies: [{ blocker: 'fresh', blocked: 'older' }, { blocker: 'fresh', blocked: 'undated' }, { blocker: 'in-fresh', blocked: 'deep' }],
   })
-  const red = () => { const says = mapSays({ model, chips: cardChips(model), blockers: { deep: ['in-fresh'] } }, faces(readRecord(model), '2030-03-01')); return Object.keys(says).filter((id) => says[id].lines.some(([, , tone]) => tone === 'stuck')).sort() }
-  assert.deepEqual(red(), ['begun', 'deep', 'in-undated', 'older', 'undated'])
+  const red = () => { const says = mapSays({ model, chips: cardChips(model) }, faces(readRecord(model), '2030-03-01')); return Object.keys(says).filter((id) => says[id].lines.some(([, , tone]) => tone === 'stuck')).sort() }
+  assert.deepEqual(red(), ['begun', 'deep', 'holder', 'in-undated', 'older', 'undated'])
   model.cards[0].goal = { run: 'aside' }
   assert.deepEqual(red(), [])
+})
+
+test('what holds up only the bet or the goal above is said on the card too, by name, in red where the card should move', () => {
+  const card = (id, state = 'not-started') => ({ id, text: id, state })
+  const model = made({ runs: taken('2030-02-26', '2030-03-02'), later: taken('2030-03-20', '2030-03-22'), labels: {} }, {
+    cards: [card('begun', 'in-progress'), card('deep'), card('own'), card('finished', 'done'), card('soon'), card('other'), card('far')],
+    placements: [['runs', 'begun'], ['begun', 'deep'], ['runs', 'own'], ['runs', 'finished'], ['later', 'soon'], ['star', 'other'], ['other', 'far']],
+    dependencies: [{ blocker: 'labels', blocked: 'runs' }, { blocker: 'far', blocked: 'own' }, { blocker: 'labels', blocked: 'later' }],
+  })
+  const said = (...ids) => { const says = mapSays({ model, chips: cardChips(model) }, faces(readRecord(model), '2030-03-01')); return ids.map((id) => says[id].lines.filter(([key]) => key === 'time.after').map(([, { name }, tone]) => [name, tone])) }
+  assert.deepEqual(said('begun', 'deep', 'own', 'finished', 'soon'), [[['labels', 'stuck']], [['labels', 'stuck']], [['far', 'stuck']], [], [['labels', undefined]]])
+  model.dependencies = [{ blocker: 'other', blocked: 'goal' }]
+  assert.deepEqual(said('runs', 'begun', 'later'), [[['other', 'stuck']], [['other', 'stuck']], [['other', undefined]]])
 })

@@ -1053,8 +1053,8 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     let picture
     if (file) {
       const { body } = look.view === 'board' ? await post(base, 'picture', { tab: look.tab }, { [MAP_HEADER]: mapName(mapFile) }, 20000) : {}
-      // What was selected when the picture was made: the person may have gone on since the first answer.
-      look = body?.look ? { ...body.look, fresh: true } : look
+      // What was selected when the picture was made: the person may have gone on since the first answer. A page that gave none may be gone or connected anew.
+      if (look.view === 'board' && !body?.busy) look = body?.look ? { ...body.look, fresh: true } : { ...look, fresh: false }
       if (body?.png) writeFileSync(file, Buffer.from(body.png, 'base64'), { flag: 'wx' })
       picture = body?.png ? { file, shows: look.selected.length ? 'the selected things' : 'the board as far as it is in sight, without the boards beside it' }
         : { file: null, why: body?.busy ? 'Another picture is being made. Run this command again.' : look.view === 'board' ? 'The page gave no picture: nothing of this board is in sight, or the page did not answer in time.' : 'Only the whiteboard gives a picture. What is open is described here in words.' }

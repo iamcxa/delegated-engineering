@@ -12,7 +12,6 @@ import { MapTypeIcon } from './ProductMapUI'
 import { SharedParentsBadge } from './SharedParentsBadge'
 import type { TreeModel } from './TechTreeView'
 import { cardChips, type Chips } from '../../lib/tech-tree.mjs'
-import { openBlockers } from '../../lib/blueprint-list.mjs'
 import { mapSays, partsWords, type Says } from '../../lib/timeline.mjs'
 
 const searchQueryByEditor = new WeakMap<Editor, ReturnType<typeof atom<string>>>()
@@ -72,7 +71,7 @@ function readDependencies(editor: Editor): { blocker: string; blocked: string }[
  return meta?.productMap?.dependencies ?? []
 }
 
-export type TreeData = { model: TreeModel; types: Record<string, string | undefined>; ranks: Record<string, number>; chips: Record<string, Chips>; blockers: Record<string, string[]> }
+export type TreeData = { model: TreeModel; types: Record<string, string | undefined>; ranks: Record<string, number>; chips: Record<string, Chips> }
 
 // One reactive read of the projected store for the 全圖 view and the card chips; it recomputes only when a record changes.
 export function readTreeData(editor: Editor): TreeData {
@@ -100,10 +99,7 @@ export function readTreeData(editor: Editor): TreeData {
   dependencies: readDependencies(editor),
  }
  const chips = cardChips(model) as Record<string, Chips>
- // Only what is recorded on the card itself, as the timeline says it.
- const nameOf = (id: string) => graph.cards.get(id)?.text ?? id
- const blockers = Object.fromEntries(model.cards.filter(({ id }) => chips[id]?.blocked).map(({ id }) => [id, openBlockers(model, chips, id).direct.map(nameOf)]))
- return { model, types, ranks, chips, blockers }
+ return { model, types, ranks, chips }
 }
 
 const treeDataByEditor = new WeakMap<Editor, { get: () => TreeData }>()

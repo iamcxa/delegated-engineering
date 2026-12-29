@@ -14,8 +14,9 @@ export function readRecord(model) {
   const statusOf = (id) => chips[id]?.status ?? 'not-started'
   const under = (board, level) => piecesOf(model, board).filter(({ id }) => levels.get(id) === level)
   const inside = (id, seen = new Set([id])) => piecesOf(model, id).flatMap((piece) => seen.has(piece.id) ? [] : (seen.add(piece.id), [piece, ...inside(piece.id, seen)]))
+  const named = (ids) => ids.map((id) => ({ id, text: cards.get(id)?.text ?? id }))
   // Only what is recorded on the card itself: a blocker of the goal is said once, at the goal, not on every bet under it.
-  const blockersOf = (id) => openBlockers(model, chips, id, effective).direct.map((blocker) => ({ id: blocker, text: cards.get(blocker)?.text ?? blocker }))
+  const blockersOf = (id) => named(openBlockers(model, chips, id, effective).direct)
   const readBet = ({ id, text }) => {
     const { bet = {}, waits = null } = readGoals(model, id)
     const pieces = piecesOf(model, id).map((piece) => ({ ...piece, status: statusOf(piece.id) }))
@@ -24,7 +25,7 @@ export function readRecord(model) {
       ...bet, id, text, revision: revisionOf(cards.get(id)), status: statusOf(id), waits, pieces,
       start: plan.start ?? null, end: plan.target_day ?? plan.end ?? null, days: bet.days ?? null, taken: bet.taken ?? null,
       waiting: inside(id).flatMap((piece) => cards.get(piece.id)?.waits && statusOf(piece.id) !== 'done' ? [{ ...piece, status: statusOf(piece.id), ...cards.get(piece.id).waits }] : []),
-      blockers: blockersOf(id),
+      blockers: blockersOf(id), above: named(openBlockers(model, chips, id, effective).inherited),
       ...(bet.taken ? {} : { seen: seenBy(model, { kind: 'card', card: id, set: { taken: true } }) }),
       trades: (bet.trades ?? []).map((trade) => trade.back ? trade : { ...trade, seen: seenBy(model, { kind: 'trade', bet: id, [trade.agreed ? 'back' : 'agree']: trade.id }) }),
     }
@@ -155,7 +156,8 @@ export function faces(record, today) {
       // The pieces of a bet should move with it only once somebody took it.
       const moves = red && Boolean(bet.taken) && state !== 'next'
       const older = ['done', 'older'].includes(standing(bet))
-      const turns = after(bet.blockers, red)
+      // Its card, unlike the timeline, stands without its goal in sight, so what holds up only the goal is said there too.
+      const turns = after(bet.blockers.length ? bet.blockers : bet.above ?? [], red)
       const holds = state === 'done' ? [] : [...(bet.waits && bet.taken ? [waits(bet.waits.for, bet.waits.since, red)] : []), ...lacks(bet).map(({ going, line: [key, values, tone] }) => [key, values, tone ?? (red && going ? 'stuck' : undefined)]), ...turns]
       // The card has one line for it: the first, the first card it comes after, and how many more there are.
       const said = holds.filter((line, at) => at === 0 || line === turns[0]), rest = holds.filter((line) => !said.includes(line))
@@ -187,7 +189,13 @@ function cardSays({ face, chips, blockers = [], moves }) {
 }
 
 // The same for every card of the map. A card, however deep, should move when one of the bets it is under should, or once it was begun; under a goal set aside nothing should.
-export function mapSays({ model, chips, blockers }, seen) {
+export function mapSays({ model, chips }, seen) {
+  const effective = effectiveBlockers(model), texts = new Map(model.cards.map(({ id, text }) => [id, text]))
+  // What holds up only a card above it holds it up as well.
+  const blockers = (id) => {
+    const { direct, inherited } = openBlockers(model, chips, id, effective)
+    return (direct.length ? direct : inherited).map((blocker) => texts.get(blocker) ?? blocker)
+  }
   const boards = new Map()
   for (const { board, card } of model.placements) boards.set(card, [...boards.get(card) ?? [], board])
   const moves = (id) => {
@@ -195,5 +203,5 @@ export function mapSays({ model, chips, blockers }, seen) {
     for (const at of past) for (const board of boards.get(at) ?? []) if (seen[board]?.moves === undefined) past.add(board); else bets.push(seen[board])
     return bets.some((bet) => bet.moves) || (chips[id]?.status === 'in-progress' && !(bets.length && bets.every((bet) => bet.aside)))
   }
-  return Object.fromEntries(model.cards.map(({ id }) => [id, cardSays({ face: seen[id], chips: chips[id], blockers: blockers[id], moves: moves(id) })]))
+  return Object.fromEntries(model.cards.map(({ id }) => [id, cardSays({ face: seen[id], chips: chips[id], blockers: blockers(id), moves: moves(id) })]))
 }

@@ -1,4 +1,4 @@
-import type { Chips } from './tech-tree.mjs'
+import type { cardChips, Chips } from './tech-tree.mjs'
 type Status = 'not-started' | 'in-progress' | 'waiting' | 'done'
 type Named = { id: string; text: string }
 type Yes = { day: string; by: string }
@@ -6,7 +6,7 @@ export type Waits = { for: string; since: string }
 export type RecordGoal = Named & { revision: number; status: Status; day: string | null; reached: string | null; stands: { text: string; day: string; source: string } | null; agreed: Yes | null; run: 'running' | 'aside' | null; blockers: Named[]; bets: string[] }
 export type RecordBet = Named & {
   revision: number; status: Status; days: number | null; start: string | null; end: string | null; taken: Yes | null
-  waits: Waits | null; waiting: (Named & Waits & { status: Status })[]; blockers: Named[]; pieces: (Named & { status: Status })[]
+  waits: Waits | null; waiting: (Named & Waits & { status: Status })[]; blockers: Named[]; above?: Named[]; pieces: (Named & { status: Status })[]
   trades: Trade[]; seen?: Named[]
   why?: string | null; reached?: string | null; approach?: string | null; not_now?: string | null; time_up?: string | null; traps?: string | null
   since_taken?: { came?: Named[]; went?: Named[]; renamed?: (Named & { was: string })[] }
@@ -31,4 +31,4 @@ export function shouldMove(bet: RecordBet, state: string): boolean
 export function partsWords(statuses: string[]): FaceLine
 export function faces(record: GoalsRecord, today: string): Record<string, Face>
 export type Says = { chips?: Chips; lines: FaceLine[] }
-export function mapSays(map: { model: { cards: { id: string }[]; placements: { board: string; card: string }[] }; chips: Record<string, Chips>; blockers: Record<string, string[]> }, faces: Record<string, Face>): Record<string, Says>
+export function mapSays(map: { model: Parameters<typeof cardChips>[0]; chips: Record<string, Chips> }, faces: Record<string, Face>): Record<string, Says>

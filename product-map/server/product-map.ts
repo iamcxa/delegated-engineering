@@ -99,6 +99,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
   const tab = searchParams.get('sessionId') ?? ''
   looks.delete(tab)
   joined.set(tab, Date.now())
+  if (asked?.tab === tab) asked.done({ png: null })
  })
 
  // Checked on the request that writes: the address may have gone to another map's canvas since the command asked whose it is.
@@ -129,10 +130,11 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    let open = connected()
    if (action === 'looks') {
     // Each page is asked now: what it last said by itself may be behind what he sees.
-    const key = randomUUID(), left = new Set(open)
+    const key = randomUUID(), left = new Set(open), since = new Map(joined)
     if (left.size) await new Promise<void>(done => { asking.set(key, { left, done }); setTimeout(done, ANSWER_MS).unref(); for (const tab of open) canvas.sendCustomMessage(tab, { look: key }) })
     asking.delete(key)
-    const told = [...open].filter(tab => !left.has(tab))
+    // An answer stands for the connection that was asked, not for one that has taken its place.
+    const told = [...open].filter(tab => !left.has(tab) && since.get(tab) === joined.get(tab))
     open = connected()
     return { open: open.size, looks: [...looks.values()].filter(({ tab }) => open.has(tab)).sort((a, b) => b.touched - a.touched).map(look => ({ ...look, fresh: told.includes(look.tab) })) }
    }
