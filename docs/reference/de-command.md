@@ -2,6 +2,8 @@
 claims:
   - bin/de
   - bin/de_*.py
+  - .code-checks.json
+  - ruff.toml
   - workflow-core/writer
 ---
 
@@ -13,9 +15,9 @@ claims:
 
 ## Dispatch
 
-- No arguments, `--help` or `-h`: prints the usage and the six exit-code lines to stdout, exit 0.
+- No arguments, `--help` or `-h`: prints the usage and exit-code lines to stdout, exit 0.
 - An unknown subcommand: prints `Unknown subcommand. Run de --help.` and the usage to stderr, exit 1.
-- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 for `eval run` or when the first argument is `check`, `dispatch`, `merge`, `pages`, `flow` or `setup` (npm missing from `PATH`), and 1 for other subcommands (including `eval check`, `eval score`, `eval show`, `bp`, `progress`, `map` and `blueprint sync`).
+- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 for `eval run` or when the first argument is `check`, `code`, `dispatch`, `merge`, `pages`, `flow` or `setup` (npm missing from `PATH`), and 1 for other subcommands (including `eval check`, `eval score`, `eval show`, `bp`, `progress`, `map` and `blueprint sync`).
 
 Holds:
 - The longest matching prefix wins (`test_longest_matching_prefix_wins`); trailing arguments reach the subcommand (`test_subcommand_receives_trailing_arguments`).
@@ -53,6 +55,19 @@ Holds: path, directory, glob and range behavior (`scripts.test_de_docs`).
 ### `de check tests <base>..<head>`
 
 Checks added or changed assertions in test files for text read from a repository Markdown page, error sentences and printed text, and reports refused file and line locations; page text is identified by its source, not by matching a literal against page contents. It exits 0 when none are refused, 1 when any are refused, and 2 when the range or a file cannot be read. A `# reader: path` or `// reader: path` comment on the assertion line or preceding line names a non-test program that compares the text. The implementation is `bin/de_tests.py` and its tests are `scripts/test_de_tests.py`. A match on text read from a source file is refused as `text` when no program compares it. For a pull request use its branch point with the base branch as `<base>` and check out `<head>`.
+
+### Repository code checks
+
+Run these commands inside a Git repository. They recognize Python, shell, JavaScript and TypeScript by extension and extensionless Python and shell by shebang.
+
+- `de code show [--since <commit>]` reports languages, nonblank lines, growth and functions over the complexity limit by top-level part. Its default baseline is the latest commit older than seven days, or an empty baseline when there is none. The inventory lists faults, complexity, duplication, format, types and unused code for each language. It reports where it found a check in GitHub Actions, a tool configuration or the code-check settings, or names the tool that fits. The complexity inventory uses Ruff and Biome.
+- `de code install` writes missing root settings and tool configuration files and a GitHub Actions workflow. Each file is created only if its path is free. It installs no project packages locally. When the root package has a `typecheck`, `type-check` or `check:types` npm script absent from CI, the generated workflow also runs that script. Format and cross-file unused-code checks are an inventory only. The generated job fetches DE from its `next` channel and fetches the checkers at the versions in the settings. Mark the generated check required in the project's merge rules to make it block merges.
+- `de check code <base>..<head>` reads both commits from Git and compares the merge base to the head. Both sides use the head's `.code-checks.json` and root tool configuration. Ruff (F, E9, B and C901 at 10), Biome (recommended rules and cognitive complexity at 15) and ShellCheck run on changed files. jscpd compares clone pairs over the whole eligible tree at five lines and 50 tokens. Existing findings can remain. A new finding, an additional occurrence, a new over-limit function or a growth in its score refuses the change. Counts are compared across changed files, so an unchanged function can move between them. Each new finding gives the file, line, rule, symbol or message and old and new count or score. The command also prints the number of added ignore marks.
+- `.code-checks.json` maps tool names to exact versions under `tools` and paths to reasons under `leave`. A left-out path and its descendants, symlinks, submodules and unsupported languages are outside the check. Formatting, cross-file unused code and standalone type checking are outside the range comparison.
+
+An unreadable configuration, invalid range or unavailable tool produces exit 2. On success, show and install exit 0. The range check exits 0 when there are no new findings and 1 when it refuses. In this repository the required **Learning measure tests** job also requires the code job to pass.
+
+Holds: `python3 -B -m unittest scripts.test_de_code`.
 
 ### `de check title [<title>]`
 
