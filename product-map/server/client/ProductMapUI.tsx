@@ -82,6 +82,8 @@ export const MAP_ICONS = {
  'edit-notes': { labelKey: 'icon.editNotes', glyph: 'svg' },
  prefs: { labelKey: 'icon.prefs', glyph: 'svg' },
  shortcuts: { labelKey: 'icon.shortcuts', glyph: 'svg' },
+ ask: { labelKey: 'icon.ask', glyph: 'svg' },
+ send: { labelKey: 'ask.send', glyph: 'svg' },
  undo: { labelKey: 'icon.undo', glyph: 'svg' },
  redo: { labelKey: 'icon.redo', glyph: 'svg' },
  lock: { labelKey: 'icon.lock', glyph: 'svg' },
@@ -444,6 +446,10 @@ function iconSvgPaths(name: MapIconName): ReactNode {
    )
   case 'check':
    return <path d="m5 12 5 5L20 7" />
+  case 'ask':
+   return <path d="M4 4h16v12H9l-5 4zM12 7v6M9 10h6" />
+  case 'send':
+   return <path d="M21 3 3 10l7 4 4 7zM10 14 21 3" />
   case 'close':
    return <path d="M6 6l12 12M18 6 6 18" />
   default:

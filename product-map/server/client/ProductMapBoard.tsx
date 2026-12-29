@@ -40,7 +40,8 @@ import { cardDoors } from './CardFace'
 import { GoalsBet, monthDay } from './GoalsBet'
 import { guardCards, waitWithReplays } from './cards'
 import { choosePages, joinLevels, levelsOf, linked, onReplayBeside, showBox, showColumn, takeWay, workOn, type On } from './levels'
-import { drawnCards, useLooking, type Shown as Told } from './looking'
+import { drawnCards, useLooking, wordsOf, type Shown as Told } from './looking'
+import { AskPanel, HeldQuestion, useAsking, type About } from './AskPanel'
 import { LevelHeading } from './LevelHeading'
 import { GoneLine, HeldNote, LeftLine, type Taking } from './TakenAway'
 import { MapButton, MapInput, MapLocaleProvider, MapPanel, type MapIconName } from './ProductMapUI'
@@ -138,11 +139,12 @@ function waitForProjection(editor: Editor, isVisible: () => boolean, timeoutMess
  })
 }
 
-export function ProductMapBoard({ editor, switching, loadError, reload, bindRoomGuard }: {
+export function ProductMapBoard({ editor, switching, loadError, reload, map, bindRoomGuard }: {
  editor: Editor
  switching: boolean
  loadError: string
  reload: () => void
+ map?: string
  bindRoomGuard: (guard: (() => Promise<boolean>) | null) => void
 }) {
  const userLocale = useValue('product map locale', () => normalizeLocale(editor.user.getUserPreferences().locale), [editor])
@@ -1522,12 +1524,36 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  // 全圖 draws a card once, under one of its boards.
  const treeUnder = useMemo(() => treeSel ? compactLayout(treeData.model).positions[treeSel]?.parent : undefined, [treeData.model, treeSel])
  const shownCards = useMemo(() => drawnCards(view, { model: treeData.model, list: listData.model, record: goalsRead.record }), [view, treeData, listData, goalsRead.record])
- useLooking(editor, {
+ const report = useLooking(editor, {
   view, panel: leftPanel, detail: detail?.card ?? null,
   boards: path.map(cardOfPage), beside: levels.slice(path.length).map(cardOfPage),
   focus: view === 'tree' ? focusCard : null, targets: view === 'tree' ? targets : [],
   selected: view === 'tree' ? treeSel ? [{ card: treeSel, board: treeUnder }] : [] : covering,
  }, shownCards)
+ // What a question from the whiteboard is about: the selected cards or drawings, or the whole screen.
+ const chosen = useValue('chosen for a question', () => editor.getSelectedShapeIds(), [editor])
+ const about = (): About => {
+  const names = (id: string) => storeGraph.cards.get(id)?.text ?? id
+  const kindOf = (card: string) => cardTypeLabel(normalizeCardType(storeGraph.types.get(card)), userLocale)
+  const rows = chosen.flatMap(id => {
+   const shape = editor.getShape(id), card = projectedNoteMeta(shape)?.card
+   return !shape ? [] : card ? [{ name: names(card), kind: kindOf(card), says: <CardSays says={says[card]} locale={userLocale} /> }] : [{ name: wordsOf(editor, shape) || mt('ask.wordless'), kind: '' }]
+  })
+  const n = rows.length, boards = path.map(cardOfPage).filter(id => id !== star).map(names), kinds = new Set(rows.map(({ kind }) => kind)), kind = kinds.size === 1 ? rows[0].kind : undefined
+  const what = !n ? mt('ask.screen') : kind === '' ? mt('ask.drawing') : n > 1 ? mt('ask.several', { n, kind: kind ?? '' }) : mt('ask.one', { kind: kind! })
+  return {
+   board: path.at(-1)!, key: chosen.join(), what, rows,
+   kind: !n ? mt('type.boardFallback') : kind || mt(kind === '' ? 'ask.yourDrawing' : 'ask.yourPick'), name: n === 1 ? rows[0].name : n ? what : boards.at(-1) ?? what,
+   where: boards.join(' › '),
+  }
+ }
+ const asking = useAsking(about, report, map)
+ useEffect(() => { if (view !== 'board' || detail) asking.close() }, [view, detail])
+ const openAsk = () => {
+  if (detailDirtyRef.current) { setPendingSwitch({ run: () => { closeDetail(); asking.show() } }); return }
+  if (detailRef.current) closeDetail()
+  asking.show()
+ }
  const agentHeld = detailHeld || createForm !== null || line !== undefined || isBusy
  useEffect(() => {
   if (!agentView || agentHeld || agentView.at <= appliedAtRef.current) return
@@ -1804,6 +1830,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     where: columnName(addTo ?? board),
     what: newCardIn(addTo ?? board),
    } : undefined,
+   ask: view === 'board' ? { word: mt('ask.about', { what: about().what }), open: asking.open, run: () => asking.open ? asking.close() : openAsk() } : undefined,
    card: selection && meta ? {
     id: selection.id,
     summary: selectedWorkload?.hasValue ? { compact: selectedWorkload.text, full: selectedWorkload.full } : undefined,
@@ -2124,6 +2151,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     onHold={setDetailHeld}
     onClose={closeDetail} />}
 
+   {asking.open && !detail && view === 'board' && <AskPanel asking={asking} about={about()} onClose={asking.close} />}
+
    {view === 'tree' && targets.length > 0 && !detail && <ProductMapPathPanel model={treeData.model} chips={listData.chips} says={says} types={treeData.types}
     targets={targets} locale={userLocale} onSelect={card => { selectTreeCard(card) }} />}
 
@@ -2194,6 +2223,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     <MapButton size="sm" disabled={createForm.pending} onClick={closeCreateForm}>{mt('outline.cancel')}</MapButton>
     {createForm.failure && <div role="alert" className="product-map-feedback error">{createForm.failure.text}</div>}
    </form>}
+   {!asking.open && asking.held && <HeldQuestion asking={asking} />}
    {outOfSight.gone && <GoneLine editor={editor} taking={taking} />}
    {outOfSight.refused && <HeldNote editor={editor} taking={taking} />}
    {feedback && <span key={`${feedback.kind}:${feedback.text}`} role={feedback.kind === 'error' ? 'alert' : 'status'} className={`product-map-feedback map-toast ${feedback.kind}`}>{feedback.text}{feedback.kind !== 'saving' && <span className="map-toast-countdown" />}</span>}
