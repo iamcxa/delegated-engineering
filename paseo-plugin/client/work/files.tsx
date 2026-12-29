@@ -123,7 +123,7 @@ export function FileView({ name, about, place }: Extract<Pop, { kind: 'file' }>)
       <Words>{say(too_big ? 'fileTooBigHow' : trouble)}</Words>
       <Fact label={say('fileAt')}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <Words as="note" style={{ flex: 1 }}>
+          <Words as="note" style={{ flex: 1, minWidth: 0 }}>
             {open ?? path ?? say('notWritten')}
           </Words>
           {too_big && open && (
