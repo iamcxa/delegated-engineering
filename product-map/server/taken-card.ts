@@ -1,4 +1,5 @@
-import { cardSpace, hierarchy, orphanShapeId, pageId, placementId, project, shapeId, star } from '../lib/product-map.mjs'
+import { cardSpace, hierarchy, orphanShapeId, pageId, placementId, ProductMapError, project, shapeId, star } from '../lib/product-map.mjs'
+import { t } from '../lib/product-map-labels.mjs'
 
 type Records = Map<string, any>
 export const managed = (id: string) => id.startsWith('page:product-') || id.startsWith('shape:product-')
@@ -28,6 +29,11 @@ function arrowEnd(model: any, records: Records, ties: any[], arrow: any, termina
 
 // Whether a board holds something that he drew himself.
 export const drawnOn = (records: Records, page: string) => [...records.values()].some(record => record.typeName === 'shape' && record.parentId === page && !managed(record.id))
+
+// What was drawn on a card that is gone belongs to that card. Every way of making a card asks here first, so that a new one of the same id does not get it.
+export function requireUndrawn(records: Records, ids: string[]) {
+ if (ids.some(id => drawnOn(records, pageId(id)))) throw new ProductMapError('kept-drawings', t('error.kept-drawings'))
+}
 
 // What the canvas holds of cards that the map no longer has. The board of such a card stays while something he drew is on it, so that it is there again when the card is.
 // An arrow tied to such a card is let loose where it ends; `ties` is what putBack needs to tie it again.

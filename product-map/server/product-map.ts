@@ -8,12 +8,12 @@ import { patchRoom, prepareDoc } from './host/core'
 import type { NodeHost } from './host/node'
 import {
  addDependency, hierarchy, removeDependency, noteText, pageId, placementId, ProductMapError, project, readEdit,
- reorderPlacements, requireCapacity, revisionOf, room, schemaVersion,
+ reorderPlacements, requireCapacity, revisionOf, room, schemaVersion, seenOf,
  setBetParent, shapeId, star, validateBatchSettings, validateProductMap,
 } from '../lib/product-map.mjs'
 import { applyChange, heldBy, today } from '../lib/goals.mjs'
 import { bringBack, takeAway } from '../lib/take-away.mjs'
-import { clearOut, drawnOn, managed, putBack } from './taken-card'
+import { clearOut, drawnOn, managed, putBack, requireUndrawn } from './taken-card'
 import { workedOn } from '../cli/blueprint.mjs'
 import { readRecord } from '../lib/timeline.mjs'
 import { t } from '../lib/product-map-labels.mjs'
@@ -37,6 +37,7 @@ async function createCard(file: string, canvas: CanvasRoom, { id, board, text }:
      typeof board !== 'string' || typeof text !== 'string' || !text.trim()) {
   throw new ProductMapError('invalid-create', t('error.invalid-create'), 422)
  }
+ const card = { id, text: text.trim(), state: null }
  await patchRoom(canvas, () => {
   const model = readProductMap(file)
   const records = allRecords(canvas)
@@ -50,15 +51,14 @@ async function createCard(file: string, canvas: CanvasRoom, { id, board, text }:
    const missing = project(model, records, id).filter(record => !records.has(record.id))
    return prepareDoc('PATCH', { put: missing })
   }
-  // What was drawn on a card that is gone belongs to that card, not to a new one of the same id.
-  if (drawnOn(records, pageId(id))) throw new ProductMapError('kept-drawings', t('error.kept-drawings'))
+  requireUndrawn(records, [id])
 
   const pages = new Set([pageId(star), ...model.cards.map(card => pageId(card.id)), pageId(id)])
   for (const record of records.values()) {
    if (record.typeName === 'page') pages.add(record.id)
   }
   requireCapacity(pages.size)
-  model.cards.push({ id, text: text.trim(), state: null })
+  model.cards.push(card)
   const rank = model.placements.filter((edge: { board: string }) => edge.board === board).length + 1
   model.placements.push({ board, card: id, rank })
   model.schema_version = schemaVersion
@@ -66,7 +66,7 @@ async function createCard(file: string, canvas: CanvasRoom, { id, board, text }:
   writeProductMap(file, model)
   return patch
  })
- return { card: id }
+ return { card: id, seen: seenOf(card) }
 }
 
 export function registerProductMap(app: FastifyInstance, host: NodeHost) {
@@ -124,13 +124,15 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    if (action === 'record') {
     const { change } = input
     const by = page ?? (input.by === 'terminal' ? 'terminal' : undefined)
-    const day = today()
+    const day = today(), before = new Set(model.cards.map(({ id }: Card) => id))
     const result = applyChange(model, change, by, day)
     if (result.unchanged) return { ...result, kept: heldBy(model, change), day }
     model.schema_version = schemaVersion
     validateProductMap(model)
     await patchRoom(canvas, () => {
      const records = allRecords(canvas)
+     const made = model.cards.flatMap(({ id }: Card) => before.has(id) ? [] : [id])
+     requireUndrawn(records, made)
      const all = project(model, records)
      const wanted = new Set(all.map(({ id }: { id: string }) => id))
      const target = change.card ?? change.bet
@@ -138,7 +140,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
      const put = all.flatMap((record: any) => {
       const held: any = records.get(record.id)
       const meta = record.meta?.productMap
-      if (!held) return [record]
+      if (!held || made.some((id: string) => record.id === pageId(id))) return [record]
       // Words typed on a note and not saved yet stay on it when a trade only moves the note.
       if (board && (record.parentId === board || meta?.unreachable)) return [noteText(held) === held.meta?.productMap?.renderedText ? record : { ...record, props: { ...record.props, richText: held.props.richText } }]
       return target && meta?.card === target ? [{ ...held, meta: record.meta }] : []

@@ -168,7 +168,8 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
  const detailDirtyRef = useRef(false)
  const detailNonce = useRef(0)
  const [detailSaveByCard, setDetailSaveByCard] = useState<Record<string, DetailSaveState>>({})
- const [pendingSwitch, setPendingSwitch] = useState<(() => void) | null>(null)
+ // What would lose something he has not saved, until he says yes: his changes in the details, or the words he left under a card (`half`).
+ const [pendingSwitch, setPendingSwitch] = useState<{ run: () => void; half?: { name: string; text: string } } | null>(null)
  const [menu, setMenu] = useState<MenuTarget | null>(null)
  const [listCreate, setListCreate] = useState<{ key: string; trigger?: HTMLElement | null } | null>(null)
  const [expandTrigger, setExpandTrigger] = useState<{ chain: string[]; nonce: number } | null>(null)
@@ -773,31 +774,51 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   choosePages(editor, next)
   writeHistory(pathRef.current, 'replace', next)
  }
+ // A press on 復原 while the page still writes or opens something runs as soon as that is over.
+ const pressed = useRef<{ added?: string }>(undefined)
+ const later = (press: { added?: string }) => {
+  if (locked) setFeedback({ kind: 'error', text: mt('error.unavailable') })
+  else if (busy.current || switching) pressed.current = press
+  else return false
+  return true
+ }
+ useEffect(() => {
+  const { current } = pressed
+  if (!current || isBusy || switching) return
+  pressed.current = undefined
+  void (current.added ? undoAdd(current.added) : bringBack())
+ }, [isBusy, switching])
  // Takes back the card he added last, and shows again what he saw before it.
  async function undoAdd(card: string) {
-  const found = liveMeta(card)
-  if (!found || locked || busy.current) return
+  const found = liveMeta(card), { added } = columnsOf(editor)
+  if (!found || added.get()?.card !== card || later({ added: card })) return
   setFeedback(null)
   setBusy(true)
   try {
-   await mapRequest('take-away', { card, seen: found.info.seen! })
+   await mapRequest('take-away', { card, seen: added.get()!.seen })
    await waitForProjection(editor, () => !editor.getShape(found.id), mt('board.syncTimeout'))
-   columnsOf(editor).added.set(undefined)
+   added.set(undefined)
    write(card)
    showAgain()
   } catch (error) {
+   if (error instanceof ProductMapRequestError && error.code === 'conflict') added.set(undefined)
    setFeedback({ kind: 'error', text: error instanceof ProductMapRequestError ? error.localizedMessage(userLocale) : mt('board.saveFailed') })
   } finally {
    setBusy(false)
   }
  }
 
- async function takeCard(id: TLShapeId) {
+ async function takeCard(id: TLShapeId, sure = false) {
   const info = projectedNoteMeta(editor.getShape(id))
   if (!info?.placement || locked || switching || busy.current) return
   const { card, board, renderedText: name, seen } = info, own = pageId(card) as TLPageId
   if (detailRef.current?.card === card && detailDirtyRef.current) {
-   setPendingSwitch(() => () => { closeDetail(); void takeCard(id) })
+   setPendingSwitch({ run: () => { closeDetail(); void takeCard(id) } })
+   return
+  }
+  const form = createFormRef.current?.card, half = columnsOf(editor).drafts.get()[card]?.trim() || (form?.board === card ? form.text.trim() : '')
+  if (half && !sure) {
+   setPendingSwitch({ run: () => void takeCard(id, true), half: { name: short(name), text: short(half, 24) } })
    return
   }
   const { items } = columnOf(editor, board), at = items.findIndex(item => item.card === card), was = levelsOf(editor).way.get()
@@ -811,6 +832,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    before.current = was
    columnsOf(editor).added.set(undefined)
    columnsOf(editor).gone.set({ card, name, board, at, back })
+   if (half) { closeLine(card); if (form?.board === card) closeCreateForm() }
    if (detailRef.current?.card === card) closeDetail()
    await waitForProjection(editor, () => !editor.getShape(id), mt('board.syncTimeout'))
    syncProjectFrames(editor, board)
@@ -826,7 +848,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
 
  async function bringBack() {
   const taken = columnsOf(editor).gone.get()
-  if (!taken || locked || switching || busy.current) return
+  if (!taken || later({})) return
   setFeedback(null)
   setBusy(true)
   try {
@@ -855,14 +877,14 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
   creating.current = true
   setCreateForm({ card, pending: true, column })
   try {
-   await mapRequest('create', card)
+   const { seen } = await mapRequest('create', card)
    const createdPage = pageId(card.id) as TLPageId
    const placement = placementId(card.board, card.id)
    const createdShape = shapeId(placement) as TLShapeId
    await waitForProjection(editor, () => Boolean(editor.getPage(createdPage) &&
     projectedNoteMeta(editor.getShape(createdShape))?.placement === placement), mt('board.syncTimeout'))
    syncProjectFrames(editor, card.board)
-   columnsOf(editor).added.set(card.id)
+   columnsOf(editor).added.set({ card: card.id, seen })
    columnsOf(editor).gone.set(undefined)
    before.current = levelsOf(editor).way.get()
    if (column) {
@@ -985,7 +1007,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
     afterOpen?.()
     return
    }
-   setPendingSwitch(() => performOpen)
+   setPendingSwitch({ run: performOpen })
    return
   }
   performOpen()
@@ -1938,6 +1960,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    if (/^held-(taken|agreed)/.test(key)) return { label: mt('card.agreed'), run: by => setAgreed({ bet: to[0], by }) }
    if (key === 'held-days') return { label: mt('menu.editRange'), run: () => openDetail(own, 'range') }
    if (key === 'held-shared' && storeGraph.types.get(card) === 'bet') return { label: mt('menu.parentOutcomes'), run: () => openDetail(own, 'parents') }
+   if (key === 'held-ideas') return { label: mt(to.length === 1 ? 'gone.seeIdea' : 'gone.seeIdeas', { n: to.length }), run: () => { Object.assign(timelinePlace.current, { page: 'ideas', ideas: to }); switchView('time') } }
    const other = key === 'held-link' ? placementOf(to[0]) : undefined
    return other?.placement ? { label: mt('gone.see', { name }), run: () => goToCard(pageTrailForBoard(other.board), shapeId(other.placement!) as TLShapeId) } : { label: mt('gone.known') }
   },
@@ -2090,9 +2113,9 @@ export function ProductMapBoard({ editor, switching, loadError, reload, bindRoom
    />
 
    {pendingSwitch && <MapPanel role="dialog" aria-modal="false" aria-label={mt('board.unsavedDialogAria')} className="product-map-switch-guard">
-    <span>{mt('board.unsavedSwitchPrompt')}</span>
-    <MapButton variant="primary" size="sm" onClick={() => { const run = pendingSwitch; setPendingSwitch(null); run() }}>{mt('board.discardAndSwitch')}</MapButton>
-    <MapButton size="sm" onClick={() => setPendingSwitch(null)}>{mt('board.keepEditing')}</MapButton>
+    <span>{pendingSwitch.half ? mt('gone.half', pendingSwitch.half) : mt('board.unsavedSwitchPrompt')}</span>
+    <MapButton variant="primary" size="sm" onClick={() => { setPendingSwitch(null); pendingSwitch.run() }}>{mt(pendingSwitch.half ? 'menu.takeAway' : 'board.discardAndSwitch')}</MapButton>
+    <MapButton size="sm" onClick={() => setPendingSwitch(null)}>{mt(pendingSwitch.half ? 'gone.keep' : 'board.keepEditing')}</MapButton>
    </MapPanel>}
 
    {menu && selectedMenu && <ProductMapMenu x={menu.x} y={menu.y} close={restoreFocus => closeMenu(restoreFocus)}

@@ -196,9 +196,9 @@ function spawnService(name, mapFile, port) {
   services.push(child)
   return child
 }
-async function startService(name, again) {
+async function startService(name, again, model = svcModel) {
   const mapFile = join(dir, `${name}.json`)
-  if (!again) writeFileSync(mapFile, JSON.stringify(svcModel, null, 2))
+  if (!again) writeFileSync(mapFile, JSON.stringify(model, null, 2))
   const port = again?.port ?? await freePort()
   const child = spawnService(name, mapFile, port)
   const service = `http://127.0.0.1:${port}`
@@ -1726,10 +1726,11 @@ test('a card taken away on the page comes back the same with its drawings and ti
   const seen = async (card) => (await records()).get(`shape:product-o1--${card}`).meta.productMap.seen
   const take = async (card) => page('take-away', { card, seen: await seen(card) })
   const written = bytes(svc.mapFile), note = `shape:product-o1--${b2}`
-  const tie = connectorBindings('shape:arrow', 'shape:product-o1--b1', note)
+  const tie = connectorBindings('shape:arrow', 'shape:product-o1--b1', note), straight = connector({ id: 'shape:arrow', parentId: pageId('o1') })
+  const curved = { ...straight, props: { ...straight.props, bend: 75 } }
   assert.equal((await draw([
     { ...connector({ id: 'shape:inside', parentId: pageId(b2) }), x: 300, y: 20 },
-    connector({ id: 'shape:arrow', parentId: pageId('o1') }), ...tie,
+    curved, ...tie,
   ])).ok, true)
   const drawn = await records()
 
@@ -1767,8 +1768,47 @@ test('a card taken away on the page comes back the same with its drawings and ti
   await page('forget', { back: closed })
   assert.equal((await page('bring-back', { back: closed })).body.code, 'back-late')
   const added = (await take(b3)).body.back
-  assert.equal((await page('create', { id: `card-${randomUUID()}`, board: 'o1', text: 'The next one' })).status, 200)
+  const next = (await page('create', { id: `card-${randomUUID()}`, board: 'o1', text: 'The next one' })).body
   assert.equal((await page('bring-back', { back: added })).body.code, 'back-late')
+
+  // What he added goes as he added it, and stays once somebody wrote on it.
+  assert.equal((await page('take-away', next)).status, 200)
+  const { card: kept, seen: asAdded } = (await page('create', { id: `card-${randomUUID()}`, board: 'o1', text: 'And another' })).body
+  assert.equal((await post(svc.service, 'record', { change: { kind: 'card', card: kept, revision: 0, set: { why: 'An agent found the reason' } } })).ok, true)
+  const wrote = bytes(svc.mapFile)
+  assert.deepEqual([(await page('take-away', { card: kept, seen: asAdded })).body.messageCode, bytes(svc.mapFile)], ['changed-since', wrote])
+})
+
+test('a trade does not put a new piece on the drawings of a piece that is gone', async () => {
+  const taken = { bet: { reached: 'Ten loans', taken: { day: '2030-03-01', by: 'terminal' } }, plan: { start: '2030-03-01', target_day: '2030-03-04' } }
+  const svc = await startService('trade-kept', undefined, {
+    ...svcModel, schema_version: 2, cards: [...svcModel.cards.map((card) => card.id === 'b1' ? { ...card, ...taken } : card), { id: 'b2', text: 'Bet B', state: null, ...taken }],
+    placements: [...svcModel.placements, { board: 'o1', card: 'b2', rank: 2 }], ideas: [{ id: 'bell', revision: 0, words: 'A bell at the door', day: '2030-03-01', place: 'talk' }],
+  })
+  const page = async (change) => {
+    const response = await fetch(`${svc.service}/product-map-api/record`, { method: 'POST', headers: { origin: `http://127.0.0.1:${svc.port + 1}` }, body: JSON.stringify({ change }) })
+    return { status: response.status, body: await response.json() }
+  }
+  const draw = (body) => fetch(`${svc.service}/doc?room=product-map`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const bet = async (id) => (await post(svc.service, 'goals')).body.bets.find((one) => one.id === id)
+  const agree = async (id) => { const { revision, trades: [{ id: trade, seen }] } = await bet(id); return page({ kind: 'trade', bet: id, revision, agree: trade, seen }) }
+  const propose = async (id, text) => page({ kind: 'trade', bet: id, revision: (await bet(id)).revision, propose: { in: 'bell', text } })
+  await post(svc.service, 'load')
+  const earlier = bytes(svc.mapFile)
+  await propose('b1', 'A bell')
+  assert.equal((await agree('b1')).status, 200)
+  assert.equal((await draw({ put: [connector({ id: 'shape:his', parentId: pageId('card-bell') })] })).ok, true)
+
+  // The map of an earlier day, or of another branch.
+  writeFileSync(svc.mapFile, earlier)
+  await post(svc.service, 'load')
+  assert.equal((await propose('b2', 'A light')).status, 200)
+  const before = bytes(svc.mapFile), refused = await agree('b2')
+  assert.deepEqual([refused.status, refused.body.code, bytes(svc.mapFile)], [409, 'kept-drawings', before])
+  assert.equal((await draw({ remove: ['shape:his'] })).ok, true)
+  assert.equal((await agree('b2')).status, 200)
+  const { snapshot } = await (await fetch(`${svc.service}/doc?room=product-map`)).json()
+  assert.equal(snapshot.documents.find(({ state }) => state.id === pageId('card-bell')).state.name, cardOf(svc.mapFile, 'card-bell').text)
 })
 
 test('remove takes a card away with and without a canvas, and what was drawn on it stays with it, also when the canvas stops half way', async () => {

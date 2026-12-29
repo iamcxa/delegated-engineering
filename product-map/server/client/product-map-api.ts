@@ -21,7 +21,7 @@ export class ProductMapRequestError extends Error {
 }
 
 export function mapRequest(action: 'goals'): Promise<GoalsRecord & { map: string }>
-export function mapRequest(action: 'create', body: object): Promise<{ card: string }>
+export function mapRequest(action: 'create', body: object): Promise<{ card: string; seen: string }>
 export function mapRequest(action: 'take-away', body: { card: string; seen: string }): Promise<{ card: string; board?: string; back: string }>
 export function mapRequest(action: 'bring-back', body: { back: string }): Promise<{ card: string; board?: string }>
 export function mapRequest(action: 'reorder', body: { board: string; ordered: string[] }): Promise<{ board: string }>

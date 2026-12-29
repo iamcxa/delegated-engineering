@@ -296,7 +296,7 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
    data-look={face?.look} data-search-match={searchMatch ? undefined : 'false'} data-space={space}
    data-map-card={card.card}>
    <SharedParentsBadge parents={parents} className="product-map-card-shared" stopPropagation />
-   <CardFace card={card.card} doors={cardDoors(this.editor)} title={card.renderedText} face={face} offer={half ? chosen ? undefined : 'half' : added.get() === card.card ? 'undo' : undefined} parts={parts.length ? partsWords(parts) : undefined} blockers={blockers[card.card] ?? []} moves={known[card.board]?.moves}
+   <CardFace card={card.card} doors={cardDoors(this.editor)} title={card.renderedText} face={face} offer={half ? chosen ? undefined : 'half' : added.get()?.card === card.card ? 'undo' : undefined} parts={parts.length ? partsWords(parts) : undefined} blockers={blockers[card.card] ?? []} moves={known[card.board]?.moves}
     chips={chips[card.card]} workload={workload} locale={locale} />
   </CardBox>
  }
