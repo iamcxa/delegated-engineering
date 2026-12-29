@@ -169,7 +169,8 @@ export function useAsker() {
   const { say, work } = useScreen();
   return ({ by }: Question) => {
     const name = calledOf(work, by, say);
-    return name && say('askedByName', { name });
+    if (name) return say('askedByName', { name });
+    return by && !work.boards.agents_read ? say('agentsUnread') : undefined;
   };
 }
 

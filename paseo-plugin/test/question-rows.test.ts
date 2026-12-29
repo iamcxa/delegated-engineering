@@ -6,6 +6,7 @@ import * as reaches from '../client/work/reach.ts';
 import * as view from '../client/work/view.ts';
 import type { Place } from '../client/work/view.ts';
 import * as whose from '../client/work/whose.ts';
+import { mayFollow } from '../server/send-answer.ts';
 import type { Given } from '../shared/answer.ts';
 import type { Question } from '../shared/work.ts';
 import { compiled } from './compiled.ts';
@@ -403,6 +404,25 @@ test('a row says that an answer went out also when its reader is gone since', as
       [told],
     );
   }
+});
+
+test('while the list of agents cannot be read, what he sent is told as sent and nobody is told to be gone', async () => {
+  const given = { key: row.key, asked: row.asked, said: 'Dark red', choice: 'A', words: null, to: null } as const;
+  const sent: Given = { ...given, at: at(1), due: Date.parse(at(1)), state: 'sent' };
+  for (const [agents_read, reach, gone] of [
+    [true, 'nobody', ['sentGone', 'askedGone', 'backGone']],
+    [false, 'sent', []],
+  ] as const) {
+    const there = { people: {}, agents_read };
+    assert.equal(reaches.reachIn(workOf({ questions: [row], ...there }), row, sent), reach);
+    const rows = await rowsOf([row], everywhere, { reach, given: sent }, there);
+    const shown = [...rows('WaitingRow', { question: row }), ...rows('WaitingView', { question: row })];
+    assert.deepEqual([...new Set(shown.filter(part => /Gone|nobody|ByNobody/.test(part)))].sort(), [...gone].sort());
+    if (!agents_read) assert.ok(shown.includes('agentsUnread'));
+  }
+  const boards = { people: {}, agents_read: false };
+  assert.equal(mayFollow(boards, row, sent), false, 'that one may still get it');
+  assert.equal(mayFollow({ ...boards, agents_read: true }, row, sent), true);
 });
 
 test('a group whose last question is on record while he looks keeps the row, and counts none', async () => {

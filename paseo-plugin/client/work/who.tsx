@@ -91,6 +91,14 @@ export function Mild({
   );
 }
 
+// One that no list of open agents holds. While that list cannot be read, nothing says that it is gone.
+function Absent({ by, gone }: { by: string | null; gone: string }) {
+  const { say, work } = useScreen();
+  const name = by && whoOf(work, by);
+  if (by && !work.boards.agents_read) return <Mild mark="agent" name={name || say('agentsUnread')} />;
+  return <Mild mark="agent" name={name || gone} after={name ? `\u00a0· ${say('agentAway')}` : undefined} />;
+}
+
 const hole = '\u0000';
 // An agent by its name, in the words that say what it has to do with this (`as`): a press goes to its conversation. An
 // agent that was given no name is told by the title of its conversation, as one. One that is gone, or that no record
@@ -99,15 +107,7 @@ export function Who({ by, gone, as, style }: { by: string | null; gone: string; 
   const { say, work } = useScreen();
   const { openAgent } = useAnswering();
   const found = whoOf(work, by);
-  if (!by || !work.boards.people[by]) {
-    return (
-      <Mild
-        mark="agent"
-        name={by && found ? found : gone}
-        after={by && found ? `\u00a0· ${say('agentAway')}` : undefined}
-      />
-    );
-  }
+  if (!by || !work.boards.people[by]) return <Absent by={by} gone={gone} />;
   const name = found ?? say('anAgent');
   const [before, after] = (as ? say(as, { name: hole }) : hole).split(hole);
   const titled = isTitled(work, by);

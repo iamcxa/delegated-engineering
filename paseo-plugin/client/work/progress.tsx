@@ -64,7 +64,9 @@ export function useMover() {
   const { chinese, say, work } = useScreen();
   return ({ by, waits_for, stage }: Step) => {
     const name = whoOf(work, by);
-    const who = name ? say('moverIs', { name }) : say(by ? 'moverGone' : 'noMover');
+    const who = name
+      ? say('moverIs', { name })
+      : say(!by ? 'noMover' : work.boards.agents_read ? 'moverGone' : 'agentsUnread');
     const said = stage && say('stageSaid', { stage: stageName(stage, chinese) });
     return [waits_for ? say('behind', { name: waits_for }) : who, said].filter(Boolean).join(' · ');
   };

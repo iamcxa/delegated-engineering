@@ -27,9 +27,12 @@ test('the name of an agent goes to its conversation, and one that is gone cannot
   Who({ by: agent, gone: 'nobody' }).props.go?.press();
   assert.deepEqual(opened, [agent]);
   const told = (by: string | null) => {
-    const { props } = Who({ by, gone: 'nobody' });
+    const absent = Who({ by, gone: 'nobody' }) as unknown as { type: (props: object) => Node; props: object };
+    const { props } = absent.type(absent.props);
     assert.equal(props.go, undefined);
     return `${props.name}${props.after ?? ''}`;
   };
   assert.deepEqual([told(away), told('4'.repeat(8)), told(null)], ['joiner\u00a0· agentAway', 'nobody', 'nobody']);
+  work.boards.agents_read = false;
+  assert.deepEqual([told(away), told('4'.repeat(8)), told(null)], ['joiner', 'agentsUnread', 'nobody']);
 });

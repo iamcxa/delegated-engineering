@@ -120,6 +120,17 @@ test('with a damaged list and no highest number nothing new gets one, and nothin
     }
 });
 
+test('where no number is left above the highest one nothing is written and new talks stand without one', async t => {
+  const { open, path, said } = await storeAt(t);
+  open().of([talk('a', 1)]);
+  const files = { [path]: '{"version":1,"numbers":{"a":1}}', [`${path}.last`]: `${Number.MAX_SAFE_INTEGER - 1}` };
+  for (const [file, text] of Object.entries(files)) await writeFile(file, text);
+  assert.deepEqual({ ...open().of([talk('a', 1), talk('b', 2), talk('c', 3)]) }, { a: 1 });
+  assert.ok(said() > 0);
+  for (const [file, text] of Object.entries(files)) assert.equal(await readFile(file, 'utf8'), text);
+  assert.equal(open().of([talk('a', 1), talk('b', 2)]).b, Number.MAX_SAFE_INTEGER, 'the last one is given');
+});
+
 test('a list that is whole tells the highest number itself when the file for that is damaged', async t => {
   const { open, path } = await storeAt(t);
   open().of([talk('a', 1), talk('b', 2)]);

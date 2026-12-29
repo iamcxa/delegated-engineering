@@ -134,6 +134,16 @@ class FleetProgress(unittest.TestCase):
         read = self.read("--only", "boards")
         self.assertEqual((list(read["boards"]["agents"]), len(read["boards"]["purposes"]), len(read["failed"])), ([AGENT], 1, 1))
 
+    def test_the_read_says_whether_it_has_every_open_agent(self):
+        self.board(event("run.start", 90, title="Paint the shed"), ticket("T01"))
+        self.agents({"id": AGENT, "name": "one", "status": "idle"})
+        self.assertTrue(self.boards()["agents_read"])
+        self.agents({"id": AGENT, "name": "one"}, {"id": WORKER, "labels": {"paseo.parent-agent-id": [AGENT]}})
+        self.assertFalse(self.boards()["agents_read"])
+        self.paseo.write_text("#!/bin/sh\nexit 1\n")
+        boards = self.boards()
+        self.assertEqual((boards["people"], boards["agents_read"], len(boards["purposes"])), ({}, False, 1))
+
     def test_a_shared_board_groups_steps_by_card_and_never_makes_steps_up(self):
         self.card("plan", "shed")
         for slug, plan in (("roof", "shed"), ("door", "shed"), ("fence", None)):

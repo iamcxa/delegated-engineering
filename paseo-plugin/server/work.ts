@@ -8,7 +8,7 @@ type Tool = () => Promise<{ de: string } | { why: string }>;
 type Part = 'boards' | 'work';
 type Read = { ok: true; data: Work } | { ok: false; why: string };
 const keep: Record<Part, number> = { boards: 10_000, work: 120_000 };
-const empty = { purposes: [], tickets: [], questions: [], people: {} };
+const empty = { purposes: [], tickets: [], questions: [], people: {}, agents_read: true };
 
 // Reads one project's work from `de fleet progress`. The boards are quick to read and change by the
 // minute; the cards' history is slow and changes by the hour, so each part is kept for its own time.

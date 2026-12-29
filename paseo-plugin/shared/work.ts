@@ -141,6 +141,8 @@ export const work = z.object({
     tickets: z.array(lone),
     questions: z.array(question),
     people,
+    // Whether the list of open agents was read whole. If not, one that is not in `people` may still be there.
+    agents_read: z.boolean().default(true),
     agents: z.record(z.string(), maker).default({}),
     seats: z.record(z.string(), z.string()).default({}),
   }),
@@ -174,3 +176,9 @@ export const isThere = (agent: There | undefined, workspace?: string) =>
 // own workspace.
 export const hasReader = (people: Record<string, There>, { by, workspace }: Question, to?: string | null) =>
   isThere(people[to ?? by ?? ''], to ? undefined : workspace);
+// Whether that one is known to be gone. While the list of agents cannot be read, nobody is.
+export const isAway = (
+  boards: Pick<Work['boards'], 'people' | 'agents_read'>,
+  question: Question,
+  to?: string | null,
+) => boards.agents_read && !hasReader(boards.people, question, to);

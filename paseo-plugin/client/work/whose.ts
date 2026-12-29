@@ -1,5 +1,5 @@
 import type { Lone, Maker, Purpose, Question, Step, Work } from '../../shared/work.ts';
-import { hasReader } from '../../shared/work.ts';
+import { isAway } from '../../shared/work.ts';
 import { daysBetween, openUnits, type Unit } from './model.ts';
 
 type Placed = { unit: string; row: Purpose | Lone; board: string; step: Step };
@@ -120,7 +120,7 @@ export type InTurn = { row: Question; aside?: Aside };
 const idleDays = 2;
 // A read that could not read the question's board does not know its asker either.
 export const isGone = ({ boards, failed }: Work, question: Question) =>
-  !hasReader(boards.people, question) && (!failed.length || boards.questions.some(({ key }) => key === question.key));
+  isAway(boards, question) && (!failed.length || boards.questions.some(({ key }) => key === question.key));
 
 // The waiting questions as he should meet them: the one that frees most steps first, then the oldest; those nothing presses
 // about come after them, and the ones whose asker is gone last. `wrote`: those he wrote back on; they wait for him

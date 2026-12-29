@@ -81,7 +81,7 @@ export const workOf = (boards: Partial<Work['boards']> = {}, more: Partial<Work>
   names: {},
   failed: [],
   ...more,
-  boards: { purposes: [], tickets: [], questions: [], people: {}, agents: {}, seats: {}, ...boards },
+  boards: { purposes: [], tickets: [], questions: [], people: {}, agents_read: true, agents: {}, seats: {}, ...boards },
 });
 
 export const stepOf = (state: Step['state'], more: Partial<Step> = {}): Step =>

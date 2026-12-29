@@ -72,6 +72,8 @@ export class TalkNumbers {
       .sort((a, b) => Date.parse(a.asked) - Date.parse(b.asked));
     if (!fresh.length) return numbers;
     const before = found ? this.highest(numbers) : 0;
+    // Beyond this a number cannot be told from the next one.
+    if (!Number.isSafeInteger(before + fresh.length)) throw new Error('no number is left above the highest one');
     const next = { ...numbers, ...Object.fromEntries(fresh.map(({ id }, index) => [id, before + index + 1])) };
     save(this.last, String(before + fresh.length));
     save(this.path, JSON.stringify({ ...file, numbers: next }));

@@ -1,5 +1,5 @@
 import { sameWords, type Given } from '../../shared/answer.ts';
-import { hasReader, type Question, type Step, type Work } from '../../shared/work.ts';
+import { isAway, type Question, type Step, type Work } from '../../shared/work.ts';
 
 // Whether the record on the board is this answer: noted by the agent it was sent to, after it went out, with the option
 // he chose and the same words. A record that says it in other words is no receipt.
@@ -39,9 +39,8 @@ function asAnswer(question: Question, given: Given, there: boolean): Reach {
   return state === 'sent' && (there || given.unsure) ? 'sent' : 'nobody';
 }
 
-// Whether the one it is for is there.
-export const isHeard = ({ boards }: Work, question: Question, given?: Given) =>
-  hasReader(boards.people, question, given?.to);
+// Whether the one it is for is there, as far as anybody knows.
+export const isHeard = ({ boards }: Work, question: Question, given?: Given) => !isAway(boards, question, given?.to);
 export const reachIn = (work: Work, question: Question, given?: Given, atWork = false) =>
   reachOf(question, given, isHeard(work, question, given), atWork);
 
