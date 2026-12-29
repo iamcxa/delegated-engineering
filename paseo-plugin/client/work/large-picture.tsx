@@ -32,6 +32,8 @@ function usePlace({ pictures, at }: Props) {
 type Seen = ReturnType<typeof usePlace>;
 
 const isWeb = Platform.OS === 'web';
+// Paseo's desktop app on a Mac draws the buttons of its window over the upper left corner of whatever stands there.
+const besideWindowButtons = (agent = '') => (/Electron/.test(agent) && /Mac OS|Macintosh/.test(agent) ? 62 : 10);
 // What only a browser knows, and the types of React Native do not name.
 const onWeb = (props: object) => (isWeb ? props : {}) as object;
 
@@ -284,6 +286,7 @@ function Layer(props: Props) {
     <View
       ref={layer}
       testID="work-picture-large"
+      // The desktop app moves its window by the strip at the top, which would take every press there but for this mark.
       {...onWeb({ tabIndex: -1, onKeyDown: press, dataSet: { windowNoDrag: '' } })}
       style={[
         phone ? { flex: 1 } : ({ ...fill, position: 'fixed', zIndex: 50 } as unknown as ViewStyle),
@@ -329,7 +332,7 @@ function Layer(props: Props) {
           <>
             <View style={{ ...bar, height: 42, columnGap: 24, paddingHorizontal: 6 }}>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Name {...props} style={{ marginLeft: 10 }} />
+                <Name {...props} style={{ marginLeft: besideWindowButtons(globalThis.navigator?.userAgent) }} />
               </View>
               <View style={{ ...bar, columnGap: 24 }}>{controls}</View>
               <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-end' }}>{cross}</View>
