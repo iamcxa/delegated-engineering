@@ -588,8 +588,9 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (typeof file !== 'string') return undefined
     try { return realpathSync(file) } catch { return file }
   }
-  const shows = async (address) => {
-    const identity = await call(address.replace(/\/$/, ''), 'identity', {})
+  // `begun`: this command has launched a canvas or removed a record, so a blocked connection is only no answer yet.
+  const shows = async (address, begun) => {
+    const at = address.replace(/\/$/, ''), identity = await (begun ? post(at, 'identity', {}, named()) : call(at, 'identity', {}))
     return identity.ok === true && servedBy(identity) === realpathSync(mapFile)
   }
 
@@ -649,7 +650,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
         throw new Refusal(`The canvas did not start: ${why || 'its launcher exited without saying why'} (log: ${files.log})`, cmd('start'))
       }
       // The launcher can still stop itself until it has printed that the canvas is open.
-      if (readFileSync(files.log, 'utf8').includes(`is open at ${canvas.page}`) && await shows(canvas.service) && await shows(canvas.page)) return report(canvas, child !== undefined)
+      if (readFileSync(files.log, 'utf8').includes(`is open at ${canvas.page}`) && await shows(canvas.service, child) && await shows(canvas.page, child)) return report(canvas, child !== undefined)
       if (Date.now() > deadline) {
         await endLauncher(canvas.pid)
         rmSync(files.record, { force: true })
@@ -667,9 +668,10 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (files.blind()) throw new Refusal('This shell may not run ps, so it cannot tell whether the canvas that start started is still running. Nothing was stopped, and its record was kept. Run the command in next outside the sandbox.', again())
     if (canvas) await endLauncher(canvas.pid)
     if (left) await endGroup(left.pid)
+    const stale = existsSync(files.record)
     rmSync(files.record, { force: true })
     const ended = Boolean(canvas ?? left)
-    if (!ended && await shows(base)) throw new Refusal(`A canvas for this map answers at ${base}, but no launcher that blueprint start started is running for it, so it was left running. Stop it where it was started.`, cmd('levels'))
+    if (!ended && await shows(base, stale)) throw new Refusal(`A canvas for this map answers at ${base}, but no launcher that blueprint start started is running for it, so it was left running. Stop it where it was started.`, cmd('levels'))
     return { code: 0, out: { running: false, stopped: ended, next: cmd('start') } }
   }
 
