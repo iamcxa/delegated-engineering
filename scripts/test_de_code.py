@@ -75,11 +75,11 @@ class CodeChecks(unittest.TestCase):
 
     def test_moved_function_passes_but_growth_fails(self):
         self.write(".code-checks.json", settings("ruff"))
-        self.write("old.py", branching(12))
+        self.write("old.py", branching(16))
         base = self.commit()
         (self.repo / "old.py").rename(self.repo / "new.py")
         self.check(0, base, self.commit())
-        self.write("new.py", branching(13))
+        self.write("new.py", branching(17))
         self.check(1, base, self.commit())
 
     def test_merge_base_and_head_configuration_ignore_checkout(self):
@@ -135,6 +135,112 @@ class CodeChecks(unittest.TestCase):
         self.check(0, base, self.commit())
         self.write("c.py", sample)
         self.check(1, base, self.commit())
+
+    def test_tuning_new_leave_entry_cannot_hide_a_fault(self):
+        self.write(".code-checks.json", settings("ruff"))
+        self.write("src/entry.py", "print(1)\n")
+        base = self.commit()
+        self.write(".code-checks.json", settings("ruff", leave={"src": "later"}))
+        self.write("src/entry.py", "print(missing)\n")
+        self.check(1, base, self.commit())
+
+    def test_tuning_dropping_a_tool_cannot_hide_a_fault(self):
+        self.write(".code-checks.json", settings("ruff"))
+        self.write("entry.py", "print(1)\n")
+        base = self.commit()
+        self.write(".code-checks.json", settings())
+        self.write("entry.py", "print(missing)\n")
+        self.check(1, base, self.commit())
+
+    def test_first_adoption_can_exclude_an_existing_part(self):
+        self.write("src/entry.py", "print(1)\n")
+        base = self.commit()
+        self.write(".code-checks.json", settings("ruff", leave={"src": "later"}))
+        self.write("src/entry.py", "print(missing)\n")
+        self.check(0, base, self.commit())
+
+    def test_tuning_python_complexity_allows_15_and_refuses_16(self):
+        self.write(".code-checks.json", settings("ruff"))
+        base = self.commit()
+        self.write("entry.py", branching(14))
+        limit = self.commit()
+        self.check(0, base, limit)
+        self.write("entry.py", branching(15))
+        self.check(1, limit, self.commit())
+
+    def test_tuning_keeps_bugbear_except_the_three_noise_rules(self):
+        self.write(".code-checks.json", settings("ruff"))
+        base = self.commit()
+        noise = ("def pairs(left, right):\n"
+                 "    return list(zip(left, right))\n\n"
+                 "for number in range(2):\n"
+                 "    def read():\n"
+                 "        return number\n"
+                 "    print(read())\n\n"
+                 "try:\n"
+                 "    int('bad')\n"
+                 "except ValueError:\n"
+                 "    raise TypeError('bad')\n")
+        self.write("entry.py", noise)
+        self.check(0, base, self.commit())
+        self.write("entry.py", noise + "\nfor unused in range(2):\n    print('ok')\n")
+        self.check(1, base, self.commit())
+
+    def test_tuning_biome_accepts_other_warnings_but_keeps_correctness_and_errors(self):
+        self.write(".code-checks.json", settings("biome"))
+        self.write("biome.json", json.dumps({"linter": {"rules": {
+            "recommended": False,
+            "style": {"noNonNullAssertion": "warn"},
+            "correctness": {"noUnusedImports": "warn"},
+            "suspicious": {"noDebugger": "error"},
+        }}}))
+        base = self.commit()
+        warning = "export function take(value?: number) { return value!; }\n"
+        self.write("entry.ts", warning)
+        self.check(0, base, self.commit())
+        for fault in ('import unused from "node:path";\n', "debugger;\n"):
+            with self.subTest(fault=fault):
+                self.write("entry.ts", fault + warning)
+                self.check(1, base, self.commit())
+
+    def test_tuning_renaming_a_file_preserves_existing_copies(self):
+        self.write(".code-checks.json", settings("jscpd"))
+        sample = "values = {}\n" + "".join(f"values[{i}] = ('value', {i}, {i + 9})\n" for i in range(10))
+        for name in ("one.py", "two.py"):
+            self.write(name, sample)
+        base = self.commit()
+        self.git("mv", "two.py", "renamed.py")
+        self.check(0, base, self.commit())
+
+    def test_tuning_reports_the_new_occurrence_instead_of_the_old_one(self):
+        self.write(".code-checks.json", settings("ruff"))
+        self.write("a.py", "print(1)\nprint(missing)\n")
+        self.write("z.py", "print(0)\n")
+        base = self.commit()
+        self.write("a.py", "# Existing diagnostic moves down one line.\nprint(1)\nprint(missing)\n")
+        self.write("z.py", "print(0)\nprint(missing)\n")
+        head = self.commit()
+        result = self.de("check", "code", f"{base}..{head}")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        locations = re.findall(r"(?m)^([^:\n]+):(\d+) F821 ", result.stdout)
+        self.assertEqual(locations, [("z.py", "2")])
+
+        self.write("z.py", "# Existing diagnostic moves again.\nprint(0)\nprint(missing)\nprint(missing, 2)\n")
+        result = self.de("check", "code", f"{head}..{self.commit()}")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        locations = re.findall(r"(?m)^([^:\n]+):(\d+) F821 ", result.stdout)
+        self.assertEqual(locations, [("z.py", "4")])
+
+    def test_tuning_reports_both_copy_places_with_the_new_one_first(self):
+        self.write(".code-checks.json", settings("jscpd"))
+        sample = "values = {}\n" + "".join(f"values[{i}] = ('value', {i}, {i + 9})\n" for i in range(10))
+        self.write("a.py", sample)
+        base = self.commit()
+        self.write("z.py", sample)
+        result = self.de("check", "code", f"{base}..{self.commit()}")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        locations = re.findall(r"(?m)^([^:\n]+):(\d+) duplicate ([^:\n]+):(\d+) ", result.stdout)
+        self.assertEqual(locations, [("z.py", "1", "a.py", "1")])
 
     def show_rows(self):
         result = self.de("code", "show")
@@ -230,7 +336,7 @@ class CodeChecks(unittest.TestCase):
         self.write("pkg/package.json", json.dumps({"scripts": {
             "lint": "yarn inner", "inner": "bun run lint && eslint .",
             "format": "dprint check", "types": "tsc --noEmit",
-        }}).replace('"bun lint && eslint ."', '"bun run lint && eslint ."'))
+        }}))
         self.write(".github/workflows/check.yml",
                    "jobs:\n  check:\n    strategy:\n      matrix:\n"
                    "        task: [lint, format, types]\n"
@@ -258,10 +364,10 @@ class CodeChecks(unittest.TestCase):
         checks = ci_checks(rows)
         self.assertEqual(set(checks), {(lang, name) for lang in ("TypeScript", "JavaScript")
                                        for name in ("faults", "format")})
-        locations = {(lang, category): re.search(r"\(([^)]*)\)", status)[1]
+        locations = {(lang, category): re.search(r"\(([^)]*)\)|; (.+) fits$", status).group(1, 2)
                      for lang, category, status in (row for row in rows if len(row) == 3)}
-        self.assertEqual(locations["TypeScript", "types"], "package.json")
-        self.assertEqual(locations["TypeScript", "complexity"], "biome")
+        self.assertEqual(locations["TypeScript", "types"], ("package.json", None))
+        self.assertEqual(locations["TypeScript", "complexity"], (None, "biome"))
 
     def test_show_lists_eslint_as_javascript_fault_check(self):
         self.write("entry.js", "export const small = 1;\n")

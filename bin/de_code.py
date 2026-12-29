@@ -39,7 +39,7 @@ COMPLEXITY = {
     "eslint": rb"""\bcomplexity["']?\s*:\s*\[?\s*["']?(?:[12]|warn|error)\b""",
     "ruff": rb"""(?:^\s*(?:extend-)?select\s*=\s*\[[^\]]*["']|--(?:extend-)?select[= ])(?:ALL|C|C9|C90|C901)\b""",
 }
-RUFF = '[lint]\nselect = ["F", "E9", "B", "C901"]\n\n[lint.mccabe]\nmax-complexity = 10\n'
+RUFF = '[lint]\nselect = ["F", "E9", "B", "C901"]\nignore = ["B904", "B905", "B023"]\n\n[lint.mccabe]\nmax-complexity = 15\n'
 BIOME = {"linter": {"rules": {"preset": "recommended", "complexity": {
     "noExcessiveCognitiveComplexity": {"level": "error", "options": {"maxAllowedComplexity": 15}}
 }}}}
@@ -108,26 +108,23 @@ def ruff_rows(data, root):
                str(Path(row["filename"]).relative_to(root)), row["location"]["row"], int(score[2]) if score else 1)
 def biome_rows(data, root, only=None):
     rows = json.loads(data)["diagnostics"]
-    for row in (row for row in rows if not only or row["category"] == only):
-        location, rule = row["location"], row["category"]
+    for row in rows:
+        rule = row["category"]
+        if (only and rule != only) or not (row["severity"] == "error" or rule.startswith("lint/correctness/")):
+            continue
+        location = row["location"]
         path, line = location["path"], location["start"]["line"]
         message = row["message"]
         score = re.search(r"Excessive complexity of (\d+)", message)
         start, end = (location[key]["column"] - 1 for key in ("start", "end"))
         symbol = (root / path).read_text().splitlines()[line - 1][start:end] if score else message
         yield rule, symbol, path, line, int(score[1]) if score else 1
-def copy_rows(data):
-    for row in data["duplicates"]:
-        first, second = row["firstFile"], row["secondFile"]
-        pair = " + ".join(sorted((first["name"], second["name"])))
-        yield "duplicate", (pair, row["fragment"]), first["name"], first["start"], 1
-
 def read_rows(name, version, root, paths, configs):
     files = ["./" + path for path in paths]
     if name == "ruff":
         config = next((path for path in (".ruff.toml", "pyproject.toml", "ruff.toml") if path in configs), "ruff.toml")
-        flags = ["check", "--config", config, "--config", "lint.mccabe.max-complexity=10",
-                 "--select", "F,E9,B,C901", "--no-cache", "--output-format", "json"]
+        flags = ["check", "--config", config, "--config", "lint.mccabe.max-complexity=15",
+                 "--select", "F,E9,B,C901", "--extend-ignore=B904,B905,B023", "--no-cache", "--output-format", "json"]
         return ruff_rows(launch(name, version, flags + files, root), root)
     if name == "biome":
         flags = ["lint", "--vcs-enabled=false", "--reporter=json", "--max-diagnostics=none"]
@@ -142,7 +139,9 @@ def read_rows(name, version, root, paths, configs):
              "--no-gitignore", "--reporters", "json",
              "--output", ".de-report", "--formats-names", "python:de,watcher", "."]
     launch(name, version, flags, root, (0,))
-    return copy_rows(json.loads((root / ".de-report/jscpd-report.json").read_bytes()))
+    copies = json.loads((root / ".de-report/jscpd-report.json").read_bytes())["duplicates"]
+    return (("duplicate", row["fragment"], row["firstFile"]["name"], row["firstFile"]["start"], 1,
+             row["secondFile"]["name"].removeprefix("./"), row["secondFile"]["start"]) for row in copies)
 
 def diagnostics(root, files, settings, configs, changed):
     for name, data in ({p: data for p, data in files.items() if kind(p, data)} | configs).items():
@@ -155,21 +154,37 @@ def diagnostics(root, files, settings, configs, changed):
             paths = [path for path in paths if path in changed]
         if paths:
             yield from read_rows(name, version, root.resolve(), paths, configs)
-def grouped(rows):
+def grouped(rows, files):
     groups = defaultdict(list)
-    for rule, symbol, path, line, score in rows:
-        groups[rule, symbol].append((score, path.removeprefix("./"), line))
+    lines = {path: data.splitlines() for path, data in files.items() if kind(path, data)}
+    for rule, symbol, path, line, score, *peer in rows:
+        path = path.removeprefix("./")
+        source = (lines.get(path, ())[line - 1:line] or [b""])[0].strip()
+        groups[rule, symbol].append((score, path, source, line, *peer))
     return groups
 
-def new_faults(old, new):
+def new_faults(old, new, base_files):
     # See docs/adr/0029-refuse-new-code-faults.md.
     for (rule, symbol), rows in sorted(new.items()):
         before = sorted(old.get((rule, symbol), ()), reverse=True)
-        for i, (score, path, line) in enumerate(sorted(rows, reverse=True)):
-            previous = before[i][0] if i < len(before) else 0
-            if score > previous:
-                label = symbol[0] if rule == "duplicate" else symbol
-                yield f"{path}:{line} {rule} {label} {previous} -> {score}"
+        for limit in (4, 3, 2, 1):
+            pending = []
+            for score, path, text, line, *peer in sorted(rows, reverse=True):
+                match = next((i for i, item in enumerate(before) if item[1:limit] == (path, text, line)[:limit - 1]), None)
+                if match is None and limit > 1:
+                    pending.append((score, path, text, line, *peer))
+                else:
+                    previous = before.pop(match)[0] if match is not None else 0
+                    if score > previous:
+                        label = symbol
+                        if peer:
+                            other, other_line = peer
+                            block = symbol.strip().encode()
+                            if block in base_files.get(path, b"") and block not in base_files.get(other, b""):
+                                path, line, other, other_line = other, other_line, path, line
+                            label = f"{other}:{other_line}"
+                        yield f"{path}:{line} {rule} {label} {previous} -> {score}"
+            rows = pending
 
 def revisions(args):
     if len(args) != 1 or not re.fullmatch(r"[^.].*?(?<!\.)\.\.(?!\.).+", args[0]):
@@ -190,17 +205,21 @@ def head_configs(head):
     return configs, {name: data.encode() for name, data in CONFIGS.items() if name != "biome.json" or "biome.jsonc" not in configs}
 
 def compare(base, head, settings, configs):
+    if (saved := snapshot(base, {SETTINGS}).get(SETTINGS)) is not None:
+        prior = load_settings(saved)
+        settings = {"tools": prior["tools"] | settings["tools"],
+                    "leave": prior["leave"].keys() & settings["leave"].keys()}
     changed = set(map(os.fsdecode, git("diff", "--name-only", "--no-relative", "--no-renames", "-z", base, head).split(b"\0")[:-1]))
     full = "jscpd" in settings["tools"]
     old, new = (snapshot(ref, None if full else changed, settings["leave"]) for ref in (base, head))
     if not any(kind(path, data) for files in (old, new) for path, data in files.items() if path in changed):
         return [], 0
     with TemporaryDirectory(prefix="de-code-") as tmp:
-        before, after = (grouped(diagnostics(Path(tmp) / name, files, settings, configs, changed))
+        before, after = (grouped(diagnostics(Path(tmp) / name, files, settings, configs, changed), files)
                          for name, files in (("base", old), ("head", new)))
     adds = sum(max(0, len(IGNORES.findall(data)) - len(IGNORES.findall(old.get(path, b""))))
                for path, data in new.items() if path in changed and kind(path, data))
-    return list(new_faults(before, after)), adds
+    return list(new_faults(before, after, old)), adds
 def check_code(_plugin, args):
     base, head = revisions(args)
     configs, defaults = head_configs(head)
@@ -211,6 +230,8 @@ def check_code(_plugin, args):
     for fault in faults:
         print(fault)
     print(f"Ignore marks added: {ignores}")
+    if not faults:
+        print("Code check passed.")
     return int(bool(faults))
 
 def part(path):
@@ -316,7 +337,7 @@ def show_code(_plugin, args):
         excluded = sorted(name for name, kinds in left.items() if language in kinds)
         for category, tools in zip(CHECK_KINDS, CHECKS[language], strict=True):
             state, where, via_de = coverage(files, packages, workflows, config, category, tools)
-            label = f"{state} ({where})" if where else "no tool fits"
+            label = f"missing; {where} fits" if state == "missing" and where else f"{state} ({where})" if where else "no tool fits"
             if via_de and excluded:
                 label += f"; de check code leaves out: {', '.join(excluded)}"
             print(f"{language} | {category} | {label}")
@@ -367,4 +388,5 @@ def install_code(_plugin, args):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content)
         print(f"Wrote {path}")
+    print("Commit the setup files and make the code job required.")
     return 0
