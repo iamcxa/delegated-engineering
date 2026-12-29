@@ -19,6 +19,16 @@ if [ -z "$has_claude$has_codex" ]; then
   echo "Neither Claude Code (claude) nor Codex (codex) is on PATH; install one of them and run this again." >&2
   exit 1
 fi
+missing=
+for tool in git node npm python3 curl; do command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"; done
+if [ -n "$missing" ]; then
+  echo "Nothing was changed: these are not on PATH:$missing. Install them and run this again." >&2
+  exit 1
+fi
+if ! node -e 'const [a, b] = process.versions.node.split(".").map(Number); process.exit(a > 22 || (a === 22 && b >= 13) ? 0 : 1)'; then
+  echo "Nothing was changed: node must be 22.13 or later; this is $(node --version)." >&2
+  exit 1
+fi
 # See docs/adr/0007-two-release-channels.md.
 case "${DE_CHANNEL:-stable}" in
   stable) marketplace=de-next; other_marketplace=de-edge; channel_ref=stable ;;
@@ -183,6 +193,7 @@ for e in json.load(sys.stdin):
   changed=1
   printf 'Removed marketplace %s. Reinstall its project-scope plugins and reapply saved plugin options.\n' "$marketplace"
 fi
+echo "Claude Code may try SSH first; a line saying that failed and HTTPS is being tried is not an error."
 claude plugin marketplace add "$repo#$source_ref"
 if [ "$marketplace" = de-edge ]; then
   # Claude Code has no command for auto-update; it reads autoUpdate on the entry in user settings.
@@ -291,6 +302,12 @@ codex_conflict() {
   echo "Codex was left as it is: the marketplace $marketplace is registered from another source or ref. To replace it, run these two lines; settings recorded for that marketplace go with the removal:" >&2
   printf '  %scodex plugin marketplace remove %s\n  %s\n' "$(assignments CODEX_HOME)" "$marketplace" "$(rerun_line)" >&2
 }
+codex_upgrade() {
+  local out
+  out=$(codex plugin marketplace upgrade "$marketplace" --json) || return
+  python3 -I -c 'import json, sys; sys.exit(1 if json.loads(sys.argv[1]).get("errors") else 0)' "$out" ||
+    { printf '%s\n' "$out" >&2; return 1; }
+}
 codex_side() {
   before= changed=
   # Codex's add replaces some registrations without refusing, so the source is read first. The list names no ref:
@@ -313,10 +330,12 @@ sys.exit(any(m["name"] == sys.argv[2] and m.get("marketplaceSource", {}).get("so
     return 1
   fi
   disabled=$(codex_disabled "$plugin")
-  out=$(codex plugin marketplace upgrade "$marketplace" --json)
-  if ! python3 -I -c 'import json, sys; sys.exit(1 if json.loads(sys.argv[1]).get("errors") else 0)' "$out"; then
+  if ! out=$(codex_upgrade 2>&1); then
     printf '%s\n' "$out" >&2
-    return 1
+    grep -q "git clone marketplace source timed out" <<< "$out" || return 1
+    # The limit is fixed inside Codex; no setting raises it.
+    echo "Codex: its own 30 second clone limit was reached; trying once more." >&2
+    codex_upgrade
   fi
   out=$(codex plugin add "$plugin" --json)
   path=$(python3 -I -c 'import json, sys; print(json.loads(sys.argv[1])["installedPath"])' "$out")
@@ -347,6 +366,10 @@ finish() {
   if [ -n "$failed" ]; then
     echo "Failed: $failed. See the error above, then run this again." >&2
     exit 1
+  fi
+  if [ "$status" = 0 ]; then
+    echo "Next: start a new session in your project."
+    echo "Ask first: \"Set up delegated-engineering here as https://github.com/$repo/blob/main/docs/reference/adoption.md says, then plan <what you want built>.\""
   fi
   exit "$status"
 }

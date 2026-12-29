@@ -65,7 +65,12 @@ FAKE_CODEX = textwrap.dedent("""\
           n=${f##*/}; source=https://github.com/iamcxa/delegated-engineering.git; [ "${f##*.}" = local ] && source=/a/local/folder
           found="$found${found:+,}{\\"name\\": \\"${n%.*}\\", \\"marketplaceSource\\": {\\"source\\": \\"$source\\"}}"; done
         echo "{\\"marketplaces\\": [$found]}" ;;
-      "plugin marketplace upgrade") echo "{\\"errors\\": [${UPGRADE_ERROR:-}]}" ;;
+      "plugin marketplace upgrade")
+        echo . >> "$state/upgrades"
+        if [ "$(grep -c . "$state/upgrades")" -le "${CLONE_TIMEOUTS:-0}" ]; then
+          echo "Failed to upgrade marketplace \\`$name\\`: git clone marketplace source timed out after 30s" >&2; exit 1
+        fi
+        echo "{\\"errors\\": [${UPGRADE_ERROR:-}]}" ;;
       "plugin list --json")
         entries=; for f in "$state"/*.installed; do [ -f "$f" ] && entries="$entries${entries:+,}{\\"pluginId\\": \\"$(cat "$f")\\", \\"enabled\\": ${ENABLED:-true}}"; done
         echo "{\\"installed\\": [$entries]}" ;;
@@ -80,6 +85,13 @@ FAKE_CODEX = textwrap.dedent("""\
     """)
 
 
+FAKE_NODE = textwrap.dedent("""\
+    #!/bin/bash
+    [ "$1" = --version ] && echo "${NODE_VERSION:-v22.13.0}" && exit 0
+    [ -z "${NODE_VERSION:-}" ]
+    """)
+
+
 def listing(identity, path):
     entry = {"id": "watcher-activity", "path": path, "enabled": True, "installation": {"identity": identity}}
     if identity["kind"] == "git":
@@ -89,7 +101,7 @@ def listing(identity, path):
 
 class Install(unittest.TestCase):
     def run_script(self, ls=None, paseo=True, fail_git=False, extra=None, plugins=None,
-                   markets=None, home=None, claude=True, codex=False, cwd=None, max_file=None):
+                   markets=None, home=None, claude=True, codex=False, cwd=None, max_file=None, lacks=()):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(work)])
         bin_dir = work / "bin"
@@ -112,18 +124,26 @@ class Install(unittest.TestCase):
                                         'fi\n'
                                         'exit 0\n')
         (bin_dir / "curl").write_text(FAKE_CURL)
+        (bin_dir / "node").write_text(FAKE_NODE)
+        (bin_dir / "npm").write_text("#!/bin/bash\n")
         (work / "plugins.json").write_text(json.dumps(plugins or []))
         (work / "markets.json").write_text(json.dumps(markets or []))
         if not claude:
             (bin_dir / "claude").unlink()
         if paseo:
             (bin_dir / "paseo").write_text(FAKE_PASEO)
+        if lacks:
+            # Nothing but this folder is searched, so a tool the machine has can be missing.
+            for name in ("git", "python3"):
+                (bin_dir / name).write_text("#!/bin/bash\n")
+            for name in lacks:
+                (bin_dir / name).unlink()
         for tool in bin_dir.iterdir():
             tool.chmod(0o755)
         home = Path(home) if home else work / "home"
         home.mkdir(exist_ok=True)
         self.home = home
-        env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "CALLS": str(work / "calls"), "LS_JSON": str(work / "ls.json"), "HOME": str(home),
+        env = {"PATH": str(bin_dir) if lacks else f"{bin_dir}:/usr/bin:/bin", "CALLS": str(work / "calls"), "LS_JSON": str(work / "ls.json"), "HOME": str(home),
                "CRONTAB": str(home / "crontab"),
                "PLUGINS": str(work / "plugins.json"), "MARKETS": str(work / "markets.json")}
         self.env = env
@@ -543,6 +563,38 @@ class Install(unittest.TestCase):
                 self.assertNotIn("codex plugin add delegated-engineering@de-next --json".split(), self.argv())
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(self.failed(run), ["Codex"])
+
+    def test_a_missing_tool_is_named_and_nothing_runs(self):
+        for tool in ("git", "node", "npm", "python3", "curl"):
+            run, _ = self.run_script(codex=True, lacks=(tool,))
+            self.assertEqual(run.returncode, 1)
+            self.assertIn(tool, run.stderr.replace(".", " ").split())
+            self.assertEqual(self.calls, [])
+
+    def test_an_old_node_is_refused_before_anything_runs(self):
+        run, _ = self.run_script(codex=True, extra={"NODE_VERSION": "v20.1.0"})
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("v20.1.0", run.stderr)
+        self.assertEqual(self.calls, [])
+
+    def upgrades(self):
+        return sum(c.split()[:4] == ["codex", "plugin", "marketplace", "upgrade"] for c in self.calls)
+
+    def test_one_codex_clone_timeout_is_retried_and_the_install_completes(self):
+        run, _ = self.run_script(claude=False, codex=True, extra={"CLONE_TIMEOUTS": "1"})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.upgrades(), 2)
+        self.assertIn("30", run.stderr.split())
+
+    def test_a_second_codex_clone_timeout_fails_the_run(self):
+        run, _ = self.run_script(claude=False, codex=True, extra={"CLONE_TIMEOUTS": "2"})
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(self.upgrades(), 2)
+
+    def test_another_codex_upgrade_failure_is_not_retried(self):
+        run, _ = self.run_script(claude=False, codex=True, extra={"UPGRADE_ERROR": '"no network"'})
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(self.upgrades(), 1)
 
     def test_a_second_run_says_nothing_changed(self):
         home = self.shared_home()
