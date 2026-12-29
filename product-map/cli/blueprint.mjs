@@ -483,7 +483,8 @@ async function post(service, action, body, headers) {
       redirect: 'manual',
     })
   } catch (error) {
-    return { down: true, refused: error?.cause?.code === 'ECONNREFUSED' }
+    const code = error?.cause?.code
+    return { down: true, refused: code === 'ECONNREFUSED', ...(['EPERM', 'EACCES'].includes(code) ? { blocked: code } : {}) }
   }
   let raw
   try { raw = await response.text() } catch { return { down: true, refused: false } }
@@ -501,7 +502,12 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   let flags
   let map
   const named = () => ({ [MAP_HEADER]: mapName(mapFile) })
-  const call = (service, action, body) => post(service, action, body, named())
+  const call = async (service, action, body) => {
+    const result = await post(service, action, body, named())
+    // Nothing on disk settles it either: only a canvas that start started leaves a record of its process.
+    if (result.blocked) throw new Refusal(`This shell may not connect to ${new URL(service).host} (${result.blocked}: a sandbox without network access), so it cannot tell whether a canvas has this map open. Nothing was written. Run the command in next with network access allowed: ask for approval of that one command, or start Codex with -c sandbox_workspace_write.network_access=true. Do not write the map file another way: a running canvas would lose or overwrite it.`, `${tool} ${argv.map(quote).join(' ')}`, 1, { cause: result.blocked })
+    return result
+  }
   function serviceOf() {
     const service = flags.get('service') ?? `http://127.0.0.1:${process.env.JOURNEY_API_PORT || DEFAULT_SERVICE_PORT}`
     let url
