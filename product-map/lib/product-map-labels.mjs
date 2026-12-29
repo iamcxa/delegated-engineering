@@ -445,6 +445,7 @@ export const LABELS = {
   'add.half': { 'zh-TW': '寫到一半：{text}', en: 'Unfinished: {text}' },
   'card.half': { 'zh-TW': '寫到一半', en: 'Unfinished' },
   'card.undo': { 'zh-TW': '復原', en: 'Undo' },
+  'card.undoLate': { 'zh-TW': '後來又加了或拿掉了別的卡，所以沒有復原。要的話，用選單的「拿掉」。', en: 'Another card was added or removed since, so nothing was undone. Use Remove in its menu instead.' },
   'menu.takeAway': { 'zh-TW': '拿掉', en: 'Remove' },
   'gone.taken': { 'zh-TW': '拿掉了「', en: 'Removed “' },
   'gone.takenEnd': { 'zh-TW': '」', en: '”' },

@@ -58,14 +58,16 @@ export function clearOut(model: any, records: Records, board?: string) {
 
 // The card, its board and what was tied to it. An arrow he moved, tied to something else or deleted since stays as it is.
 export function putBack(model: any, records: Records, { card, board }: { card: any; board?: string }, ties: ReturnType<typeof clearOut>['ties']) {
- const own = pageId(card.id), note = board ? shapeId(placementId(board, card.id)) : orphanShapeId(card.id)
+ const arrows = new Map<string, any>(), own = pageId(card.id), note = board ? shapeId(placementId(board, card.id)) : orphanShapeId(card.id)
  return [
   ...project(model, records).filter((record: any) => record.id === own || record.id === note || record.typeName === 'shape' && record.parentId === pageId(board ?? star)),
   ...ties.flatMap(({ tie, arrow, was }) => {
    const now = records.get(arrow.id), { terminal } = tie.props, end = arrow.props[terminal]
    const tied = [...records.values()].some(other => other.typeName === 'binding' && other.fromId === arrow.id && other.props.terminal === terminal)
    if (tied || tie.toId !== note || now?.parentId !== arrow.parentId || now.x !== arrow.x || now.y !== arrow.y || now.props[terminal].x !== end.x || now.props[terminal].y !== end.y) return []
-   return [{ ...now, props: { ...now.props, [terminal]: was } }, tie]
+   arrows.set(arrow.id, { ...now, props: { ...(arrows.get(arrow.id) ?? now).props, [terminal]: was } })
+   return [tie]
   }),
+  ...arrows.values(),
  ]
 }

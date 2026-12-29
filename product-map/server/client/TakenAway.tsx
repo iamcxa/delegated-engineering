@@ -4,11 +4,11 @@ import { useValue, type Editor, type TLPageId } from 'tldraw'
 import { pageId } from '../../lib/product-map.mjs'
 import { spaceOf } from './cards'
 import { short } from './AddLine'
-import { boardsLeft, columnOf, columnsOf, type Refused } from './columns'
+import { boardsLeft, columnOf, columnsOf, type Gone, type Refused } from './columns'
 import { showBox } from './levels'
 import { MapButton, MapMenu, MapMenuItem, useMapT } from './ProductMapUI'
 
-export type Taking = { undo: () => void; lead: (refused: Refused) => { label: string; run?: (by: HTMLElement) => void } }
+export type Taking = { undo: (gone: Gone) => void; yes: (held: Refused) => void; lead: (refused: Refused) => { label: string; run?: (by: HTMLElement) => void } }
 
 // The card he took away, where it stood. It can be brought back until he adds or takes away another, or closes the page.
 export function GoneLine({ editor, taking }: { editor: Editor; taking: Taking }) {
@@ -17,10 +17,10 @@ export function GoneLine({ editor, taking }: { editor: Editor; taking: Taking })
  const undo = useRef<HTMLButtonElement>(null)
  useEffect(() => { undo.current?.focus({ preventScroll: true }) }, [gone?.back])
  return gone ? <p role="status" className="card-gone"><span>{mt('gone.taken')}</span><i title={gone.name}>{gone.name}</i><span>{mt('gone.takenEnd')}</span>
-  <button ref={undo} type="button" className="card-door" onPointerDown={event => event.stopPropagation()} onClick={taking.undo}>{mt('card.undo')}</button></p> : null
+  <button ref={undo} type="button" className="card-door" onPointerDown={event => event.stopPropagation()} onClick={() => taking.undo(gone)}>{mt('card.undo')}</button></p> : null
 }
 
-// Why a card stays, under the card, with one press to what keeps it.
+// Why a card stays, under the card, with one press to what keeps it; or the question whether it goes, which a press elsewhere answers with no.
 export function HeldNote({ editor, taking }: { editor: Editor; taking: Taking }) {
  const mt = useMapT()
  const { refused } = columnsOf(editor)
@@ -38,6 +38,11 @@ export function HeldNote({ editor, taking }: { editor: Editor; taking: Taking })
   return () => { window.removeEventListener('pointerdown', press, true); window.removeEventListener('keydown', key, true) }
  }, [held])
  if (!held) return null
+ if (held.ask) return <div ref={box} role="dialog" aria-label={mt('menu.takeAway')} className="card-held map-shared-surface" onPointerDown={event => event.stopPropagation()}>
+  <p>{held.text}</p>
+  <MapButton size="sm" onClick={() => refused.set(undefined)}>{mt('gone.keep')}</MapButton>
+  <MapButton size="sm" onClick={() => taking.yes(held)}>{mt('menu.takeAway')}</MapButton>
+ </div>
  const { label, run } = taking.lead(held)
  return <div ref={box} role="status" className="card-held map-shared-surface" onPointerDown={event => event.stopPropagation()}>
   <p><b>{mt('gone.not')}</b>{held.text}</p>

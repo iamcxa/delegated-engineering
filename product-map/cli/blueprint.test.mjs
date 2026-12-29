@@ -1758,6 +1758,14 @@ test('a card taken away on the page comes back the same with its drawings and ti
   assert.equal((await page('bring-back', { back: other })).status, 200)
   assert.deepEqual([...(await records()).values()].filter(({ typeName, props }) => typeName === 'binding' && props.terminal === 'end').map(({ id }) => id), ['binding:elsewhere'])
 
+  // Both ends of one arrow on the card.
+  const both = connectorBindings('shape:round', note, note).map((one, at) => ({ ...one, props: { ...one.props, isPrecise: true, normalizedAnchor: { x: at ? .9 : .1, y: .5 } } }))
+  assert.equal((await draw([{ ...curved, id: 'shape:round' }, ...both])).ok, true)
+  const round = await records()
+  assert.equal((await page('bring-back', { back: (await take(b2)).body.back })).status, 200)
+  const again = await records()
+  for (const id of ['shape:round', ...both.map((one) => one.id)]) assert.deepEqual(again.get(id), round.get(id), id)
+
   const { back } = (await take(b2)).body
   assert.equal((await apply(svc.service, svc.mapFile, 'edit', '--card', 'b1', '--text', 'Bet A, renamed', '--revision', '0', '--apply')).code, 0)
   assert.equal((await page('bring-back', { back })).status, 200)

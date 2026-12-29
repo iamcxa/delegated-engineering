@@ -10,13 +10,16 @@ type Item = { id: TLShapeId; card: string; rank: number; x: number; y: number; s
 export type Column = { items: Item[]; folded: Item[]; ordered: string[]; line?: { kind: 'goals' | 'bets'; y: number; n: number; open: boolean }; add?: number; gone?: number; left?: number; end: number }
 // A card he took away: the number of cards that stood above it, and the key that brings it back.
 export type Gone = { card: string; name: string; board: string; at: number; back: string }
-// A card that stays, and what keeps it: the words, and the cards a press leads to.
-export type Refused = { card: string; board: string; key: string; text: string; to: string[] }
+export type Added = { card: string; seen: string }
+// What he saw when he said yes to 拿掉: the mark of the card, and the words that would go with it.
+export type Shown = { seen: string; words: string }
+// A card that stays, and what keeps it: the words, and the cards a press leads to. With `ask`, a question whether it goes.
+export type Refused = { card: string; board: string; key: string; text: string; to: string[]; ask?: Shown }
 
 const LINE = 34
 const GAP = 12
 
-type Own = { sent: Atom<string | undefined>; line: Atom<{ board: string; height: number } | undefined>; drafts: Atom<Record<string, string>>; added: Atom<{ card: string; seen: string } | undefined>; gone: Atom<Gone | undefined>; refused: Atom<Refused | undefined>; faces: Atom<Record<string, Face>>; open: Atom<boolean>; seek: Atom<boolean>; goals: Computed<Column>; hidden: Computed<ReadonlySet<TLShapeId>> }
+type Own = { sent: Atom<string | undefined>; line: Atom<{ board: string; height: number } | undefined>; drafts: Atom<Record<string, string>>; added: Atom<Added | undefined>; gone: Atom<Gone | undefined>; refused: Atom<Refused | undefined>; faces: Atom<Record<string, Face>>; open: Atom<boolean>; seek: Atom<boolean>; goals: Computed<Column>; hidden: Computed<ReadonlySet<TLShapeId>> }
 const byEditor = new WeakMap<Editor, Own>()
 export function columnsOf(editor: Editor): Own {
  let own = byEditor.get(editor)
@@ -29,7 +32,7 @@ export function columnsOf(editor: Editor): Own {
    line: atom<{ board: string; height: number } | undefined>('line of the new card', undefined),
    drafts: atom<Record<string, string>>('words of new cards', {}),
    // The card he added last, as it was then, as long as it can be taken back on the card itself.
-   added: atom<{ card: string; seen: string } | undefined>('card just added', undefined),
+   added: atom<Added | undefined>('card just added', undefined),
    gone: atom<Gone | undefined>('card taken away', undefined),
    refused: atom<Refused | undefined>('card that stays', undefined),
    // What each goal, bet and waiting piece says on its card, as the timeline reads it.
