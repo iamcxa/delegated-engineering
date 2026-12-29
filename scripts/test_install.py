@@ -1,4 +1,4 @@
-"""install.sh against fake `claude` and `paseo` commands that record every call."""
+"""install.sh against fake `claude`, `codex` and `paseo` commands that record every call."""
 import json
 import os
 import plistlib
@@ -31,6 +31,34 @@ FAKE_CRONTAB = textwrap.dedent("""\
     """)
 
 
+FAKE_CODEX = textwrap.dedent("""\
+    #!/bin/bash
+    echo "codex $*" >> "$CALLS"
+    state="$HOME/fake-codex"; mkdir -p "$state"
+    name=de-next; case "$*" in *"--ref next"*|*de-edge*) name=de-edge ;; esac
+    case "$1 $2 $3" in
+      "plugin marketplace add")
+        [ -n "${FAIL_CODEX:-}" ] && { echo "Error: no network" >&2; exit 1; }
+        if [ -f "$state/$name.ref" ] && [ "$(cat "$state/$name.ref")" != "$6" ]; then
+          echo "Error: marketplace '$name' is already added from a different source; remove it before adding this source" >&2; exit 1
+        fi
+        echo "$6" > "$state/$name.ref" ;;
+      "plugin marketplace remove") rm -f "$state/$4.ref" ;;
+      "plugin marketplace upgrade") echo "{\\"errors\\": [${UPGRADE_ERROR:-}]}" ;;
+      "plugin list --json")
+        entries=; for f in "$state"/*.installed; do [ -f "$f" ] && entries="$entries${entries:+,}{\\"pluginId\\": \\"$(cat "$f")\\"}"; done
+        echo "{\\"installed\\": [$entries]}" ;;
+      "plugin add "*)
+        echo "$3" > "$state/$name.installed"
+        path="${CODEX_HOME:-$HOME/.codex}/plugins/cache/$name/delegated-engineering/0.17.0"
+        mkdir -p "$path/bin"; echo "${CODEX_FILES:-one}" > "$path/content"
+        printf '#!/bin/bash\\necho "de@codex $*" >> "$CALLS"\\n' > "$path/bin/de"; chmod +x "$path/bin/de"
+        echo "{\\"installedPath\\": \\"$path\\", \\"version\\": \\"0.17.0\\"}" ;;
+      "plugin remove "*) rm -f "$state/$name.installed" ;;
+    esac
+    """)
+
+
 def listing(identity, path):
     entry = {"id": "watcher-activity", "path": path, "enabled": True, "installation": {"identity": identity}}
     if identity["kind"] == "git":
@@ -40,7 +68,7 @@ def listing(identity, path):
 
 class Install(unittest.TestCase):
     def run_script(self, ls=None, paseo=True, fail_git=False, extra=None, plugins=None,
-                   markets=None, home=None):
+                   markets=None, home=None, claude=True, codex=False, cwd=None):
         work = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(work)])
         bin_dir = work / "bin"
@@ -49,7 +77,10 @@ class Install(unittest.TestCase):
         (bin_dir / "launchctl").write_text('#!/bin/bash\necho "launchctl $*" >> "$CALLS"\n')
         (bin_dir / "crontab").write_text(FAKE_CRONTAB)
         (bin_dir / "uname").write_text('#!/bin/bash\necho "${FAKE_UNAME:-Darwin}"\n')
+        if codex:
+            (bin_dir / "codex").write_text(FAKE_CODEX)
         (bin_dir / "claude").write_text('#!/bin/bash\necho "claude $*" >> "$CALLS"\n'
+                                        '[ -n "${FAIL_CLAUDE:-}" ] && [ "$1 $2" = "plugin install" ] && exit 1\n'
                                         '[ "$1 $2" = "plugin list" ] && cat "$PLUGINS"\n'
                                         '[ "$1 $2 $3" = "plugin marketplace list" ] && cat "$MARKETS"\n'
                                         'if [ "$1 $2 $3" = "plugin marketplace add" ] && [ -z "$NO_DECLARATION" ]; then\n'
@@ -62,6 +93,8 @@ class Install(unittest.TestCase):
         (bin_dir / "curl").write_text("#!/bin/bash\nexit 0\n")
         (work / "plugins.json").write_text(json.dumps(plugins or []))
         (work / "markets.json").write_text(json.dumps(markets or []))
+        if not claude:
+            (bin_dir / "claude").unlink()
         if paseo:
             (bin_dir / "paseo").write_text(FAKE_PASEO)
         for tool in bin_dir.iterdir():
@@ -78,7 +111,7 @@ class Install(unittest.TestCase):
         env.update(extra or {})
         if fail_git:
             env["FAIL_GIT"] = "1"
-        run = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, capture_output=True, text=True)
+        run = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, cwd=cwd, capture_output=True, text=True)
         calls = (work / "calls").read_text().splitlines() if (work / "calls").exists() else []
         self.calls = calls
         return run, [c for c in calls if c.startswith("paseo") and " ls " not in c and " logs " not in c]
@@ -417,6 +450,123 @@ class Install(unittest.TestCase):
                                  env=self.env, capture_output=True, text=True)
         self.assertEqual(removal.returncode, 0, removal.stderr)
         self.assertNotIn(self.TAG, (home / "crontab").read_text())
+
+    def said(self, run, side):
+        """The words of every report line one side printed."""
+        return [word.strip(".,;") for line in run.stdout.splitlines() if line.startswith(f"{side}:")
+                for word in line.split()]
+
+    @staticmethod
+    def failed(run):
+        """The sides the closing line names."""
+        (line,) = [l for l in run.stderr.splitlines() if l.startswith("Failed:")]
+        return line.removeprefix("Failed:").split(".")[0].strip().split(" and ")
+
+    def argv(self):
+        return [call.split() for call in self.calls]
+
+    def codex_calls(self):
+        return [c for c in self.calls if c.startswith("codex ") and " list " not in c]
+
+    ADD = "codex plugin marketplace add iamcxa/delegated-engineering --ref stable --json"
+
+    def test_with_only_codex_it_installs_for_codex_and_skips_claude(self):
+        run, _ = self.run_script(claude=False, codex=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.codex_calls(), [
+            self.ADD,
+            "codex plugin marketplace upgrade de-next --json",
+            "codex plugin add delegated-engineering@de-next --json"])
+        self.assertIn("skipped", self.said(run, "Claude Code"))
+        self.assertIn("installed", self.said(run, "Codex"))
+
+    def test_with_only_claude_it_says_codex_was_skipped(self):
+        run, _ = self.run_script()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("installed", self.said(run, "Claude Code"))
+        self.assertIn("skipped", self.said(run, "Codex"))
+
+    def test_with_both_it_installs_for_both(self):
+        run, _ = self.run_script(codex=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("claude plugin install delegated-engineering@de-next".split(), self.argv())
+        self.assertIn("codex plugin add delegated-engineering@de-next --json".split(), self.argv())
+        self.assertIn("installed", self.said(run, "Claude Code"))
+        self.assertIn("installed", self.said(run, "Codex"))
+
+    def test_with_neither_one_line_names_both_and_nothing_runs(self):
+        run, _ = self.run_script(claude=False)
+        self.assertEqual(run.returncode, 1)
+        (line,) = run.stderr.splitlines()
+        self.assertIn("(claude)", line)
+        self.assertIn("(codex)", line)
+        self.assertEqual(self.calls, [])
+
+    def test_a_failed_claude_side_still_installs_codex_and_fails_by_name(self):
+        run, calls = self.run_script(codex=True, extra={"FAIL_CLAUDE": "1"})
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("codex plugin add delegated-engineering@de-next --json".split(), self.argv())
+        self.assertEqual(calls, ["paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin"])
+        self.assertEqual(self.failed(run), ["Claude Code"])
+
+    def test_a_failed_codex_side_keeps_claude_and_fails_by_name(self):
+        for extra in ({"FAIL_CODEX": "1"}, {"UPGRADE_ERROR": '"no network"'}):
+            with self.subTest(extra=extra):
+                run, calls = self.run_script(codex=True, extra=extra)
+                self.assertEqual(run.returncode, 1)
+                self.assertIn("claude plugin update --scope user delegated-engineering@de-next".split(), self.argv())
+                self.assertNotIn("codex plugin add delegated-engineering@de-next --json".split(), self.argv())
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(self.failed(run), ["Codex"])
+
+    def test_a_second_run_says_nothing_changed(self):
+        home = self.shared_home()
+        plugins = [{**self.installed("user"), "version": "0.17.0"}]
+        self.run_script(codex=True, plugins=plugins, home=home)
+        run, _ = self.run_script(codex=True, plugins=plugins, home=home)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for side in ("Claude Code", "Codex"):
+            self.assertIn("nothing", self.said(run, side))
+
+    def test_codex_files_that_change_under_one_version_are_an_update(self):
+        home = self.shared_home()
+        self.run_script(claude=False, codex=True, home=home)
+        run, _ = self.run_script(claude=False, codex=True, home=home, extra={"CODEX_FILES": "two"})
+        self.assertIn("updated", self.said(run, "Codex"))
+        self.assertNotIn("nothing", self.said(run, "Codex"))
+
+    def test_codex_follows_the_channel_and_says_it_has_no_automatic_update(self):
+        home = self.shared_home()
+        self.run_script(claude=False, codex=True, home=home)
+        run, _ = self.run_script(claude=False, codex=True, home=home, extra={"DE_CHANNEL": "edge"})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.codex_calls()[0].split(),
+                         "codex plugin marketplace add iamcxa/delegated-engineering --ref next --json".split())
+        self.assertIn("codex plugin remove delegated-engineering@de-next".split(), self.argv())
+        self.assertIn("automatic", self.said(run, "Codex"))
+        self.assertEqual(self.launch_agents(home), [])
+
+    def test_codex_replaces_a_marketplace_registered_at_another_ref(self):
+        home = self.shared_home()
+        self.run_script(claude=False, codex=True, home=home)
+        run, _ = self.run_script(claude=False, codex=True, home=home, extra={"DE_REF": "v0.6.0"})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        pinned = self.ADD.replace("stable", "v0.6.0")
+        self.assertEqual(self.codex_calls()[:3],
+                         [pinned, "codex plugin marketplace remove de-next", pinned])
+
+    def test_with_only_codex_the_pages_are_written_from_the_codex_install(self):
+        folder = self.project()
+        run, _ = self.run_script(claude=False, codex=True, extra={"DE_PROJECT": str(folder)})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.de_calls(), [f"de@codex pages write {folder}"])
+
+    def test_a_module_planted_in_the_current_folder_is_never_imported(self):
+        folder = self.shared_home()
+        (folder / "json.py").write_text(f"open({str(folder / 'ran')!r}, 'w').close()\n")
+        run, _ = self.run_script(codex=True, cwd=folder)
+        self.assertFalse((folder / "ran").exists())
+        self.assertEqual(run.returncode, 0, run.stderr)
 
     def project(self):
         folder = Path(tempfile.mkdtemp()).resolve()
