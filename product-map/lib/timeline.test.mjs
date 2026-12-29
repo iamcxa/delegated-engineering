@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { applyChange } from './goals.mjs'
 import { validateProductMap } from './product-map.mjs'
-import { faces, lacks, readRecord, standing, timeline } from './timeline.mjs'
+import { cardChips } from './tech-tree.mjs'
+import { faces, lacks, mapSays, readRecord, standing, timeline } from './timeline.mjs'
 
 const made = (bets, extra = {}) => ({
   title: 'Lending library',
@@ -203,4 +204,19 @@ test('a finished bet, taken or not, is done in its row, on its card and on its o
   assert.ok(page('agreed').includes('keep-half'))
   assert.equal(state(page('runs')), 'time.takenOn')
   assert.ok(page('runs').includes('bet.time_upBlank'))
+})
+
+test('every view says of a card what the whiteboard says: a turn not come is no trouble, and what waits for the owner is not ready', () => {
+  const model = made({ runs: taken('2030-02-26', '2030-03-02'), later: { bet: { days: 3 } } }, {
+    cards: [['held', {}], ['inside', {}], ['yours', { waits: { for: 'owner', since: '2030-02-27' } }], ['free', {}]].map(([id, more]) => ({ id, text: id, state: 'not-started', ...more })),
+    placements: [['runs', 'held'], ['later', 'inside'], ['later', 'yours'], ['runs', 'free']],
+    dependencies: [{ blocker: 'runs', blocked: 'later' }, { blocker: 'free', blocked: 'held' }],
+  })
+  const chips = cardChips(model)
+  const says = mapSays({ model, chips, blockers: { held: ['free'], later: ['runs'] } }, faces(readRecord(model), '2030-03-01'))
+  const said = (id) => says[id].lines.map(([key, , tone]) => [key, tone])
+  assert.equal(chips.inside.blocked && chips.yours.blocked, true)
+  assert.deepEqual([said('held'), said('inside'), said('yours')], [[['time.after', 'stuck']], [['status.notStarted', undefined]], [['time.waitsYou', 'owner']]])
+  assert.equal(says.later.lines.some(([, , tone]) => tone === 'stuck'), false)
+  assert.deepEqual([says.free.chips.startable, says.free.lines], [true, []])
 })

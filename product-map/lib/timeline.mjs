@@ -168,3 +168,18 @@ export function faces(record, today) {
   }
   return out
 }
+
+// How a card stands, said once for every view: 全圖, the paths and the details take these words from the whiteboard's card.
+export function cardSays({ face, chips, blockers = [], moves }) {
+  if (face?.look === 'piece') return { lines: face.lines }
+  if (face) return { chips: { ...chips, startable: false }, lines: face.look === 'goal' ? face.lines.slice(1) : chips?.status === 'done' ? [] : face.more ?? [] }
+  const after = blockers.map((name) => ['time.after', { name }, moves ? 'stuck' : undefined])
+  if (chips?.status === 'not-started' && !chips.startable) return { lines: after.length ? after : [['status.notStarted']] }
+  return { chips, lines: after }
+}
+
+// The same for every card of the map. A card on several boards should move when the work on one of them should.
+export function mapSays({ model, chips, blockers }, seen) {
+  const moving = new Set(model.placements.flatMap(({ board, card }) => seen[board]?.moves ? [card] : []))
+  return Object.fromEntries(model.cards.map(({ id }) => [id, cardSays({ face: seen[id], chips: chips[id], blockers: blockers[id], moves: moving.has(id) })]))
+}

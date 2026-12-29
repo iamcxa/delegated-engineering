@@ -1,3 +1,4 @@
+import type { Chips } from './tech-tree.mjs'
 type Status = 'not-started' | 'in-progress' | 'waiting' | 'done'
 type Named = { id: string; text: string }
 type Yes = { day: string; by: string }
@@ -28,3 +29,6 @@ export function standing(bet: RecordBet): 'taken' | 'done' | 'older' | 'open'
 export function lacks(bet: RecordBet): { id: string; for: string; line: FaceLine }[]
 export function partsWords(statuses: string[]): FaceLine
 export function faces(record: GoalsRecord, today: string): Record<string, Face>
+export type Says = { chips?: Chips; lines: FaceLine[] }
+export function cardSays(card: { face?: Face; chips?: Chips; blockers?: string[]; moves?: boolean }): Says
+export function mapSays(map: { model: { cards: { id: string }[]; placements: { board: string; card: string }[] }; chips: Record<string, Chips>; blockers: Record<string, string[]> }, faces: Record<string, Face>): Record<string, Says>

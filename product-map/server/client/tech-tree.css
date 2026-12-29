@@ -62,6 +62,10 @@
 .tt-cc-title > span:last-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .tt-cc-foot { margin-top: auto; display: flex; align-items: center; gap: 4px; min-height: 15px; }
 .tt-cc-foot .map-tag { padding: 0 5px; }
+:is(.tt-cc-foot, .tt-lane-foot) { white-space: nowrap; font: 400 11px/15px system-ui, sans-serif; }
+:is(.tt-cc-foot, .tt-lane-foot) :is(.map-tag, .ia-canvas-rank) { flex: none; }
+:is(.tt-cc-foot, .tt-lane-foot) .card-line { flex: 0 1 auto; }
+:is(.tt-cc-foot, .tt-lane-foot) .card-line + .card-line { flex: none; }
 .tt-cc-foot .ia-canvas-rank { margin-left: auto; }
 .tt-cstar {
   box-sizing: border-box; height: 36px; padding: 0 10px; display: flex; align-items: center; gap: 6px; white-space: nowrap;
@@ -143,7 +147,7 @@
 .tt-rank .tt-rank-line { display: flex; align-items: flex-start; gap: 6px; }
 .tt-rank .tt-n { font-weight: 600; font-variant-numeric: tabular-nums; min-width: 14px; }
 .tt-rank .tt-name { font-weight: 600; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
-.tt-rank .tt-rank-tags { display: flex; gap: 4px; margin: 4px 0 0 20px; }
+.tt-rank .tt-rank-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 4px 0 0 20px; }
 .tt-rank .tt-rank-tags:empty { display: none; }
 .tt-rank small { display: block; color: var(--ia-muted); font-size: 12px; line-height: 16px; margin: 3px 0 0 20px; }
 

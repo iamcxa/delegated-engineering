@@ -4,7 +4,7 @@
  --ia-panel: light-dark(oklch(0.99 0.005 80), #21222c);
  --ia-surface: light-dark(oklch(0.965 0.012 80), #191a22);
  --ia-line: light-dark(oklch(0.22 0.020 250 / 16%), oklch(1 0 0 / 14%));
- /* One colour, one meaning: blue (--ia-accent) is selection, links, focus, 前置路徑 and the active tool; amber only 等你確認; red only 受阻. */
+ /* One colour, one meaning: blue (--ia-accent) is selection, links, focus, 前置路徑 and the active tool; amber only 等你確認; red only what should move now and cannot. */
  --ia-accent: light-dark(oklch(0.42 0.16 250), oklch(0.78 0.13 220));
  --ia-accent-ink: light-dark(oklch(0.99 0 0), oklch(0.12 0.008 80));
  --ia-accent-bg: color-mix(in oklab, var(--ia-accent) 12%, var(--ia-panel));
@@ -112,7 +112,6 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
  background: color-mix(in oklab, var(--ia-ink) 4%, var(--ia-panel)); color: light-dark(oklch(0.50 0.012 250), oklch(0.68 0.008 80));
 }
 .map-tag[data-tone="waiting"] { background: color-mix(in oklab, var(--ia-amber) 15%, var(--ia-panel)); color: var(--ia-amber); }
-.map-tag[data-tone="blocked"] { background: color-mix(in oklab, var(--ia-red) 12%, var(--ia-panel)); color: var(--ia-red); }
 
 /* 4. MapPill */
 .map-pill {
@@ -750,6 +749,8 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
  position: sticky; top: 0; background: var(--ia-panel); z-index: 5;
 }
 .product-map-detail-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.product-map-detail-meta .card-line { flex: 1 1 0; white-space: nowrap; }
+.product-map-detail-meta .card-line + .card-line { flex: none; }
 .product-map-detail-type {
  padding: 2px 7px; border-radius: 6px; background: var(--ia-surface); border: 1px solid var(--ia-line);
 }
