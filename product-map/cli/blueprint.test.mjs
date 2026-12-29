@@ -72,7 +72,7 @@ test('help names every command and its next command runs', () => {
   assert.equal(detail.out.next, `node ${script} --map MAP_FILE levels`)
 })
 
-test('a bet or a piece just added points to the walk, a goal does not, and the walk is printed', async () => {
+test('a bet or a piece just added points to the walk, a goal does not, and the walk lists what is on the map', async () => {
   const map = join(dir, 'walk.json')
   const service = `http://127.0.0.1:${await freePort()}`
   const own = (...args) => starmap('--map', map, '--service', service, ...args).out
@@ -85,6 +85,8 @@ test('a bet or a piece just added points to the walk, a goal does not, and the w
   const pointer = own('walk').next.replace(/levels$/, 'walk')
   for (const added of [bet, piece]) assert.equal(added.before_the_owner_sees_it, pointer)
   assert.ok(starmap('walk').out.walk.length > 200)
+  assert.equal(starmap('walk').out.on_the_map, undefined)
+  assert.deepEqual(own('walk').on_the_map, [{ bet: 'One branch lends', pieces: ['A reader gets a card'] }])
 })
 
 test('BLUEPRINT_COMMAND names the command every printed command starts with', () => {

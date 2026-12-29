@@ -133,7 +133,7 @@ const COMMANDS = {
   },
   walk: {
     usage: 'walk',
-    returns: 'How to find the steps nobody has thought of. Read it when a goal or a bet has its pieces, before the owner sees them. Needs no map and writes nothing.',
+    returns: 'How to find the steps nobody has thought of. Run it before you cut, and again when the pieces are on the map: it then lists them to go through, before the owner sees them. Writes nothing.',
   },
   add: {
     usage: 'add --parent CARD_ID --text TEXT --key KEY [--apply]',
@@ -1408,7 +1408,12 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     const full = command === 'card' ? `card ${extra[0]}` : command
     if (!Object.hasOwn(COMMANDS, full)) throw new Refusal(`Unknown command: ${extra[0] && command === 'card' ? full : command}.`, `${tool} --help`)
     if (command === 'walk') {
-      return { code: 0, out: { walk: readFileSync(new URL('walk.md', import.meta.url), 'utf8').trim(), next: cmd('levels') } }
+      const walk = readFileSync(new URL('walk.md', import.meta.url), 'utf8').trim()
+      try { if (mapFile !== undefined) map = load(mapFile) } catch (error) { throw new Refusal(`Cannot read the map ${mapFile}: ${error.message}`, `${tool} --help`) }
+      const bets = map ? map.model.cards.filter(({ id }) => map.level(id) === 'bet' && map.children.get(id).size) : []
+      if (!bets.length) return { code: 0, out: { walk, again: 'Cut first with this in mind. Run walk again when the pieces are on the map: it then lists them to go through.', next: cmd('levels') } }
+      const on_the_map = bets.map(({ id, text }) => ({ bet: text, ...Object.fromEntries(['approach', 'not_now'].flatMap((field) => { const said = readGoals(map.model, id).bet?.[field]; return said ? [[field, said]] : [] })), pieces: [...map.children.get(id)].map((piece) => map.cards.get(piece).text) }))
+      return { code: 0, out: { walk, now: 'Walk each person through what is on the map, step by step, as if you had not cut it. Write down every step that no line below answers, and repair the map before the owner sees it.', on_the_map, next: cmd('levels') } }
     }
     if (mapFile === undefined) throw new Refusal('--map FILE is required.', `${tool} ${full} --help`)
     if (command === 'init') {
