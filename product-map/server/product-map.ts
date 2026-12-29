@@ -15,6 +15,7 @@ import { applyChange, heldBy, today } from '../lib/goals.mjs'
 import { bringBack, takeAway } from '../lib/take-away.mjs'
 import { clearOut, drawnOn, managed, putBack, requireUndrawn } from './taken-card'
 import { workedOn } from '../cli/blueprint.mjs'
+import { ask, whoAnswers } from './asking'
 import { readRecord } from '../lib/timeline.mjs'
 import { t } from '../lib/product-map-labels.mjs'
 import { MAP_HEADER, mapName, readProductMap, recordRoomDir, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
@@ -115,16 +116,18 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    return response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
   }
   const action = request.params.action ?? 'look'
-  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record', 'goals', 'take-away', 'bring-back', 'forget', 'look', 'looks', 'picture', 'pictured'].includes(action)) {
+  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record', 'goals', 'take-away', 'bring-back', 'forget', 'look', 'looks', 'picture', 'pictured', 'asks', 'ask'].includes(action)) {
    return response.code(404).send()
   }
   // Only a browser names this page as its origin; the command says so itself after a person typed yes in a terminal.
   const page = origin ? 'page' : undefined
   if (action === 'identity') return { file, page: host.origin }
-  if (['look', 'looks', 'picture', 'pictured'].includes(action)) {
+  if (['look', 'looks', 'picture', 'pictured', 'asks', 'ask'].includes(action)) {
    const refused = () => response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
    // Only the page itself says what is on it: these words go to an agent.
-   if (!here(request) || (!page && ['look', 'pictured'].includes(action))) return refused()
+   if (!here(request) || (!page && !['looks', 'picture'].includes(action))) return refused()
+   if (action === 'asks') return whoAnswers(file)
+   if (action === 'ask') return ask(file, JSON.parse(String(request.body)))
    const said = request.body ? JSON.parse(String(request.body)) : {}, canvas = await host.openRoom(room)
    const connected = () => new Set(canvas.getSessions().flatMap(({ sessionId, isConnected }) => isConnected ? [sessionId] : []))
    let open = connected()

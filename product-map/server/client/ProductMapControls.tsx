@@ -108,6 +108,7 @@ export type CommandPaletteCardAction = { label: (card: string) => string; run: (
 
 type BoardControls = {
  add?: { where: string; what: string; unavailable: boolean; full: boolean; expanded: boolean; open: () => void }
+ ask?: { word: string; open: boolean; run: () => void }
  card?: CardActions
  back?: { name: string; run: () => void }
  breadcrumbs?: BreadcrumbSegment[]
@@ -1560,7 +1561,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
  const readonly = useReadonly()
  const tools = useTools()
  const actions = useActions()
- const { add } = useValue(productMapControls(editor))
+ const { add, ask } = useValue(productMapControls(editor))
  const [popup, setPopup] = useState<'zoom' | 'tools' | 'style' | 'settings' | 'legend' | 'crumbs' | null>(null)
  const [settingsInitialView, setSettingsInitialView] = useState<SettingsView>('main')
  const [toolSubmenu, setToolSubmenu] = useState<'main' | 'shapes' | 'media'>('main')
@@ -1988,6 +1989,7 @@ export function ProductMapCanvasChrome({ roomId, frozen }: { roomId: string; fro
      aria-controls="product-map-legend-body"
      onClick={() => setPopup(popup === 'legend' ? null : 'legend')}
     />
+    {ask && <MapButton icon="ask" className="map-shelf-add map-shelf-ask" data-testid="product-map.ask" aria-label={ask.word} aria-expanded={ask.open} onClick={ask.run}><span className="map-shelf-word">{ask.word}</span></MapButton>}
     {popup === 'tools' && (
      <MapPopover
       className="map-tool-menu"

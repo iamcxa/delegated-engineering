@@ -977,3 +977,20 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 .map-legend-status { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
 
 .beside-columns { flex: none; margin-left: auto; width: max-content; min-height: 0; padding: 0; font: 400 12px/18px system-ui, -apple-system, sans-serif; pointer-events: auto; color: var(--ia-accent); text-decoration: underline; text-underline-offset: 3px; }
+
+/* A question from the whiteboard */
+.map-shelf-ask { margin-left: 4px; color: var(--ia-accent); }
+.ask-name { margin: 0 0 6px; font: 600 18px/26px system-ui, -apple-system, sans-serif; overflow-wrap: anywhere; }
+.ask-says { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.ask-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.ask-rows li { display: flex; align-items: baseline; gap: 8px; }
+.ask-rows li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.product-map-ask p { overflow-wrap: anywhere; }
+.product-map-ask .ask-quiet, .product-map-ask summary, .product-map-ask details p { color: var(--ia-muted); white-space: pre-wrap; }
+.product-map-ask code { display: block; margin-top: 6px; padding: 8px; background: var(--ia-surface); overflow-wrap: anywhere; user-select: all; }
+.product-map-ask form { gap: 10px; margin-top: 16px; }
+.product-map-ask form > button { justify-self: end; }
+.ask-held { position: relative; overflow: hidden; margin: 16px 0; padding: 10px 12px; border-radius: 8px; background: var(--ia-surface); max-width: 380px; }
+.ask-held p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
+.ask-held > div, .ask-other { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ask-other { margin-top: 16px; padding: 8px 10px; border: 1px dashed var(--ia-muted); border-radius: 8px; }

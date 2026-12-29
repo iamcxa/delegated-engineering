@@ -24,9 +24,10 @@ const IDEA_FLAGS = { day: 'day', place: 'place', hours: 'hours', 'pushes-out': '
 const COMMON_FLAGS = ['map', 'service', 'apply', 'revision']
 // Set in the shell of an agent (Paseo, Claude Code, Codex), not in a terminal a person opens.
 const AGENT_SHELL = ['PASEO_AGENT_ID', 'CLAUDECODE', 'CODEX_THREAD_ID']
-const personAtTerminal = () => process.stdin.isTTY === true && process.stderr.isTTY === true && !AGENT_SHELL.some((name) => process.env[name])
+export const inAgentShell = () => AGENT_SHELL.some((name) => process.env[name])
+const personAtTerminal = () => process.stdin.isTTY === true && process.stderr.isTTY === true && !inAgentShell()
 
-const quote = (value) => (/^(?!=)[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
+export const quote = (value) => (/^(?!=)[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", `'\\''`)}'`)
 const flag = (name, value) => (String(value).startsWith('-') ? `--${name}=${quote(String(value))}` : `--${name} ${quote(String(value))}`)
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const pause = (ms) => new Promise((done) => setTimeout(done, ms))
@@ -414,7 +415,7 @@ function parse(argv, helpCommand) {
   return { flags, command: rest[0], extra: rest.slice(1) }
 }
 
-function load(file) {
+export function load(file) {
   const model = readProductMap(file)
   const { children, unreachable } = validateProductMap(model, { allowBroken: true })
   const cards = new Map(model.cards.map((card) => [card.id, card]))
@@ -472,7 +473,7 @@ function present(map, id) {
 }
 
 // How one page stands: the words, the state and the place are those it shows. What only the map file says stands under in_file.
-function standing(map, look) {
+export function standing(map, look) {
   let older = false
   const differs = (yes) => { older ||= yes }
   const named = (id) => {
@@ -521,6 +522,7 @@ const cardIdOf = (parent, key) => {
 
 // Control and direction characters that JSON leaves as they are: they could hide or fake a line in a terminal.
 const HIDDEN = /[\u007f-\u009f\p{Cf}\u2028\u2029]/gu
+export const printed = (value, space) => JSON.stringify(value, null, space).replace(HIDDEN, (sign) => sign.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''))
 // Two pages touched this shortly after each other: neither is surely the one that is meant.
 const JUST_NOW = 120_000
 
@@ -1634,6 +1636,6 @@ export async function run(argv, { script = process.argv[1] } = {}) {
 
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const { code, out, text } = await run(process.argv.slice(2))
-  console.log(text ?? JSON.stringify(out, null, 2).replace(HIDDEN, (sign) => sign.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')))
+  console.log(text ?? printed(out, 2))
   process.exitCode = code
 }

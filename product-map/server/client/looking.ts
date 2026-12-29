@@ -21,7 +21,7 @@ export function inReadingOrder<T>(items: T[], placeOf: (item: T) => Place): T[] 
 
 const inOrder = (editor: Editor, ids: readonly TLShapeId[]) => inReadingOrder([...ids], id => editor.getShapePageBounds(id) ?? { x: 0, y: 0, h: 0 })
 
-const wordsOf = (editor: Editor, shape: TLShape) => {
+export const wordsOf = (editor: Editor, shape: TLShape) => {
  const { richText, name, altText, url } = shape.props as { richText?: Parameters<typeof renderPlaintextFromRichText>[1]; name?: string; altText?: string; url?: string }
  return (richText ? renderPlaintextFromRichText(editor, richText) : name || altText || url || '').slice(0, 2000)
 }
@@ -106,8 +106,8 @@ export function lookOf(editor: Editor, open: Open, cards: Card[]) {
  }
 }
 
-function post(action: string, body: unknown) {
- return fetch('/product-map-api/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+export function post(action: string, body: unknown, keepalive = false) {
+ return fetch('/product-map-api/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive })
 }
 
 // Tells the service what he has open and selected, and when he last touched this page, so that an agent can ask what "this" is. The service keeps it in memory.
@@ -152,4 +152,5 @@ export function useLooking(editor: Editor, open: Open, cards: Card[]) {
   for (const kind of kinds) window.addEventListener(kind, touch, { capture: true, passive: true })
   return () => { window.clearTimeout(timer.current); for (const kind of kinds) window.removeEventListener(kind, touch, { capture: true }) }
  }, [])
+ return report
 }
