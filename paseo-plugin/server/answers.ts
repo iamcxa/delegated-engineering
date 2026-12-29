@@ -9,6 +9,7 @@ import {
   holdFor,
   idIn,
   optionOf,
+  sameWords,
   type AnswerTarget,
   type Given,
   type Kept as Shown,
@@ -300,5 +301,15 @@ export class Answers extends Kept<AnswerTarget> {
 
   protected boxOf(aim: Aim) {
     return boxOf(aim);
+  }
+
+  // Words without an option may follow each other, but the same ones are refused for as long as nobody knows whether they
+  // arrived once already, whatever he sent since.
+  async give(...[target, answer, again, { press, still = () => true } = {}]: Parameters<Kept<AnswerTarget>['give']>) {
+    const { said, choice = null } = answer;
+    const isUnknown = (row: Entry<AnswerTarget>) =>
+      row.unsure && row.key === target.key && row.asked === target.asked && row.choice === null;
+    const known = () => choice !== null || !this.file.given.some(row => isUnknown(row) && sameWords(row.said, said));
+    return super.give(target, answer, again, { press, still: () => still() && known() });
   }
 }

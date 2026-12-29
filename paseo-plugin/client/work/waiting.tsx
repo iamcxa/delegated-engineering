@@ -235,7 +235,8 @@ function After({ question, given, reach }: { question: Question; given: Given; r
       {given.unsure && <Unsure given={given} />}
       {reach === 'received' && <Status text={say('received', { name })} />}
       {reach === 'nobody' && <Nobody question={question} given={given} text={say('nobody')} />}
-      {reach === 'asking' && !given.unsure && <Status text={say('askingNow', { name })} />}
+      {reach === 'going' && <Status text={say('going')} />}
+      {reach === 'asking' && <Status text={say('askingNow', { name })} />}
       {reach === 'back' && !given.unsure && <Again question={question} given={given} />}
       {reach === 'before' && <Before question={question} given={given} />}
       {reach === 'otherwise' && <Recorded question={question} />}
@@ -321,7 +322,7 @@ function Send({ question, shut }: { question: Question; shut: boolean }) {
 // `away`: something of his stands above the question. `sent`: it is his answer, so there is nothing to give any more.
 // `shut`: nothing else can go out yet. What he wrote without an option leaves him free to answer.
 function standOf({ waits }: Question, lost: boolean, given: Given | undefined, reach: Reach) {
-  const back = reach === 'asking' || reach === 'back';
+  const back = ['going', 'asking', 'back'].includes(reach);
   const away = !!given && (isAnswered(reach) || back);
   return { away, sent: away && !back && (!lost || !waits), shut: back ? given?.state === 'sending' : away };
 }

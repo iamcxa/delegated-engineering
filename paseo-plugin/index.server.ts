@@ -215,7 +215,7 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     const { press } = input;
     const still = answers(context).asItStood(input);
     const { question, target, answer, people } = await pressedOn(input, context);
-    return answers(context).give(target, answer, last => mayFollow(people, question, last, answer), { press, still });
+    return answers(context).give(target, answer, last => mayFollow(people, question, last), { press, still });
   });
   server.handle(lookForAnswer, async (input, context) => {
     const { press, key, asked, answer: own, to } = input;

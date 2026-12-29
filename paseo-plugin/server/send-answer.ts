@@ -1,6 +1,6 @@
 // see docs/adr/0028-the-de-panel-may-send-answers-and-keep-words.md
 import type { PluginHandlerContext } from '@getpaseo/plugin/server';
-import { sameWords, settling, type AnswerTarget, type Given } from '../shared/answer.ts';
+import { guessFor, settling, type AnswerTarget, type Given } from '../shared/answer.ts';
 import { hasReader, isThere, type Question, type Work } from '../shared/work.ts';
 import { Unsure, type Answer, type Deliver } from './answers.ts';
 
@@ -40,16 +40,14 @@ export async function tell(agent: Agent, text: string, asker = false) {
 }
 
 // Whether another answer may follow one that went out: when nobody is there to have got that one, as the screen says; or
-// when it named no option, since it may have been a question of his own. The same words do not follow where nobody knows
-// whether the first ones arrived.
-export function mayFollow(people: Work['boards']['people'], question: Question, last: Given, next: Answer) {
-  if (last.choice === null) return !last.unsure || next.choice !== null || !sameWords(last.said, next.said);
-  return !last.unsure && !hasReader(people, question, last.to);
-}
+// when it named no option, since it may have been a question of his own.
+export const mayFollow = (people: Work['boards']['people'], question: Question, last: Given) =>
+  last.choice === null || (!last.unsure && !hasReader(people, question, last.to));
 
-// Whether an agent is still in the turn that got what was sent to it at `since`. A turn that began later is about
-// something else, and an agent that waits for a permission is not at work.
+// Whether an agent seems to be at what was sent to it at `since`: it runs, waits for no permission, and its turn did not
+// begin much later. That is a guess, so it holds for a while only.
 export async function isAtWork(paseo: Paseo, id: string, since: number) {
+  if (Date.now() > since + guessFor) return false;
   const agent = paseo.agents.ref(id);
   if (!(await agent.refresh()) || agent.archivedAt) return false;
   if (agent.status !== 'running' || agent.pendingPermissions?.length) return false;

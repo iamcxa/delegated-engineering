@@ -37,13 +37,15 @@ async function rowsOf(
   there: Parameters<typeof workOf>[0] = {},
 ) {
   let round: object = { waits: questions, elsewhere: [], idle: [], gone: [], sent: [] };
+  const order: { current?: object } = {};
   const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
   const work = workOf({ questions, people, ...there });
   const shared = {
     react: {
       createContext: () => ({}),
       useContext: () => round,
-      useRef: (current: unknown) => ({ current }),
+      // The one that starts empty holds the order he sees.
+      useRef: (current: unknown) => (current === undefined ? order : { current }),
     },
     'react/jsx-runtime': jsx,
     'react-native': { View: 'View' },
@@ -79,12 +81,15 @@ async function rowsOf(
   } as Record<string, (props: object) => unknown>;
   const shown = (view: string, props: object = {}) => read(views[view](props));
   // The page as the panel itself sorts the questions.
-  const page = () => {
+  const page = (still = false) => {
     const { RoundProvider } = waiting as { RoundProvider: (props: object) => { props: { value: object } } };
-    round = RoundProvider({ still: false }).props.value;
+    round = RoundProvider({ still }).props.value;
     return shown('WaitingCard');
   };
-  return Object.assign(shown, { page, asked: () => (waiting as { useAsked: () => view.Asked }).useAsked() });
+  const answered = () => {
+    for (const one of work.boards.questions) one.waits = false;
+  };
+  return Object.assign(shown, { page, answered, asked: () => (waiting as { useAsked: () => view.Asked }).useAsked() });
 }
 
 test('a waiting question stands by its own number alone, on the page and in the list of all, where the first is the one to answer', async () => {
@@ -148,6 +153,37 @@ test('a question he wrote back on stays in sight and is counted alike everywhere
     assert.equal(shown('AsksView').includes('answerOne Q41'), state === 'his', name);
     assert.equal(view.piecesOf(work, everywhere, shown.asked())[0].state, state, name);
   }
+});
+
+test('a question he wrote back on counts however old it is, on the page as in the state of its work', async () => {
+  const old = question({ id: 'Q41', key: 'shed#Q41', asked: at(-5000), holds: [] });
+  const purposes = [purposeOf('shed', [stepOf('waiting', { questions: [old.key], updated: at(-5000) })])];
+  const words = { key: old.key, asked: old.asked, said: 'Why red?', choice: null, words: null, to: null } as const;
+  const wrote: Given = { ...words, at: at(1), due: Date.parse(at(1)), state: 'sent' };
+  for (const there of [people, {}]) {
+    const work = workOf({ purposes, questions: [old], people: there });
+    const reach = reaches.reachIn(work, old, wrote);
+    const shown = await rowsOf([old], everywhere, { reach, given: wrote }, { purposes, people: there });
+    assert.equal(shown.page()[0], 'asksWaiting 1');
+    assert.equal(view.piecesOf(work, everywhere, shown.asked())[0].state, 'his');
+  }
+  const untouched = await rowsOf([old]);
+  assert.equal(untouched.page()[0], 'asksNone');
+});
+
+test('the line to all counts what waits now, not the rows that keep their place while he looks', async () => {
+  const four = ['Q1', 'Q2', 'Q3', 'Q4'].map(id => question({ id, key: `shed#${id}` }));
+  const shown = await rowsOf(four, everywhere, { reach: 'open' });
+  assert.ok(shown.page(true).includes('asksAll 4'));
+  shown.answered();
+  const page = shown.page(true);
+  assert.deepEqual([page[0], page.filter(line => line.startsWith('asksAll'))], ['allAnswered', []]);
+});
+
+test('words of which nobody knows whether they arrived stand on the row beside that', async () => {
+  const wrote = { said: 'Why red?', choice: null, words: null, state: 'sent', unsure: true } as Given;
+  const shown = (await rowsOf([row], everywhere, { reach: 'back', given: wrote }))('WaitingRow', { question: row });
+  for (const part of ['unsureRow', 'youWroteBack Why red?']) assert.ok(shown.includes(part), part);
 });
 
 test('a question whose answer did not arrive says so in its row, also beside an answer that came on record', async () => {

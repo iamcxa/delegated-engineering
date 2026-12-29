@@ -5,6 +5,9 @@ import { z } from 'zod';
 export const holdFor = 5_000;
 // How long an agent may take to begin on what it was just sent.
 export const settling = 8_000;
+// How long an agent that runs may be taken to be at what he wrote. That its turn got his words is a guess: Paseo does not
+// say what a turn is about. So after this the question waits for him again, also while the agent works.
+export const guessFor = 600_000;
 export const answerStates = ['held', 'sending', 'sent', 'gone', 'closed', 'failed'] as const;
 // What he pressed or wrote, exactly. Progress holds what the asking agent noted, and agents reword it.
 export const given = z.object({
@@ -88,7 +91,7 @@ export const draftAnswer = defineRpc({
   input: z.object({ box: z.string(), text: z.string() }),
   output: kept,
 });
-// Whether each of these agents is still in the turn that got what he sent it at `since`. Nothing of it is kept.
+// Whether each of these agents seems to be at what he sent it at `since`. Nothing of it is kept.
 export const lookAtWork = defineRpc({
   name: 'work.answer.at-work',
   input: z.object({ sent: z.array(z.object({ agent: z.string(), since: z.number() })) }),

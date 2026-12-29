@@ -10,7 +10,8 @@ function holds({ answer, by }: Question, { choice, said, words, to, due, unsure 
 }
 
 // Whether what he sent named no option while the records still have the question open. It may have been a question of his
-// own, so the question stays among those that wait for him: `asking` while the agent is at it, `back` from then on.
+// own, so the question stays among those that wait for him: `going` while it is on its way, `asking` while the agent seems
+// to be at it, `back` from then on.
 export const isBack = ({ waits, answer }: Question, given?: Pick<Given, 'choice'>) =>
   waits && !answer && given?.choice === null;
 
@@ -19,13 +20,14 @@ export const isBack = ({ waits, answer }: Question, given?: Pick<Given, 'choice'
 // holds another one.
 export type Reach =
   | ('open' | 'taking' | 'unheard' | 'held' | 'sent' | 'received' | 'otherwise' | 'nobody' | 'before' | 'failed')
-  | ('asking' | 'back');
+  | ('going' | 'asking' | 'back');
 // `there`: whether the one it is for can still be reached. `atWork`: whether that one is still busy with it.
 export function reachOf(question: Question, given: Given | undefined, there: boolean, atWork = false): Reach {
   if (!given) return 'open';
   const { state, unsure } = given;
   if (state === 'held' || state === 'failed' || !isBack(question, given)) return asAnswer(question, given, there);
-  return state === 'sending' || (state === 'sent' && !unsure && there && atWork) ? 'asking' : 'back';
+  if (state === 'sending') return 'going';
+  return state === 'sent' && !unsure && there && atWork ? 'asking' : 'back';
 }
 function asAnswer(question: Question, given: Given, there: boolean): Reach {
   const { state } = given;
@@ -44,9 +46,9 @@ export const reachIn = (work: Work, question: Question, given?: Given, atWork = 
   reachOf(question, given, isHeard(work, question, given), atWork);
 
 type Unknown = 'taking' | 'unheard';
-export type Noted = Unknown | 'asking';
+export type Noted = Unknown | 'going' | 'asking';
 export const isUnknown = (reach: Reach): reach is Unknown => reach === 'taking' || reach === 'unheard';
-export const isNoted = (reach: Reach): reach is Noted => isUnknown(reach) || reach === 'asking';
+export const isNoted = (reach: Reach): reach is Noted => isUnknown(reach) || reach === 'going' || reach === 'asking';
 // Whether nothing went wrong with it so far.
 export const isMoving = ({ state, unsure }: Given) => !unsure && ['held', 'sending', 'sent'].includes(state);
 export const isAnswered = (reach: Reach) => !['open', 'failed', 'back'].includes(reach);

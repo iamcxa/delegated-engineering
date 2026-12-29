@@ -15,6 +15,7 @@ import { useLeft } from './stack.tsx';
 import { belongsTo } from './view.ts';
 import { useWays } from './strips.tsx';
 import { isGone, roundOf, type Round } from './whose.ts';
+import type { Say } from './words.ts';
 
 const RoundContext = createContext<Round | null>(null);
 export const RoundCarrier = RoundContext.Provider;
@@ -84,9 +85,20 @@ function useReachBit() {
     if (reach === 'nobody' || given?.state === 'gone') return { text: say('nobodyGot'), tone: 'danger' };
     if (given?.unsure) return { text: say('unsureRow'), tone: 'danger' };
     if (isUnknown(reach)) return say(reach);
-    if (reach === 'held') return say('canTakeBack');
-    const answer = [given?.said, given?.words].filter(Boolean).join('，');
-    return say(reach === 'asking' || reach === 'back' ? 'youWroteBack' : 'youSaid', { answer });
+    return reach === 'held' ? say('canTakeBack') : given && wordsIn(say, given);
+  };
+}
+function wordsIn(say: Say, { choice, said, words }: Given) {
+  const answer = [said, words].filter(Boolean).join('，');
+  return say(choice === null ? 'youWroteBack' : 'youSaid', { answer });
+}
+// The words themselves, where the note before them only says what became of them.
+function useWordsBit() {
+  const { say } = useScreen();
+  const reachOf = useReach();
+  return (question: Question): Bit => {
+    const { given } = reachOf(question);
+    return !!given && (given.unsure || given.state === 'gone') && wordsIn(say, given);
   };
 }
 // That his answer did not arrive, for as long as no other one of his did.
@@ -153,7 +165,7 @@ export function WaitingRow({
         hover={colors.surface2}
         style={rowStyle}
       >
-        <Told question={question} over={over} inWork={inWork} busy={noted.get(question.key) === 'asking'} />
+        <Told question={question} over={over} inWork={inWork} noted={noted.get(question.key)} />
         {lead ? (
           <IconSign act="open" look="lead" word={say('answerOne', { id: question.id })} short={say('answer')} />
         ) : (
@@ -169,20 +181,23 @@ function Told({
   question,
   over,
   inWork,
-  busy,
+  noted,
 }: {
   question: Question;
   over: boolean;
   inWork?: boolean;
-  // The agent is still at what he wrote.
-  busy: boolean;
+  // How what he wrote stands with the host and the agent.
+  noted?: Noted;
 }) {
   const { popped, say, work } = useScreen();
   const state = useWaitBit()(question);
+  const words = useWordsBit()(question);
   const asker = useAsker()(question) ?? say('askedByNobody');
   const bits = [
     state || (inWork && say('answersThis')),
-    busy && say('agentBusy'),
+    words,
+    noted === 'going' && say('going'),
+    noted === 'asking' && say('agentBusy'),
     !inWork && (isGone(work, question) ? say('askedGone') : asker),
     !over && say('waited', { time: ago(question.asked, work.at, say) }),
   ];
@@ -244,7 +259,7 @@ function AllAsks() {
   const asking = waits.filter(row => noted.get(row.key) === 'asking').length;
   const others = askers(rest.filter(row => !belongsTo(place)(row)));
   const parts = [
-    rest.length > 0 && (left > 0 || !asking) && say('asksAll', { count: left || waits.length }),
+    rest.length > 0 && left > 0 && say('asksAll', { count: left }),
     rest.length > 0 && asking > 0 && say('asksAsking', { count: asking }),
     others && say('asksAlso', { names: others }),
     elsewhere.length > 0 && say('asksElsewhere', { count: elsewhere.length }),

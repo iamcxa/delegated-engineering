@@ -382,7 +382,7 @@ test('"received" needs this answer on the board; an asker that is gone means nob
 
 test('words without an option leave an open question his, except while its agent is at them', () => {
   const rows: [Parameters<typeof kept>, boolean, boolean, Reach][] = [
-    [['sending'], true, false, 'asking'],
+    [['sending'], true, true, 'going'],
     [['sent'], true, true, 'asking'],
     [['sent'], true, false, 'back'],
     [['sent'], false, true, 'back'],
@@ -395,8 +395,9 @@ test('words without an option leave an open question his, except while its agent
     assert.equal(reachOf(question(), kept(...given), there, atWork), reach, JSON.stringify(given));
 });
 
-test('an agent is at what he sent while it is in the turn that got it, and nothing else counts as that', async () => {
+test('an agent is taken to be at what he sent while it runs in a turn that may have got it, for ten minutes', async t => {
   const since = Date.parse(at(5));
+  t.mock.timers.enable({ apis: ['Date'], now: since });
   const turn = (startedAt: string | null) => ({ status: 'running', activeTurn: { turnId: 't', startedAt } });
   const rows: [string, object | null, boolean][] = [
     ['steered into a turn under way', turn(at(1)), true],
@@ -410,6 +411,11 @@ test('an agent is at what he sent while it is in the turn that got it, and nothi
   ];
   for (const [name, state, working] of rows)
     assert.equal(await isAtWork(paseoWith(state).paseo, agent, since), working, name);
+  const long = paseoWith(turn(at(1))).paseo;
+  t.mock.timers.setTime(Date.parse(at(15)));
+  assert.equal(await isAtWork(long, agent, since), true);
+  t.mock.timers.setTime(Date.parse(at(15)) + 1);
+  assert.equal(await isAtWork(long, agent, since), false, 'still in the same turn');
 });
 
 test('after words without an option another answer may follow, and the same words go out once more', async t => {
@@ -418,7 +424,7 @@ test('after words without an option another answer may follow, and the same word
   const { answers } = await answersAt(t, (_, given, had) => send(given, had));
   const press = async (next: Partial<Answer>) => {
     const full = { ...answer, ...next };
-    const { refused } = await answers.give(target, full, last => mayFollow(people, question(), last, full));
+    const { refused } = await answers.give(target, full, last => mayFollow(people, question(), last));
     t.mock.timers.tick(holdFor);
     await settle(async () => refused || (await stateOf(answers)) === 'sent');
     return refused;
@@ -428,6 +434,27 @@ test('after words without an option another answer may follow, and the same word
     [false, false, false],
   );
   assert.deepEqual([await press({}), sent.length], [true, 3], 'an option is his answer');
+});
+
+test('words of which nobody knows whether they arrived go out once, also after others that did arrive', async t => {
+  const paseo = [paseoWith({}, true), paseoWith({})];
+  const { answers } = await answersAt(
+    t,
+    (_, given, had) => (paseo.length > 1 ? paseo.shift() : paseo[0])?.send(given, had) ?? ('gone' as never),
+  );
+  const press = async (said: string, more: Partial<Answer> = {}) => {
+    const { refused } = await answers.give(target, { said, ...more }, () => true);
+    t.mock.timers.tick(holdFor);
+    await settle(async () => refused || (await stateOf(answers)) === 'sent');
+    return refused;
+  };
+  assert.deepEqual([await press(words), await press(words)], [false, true]);
+  assert.deepEqual(
+    [await press('Which one is cheaper?'), await press(words), await press(` ${words}\n`)],
+    [false, true, true],
+  );
+  assert.equal(await press('Which one is cheaper?'), false, 'those did arrive');
+  assert.equal(await press(words, { choice: 'A' }), false, 'an option is something else');
 });
 
 test('a question that waits no more offers no answer, and still shows how far one that went out got', () => {
@@ -513,13 +540,9 @@ test('an answer that broke off on its way is not sent again, by itself or by him
         ['back', 'back'],
       );
       assert.equal(reachOf(recorded(null, words), { ...given, due: 0 }, true), 'otherwise');
-      const { refused } = await answers.give(target, { said: words, to }, last =>
-        mayFollow({}, question(), last, { ...answer, to }),
-      );
+      const { refused } = await answers.give(target, { said: words, to }, last => mayFollow({}, question(), last));
       t.mock.timers.tick(holdFor);
       assert.deepEqual([refused, sent.length], [true, 1]);
-      assert.equal(mayFollow({}, question(), { ...given, unsure: undefined }, answer), true);
-      assert.equal(mayFollow({}, question(), given, { ...answer, choice: 'A' }), true, 'an option is something else');
     });
   }
 });

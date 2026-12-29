@@ -271,6 +271,7 @@ test('where nobody knows whether his words arrived, the pop-up says so and lets 
 test('what he wrote back stands over a question that still waits, and he can answer beside it', async () => {
   const words = 'As dark as you can';
   const cases = [
+    [sentHere('sending'), 'going', 'going'],
     [sentHere('sent'), 'asking', 'askingNow'],
     [sentHere('sent'), 'back', 'backAgain'],
     [sentHere('sent', { unsure: true }), 'back', 'unsure'],
@@ -464,6 +465,42 @@ test('beside what did not arrive stands the answer of another pane to take back,
   ]);
   see(row);
   assert.deepEqual(ways(), [[row, 'held']]);
+});
+
+test('what Paseo says of the agent he wrote back to counts at once; the first seconds count only until it has said', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(at(1)) + 1000 });
+  const nothing = () => {};
+  const row = question();
+  const said = async (atWork?: boolean, isError = false) => {
+    const given = sentHere('sent');
+    const reads = {
+      'work-answers': { data: { given: [given], drafts: {}, now: Date.now(), since: Date.now() } },
+      'work-at-work': {
+        isError,
+        data: atWork === undefined ? undefined : { [`${shapes.boxOf(row)} ${given.due}`]: atWork },
+      },
+    };
+    const { AnsweringProvider } = (await compiled('answering.tsx', {
+      react: {
+        ...{ createContext: () => ({}), useEffect: nothing, useRef: (current: unknown) => ({ current }) },
+        useState: (first: unknown) => [first, nothing],
+      },
+      ...{ 'react/jsx-runtime': jsx, './reach.ts': reaches, '../../shared/answer.ts': shapes },
+      './parts.tsx': { useAway: nothing, useScreen: () => ({ work: workOf({ questions: [row] }) }) },
+      '@tanstack/react-query': {
+        useQueryClient: () => ({}),
+        useQuery: ({ queryKey: [name] }: { queryKey: [keyof typeof reads] }) => reads[name],
+      },
+      '@getpaseo/plugin/client': { useRpc: () => nothing },
+    })) as { AnsweringProvider: (props: object) => { props: { value: { isAtWork: (row: Question) => boolean } } } };
+    return AnsweringProvider({}).props.value.isAtWork(row);
+  };
+  assert.deepEqual(
+    [await said(), await said(true), await said(false), await said(true, true)],
+    [true, true, false, false],
+  );
+  t.mock.timers.tick(shapes.settling);
+  assert.equal(await said(), false);
 });
 
 test('the time to take it back is told by the host, however wrong the clock of the screen is', async t => {

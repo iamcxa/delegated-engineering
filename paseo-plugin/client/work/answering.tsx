@@ -35,7 +35,7 @@ type Answering = {
   // The questions he answered from this panel, as they were then, in that order. `see`: he looks at what became of one.
   here: Question[];
   see: (question: Asked) => void;
-  // Whether the agent it went to is still busy with it, or just got it.
+  // Whether the agent it went to seems to be at it, or just got it and Paseo has not said.
   isAtWork: (question: Question) => boolean;
   // What he just sent, until it is known whether the host has it.
   pressedOf: (question: Asked) => (Given & Pressed) | undefined;
@@ -193,8 +193,8 @@ export async function timed<Data>(call: () => Promise<Data>) {
 }
 export type Timed<Data> = Data & { since: number };
 
-// Whether the agents he wrote back to are still busy with that, by the box of the question. One that Paseo cannot tell of
-// is not.
+// Whether the agents he wrote back to seem to be at that, by the box of the question; nothing while Paseo has not said.
+// One that it cannot tell of is not.
 function useAtWork(hostId: string, given: Given[]) {
   const { work } = useScreen();
   const look = useRpc(lookAtWork);
@@ -215,7 +215,7 @@ function useAtWork(hostId: string, given: Given[]) {
     retry: false,
     refetchInterval: 5000,
   });
-  return (box: string, due: number) => !query.isError && !!query.data?.[`${box} ${due}`];
+  return (box: string, due: number) => (query.isError ? false : query.data?.[`${box} ${due}`]);
 }
 
 export function AnsweringProvider({
@@ -271,7 +271,7 @@ export function AnsweringProvider({
     of: givenTo,
     isAtWork: question => {
       const due = givenTo(question)?.due;
-      return due !== undefined && (leftOf(due) > -settling || atWork(nameOf(question), due));
+      return due !== undefined && (atWork(nameOf(question), due) ?? leftOf(due) > -settling);
     },
     draftOf: question => of(nameOf(question)),
     pickOf: question => of(optionOf(nameOf(question))),
