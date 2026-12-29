@@ -4,6 +4,7 @@ import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Step } from '../../shared/work.ts';
 import { useNext } from './answering.tsx';
 import { IconButton } from './acts.tsx';
+import { Blocks } from './blocks.tsx';
 import { PopView, besideOf } from './frame.tsx';
 import { servedBy } from './served.ts';
 import {
@@ -23,7 +24,7 @@ import {
 import { Words, useScreen, type Tone } from './parts.tsx';
 import { pieceAsPop, useDoing, usePieces } from './progress.tsx';
 import { Pulse } from './pulse.tsx';
-import { Bar, StepRow, Why } from './purpose.tsx';
+import { StepRow, Why } from './purpose.tsx';
 import { Fact, Group } from './rows.tsx';
 import { AskedOf, Facts, Known, StepBody } from './step.tsx';
 import { askedBy, inTurn, movesOf, piecesOf, type Piece, type State } from './view.ts';
@@ -110,7 +111,7 @@ function usePlain() {
 
 // Where it stands, in this order: what waits for him, with the way to answer; what moves; and what is stuck.
 function Now({ piece, stuck }: { piece: Piece; stuck?: Step }) {
-  const { colors, say, work } = useScreen();
+  const { colors, phone, say, work } = useScreen();
   const { asks } = useAsked();
   const [doing, next, textOf] = [useDoing(), useNext(), usePlain()];
   const { state, steps, unit } = piece;
@@ -129,7 +130,12 @@ function Now({ piece, stuck }: { piece: Piece; stuck?: Step }) {
       <AskBlock questions={waits} />
       {!said && <Standing text={textOf(piece)} {...goes} />}
       {stuck && <Stuck step={stuck} named={unit.kind === 'purpose'} />}
-      {unit.kind === 'purpose' && counted(steps).all > 1 && <Bar steps={steps} />}
+      {unit.kind === 'purpose' && counted(steps).all > 1 && (
+        // On a phone its place to press is higher than the gap, and a row that he may press can end above.
+        <View style={{ marginTop: phone ? 6 : 0 }}>
+          <Blocks steps={steps} board={unit.row.board} id={unit.id} />
+        </View>
+      )}
     </View>
   );
 }

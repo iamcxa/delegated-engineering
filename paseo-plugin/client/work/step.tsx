@@ -23,7 +23,7 @@ import { stepAsPop, useStepBits } from './purpose.tsx';
 import { AskedRow } from './question.tsx';
 import { AllLine, Fact, Group } from './rows.tsx';
 import { useKept } from './stack.tsx';
-import { inTurn, type Row } from './view.ts';
+import type { Row } from './view.ts';
 import { AskBlock, useAsked } from './waiting-list.tsx';
 import { Way, Who } from './who.tsx';
 import type { Say, Word } from './words.ts';
@@ -293,7 +293,7 @@ export function StepView({ found }: { found: Found }) {
   const purpose = 'steps' in at.row ? at.row : undefined;
   const bitsOf = useStepBits();
   const begun = step.started && say('from', { time: whenOf(step.started, work.at, say) });
-  const steps = purpose ? inTurn(purpose.steps) : [];
+  const steps = purpose?.steps ?? [];
   const { asks } = useAsked();
   const waits = work.boards.questions.filter(({ key }) => step.questions.includes(key) && asks.has(key));
   const beside = besideOf(

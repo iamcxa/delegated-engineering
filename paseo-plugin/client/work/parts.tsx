@@ -13,7 +13,8 @@ export type AskedOf = { of?: string; by?: string; find?: string };
 // What stands in the one pop-up. `id` of a piece of work is its unit; of activity, its board and number.
 export type Pop =
   | { kind: 'question'; question: Question; among?: AskedOf }
-  | { kind: 'step'; board: string; id: string }
+  // `block`: he pressed its block, not its row.
+  | { kind: 'step'; board: string; id: string; block?: boolean }
   | { kind: 'work' | 'steps' | 'outcome' | 'activity'; id: string }
   // `write`: he came to go on with it.
   | { kind: 'talk'; talk: Said; write?: boolean }

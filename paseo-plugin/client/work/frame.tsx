@@ -34,6 +34,7 @@ export function PopView({
   above,
   foot,
   end,
+  start,
   spaced,
   children,
 }: {
@@ -44,6 +45,8 @@ export function PopView({
   above?: ReactNode;
   foot?: Foot;
   end?: boolean;
+  // How far down it opens, once that is known.
+  start?: number;
   // Its parts stand apart by the same distance.
   spaced?: boolean;
   children?: ReactNode;
@@ -61,6 +64,13 @@ export function PopView({
     const title = top.current as { focus: (how: { preventScroll: boolean }) => void } | null;
     if (stood?.current) title?.focus({ preventScroll: true });
   }, [stood]);
+  const begun = useRef(false);
+  useEffect(() => {
+    if (start === undefined || begun.current) return;
+    begun.current = true;
+    // The one before it stays in sight.
+    scroll.current?.scrollTo({ y: Math.max(0, start - 64), animated: false });
+  }, [start]);
   return (
     <>
       <View style={{ flexShrink: 0, paddingHorizontal: 24, paddingTop: 12, paddingBottom: 8, gap: 4 }}>
