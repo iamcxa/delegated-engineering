@@ -159,6 +159,7 @@ export class ProductMapError extends Error {
     this.status = status
     this.messageCode = detail?.messageCode ?? code
     this.params = detail?.params
+    this.to = detail?.to
   }
 }
 
@@ -184,6 +185,8 @@ function sortedBoardEdges(placements) {
   }
   return byBoard
 }
+
+export const boardOrder = (model, board) => (sortedBoardEdges(model.placements).get(board) ?? []).map(({ edge }) => edge.card)
 
 export function normalizeRanks(model) {
   const byBoard = sortedBoardEdges(model.placements)

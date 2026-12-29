@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createServer as createTcpServer } from 'node:net'
@@ -10,6 +10,7 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { mapLockPath, withMapLock } from '../lib/product-map-file.mjs'
 import { pageId, pageLimit } from '../lib/product-map.mjs'
+import { connector, connectorBindings } from '../lib/records.mjs'
 import { cardChips } from '../lib/tech-tree.mjs'
 
 const script = fileURLToPath(new URL('./blueprint.mjs', import.meta.url))
@@ -64,7 +65,7 @@ const withMap = (...args) => starmap('--map', file, ...args)
 test('help names every command and its next command runs', () => {
   const help = starmap('--help')
   assert.equal(help.code, 0)
-  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'stop', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'view', 'focus', 'path', 'find', 'add', 'edit', 'ideas', 'idea', 'trade', 'export', 'import', 'card use', 'card unbind', 'card show', 'card step', 'card ask'])
+  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'stop', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'view', 'focus', 'path', 'find', 'add', 'edit', 'remove', 'ideas', 'idea', 'trade', 'export', 'import', 'card use', 'card unbind', 'card show', 'card step', 'card ask'])
   assert.ok(help.out.commands.every(({ returns }) => returns.length > 20))
   const detail = starmap('show', '--help')
   assert.match(detail.out.usage, /show --card CARD_ID/)
@@ -1709,4 +1710,75 @@ test('through a running service depend writes the file, and a cycle answers code
   assert.equal((await unknown.json()).code, 'unknown-card')
   assert.equal((await apply(svc.service, svc.mapFile, 'undepend', 's1', 's2')).code, 0)
   assert.equal(JSON.parse(bytes(svc.mapFile)).dependencies.length, 0)
+})
+
+test('a card taken away on the page comes back the same with its drawings and ties, also after an agent wrote; closing the page ends that', async () => {
+  const svc = await startService('take')
+  const docUrl = `${svc.service}/doc?room=product-map`
+  const records = async () => new Map((await (await fetch(docUrl)).json()).snapshot.documents.map(({ state }) => [state.id, state]))
+  const draw = (put) => fetch(docUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ put }) })
+  const page = async (action, body) => {
+    const response = await fetch(`${svc.service}/product-map-api/${action}`, { method: 'POST', headers: { origin: `http://127.0.0.1:${svc.port + 1}` }, body: JSON.stringify(body) })
+    return { status: response.status, body: await response.json() }
+  }
+  const b2 = (await apply(svc.service, svc.mapFile, 'add', '--parent', 'o1', '--text', 'Added by mistake', '--key', 'b2', '--apply')).out.card.id
+  const b3 = (await apply(svc.service, svc.mapFile, 'add', '--parent', 'o1', '--text', 'Bet C', '--key', 'b3', '--apply')).out.card.id
+  const written = bytes(svc.mapFile), note = `shape:product-o1--${b2}`
+  const tie = connectorBindings('shape:arrow', 'shape:product-o1--b1', note)
+  assert.equal((await draw([
+    { ...connector({ id: 'shape:inside', parentId: pageId(b2) }), x: 300, y: 20 },
+    connector({ id: 'shape:arrow', parentId: pageId('o1') }), ...tie,
+  ])).ok, true)
+  const drawn = await records()
+
+  assert.equal((await page('take-away', { card: 'o1', revision: 0 })).body.messageCode, 'held-bets')
+  assert.equal(bytes(svc.mapFile), written)
+  const gone = await page('take-away', { card: b2, revision: 0 })
+  assert.equal(gone.status, 200, JSON.stringify(gone.body))
+  assert.equal(bytes(svc.mapFile).includes(b2), false)
+  const without = await records()
+  assert.deepEqual([without.has(note), without.has(pageId(b2)), without.get('shape:inside').parentId], [false, false, pageId('o1')])
+  assert.ok(without.has('shape:arrow'))
+  assert.equal((await page('bring-back', { back: gone.body.back })).status, 200)
+  assert.equal(bytes(svc.mapFile), written)
+  const returned = await records()
+  // The place of a card among the shapes is drawn anew each time.
+  assert.deepEqual({ ...returned.get(note), index: '' }, { ...drawn.get(note), index: '' })
+  for (const id of ['shape:inside', 'shape:arrow', ...tie.map((one) => one.id)]) assert.deepEqual(returned.get(id), drawn.get(id), id)
+
+  const { back } = (await page('take-away', { card: b2, revision: 0 })).body
+  assert.equal((await apply(svc.service, svc.mapFile, 'edit', '--card', 'b1', '--text', 'Bet A, renamed', '--revision', '0', '--apply')).code, 0)
+  assert.equal((await page('bring-back', { back })).status, 200)
+  const now = JSON.parse(bytes(svc.mapFile))
+  assert.deepEqual([now.cards.find(({ id }) => id === 'b1').text, now.placements.filter(({ board }) => board === 'o1').map(({ card }) => card)], ['Bet A, renamed', ['b1', b2, b3]])
+
+  const closed = (await page('take-away', { card: b2, revision: 0 })).body.back
+  await page('forget', { back: closed })
+  assert.equal((await page('bring-back', { back: closed })).body.code, 'back-late')
+  const added = (await page('take-away', { card: b3, revision: 0 })).body.back
+  assert.equal((await page('create', { id: `card-${randomUUID()}`, board: 'o1', text: 'The next one' })).status, 200)
+  assert.equal((await page('bring-back', { back: added })).body.code, 'back-late')
+})
+
+test('remove takes a card away with and without a canvas, and the canvas then opens with what was drawn on that card', async () => {
+  const svc = await startService('remove')
+  const docUrl = `${svc.service}/doc?room=product-map`
+  assert.equal((await fetch(docUrl, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ put: [{ ...connector({ id: 'shape:inside', parentId: pageId('s2') }), x: 300 }] }) })).ok, true)
+  const before = bytes(svc.mapFile)
+  const held = await apply(svc.service, svc.mapFile, 'remove', '--card', 'b1', '--revision', '0', '--apply')
+  assert.deepEqual([held.code, held.out.holds, bytes(svc.mapFile)], [1, ['s1', 's2'], before])
+  const preview = await apply(svc.service, svc.mapFile, 'remove', '--card', 's1')
+  assert.deepEqual([preview.code, preview.out.applied, preview.out.change.remove.id, bytes(svc.mapFile)], [0, false, 's1', before])
+  const done = await apply(svc.service, svc.mapFile, 'remove', '--card', 's1', '--revision', '0', '--apply')
+  assert.deepEqual([done.code, done.out.removed?.text, cardOf(svc.mapFile, 's1')], [0, 'Slice first', undefined])
+
+  svc.child.kill('SIGTERM')
+  await new Promise((closed) => svc.child.exitCode === null ? svc.child.on('close', closed) : closed())
+  assert.equal((await apply(svc.service, svc.mapFile, 'remove', '--card', 's2', '--revision', '0', '--apply')).code, 0)
+  assert.equal(cardOf(svc.mapFile, 's2'), undefined)
+  await startService('remove', { port: svc.port })
+  const load = await post(svc.service, 'load')
+  assert.equal(load.ok, true, JSON.stringify(load.body))
+  const { documents } = (await (await fetch(docUrl)).json()).snapshot
+  assert.equal(documents.find(({ state }) => state.id === 'shape:inside').state.parentId, pageId('b1'))
 })

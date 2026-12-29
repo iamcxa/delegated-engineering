@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { FastifyInstance } from 'fastify'
@@ -11,6 +12,9 @@ import {
  setBetParent, shapeId, star, validateBatchSettings, validateProductMap,
 } from '../lib/product-map.mjs'
 import { applyChange, heldBy, today } from '../lib/goals.mjs'
+import { bringBack, takeAway } from '../lib/take-away.mjs'
+import { clearOut, managed, putBack } from './taken-card'
+import { workedOn } from '../cli/blueprint.mjs'
 import { readRecord } from '../lib/timeline.mjs'
 import { t } from '../lib/product-map-labels.mjs'
 import { MAP_HEADER, mapName, readProductMap, recordRoomDir, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
@@ -21,13 +25,12 @@ type RequestFields = {
  id?: string; card?: string; board?: string; text?: string; revision?: number;
  ordered?: string[]; linked?: boolean; milestone_id?: string | null;
  blocker?: string; blocked?: string;
- change?: any; by?: string;
+ change?: any; by?: string; back?: string;
  length_days?: number; working_days_per_week?: number; daily_minutes?: number;
 }
 const allRecords = (canvas: CanvasRoom) => new Map(canvas.getCurrentSnapshot().documents.map(
  ({ state }): [string, typeof state] => [state.id, state],
 ))
-const managed = (id: string) => id.startsWith('page:product-') || id.startsWith('shape:product-')
 
 async function createCard(file: string, canvas: CanvasRoom, { id, board, text }: RequestFields) {
  if (typeof id !== 'string' || !/^card-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) ||
@@ -74,6 +77,8 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
  const file = existsSync(configured) ? realpathSync(configured) : resolve(configured)
  let queue: Promise<unknown> = Promise.resolve()
  const recorded = new Set<string>()
+ // The last card a person took away on a page, until that person adds or takes away another or closes the page. It is out of the file already.
+ let last: { key: string; card: ReturnType<typeof takeAway>; canvas: ReturnType<typeof clearOut>['kept'] } | undefined
 
  // Checked on the request that writes: the address may have gone to another map's canvas since the command asked whose it is.
  app.addHook('onRequest', async (request, response) => {
@@ -88,7 +93,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    return response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
   }
   const action = request.params.action
-  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record', 'goals'].includes(action)) {
+  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record', 'goals', 'take-away', 'bring-back', 'forget'].includes(action)) {
    return response.code(404).send()
   }
   // Only a browser names this page as its origin; the command says so itself after a person typed yes in a terminal.
@@ -103,7 +108,15 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    if (action === 'discard' && (typeof input.card !== 'string' || typeof input.id !== 'string')) {
     throw new ProductMapError('missing-placement', t('error.missing-placement'), 422)
    }
-   if (action === 'create') return createCard(file, await host.openRoom(room), input ?? {})
+   if (action === 'create') {
+    const made = await createCard(file, await host.openRoom(room), input ?? {})
+    if (page) last = undefined
+    return made
+   }
+   if (action === 'forget') {
+    if (last?.key === input.back) last = undefined
+    return {}
+   }
    const model = readProductMap(file)
    const canvas = await host.openRoom(room)
    if (action === 'record') {
@@ -135,6 +148,35 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
     })
     // The command reads from this that its write was kept, and on which day of this canvas; the file may hold a later one by then.
     return { ...result, kept: heldBy(model, change), day }
+   }
+   if (action === 'take-away') {
+    if (typeof input.card !== 'string') throw new ProductMapError('gone-already', t('error.gone-already'), 422)
+    const card = takeAway(model, { card: input.card, revision: input.revision as number }, workedOn)
+    let kept: ReturnType<typeof clearOut>['kept'] | undefined
+    await patchRoom(canvas, () => {
+     const cleared = clearOut(model, allRecords(canvas), card.board)
+     kept = cleared.kept
+     const patch = prepareDoc('PATCH', cleared)
+     writeProductMap(file, model, { by: page })
+     return patch
+    })
+    if (!page) return { card: card.card, board: card.board }
+    last = { key: randomUUID(), card, canvas: kept! }
+    return { card: card.card, board: card.board, back: last.key }
+   }
+   if (action === 'bring-back') {
+    if (!page || !last || last.key !== input.back) throw new ProductMapError('back-late', t('error.back-late'), 409)
+    const { card, canvas: kept } = last
+    bringBack(model, card)
+    await patchRoom(canvas, () => {
+     const records = allRecords(canvas)
+     requireCapacity(new Set([pageId(star), ...model.cards.map((item: Card) => pageId(item.id)), ...[...records.values()].filter(({ typeName }) => typeName === 'page').map(({ id }) => id)]).size)
+     const patch = prepareDoc('PATCH', { put: putBack(model, records, card, kept) })
+     writeProductMap(file, model, { by: page })
+     return patch
+    })
+    last = undefined
+    return { card: card.card, board: card.board }
    }
    if (action === 'batch-settings' || action === 'cycle-settings') {
     const batchSettings = {
@@ -239,15 +281,9 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
     }
     const remove: string[] = []
     if (action === 'load') {
-     const obsoletePages = new Set<string>()
-     for (const [id, value] of records) {
-      if (!managed(id) || wanted.has(id)) continue
-      remove.push(id)
-      if (value.typeName === 'page') obsoletePages.add(id)
-     }
-     if ([...records.values()].some(record => 'parentId' in record && typeof record.parentId === 'string' && obsoletePages.has(record.parentId) && !managed(record.id))) {
-      throw new ProductMapError('board-in-use', t('error.board-in-use'), 422)
-     }
+     const cleared = clearOut(model, records)
+     put.push(...cleared.moved)
+     remove.push(...cleared.remove)
      requireCapacity(putAll.filter((record: { typeName: string }) => record.typeName === 'page').length +
       [...records.values()].filter(record => record.typeName === 'page' && !managed(record.id) && !wanted.has(record.id)).length)
     }
@@ -264,6 +300,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
      code: error.code,
      messageCode: error.messageCode,
      params: error.params,
+     to: error.to,
      error: error.message,
     })
    }

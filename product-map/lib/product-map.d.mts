@@ -51,11 +51,12 @@ type ProjectedNoteMeta = {
 }
 export function projectedNoteMeta(shape: { id: string; type: string; meta: Record<string, unknown> } | null | undefined): ProjectedNoteMeta | undefined
 export class ProductMapError extends Error {
- constructor(code: string, message: string, status?: number, detail?: { messageCode?: string; params?: Record<string, string | number> })
+ constructor(code: string, message: string, status?: number, detail?: { messageCode?: string; params?: Record<string, string | number>; to?: string[] })
  code: string
  status: number
  messageCode: string
  params?: Record<string, string | number>
+ to?: string[]
 }
 type Card = { type?: string; id: string; text: string; state: string | null; revision?: number; plan?: CardPlan; milestones?: Milestone[]; milestone_id?: string }
 type ProductMap = { schema_version?: number; schema?: Record<string, string>; batch_settings?: BatchSettings; dependencies?: { blocker: string; blocked: string }[]; cycle_settings?: BatchSettings; title: string; cards: Card[]; placements: { board: string; card: string; rank?: number }[] }
