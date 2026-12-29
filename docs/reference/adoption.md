@@ -48,10 +48,10 @@ An edge install also adds one user-level timer that updates `de-edge` every hour
 | `workflow-core/` | shared workflow reader, document writer, viewer and editor. It also supplies the [npm package](../../workflow-core/README.md). Editing workflow pages with `de flow` requires Node.js 20.19.6 or later. |
 | `paseo-plugin/` | the Paseo panel plugin `watcher-activity`; not described here |
 | `blueprint-plugin/` | the Paseo plugin `blueprint`: each agent's Blueprint card in a side pane, a center tab and a composer pill; not described here |
-| `product-map/` | Blueprint, a separate Node package with its own `install.sh` and changelog |
+| `product-map/` | Blueprint, a separate Node package with its own `install.sh` and changelog; the plugin loads one of its skills, `skills/blueprint/`, which says when to use the command |
 | `install.sh` | one-line install of the plugin, Blueprint and, when `paseo` is on PATH, the panel |
 
-The Claude manifest lists the folders `workflows/*/skills/`, `watcher/skills/`, `extensions/adr/skills/`, `extensions/anchor/skills/` and `skills/`; the Codex manifest lists the same except `skills/`.
+The Claude manifest lists the folders `workflows/*/skills/`, `watcher/skills/`, `extensions/adr/skills/`, `extensions/anchor/skills/`, `product-map/skills/blueprint/` and `skills/`; the Codex manifest lists the same except `skills/`.
 
 ## What a project copies
 

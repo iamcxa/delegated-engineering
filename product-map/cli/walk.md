@@ -1,0 +1,4 @@
+**Walk it before you offer it.** When a goal or a bet is cut into pieces, and before the person sees it: name everybody in it, those who use it, those who run it, and us. Take each from never having heard of it, through the first time and an ordinary day, to the day something breaks or they leave. For every step write: who they are and how the product knows them; whose things they are in; what they are shown.
+Every step ends at a piece, at "by hand for now, by whom", or at "not now, because". A step with none of these is a gap.
+A gap does not make the first bet bigger. Ask of each: can the first bet be tried while somebody does this by hand, or without it? Then say so there, and put the piece in the later bet that needs it. Only a step the first bet cannot be tried without becomes a piece of it.
+Do not ask the person whether something is missing. Tell them what you added and what is done by hand.

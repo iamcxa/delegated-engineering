@@ -11,6 +11,7 @@
     "./watcher/skills/",
     "./extensions/adr/skills/",
     "./extensions/anchor/skills/",
+    "./product-map/skills/blueprint/",
     "./skills/"
   ]
 }

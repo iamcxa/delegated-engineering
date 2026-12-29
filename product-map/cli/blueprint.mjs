@@ -131,6 +131,10 @@ const COMMANDS = {
     usage: 'find --text TEXT',
     returns: 'The cards whose text or id contains TEXT, ignoring case, each with its level.',
   },
+  walk: {
+    usage: 'walk',
+    returns: 'How to find the steps nobody has thought of. Run it before you cut, and again when the pieces are on the map: it then lists them to go through, before the owner sees them. Writes nothing.',
+  },
   add: {
     usage: 'add --parent CARD_ID --text TEXT --key KEY [--apply]',
     returns: 'The card it would add under the parent (star for a new outcome); with --apply it adds the card through the running service, or to the map file directly when no canvas runs. The same KEY under the same parent never makes a second card. When the card of that KEY was taken away and drawings on it are kept, the running service refuses: use another KEY, or bring that card back.',
@@ -493,6 +497,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
   let mapFile
   let serviceFlag = ''
   const cmd = (command, flag) => `${tool} --map ${quote(mapFile ?? 'MAP_FILE')}${serviceFlag} ${command}${flag ? ` ${flag}` : ''}`
+  const walkFirst = (board) => board === star ? {} : { before_the_owner_sees_it: cmd('walk') }
   let flags
   let map
   const named = () => ({ [MAP_HEADER]: mapName(mapFile) })
@@ -806,7 +811,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       if (held) {
         if (held.text !== text) throw new Refusal(`The card ${id} now has other text: ${JSON.stringify(held.text)}. Nothing was written.`, show)
         if (!model.placements.some((edge) => edge.board === board && edge.card === id)) throw new Refusal(`The card ${id} exists but not under ${board}. Nothing was written.`, show)
-        return { code: 0, out: { applied: true, created: false, canvas, card: { id, parent: board, text }, next: show } }
+        return { code: 0, out: { applied: true, created: false, canvas, card: { id, parent: board, text }, next: show, ...walkFirst(board) } }
       }
       const mapPages = [pageId(star), ...model.cards.map((card) => pageId(card.id)), pageId(id)]
       for (const saved of [[], ...await savedStores(target)]) requireCapacity(new Set([...mapPages, ...saved]).size)
@@ -815,7 +820,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       model.schema_version = schemaVersion
       validateProductMap(model)
       writeProductMap(target, model)
-      return { code: 0, out: { applied: true, created: true, canvas, card: { id, parent: board, text }, next: show } }
+      return { code: 0, out: { applied: true, created: true, canvas, card: { id, parent: board, text }, next: show, ...walkFirst(board) } }
     }
     const card = model.cards.find((item) => item.id === id)
     if (!card) throw new Refusal(`No card with id ${id}. Nothing was written.`, cmd('levels'))
@@ -1039,7 +1044,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       const created = await send('create', { id, board, text }, 'missing-board')
       if (!created.ok && !refusedBeforeWrite(created)) throw unsure(`answered ${created.status} without naming a refusal`)
       if (!created.ok) throw new Refusal(`${created.body?.error ?? `The service answered ${created.status}.`} Nothing was written.`, cmd('add', created.body.code === 'kept-drawings' ? `${flag('parent', board)} ${flag('text', text)} ${flag('key', `${key}-2`)}` : previewFlags))
-      return { code: 0, out: { applied: true, created: !existed, card: { id, parent: board, text }, next: cmd('show', `${flag('card', id)}`) } }
+      return { code: 0, out: { applied: true, created: !existed, card: { id, parent: board, text }, next: cmd('show', `${flag('card', id)}`), ...walkFirst(board) } }
     }
     const saved = await send('save', {
       id: shapeId(placementId(board, id)), card: id, board, text, baseText: map.cards.get(id).text, revision, form: true, ...(state === undefined ? {} : { state }),
@@ -1402,6 +1407,15 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (!command) throw new Refusal('No command given.', `${tool} --help`)
     const full = command === 'card' ? `card ${extra[0]}` : command
     if (!Object.hasOwn(COMMANDS, full)) throw new Refusal(`Unknown command: ${extra[0] && command === 'card' ? full : command}.`, `${tool} --help`)
+    if (command === 'walk') {
+      const walk = readFileSync(new URL('walk.md', import.meta.url), 'utf8').trim()
+      try { if (mapFile !== undefined) map = load(mapFile) } catch (error) { throw new Refusal(`Cannot read the map ${mapFile}: ${error.message}`, `${tool} --help`) }
+      const bets = map ? map.model.cards.filter(({ id }) => map.level(id) === 'bet') : []
+      if (!bets.some(({ id }) => map.children.get(id).size)) return { code: 0, out: { walk, again: 'Cut first with this in mind. Run walk again when the pieces are on the map: it then lists them to go through.', next: cmd('levels') } }
+      const under = (id) => [...map.children.get(id)].map((piece) => { const parts = under(piece); return parts.length ? { piece: map.cards.get(piece).text, parts } : map.cards.get(piece).text })
+      const on_the_map = bets.map(({ id, text }) => ({ bet: text, ...Object.fromEntries(['approach', 'not_now'].flatMap((field) => { const said = readGoals(map.model, id).bet?.[field]; return said ? [[field, said]] : [] })), pieces: under(id) }))
+      return { code: 0, out: { walk, now: 'Walk each person through what is on the map, step by step, as if you had not cut it. Write down every step that no line below answers, and repair the map before the owner sees it.', on_the_map, next: cmd('levels') } }
+    }
     if (mapFile === undefined) throw new Refusal('--map FILE is required.', `${tool} ${full} --help`)
     if (command === 'init') {
       const title = flags.get('title')?.trim()
