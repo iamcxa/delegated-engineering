@@ -222,7 +222,7 @@ async function popUpOf(
     ...{ './earlier.tsx': { Earlier: nothing } },
     './waiting-list.tsx': {
       useAsker: () => () => 'agent',
-      useRound: () => ({ waits: [], elsewhere: [], idle: [], gone: [], sent: [] }),
+      useRound: () => whose.placed({ waits: [], elsewhere: [], idle: [], gone: [], sent: [] }),
     },
     ...{ './asked.tsx': { useAskedOf: nothing }, './stack.tsx': { useKept: () => [20, nothing] } },
   };
@@ -260,11 +260,48 @@ test('words that never went out stand as unsent, to copy, beside the answer on r
 
 test('where nobody knows whether his words arrived, the pop-up says so and lets him copy them, and nothing more', async () => {
   for (const waits of [true, false]) {
-    const shown = await popUpOf('WaitingView', question({ waits }), sentHere('sent', { unsure: true }));
+    const given = sentHere('sent', { choice: 'A', unsure: true });
+    const shown = await popUpOf('WaitingView', question({ waits }), given);
     for (const part of ['unsure', 'As dark as you can', 'work-copy']) assert.ok(shown.includes(part), part);
     for (const part of ['sent', 'work-send', 'work-own-words', 'work-hand']) assert.ok(!shown.includes(part), part);
   }
-  assert.ok((await popUpOf('WaitingView', question(), sentHere('sent'))).includes('sent'));
+  assert.ok((await popUpOf('WaitingView', question(), sentHere('sent', { choice: 'A' }))).includes('sent'));
+});
+
+test('what he wrote back stands over a question that still waits, and he can answer beside it', async () => {
+  const words = 'As dark as you can';
+  const cases = [
+    [sentHere('sending'), 'going', 'going'],
+    [sentHere('sent'), 'asking', 'askingNow'],
+    [sentHere('sent'), 'back', 'backAgain'],
+    [sentHere('sent', { unsure: true }), 'back', 'unsure'],
+    [sentHere('sent', { to: 'someone gone' }), 'back', 'backGone'],
+    [sentHere('gone'), 'back', 'nobody'],
+    [sentHere('closed'), 'back', 'unsent'],
+  ] as const;
+  for (const [given, reach, line] of cases) {
+    const shown = await popUpOf('WaitingView', question(), given, '', reach);
+    for (const part of [words, line, 'work-own-words', 'work-send']) assert.ok(shown.includes(part), `${line} ${part}`);
+  }
+});
+
+test('what is on its way stands as what he wrote or answered, and as sent only once it went out', async () => {
+  for (const [given, reach, head] of [
+    [sentHere('held'), 'held', 'youWrote'],
+    [sentHere('held'), 'taking', 'youWrote'],
+    [sentHere('held'), 'unheard', 'youWrote'],
+    [sentHere('sending'), 'going', 'youWrote'],
+    [sentHere('held', { choice: 'A' }), 'held', 'yourAnswer'],
+    [sentHere('sent'), 'asking', 'youSent'],
+    [sentHere('sent'), 'back', 'youSent'],
+  ] as const) {
+    const shown = await popUpOf('WaitingView', question(), given, '', reach);
+    assert.deepEqual(
+      ['youWrote', 'yourAnswer', 'youSent'].filter(word => shown.includes(word)),
+      [head],
+      reach,
+    );
+  }
 });
 
 test('what copies an answer calls it an answer, since a chosen option is not what he wrote', async () => {
@@ -327,13 +364,13 @@ test('a press nobody knows about yet shows with its words, wherever the question
     for (const view of ['AskedView', 'WaitingView'] as const) {
       const shown = await popUpOf(view, row, press, 'but matt', reach);
       assert.ok(!shown.includes('unsent'), `${view} says that it did not go out`);
-      for (const part of ['youSent', 'Dark', 'but matt', reach]) assert.ok(shown.includes(part), `${view} ${part}`);
+      for (const part of ['yourAnswer', 'Dark', 'but matt', reach]) assert.ok(shown.includes(part), `${view} ${part}`);
     }
     assert.ok((await popUpOf('AskedView', row, press, '', reach)).includes('Light'));
   }
   const known = await popUpOf('AskedView', row, press, 'but matt');
   assert.ok(known.includes('unsent'));
-  for (const part of ['youSent', 'Dark', 'taking', 'unheard']) assert.ok(!known.includes(part), part);
+  for (const part of ['yourAnswer', 'Dark', 'taking', 'unheard']) assert.ok(!known.includes(part), part);
 });
 
 type Way = { question: Question; given?: Given; way: string };
@@ -352,7 +389,12 @@ async function stripsOf(kept: Given[], records: Question[], arrives = true) {
     },
   };
   const views = (await compiled('answering.tsx', {
-    ...{ react, 'react/jsx-runtime': jsx, './parts.tsx': { useAway: nothing } },
+    ...{
+      react,
+      'react/jsx-runtime': jsx,
+      './parts.tsx': { useAway: nothing, useScreen: () => ({ work: workOf({ questions: records }) }) },
+      './reach.ts': reaches,
+    },
     '@tanstack/react-query': {
       useQueryClient: () => ({ setQueryData: nothing }),
       useQuery: () => ({ data: { given: kept, drafts: {}, now: 0 } }),
@@ -444,6 +486,58 @@ test('beside what did not arrive stands the answer of another pane to take back,
   assert.deepEqual(ways(), [[row, 'held']]);
 });
 
+// Whether the agent he wrote back to counts as being at that, by what Paseo said of it.
+async function atWorkBy(atWork?: boolean, isError = false, useEffect: unknown = () => {}, onRender = () => {}) {
+  const nothing = () => {};
+  const row = question();
+  const given = sentHere('sent');
+  const reads = {
+    'work-answers': { data: { given: [given], drafts: {}, now: Date.now(), since: Date.now() } },
+    'work-at-work': {
+      isError,
+      data: atWork === undefined ? undefined : { [`${shapes.boxOf(row)} ${given.due}`]: atWork },
+    },
+  };
+  const { AnsweringProvider } = (await compiled('answering.tsx', {
+    react: {
+      ...{ createContext: () => ({}), useEffect, useRef: (current: unknown) => ({ current }) },
+      useState: (first: unknown) => [first, onRender],
+    },
+    ...{ 'react/jsx-runtime': jsx, './reach.ts': reaches, '../../shared/answer.ts': shapes },
+    './parts.tsx': { useAway: nothing, useScreen: () => ({ work: workOf({ questions: [row] }) }) },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({}),
+      useQuery: ({ queryKey: [name] }: { queryKey: [keyof typeof reads] }) => reads[name],
+    },
+    '@getpaseo/plugin/client': { useRpc: () => nothing },
+  })) as { AnsweringProvider: (props: object) => { props: { value: { isAtWork: (row: Question) => boolean } } } };
+  const { isAtWork } = AnsweringProvider({}).props.value;
+  return () => isAtWork(row);
+}
+
+test('what Paseo says of the agent he wrote back to counts at once; the first seconds count only until it has said', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(at(1)) + 1000 });
+  const said = async (atWork?: boolean, isError?: boolean) => (await atWorkBy(atWork, isError))();
+  assert.deepEqual(
+    [await said(), await said(true), await said(false), await said(true, true)],
+    [true, true, false, false],
+  );
+  t.mock.timers.tick(shapes.settling);
+  assert.equal(await said(), false);
+});
+
+test('ten minutes after his words went out they are his again at that moment, whatever Paseo said before', async t => {
+  const end = Date.parse(at(1)) + shapes.guessFor;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: end - 100 });
+  let renders = 0;
+  const effect = (run: () => void) => run();
+  const isAtWork = await atWorkBy(true, false, effect, () => renders++);
+  t.mock.timers.tick(100);
+  assert.deepEqual([isAtWork(), renders], [true, 0]);
+  t.mock.timers.tick(1);
+  assert.deepEqual([isAtWork(), renders], [false, 1]);
+});
+
 test('the time to take it back is told by the host, however wrong the clock of the screen is', async t => {
   const { leftBy } = (await compiled('answering.tsx', { react: { createContext: () => ({}) } })) as {
     leftBy: (due: number, now?: number, readAt?: number) => number;
@@ -484,7 +578,7 @@ test('after he sent an answer the next question comes by itself, and with none l
       './frame.tsx': { PopView: 'PopView', besideOf: nothing },
       './waiting-list.tsx': {
         useAsker: () => () => 'agent',
-        useRound: () => ({ waits: rows, elsewhere: [], idle: [], gone: [], sent: [] }),
+        useRound: () => whose.placed({ waits: [...rows], elsewhere: [], idle: [], gone: [], sent: [] }),
       },
     })) as { WaitingView: (props: object) => { props: { foot: { act: Pressable } } } };
     const main = WaitingView({ question: first }).props.foot.act;

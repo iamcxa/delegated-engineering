@@ -213,7 +213,12 @@ async function paneOn(call: (rpc: unknown, input: object) => Promise<unknown>) {
   const setQueryData = (_: unknown, data: object | ((old?: object) => object)) =>
     Object.assign(host, { data: typeof data === 'function' ? data(host.data) : data, dataUpdatedAt: Date.now() });
   const { AnsweringProvider } = (await compiled('answering.tsx', {
-    ...{ react, 'react/jsx-runtime': jsx, './parts.tsx': { useAway: () => {} }, '../../shared/answer.ts': answers },
+    ...{
+      react,
+      'react/jsx-runtime': jsx,
+      './parts.tsx': { useAway: () => {}, useScreen: () => ({ work: { boards: { questions: [] } } }) },
+      '../../shared/answer.ts': answers,
+    },
     '@tanstack/react-query': { useQueryClient: () => ({ setQueryData }), useQuery: () => host },
     '@getpaseo/plugin/client': { useRpc: (rpc: unknown) => (input: object) => call(rpc, input) },
   })) as { AnsweringProvider: (props: object) => { props: { value: Pane } } };
