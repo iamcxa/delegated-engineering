@@ -190,6 +190,30 @@ test('work left with nothing but his answer and what stands behind it is his to 
   assert.equal(state(asks, ...ring), 'next');
 });
 
+test('work stands as stuck once every agent at it has stopped, and not before; his own part of it stays his', () => {
+  const by = (id: string, name: string) => signed('working', name, { by: id });
+  const state = (halted: string[], ...steps: Step[]) => {
+    const work = workOf({ purposes: [purposeOf('shed', steps)] });
+    const asked = { asks: new Set(['shed#Q1']), halted: new Map(halted.map(id => [id, true])) };
+    const groups = groupedBy(work, piecesOf(work, { kind: 'all', missing: false }, asked));
+    return [groups.open[0].state, groups.stuck.length, groups.moving.length];
+  };
+  const [one, two] = [by('a', 'T01'), by('b', 'T02')];
+  assert.deepEqual(state([], one, two), ['moving', 0, 1]);
+  assert.deepEqual(state(['a'], one, two), ['moving', 0, 1]);
+  assert.deepEqual(state(['a', 'b'], one, two), ['halted', 1, 0]);
+  const held = signed('stuck', 'T04', { by: 'c' });
+  assert.deepEqual(state(['c'], held), ['halted', 1, 0], 'whatever else holds it');
+  assert.deepEqual(
+    [state(['a'], held), state(['a'], one, held)],
+    [
+      ['stuck', 1, 0],
+      ['halted', 1, 0],
+    ],
+  );
+  assert.deepEqual(state(['a'], signed('waiting', 'T03', { by: 'a', questions: ['shed#Q1'] })), ['his', 0, 0]);
+});
+
 test('work that waits for an agent that is gone alone is not his to move, and with another question it is', () => {
   const asks = (...ids: string[]) => purposeOf('roof', [signed('waiting', 'T01', { questions: ids })]);
   const state = (row: ReturnType<typeof asks>) =>

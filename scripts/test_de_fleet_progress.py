@@ -650,6 +650,43 @@ class FleetProgress(unittest.TestCase):
         self.board(event("run.start", 90, title="Paint the door"), ticket("T01", source=at % "door"))
         self.assertEqual([step["name"] for step in self.boards()["purposes"][0]["steps"]], ["The door"])
 
+    def test_whatever_is_recorded_changes_a_file_that_the_read_named(self):
+        def git(folder, *args):
+            subprocess.run(["git", "-C", folder, "-c", "user.name=Demo", "-c", "user.email=demo@example.test", "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+
+        dev, plan, review = (self.root / "docs" / workflow / ".spacedock-state" for workflow in ("dev", "plan", "review"))
+        self.card("dev", "roof")
+        self.board(event("run.start", 90, title="Paint the shed"))
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "Begin")
+        git(dev, "init", "-q")
+        git(dev, "commit", "-q", "--allow-empty", "-m", "Begin")
+        git(dev, "worktree", "add", "-q", "--detach", review)
+        tree = self.home / "tree"
+        done = {
+            "a line on the board": ("boards", lambda: self.board(event("run.start", 90, title="Paint the shed"), ticket("T01"))),
+            "a word in a card": ("boards", lambda: self.card("dev", "roof", "Blueprint: c1")),
+            "a new card": ("boards", lambda: self.card("dev", "door")),
+            "a closed card": ("boards", lambda: self.card("dev", "wall", archived=True)),
+            "a name": ("boards", lambda: ((plan / "purposes").mkdir(), (plan / "purposes" / "shed.md").write_text("---\nname: Shed\n---\n"))),
+            "another name": ("boards", lambda: (plan / "purposes" / "shed.md").write_text("---\nname: The shed\n---\n")),
+            "the map": ("boards", lambda: ((plan / "blueprint").mkdir(), (plan / "blueprint" / "map.json").write_text('{"cards": [], "placements": []}'))),
+            "a worktree": ("boards", lambda: git(self.root, "worktree", "add", "-q", "--detach", tree)),
+            "a board of the worktree": ("boards", lambda: self.board(event("run.start", 90, title="Doors"), folder=tree)),
+            "a commit of the cards": ("work", lambda: git(dev, "commit", "-q", "--allow-empty", "-m", "Next")),
+            "a commit in a linked checkout": ("work", lambda: git(review, "commit", "-q", "--allow-empty", "-m", "Next")),
+            "a commit": ("work", lambda: git(self.root, "commit", "-q", "--allow-empty", "-m", "Next")),
+        }
+
+        def stand(paths):
+            return [(os.stat(path).st_mtime_ns, os.stat(path).st_size) if os.path.exists(path) else None for path in paths]
+
+        for what, (part, act) in done.items():
+            with self.subTest(what):
+                named = self.read("--only", part)["sources"]
+                before = stand(named)
+                act()
+                self.assertNotEqual(stand(named), before)
+
     def test_an_unknown_argument_is_refused(self):
         for wrong in (["--write"], ["--root", self.root, "--root", self.home]):
             done = subprocess.run([sys.executable, DE, "fleet", "progress", *wrong], capture_output=True, text=True, env=self.env)

@@ -1,0 +1,300 @@
+import { useRef, type ReactNode } from 'react';
+import { Platform, Pressable, Text, View, useWindowDimensions, type TextStyle } from 'react-native';
+import { Icon } from '@getpaseo/plugin/client/ui';
+import {
+  useAgent,
+  useTranslation,
+  type PluginClientContext,
+  type PluginWorkspacePanelProps,
+} from '@getpaseo/plugin/client';
+import type { Work } from '../../shared/work.ts';
+import { icons } from './acts.tsx';
+import { useAnswering } from './answering.tsx';
+import { useCalm } from './calm.ts';
+import { jumps, useNew } from './calling.tsx';
+import { useEnd } from './counting.tsx';
+import { Drain } from './drain.tsx';
+import { Held } from './held.tsx';
+import { nameOf } from './model.ts';
+import { useNeedIn, useNeeding } from './needing.tsx';
+import { makerOf } from './open-agent.ts';
+import { faded, his, useScreen, type Screen } from './parts.tsx';
+import { pillOf, type To, type Waits } from './pill-says.ts';
+import { usePieces } from './pieces.ts';
+import { holdsWork, useFilterOff, useWork } from './reading.ts';
+import { useStack } from './stack.tsx';
+import { haltWord } from './stands.tsx';
+import { useStopped } from './stopped.ts';
+import { useStoppedName, useStuck } from './stuck.tsx';
+import { placeOf, type Piece } from './view.ts';
+import { useAsked, useRound } from './waiting-list.tsx';
+import { lineOf, whoseOf } from './whose.ts';
+import { isChinese, sayIn, words } from './words.ts';
+
+type Props = Pick<PluginWorkspacePanelProps, 'theme' | 'host' | 'layout' | 'workspaceId'> &
+  Partial<Pick<PluginWorkspacePanelProps, 'navigation'>> & { agentId: string };
+
+const asWork = ({ unit }: Piece) => ({
+  id: unit.id,
+  number: unit.kind === 'lone' ? unit.row.id : undefined,
+  name: nameOf(unit.row),
+});
+// What waits for him now, seen from the conversation of this agent. That one itself is left out where it is stopped:
+// Paseo asks him right there.
+function useWaits(agentId: string) {
+  const { say } = useScreen();
+  const round = useRound();
+  const { asks } = useAsked();
+  const { held, here } = useAnswering();
+  const needing = useNeeding();
+  const inNeed = useNeedIn();
+  const nameOfStopped = useStoppedName();
+  const { agents, others, pieces } = useStuck();
+  const own = new Set(pieces.map(({ unit }) => unit.id));
+  const all = usePieces({ kind: 'all', missing: false });
+  const stopped = (rows: typeof agents) =>
+    rows
+      .filter(({ id }) => id !== agentId)
+      .map(row => ({ id: row.id, name: nameOfStopped(row), halt: say(haltWord[row.why]) }));
+  const asked = (rows: typeof round.waits) =>
+    rows.filter(({ key }) => asks.has(key)).map(({ id, key, title }) => ({ id, key, title: title ?? '' }));
+  const taking = here.find(row => held.some(({ key, asked }) => key === row.key && asked === row.asked));
+  const needs = all.his.flatMap(piece => {
+    const found = piece.state === 'needs' && inNeed(piece);
+    if (!found || (found.away && !needing.of(found.need))) return [];
+    const told = needing.of(found.need)?.state === 'held';
+    return told || needing.mayTell(found.need) ? [{ ...asWork(piece), told, found }] : [];
+  });
+  const waits: Waits = {
+    agents: { mine: stopped(agents), others: stopped(others) },
+    stuck: {
+      mine: pieces.map(asWork),
+      others: all.stuck.filter(({ state, unit }) => state === 'stuck' && !own.has(unit.id)).map(asWork),
+    },
+    questions: { mine: asked(round.waits), others: asked(round.others) },
+    takes: taking && { id: taking.id, key: taking.key, title: '' },
+    needs,
+  };
+  return { waits, needs };
+}
+
+// How long he can take back what the pill offers to; nothing where it offers something else.
+function useLeft() {
+  const answering = useAnswering();
+  const needing = useNeeding();
+  return ({ kind, id }: To, needs: ReturnType<typeof useWaits>['needs']) => {
+    if (kind !== 'back') return undefined;
+    const given = answering.held.find(({ key }) => key === id);
+    if (given) return answering.leftOf(given.due);
+    const need = needs.find(row => row.id === id)?.found.need;
+    const told = need && needing.of(need);
+    return told && needing.leftOf(told.due);
+  };
+}
+
+function usePress() {
+  const { open } = useScreen();
+  const { waits, others } = useRound();
+  const { held, openAgent, takeBack } = useAnswering();
+  const { of, takeBack: untell, tell } = useNeeding();
+  return (to: To, needs: ReturnType<typeof useWaits>['needs']) => {
+    const { id } = to;
+    const need = needs.find(row => row.id === id)?.found;
+    const back = () => {
+      const given = held.find(({ key }) => key === id);
+      const told = need && of(need.need);
+      if (given) takeBack(given);
+      else if (told) untell(told.id);
+    };
+    const ways: Record<To['kind'], () => void> = {
+      agent: () => openAgent?.(id),
+      work: () => open({ kind: 'work', id }),
+      question: () => {
+        const question = [...waits, ...others].find(({ key }) => key === id);
+        if (question) open({ kind: 'question', question });
+      },
+      ask: () => need && tell(need.need, need.said),
+      back,
+    };
+    ways[to.kind]();
+  };
+}
+
+const text = { fontFamily: 'system-ui', fontSize: 13, lineHeight: 20 } as const satisfies TextStyle;
+// The number of the questions, or the sign of what a press does, on his colour.
+function Disc({ fresh, children }: { fresh: boolean; children: ReactNode }) {
+  const calm = useCalm();
+  const round = { minWidth: 20, height: 20, paddingHorizontal: 5, marginLeft: -4, borderRadius: 10 } as const;
+  return (
+    <View
+      testID="pill-disc"
+      style={[
+        { ...round, alignItems: 'center', justifyContent: 'center', backgroundColor: his.fill },
+        fresh && !calm && jumps,
+      ]}
+    >
+      {children}
+    </View>
+  );
+}
+// The part of the pill that says what a press does. While that is to take back, its ground runs down.
+function Does({ left, children }: { left: number; children: ReactNode }) {
+  const { colors } = useScreen();
+  const { until } = useEnd({ left, grows: true });
+  const ground = { overflow: 'hidden', borderRadius: 8, paddingHorizontal: 8, marginHorizontal: -8 } as const;
+  return (
+    <View style={{ ...ground, flexShrink: 0, paddingVertical: 2, backgroundColor: colors.surface2 }}>
+      <Drain until={until} />
+      {children}
+    </View>
+  );
+}
+type Named = { setAttribute?: (name: string, value: string) => void };
+function Face({ agentId }: { agentId: string }) {
+  const { colors, phone, say } = useScreen();
+  const { width } = useWindowDimensions();
+  const { waits, needs } = useWaits(agentId);
+  const press = usePress();
+  const leftOf = useLeft();
+  const { mine, others } = waits.questions;
+  const fresh = useNew([...mine, ...others].map(({ key }) => key)).length > 0;
+  const pill = pillOf(say, waits);
+  if (!pill) return null;
+  const { count, does, says, sign, to, whole } = pill;
+  const words = { ...text, color: colors.foreground };
+  const left = leftOf(to, needs);
+  const what = (
+    <Text testID="work-pill-does" style={{ ...words, fontWeight: '600', flexShrink: 0 }}>
+      {does}
+    </Text>
+  );
+  return (
+    <Pressable
+      ref={view => {
+        // The whole of it under the pointer, as a browser window shows it.
+        if (Platform.OS === 'web') (view as Named | null)?.setAttribute?.('title', whole);
+      }}
+      testID="work-pill"
+      accessibilityRole="button"
+      accessibilityLabel={whole}
+      onPress={() => press(to, needs)}
+      style={({ hovered }: { pressed: boolean; hovered?: boolean }) => ({
+        ...{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32, borderRadius: 16, borderWidth: 1 },
+        ...{ paddingHorizontal: 12, paddingVertical: phone ? 6 : 0, borderColor: colors.border },
+        // The row of the pills has no width of its own on a phone, so the words get theirs here.
+        maxWidth: phone ? width - 32 : undefined,
+        backgroundColor: hovered ? colors.surface2 : colors.surface1,
+      })}
+    >
+      {sign === 'stuck' ? (
+        <Icon name="TriangleAlert" size={16} color={colors.statusDanger} />
+      ) : (
+        <Disc fresh={fresh}>
+          {sign === 'count' ? (
+            <Text style={{ ...text, fontWeight: '600', color: his.on, fontVariant: ['tabular-nums'] }}>{count}</Text>
+          ) : (
+            <Icon name={icons[sign === 'ask' ? 'askMe' : 'undo']} size={12} color={his.on} />
+          )}
+        </Disc>
+      )}
+      <Text numberOfLines={phone ? 2 : 1} style={{ ...words, flexShrink: 1 }}>
+        {says.map((part, at) =>
+          typeof part === 'number' ? (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one sentence
+            <Text key={at} style={{ fontWeight: '600' }}>
+              {part}
+            </Text>
+          ) : (
+            part
+          ),
+        )}
+      </Text>
+      <View
+        style={{
+          ...{ width: 1, height: 20 },
+          // A part with a ground of its own needs no line before it.
+          backgroundColor: left === undefined ? faded(colors.foregroundMuted, '66') : undefined,
+        }}
+      />
+      {left === undefined ? (
+        what
+      ) : (
+        <Does key={to.id} left={left}>
+          {what}
+        </Does>
+      )}
+    </Pressable>
+  );
+}
+
+// On a phone the pane lies over the conversation, and Paseo puts it away only once its workspace is on the screen.
+function hidden(layout: ReturnType<PluginClientContext['workspaceLayout']>, tries = 15) {
+  if (layout.get().explorer.visible) layout.explorer.hide();
+  if (tries) setTimeout(() => hidden(layout, tries - 1), 100);
+}
+// Opens the conversation of an agent where Paseo gives a pill no way of its own to that (before 0.23): its tab in the
+// workspace it is in; into another workspace our own pane leads.
+function goingTo(client: PluginClientContext, from: string, phone: boolean) {
+  return (agentId: string, workspaceId = from) => {
+    const layout = client.workspaceLayout(workspaceId);
+    const far = workspaceId !== from;
+    if (far) client.openPanel('work', { workspaceId, location: 'explorer' });
+    layout.open({ panelId: 'paseo/agent', params: { agentId } });
+    if (far && phone) hidden(layout);
+  };
+}
+
+const still = { current: false };
+function Loaded({
+  client,
+  work,
+  old,
+  ask,
+  ...props
+}: Props & { client: PluginClientContext; work: Work; old?: string; ask: (open: string[]) => void }) {
+  const { agentId, host, layout, navigation, theme, workspaceId } = props;
+  const chinese = isChinese(useTranslation(words).locale);
+  const live = useAgent(agentId, makerOf) ?? undefined;
+  const stopped = useStopped(workspaceId);
+  const [off] = useFilterOff(workspaceId);
+  const scrolled = useRef(0);
+  const stacked = useStack(0, scrolled);
+  const { open, stack, stepAside } = stacked;
+  ask(stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : [])));
+  const place = placeOf(work, whoseOf(work, agentId, live), off);
+  const screen: Screen = {
+    ...{ work, place, stopped, old, open, stepAside, chinese, workspaceId, off },
+    ...{ colors: theme.colors, say: sayIn(chinese), wide: true, phone: layout.compact },
+    line: lineOf(work, agentId, live).map(({ id }) => id),
+  };
+  const go = goingTo(client, workspaceId, layout.compact);
+  const openAgent = (id: string) => {
+    stepAside();
+    if (navigation) navigation.openAgent({ agentId: id, serverId: host.id });
+    else go(id, stopped.find(row => row.id === id)?.workspaceId ?? work.boards.agents[id]?.workspaceId ?? undefined);
+  };
+  return (
+    <Held screen={screen} hostId={host.id} openAgent={openAgent} stacked={stacked} scrolled={scrolled} over={still}>
+      <Face agentId={agentId} />
+    </Held>
+  );
+}
+
+// The pill over the message box of a conversation: that something waits for him, how much, and the way to the first of
+// it, also while the pane is closed.
+export function pillFor(client: PluginClientContext) {
+  // biome-ignore lint/correctness/noComponentHookFactories: made once, when the plugin starts
+  return function Pill(props: Props) {
+    const { work, old, ask } = useWork(props.host.id, props.workspaceId, true);
+    if (!work || !holdsWork(work)) return null;
+    return <Loaded {...props} client={client} work={work} old={old} ask={ask} />;
+  };
+}
+
+type Newer = {
+  addComposerPillItem?: (item: { id: string; title: string; Component: ReturnType<typeof pillFor> }) => () => void;
+};
+// Paseo 0.19 has no such place; there the pane alone says what waits.
+export function addPill(client: PluginClientContext, title: string) {
+  return (client as Newer).addComposerPillItem?.({ id: 'work-waits', title, Component: pillFor(client) }) ?? (() => {});
+}

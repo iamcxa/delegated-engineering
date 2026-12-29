@@ -76,6 +76,8 @@ export function namedOf(work: Work, whose: Mine, say: Say): Told {
 // `announced`: silent, with an announced time still ahead. `paused`: it began, and waits for another step.
 export type State =
   | ('moving' | 'announced' | 'paused' | 'stuck' | 'his' | 'noting' | 'told' | 'lost' | 'next' | 'old' | 'done')
+  // Every agent at work on it stands still until he goes to its conversation.
+  | 'halted'
   // It needs him and nobody asked him; or he told its agent to ask, and it has not yet.
   | ('needs' | 'asking')
   // He took away what it asked him, and its agent has not gone on yet.
@@ -88,8 +90,13 @@ export type Asked = { asks: Set<string>; gone?: Set<string>; told?: Set<string>;
   pressed?: Set<string>;
   // The questions he took away.
   dropped?: Set<string>;
+  // The agents that cannot go on.
+  halted?: Map<string, unknown>;
 };
 const none = new Set<string>();
+// Whether nobody can go on with a step before he goes to the conversation of its agent, whatever else holds it.
+export const isHalted = ({ by, state }: Step, halted?: Map<string, unknown>) =>
+  (state === 'working' || state === 'stuck') && !!by && !!halted?.has(by);
 // Steps that began nothing or paused, behind one that waits for his answer: his answer moves them too.
 function behindHim(open: Step[], asks: Set<string>) {
   const asked = open.filter(step => step.questions.some(key => asks.has(key)));
@@ -121,6 +128,15 @@ function byNeed(unit: Unit, open: Step[], asked: Asked): State | undefined {
   // What it has asked him already is his all the same.
   return askedBy(open, asks).length ? byHim(open, asked) : 'asking';
 }
+// Whether an agent is at one of these steps; and whether none is because the agents at them have stopped.
+const isMoving = (steps: Step[], { halted }: Asked) =>
+  steps.some(step => step.state === 'working' && !isHalted(step, halted));
+function standsStill(steps: Step[], { halted }: Asked) {
+  const held = steps.filter(({ state }) => state === 'stuck');
+  return (
+    steps.some(({ state }) => state === 'working') || (held.length > 0 && held.every(step => isHalted(step, halted)))
+  );
+}
 function stateOf(work: Work, unit: Unit, asked: Asked): State {
   if (isOver(unit.state)) return 'done';
   const open = stepsIn(unit).filter(step => !isOver(step.state));
@@ -129,7 +145,8 @@ function stateOf(work: Work, unit: Unit, asked: Asked): State {
   const his = behindHim(open, everyKeyOf(asked));
   const rest = open.filter(step => !his(step));
   const has = (state: Step['state']) => rest.some(step => step.state === state);
-  if (has('working')) return 'moving';
+  if (isMoving(rest, asked)) return 'moving';
+  if (standsStill(rest, asked)) return 'halted';
   if (has('stuck')) return leftAlone(work, unit, rest) ? 'old' : 'stuck';
   if (has('announced')) return 'announced';
   if (has('paused')) return leftAlone(work, unit, rest) ? 'old' : 'paused';
@@ -180,7 +197,7 @@ export const bar = ['today', 'moving', 'his', 'waits', 'stuck'] as const;
 export type Stand = (typeof bar)[number];
 // Only where an agent is at it does work move: what is silent until a time it gave waits for that.
 const stands: Record<Exclude<State, 'done'>, Exclude<Stand, 'today'>> = {
-  ...({ moving: 'moving', stuck: 'stuck', his: 'his', lost: 'his', needs: 'his' } as const),
+  ...({ moving: 'moving', stuck: 'stuck', halted: 'stuck', his: 'his', lost: 'his', needs: 'his' } as const),
   ...({ asking: 'waits', dropped: 'waits' } as const),
   ...({ announced: 'waits', paused: 'waits', noting: 'waits', told: 'waits', next: 'waits', old: 'waits' } as const),
 };
@@ -200,7 +217,9 @@ export function groupedBy(work: Work, pieces: Piece[]) {
   // Nobody has asked him about these, so they say it first.
   groups.his.sort((a, b) => Number(b.state === 'needs') - Number(a.state === 'needs'));
   groups.moving.sort((a, b) => Number(holdsStuck(b)) - Number(holdsStuck(a)));
-  return { ...groups, open: reading.flatMap(name => groups[name]) };
+  const open = reading.flatMap(name => groups[name]);
+  // What one press of his sets going again stands first, as in the part over the questions.
+  return { ...groups, open: open.sort((a, b) => Number(b.state === 'halted') - Number(a.state === 'halted')) };
 }
 
 // The steps of a piece of work as he reads them: what is stuck, what asks him, what moves, what has not begun, and what

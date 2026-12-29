@@ -236,9 +236,11 @@ test('a read that fails leaves the last answer in place, and after two minutes t
   let answer: object = { work, why: null };
   type Query = { queryFn: () => Promise<unknown> };
   let asked: Query | undefined;
+  let request: object | undefined;
   let [readAt, error] = [0, false];
-  const { WorkPanel } = (await compiled('panel.tsx', {
+  const modules = {
     react: {
+      useSyncExternalStore: (_: unknown, now: () => unknown) => now(),
       useState: (value: unknown) => [typeof value === 'function' ? 500_000 : value, () => {}],
       useEffect: () => {},
       useRef: (current: unknown) => ({ current }),
@@ -251,24 +253,37 @@ test('a read that fails leaves the last answer in place, and after two minutes t
         return { data: { work, why: null }, dataUpdatedAt: readAt, isError: error };
       },
     },
-    '@getpaseo/plugin/client': { useRpc: () => async () => answer, useTranslation: () => ({ locale: 'en' }) },
+    '@getpaseo/plugin/client': {
+      useRpc: () => async (sent: object) => {
+        request = sent;
+        return answer;
+      },
+      useTranslation: () => ({ locale: 'en' }),
+    },
     './model.ts': model,
     './open-agent.ts': { useOpenAgent: () => ({}) },
     './parts.tsx': { ScreenProvider: 'Screen' },
+    './held.tsx': { Held: 'Held' },
+    './stopped.ts': { useStopped: () => [], watch: { stand: () => 'as listed' } },
     './stack.tsx': { useStack: () => ({ stack: [] }) },
     './view.ts': { placeOf: () => ({ kind: 'all', missing: false }) },
     './words.ts': { isChinese: () => false, sayIn: () => (word: string) => word },
+  };
+  const { WorkPanel } = (await compiled('panel.tsx', {
+    ...modules,
+    './reading.ts': await compiled('reading.ts', modules),
   })) as { WorkPanel: (props: object) => Shown };
   const old = () => {
     const page = WorkPanel({ host: { id: 'here' }, theme: { colors: {} }, layout: {}, workspaceId: 'ws0' });
-    const screen = [page.props.children].flat().find(child => (child as Shown)?.type === 'Screen') as
-      | { props: { value: { old?: string } } }
+    const screen = [page.props.children].flat().find(child => (child as Shown)?.type === 'Held') as
+      | { props: { screen: { old?: string } } }
       | undefined;
-    return screen && (screen.props.value.old ?? 'fresh');
+    return screen && (screen.props.screen.old ?? 'fresh');
   };
   [readAt, error] = [400_000, true];
   assert.equal(old(), 'fresh');
   assert.deepEqual(await asked?.queryFn(), answer);
+  assert.deepEqual(request, { workspaceId: 'ws0', open: [], agents: 'as listed' });
   answer = { work: null, why: 'broken' };
   await assert.rejects(async () => asked?.queryFn(), /broken/);
   readAt = 379_000;

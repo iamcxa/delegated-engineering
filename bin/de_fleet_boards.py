@@ -9,8 +9,10 @@ import json
 import math
 import os
 import re
+import string
 from collections import Counter
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 STATE = Path(".local/state/paseo-progress")
@@ -28,7 +30,7 @@ EARLIER = re.compile(r"^(?:Before|之前談過)[:：] *(Q[0-9]+)", re.M)
 SHARED_PAGES = ("inbox", "rulings")
 # 2 MiB, less room for the few lines Paseo adds to a page.
 PAGE_LIMIT = 2 * 1024 * 1024 - 8192
-ESCAPED = re.compile(rb"[^A-Za-z0-9\-_.!~*'()]")
+PLAIN = (string.ascii_letters + string.digits + "-_.!~*'()").encode()
 
 
 # A ticket the task workflow opened by itself carries its card's name and owner around its title.
@@ -182,7 +184,7 @@ class Run:
             "stage": event.get("stage"), "since": event["ts"], "added": event["ts"], "started": event["ts"] if status == "working" else None,
             "ended": None, "blocked": event["ts"] if status == "blocked" else None, "note": None, "waits_for": event.get("waitsFor"), "source": event.get("source") or None, "by": event.get("by"),
             # When its stage was entered (None once the step ended in it), and the questions that settle what that stage needs of him.
-            "entered": None if status in FINISHED else event["ts"], "settled": still_open,
+            "entered": None if status in FINISHED else event["ts"], "settled": still_open(),
             "report": None, "updated": event["ts"], "line": [{"at": event["ts"], "by": event.get("by"), "stage": event.get("stage") or status, "notes": []}]}
 
     def update_ticket(self, ticket, event, still_open):
@@ -207,7 +209,7 @@ class Run:
         if status in FINISHED:
             ticket["entered"] = None
         elif ticket["stage"] != before[1] or before[0] in FINISHED and "stage" in event:
-            ticket["entered"], ticket["settled"] = event["ts"], still_open
+            ticket["entered"], ticket["settled"] = event["ts"], still_open()
         if event.get("note"):
             ticket["line"][-1]["notes"].append({"at": event["ts"], "text": event["note"]})
         if status in FINISHED:
@@ -241,6 +243,9 @@ class Told:
             elif kind == "question.remove" or asked not in self.questions:
                 self.closed.add(asked)
 
+    def open_about(self, run, ticket):
+        return {q["id"] for q in self.questions.values() if q["run"] is run and q["answer"] is None and q.get("ticket") == ticket}
+
     def add(self, event):
         kind, questions = event["type"], self.questions
         if kind == "run.start" or not self.runs:
@@ -254,7 +259,7 @@ class Told:
         elsewhere = thing == "question" and verb != "ask" and not known
         about = event if thing == "ticket" else {**known, **event}
         about = about.get("id" if thing == "ticket" else "ticket")
-        still_open = {q["id"] for q in questions.values() if q["run"] is run and q["answer"] is None and q.get("ticket") == about} if thing == "ticket" else None
+        still_open = partial(self.open_about, run, about)
         if kind == "run.finish":
             run.finished = event["ts"]
         elif thing == "ticker":
@@ -457,7 +462,7 @@ def too_big(path):
     if size * 3 <= PAGE_LIMIT or size > PAGE_LIMIT:
         return size > PAGE_LIMIT
     with open(path, "rb") as page:
-        return size + 2 * len(ESCAPED.findall(page.read())) > PAGE_LIMIT
+        return size + 2 * len(page.read().translate(None, PLAIN)) > PAGE_LIMIT
 
 
 def attached(item, folder):

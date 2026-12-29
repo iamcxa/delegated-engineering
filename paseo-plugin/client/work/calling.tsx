@@ -60,6 +60,9 @@ export function CallingFrame() {
   return <View aria-hidden testID="work-calls" style={[all, glow, !calm && moves.breathes]} />;
 }
 
+// A filled number that a new question makes jump once.
+export const jumps = moves.jumps;
+
 export function CallingCount({ count, fresh }: { count: number; fresh: boolean }) {
   const calm = useCalm();
   if (!count) {

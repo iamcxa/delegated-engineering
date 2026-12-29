@@ -285,6 +285,7 @@ The plain print is an overview for a person: without `--only` it names each purp
 - `outcomes` of the map with their `bets` and `pieces`, and `loose`, unfinished cards that name no map card. Both are `null` with `--only boards`, which skips the cards' history.
 - `names`, from the files `bin/de_fleet_says.py` describes.
 - `failed`, lines of text on what could not be read. A question whose line cannot be used, and that nothing later in the record settles, has a line of its own that begins `<folder>, <workspace>, <Q id>: `.
+- `sources`, the paths whose change can change this print, also those where nothing is yet. While the size and the time of each stay the same, only the open agents, the files that a record names and the passing of time can bring another print.
 
 The `state` of a step or a ticket is `done`, `skipped`, `waiting`, `stuck`, `working`, `paused`, `announced`, `queued`, `todo` or `unfinished`. That of an outcome, a bet or a piece is `done`, `untried`, `moving`, `stopped` or `todo`.
 

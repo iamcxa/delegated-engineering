@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { AnswerTarget, Said } from '../shared/answer.ts';
 import { hasReader, work, type Question, type Work } from '../shared/work.ts';
@@ -8,22 +9,34 @@ import { stepInNeed } from './needs.ts';
 type Tool = () => Promise<{ de: string } | { why: string }>;
 type Part = 'boards' | 'work';
 type Read = { ok: true; data: Work } | { ok: false; why: string };
+// Read anew no sooner than `keep` after the last time. Then only when something it was read from changed, or after
+// `most`, because time passes too and the command does not name all that it looks at.
 const keep: Record<Part, number> = { boards: 10_000, work: 120_000 };
+const most: Record<Part, number> = { boards: 120_000, work: 900_000 };
+type Kept = { read: Promise<Read>; until: number; last: number; agents?: string; same?: () => boolean };
+
+// How the files stand; undefined when one was written since `begun`, so that the command may have read it before that.
+function standing(paths: string[], begun = Number.POSITIVE_INFINITY) {
+  const found = paths.map(path => statSync(path, { throwIfNoEntry: false }));
+  if (found.some(file => file && file.mtimeMs >= begun)) return undefined;
+  return found.map(file => (file ? `${file.mtimeMs} ${file.size}` : '')).join();
+}
 const empty = { purposes: [], tickets: [], questions: [], people: {} };
 
 // Reads one project's work from `de fleet progress`. The boards are quick to read and change by the
 // minute; the cards' history is slow and changes by the hour, so each part is kept for its own time.
 export class WorkCommand {
   private tool: Tool;
-  private kept = new Map<string, { until: number; read: Promise<Read> }>();
+  private kept = new Map<string, Kept>();
   private next = new Map<string, Promise<Read>>();
 
   constructor(tool: Tool) {
     this.tool = tool;
   }
 
-  async read(root: string): Promise<Read> {
-    const [boards, rest] = await Promise.all([this.part(root, 'boards'), this.part(root, 'work')]);
+  // `agents`: how the open agents stand, as the screen has it from Paseo.
+  async read(root: string, agents?: string): Promise<Read> {
+    const [boards, rest] = await Promise.all([this.part(root, 'boards', agents), this.part(root, 'work')]);
     if (!boards.ok) return boards;
     if (!rest.ok) return rest;
     const { outcomes, loose, failed } = rest.data;
@@ -34,8 +47,10 @@ export class WorkCommand {
     return this.part(root, 'boards');
   }
 
-  forget(root: string) {
-    this.kept.delete(`${root}\nboards`);
+  // Has the next read look at once whether the boards changed.
+  lookAgain(root: string) {
+    const kept = this.kept.get(`${root}\nboards`);
+    if (kept) kept.until = Math.min(kept.until, Date.now());
   }
 
   // The boards as they are now: a read that begins after this call. Calls that come together share it.
@@ -45,7 +60,7 @@ export class WorkCommand {
     const going = this.kept.get(`${root}\nboards`)?.read;
     const next = Promise.all([going, wait(50)]).then(() => {
       this.next.delete(root);
-      this.forget(root);
+      this.kept.delete(`${root}\nboards`);
       return this.boards(root);
     });
     this.next.set(root, next);
@@ -66,22 +81,39 @@ export class WorkCommand {
     return stepInNeed(read.data, need)?.step;
   }
 
-  private part(root: string, part: Part) {
+  private part(root: string, part: Part, agents?: string): Promise<Read> {
     const key = `${root}\n${part}`;
+    const now = Date.now();
     const found = this.kept.get(key);
-    if (found && found.until > Date.now()) return found.read;
-    const read = this.command(root, part).catch(
-      (error: unknown): Read => ({ ok: false, why: error instanceof Error ? error.message : String(error) }),
-    );
-    const entry = { until: Number.POSITIVE_INFINITY, read };
+    if (found && found.until > now) return found.read;
+    if (found && found.last > now && found.agents === (agents ?? found.agents) && found.same?.()) {
+      found.until = now + keep[part];
+      found.read = found.read.then(read =>
+        read.ok ? { ...read, data: { ...read.data, at: new Date(now).toISOString() } } : read,
+      );
+      return found.read;
+    }
+    const entry: Kept = {
+      ...{ until: Number.POSITIVE_INFINITY, last: now + most[part], agents: agents ?? found?.agents },
+      read: this.command(root, part).then(
+        ({ sources, ...read }) => {
+          // Who is there may be known the next time.
+          const whole = read.ok && (part === 'work' || read.data.boards.agents_read);
+          const stood = whole && sources && standing(sources, now);
+          if (sources && stood) entry.same = () => standing(sources) === stood;
+          return read;
+        },
+        (error: unknown): Read => ({ ok: false, why: error instanceof Error ? error.message : String(error) }),
+      ),
+    };
     this.kept.set(key, entry);
-    void read.then(({ ok }) => {
+    void entry.read.then(({ ok }) => {
       entry.until = ok ? Date.now() + keep[part] : 0;
     });
-    return read;
+    return entry.read;
   }
 
-  private async command(root: string, part: Part): Promise<Read> {
+  private async command(root: string, part: Part): Promise<Read & { sources?: string[] }> {
     const tool = await this.tool();
     if (!('de' in tool)) return { ok: false, why: `the tool is not usable (${tool.why})` };
     const done = await run(tool.de, ['fleet', 'progress', '--json', '--only', part, '--root', root]);
@@ -89,6 +121,7 @@ export class WorkCommand {
     const raw = JSON.parse(done.stdout);
     return {
       ok: true,
+      sources: raw.sources,
       data: work.parse({ ...raw, outcomes: raw.outcomes ?? [], loose: raw.loose ?? [], boards: raw.boards ?? empty }),
     };
   }

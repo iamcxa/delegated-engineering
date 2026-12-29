@@ -343,21 +343,26 @@ test('the workspace panels are the watcher, with its bilingual title, the DE pan
     ['zh-TW', '流程編輯器', '開啟流程編輯器'],
     ['en-US', 'Workflow editor', 'Open workflow editor'],
   ]) {
+    let removed = 0;
+    const modules: Record<string, object> = {
+      './client/messages': messages,
+      './client/panel': { WatcherPanel: () => null },
+      './client/flow.tsx': { FlowPanel: () => null },
+      './client/work/panel.tsx': { WorkPanel: () => null },
+      './client/work/words.ts': workWords,
+      './client/work/pill.tsx': { addPill: () => () => removed++ },
+      './client/work/stopped.ts': { watch: { start: () => () => removed++ } },
+    };
     const module = {} as { default: (client: object) => () => void };
     compileFunction(outputText, ['exports', 'require', 'navigator'], { filename })(
       module,
       (name: string) => {
-        if (name === './client/messages') return messages;
-        if (name === './client/panel') return { WatcherPanel: () => null };
-        if (name === './client/flow.tsx') return { FlowPanel: () => null };
-        if (name === './client/work/panel.tsx') return { WorkPanel: () => null };
-        if (name === './client/work/words.ts') return workWords;
+        if (name in modules) return modules[name];
         throw new Error(`Unexpected import ${name}`);
       },
       { language },
     );
     const titles = new Map<string, Parameters<PluginTranslationRuntime['resolve']>[0]>();
-    let removed = 0;
     const stop = module.default({
       addWorkspacePanel: (registration: { id: string; title: Parameters<PluginTranslationRuntime['resolve']>[0] }) => {
         titles.set(registration.id, registration.title);
@@ -384,7 +389,7 @@ test('the workspace panels are the watcher, with its bilingual title, the DE pan
       runtime.dispose();
     }
     stop();
-    assert.equal(removed, 4);
+    assert.equal(removed, 6);
   }
 });
 

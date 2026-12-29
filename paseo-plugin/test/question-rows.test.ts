@@ -44,6 +44,8 @@ async function rowsOf(
 ) {
   // Those he took away.
   const taken = new Set<string>();
+  // What cannot go on.
+  const stuck: Record<'agents' | 'others' | 'pieces', { id: string }[]> = { agents: [], others: [], pieces: [] };
   let round: whose.Round = { waits: questions, others: [], sent: [] };
   // What the provider keeps between two drawings, and what it does after one.
   const refs: { current: unknown }[] = [];
@@ -130,6 +132,10 @@ async function rowsOf(
     '../../shared/away.ts': away,
     './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
     './pieces.ts': { usePieces: () => ({ his: [] }) },
+    './stuck.tsx': {
+      ...{ useStuck: () => stuck, useOthersNeed: () => [], OthersNeed: nothing, StuckCard: nothing },
+      StoppedRow: ({ row }: { row: { id: string } }) => `stopped ${row.id}`,
+    },
     './calling.tsx': {
       ...{ Arrives: 'Arrives', useNew: () => [] },
       CallingCount: ({ count }: { count: number }) => `waiting ${count}`,
@@ -201,6 +207,7 @@ async function rowsOf(
       for (const id of ids) taken.add(id);
     },
     leave: (id: string) => taken.delete(id),
+    stuck,
     asked: () => (waiting as { useAsked: () => view.Asked }).useAsked(),
     states: (asked: view.Asked) => view.piecesOf(work, everywhere, asked).map(({ state }) => state),
     round: () => round,
@@ -446,6 +453,20 @@ test('every row that counted down stays on the card until all of them fold toget
   assert.deepEqual(folding, ['folds', 'Q1', 'folds', 'Q2', 'folds', 'Q3', 'Q4']);
   t.mock.timers.tick(350);
   assert.deepEqual(idsAfter(['Q1', 'Q2', 'Q3'], []), ['Q4']);
+});
+
+test('what is stuck leads before every question, and an agent of others stands with their questions', async () => {
+  const shown = await rowsOf([row, twin]);
+  const leads = () => shown.page().includes('first: answerOne Q41');
+  assert.equal(leads(), true);
+  shown.stuck.others.push({ id: 'far' });
+  assert.deepEqual([leads(), shown.page().includes('stopped far')], [true, true]);
+  for (const kind of ['agents', 'pieces'] as const) {
+    shown.stuck[kind].push({ id: 'near' });
+    assert.equal(leads(), false, kind);
+    assert.equal(numberIn(shown.page(), 'waiting'), 2, 'it is no question');
+    shown.stuck[kind].pop();
+  }
 });
 
 test('it calls him for as long as a question waits, and not for the row of one he answered', async t => {

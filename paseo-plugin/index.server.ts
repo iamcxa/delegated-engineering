@@ -233,7 +233,7 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
         .catch(error => console.error('An answer that did not arrive could not be noted', error));
     return found;
   });
-  server.handle(workRead, async ({ workspaceId, open = [] }, context) => {
+  server.handle(workRead, async ({ workspaceId, open = [], agents }, context) => {
     const [project] = await rootsOf(context, workspaceId, false);
     if (!project) return { work: null, why: null };
     // Without his answers the work itself can still be shown.
@@ -241,8 +241,8 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
       .read()
       .catch(() => ({ given: [] }));
     // The receipt of one that went out lately is worth looking for.
-    if (given.some(row => row.state === 'sent' && Date.now() - row.due < 5 * 60_000)) work.forget(project.root);
-    const read = await work.read(project.root);
+    if (given.some(row => row.state === 'sent' && Date.now() - row.due < 5 * 60_000)) work.lookAgain(project.root);
+    const read = await work.read(project.root, agents);
     if (!read.ok) return { work: null, why: read.why };
     const data = forScreen(read.data, [...open, ...given.map(row => row.key)]);
     const questions = await withPictures(data.boards.questions);

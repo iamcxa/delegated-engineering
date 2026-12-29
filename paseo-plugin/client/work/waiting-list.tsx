@@ -18,14 +18,16 @@ import { questionThing } from '../../shared/away.ts';
 import { AwayCount } from './away.tsx';
 import { useIsTaken, useTaking } from './taking.tsx';
 import { useNeeding } from './needing.tsx';
+import { OthersNeed, StoppedRow, StuckCard, useOthersNeed, useStuck } from './stuck.tsx';
 import { usePieces } from './pieces.ts';
 import { belongsTo } from './view.ts';
 import { asItIs, isGone, isUnread, placed, roundOf, type Round, type Seen } from './whose.ts';
 import type { Say, Word } from './words.ts';
 
-// `counted`, `leaving`: see below. `unread`: those that waited when their board was last read, and it cannot be read now.
-type Drawn = Round & { counted: Set<string>; leaving: Set<string>; unread: Question[] };
-const RoundContext = createContext<Drawn | null>(null);
+// `counted`, `leaving`: see below. `over`: the pointer is over the pane. `unread`: those that waited when their board was
+// last read, and it cannot be read now.
+type Held = Round & { counted: Set<string>; leaving: Set<string>; over: RefObject<boolean>; unread: Question[] };
+const RoundContext = createContext<Held | null>(null);
 export const RoundCarrier = RoundContext.Provider;
 export function useRound() {
   const round = useContext(RoundContext);
@@ -96,11 +98,8 @@ export function RoundProvider({
   const left = new Set([...now.waits, ...now.others].map(({ key }) => key));
   const folds = stays === 'fold' && !still;
   const leaving = new Set(folds ? [...counted.current].filter(key => !left.has(key)) : []);
-  return (
-    <RoundContext.Provider value={{ ...round, counted: counted.current, leaving, unread }}>
-      {children}
-    </RoundContext.Provider>
-  );
+  const held = { ...round, counted: counted.current, leaving, over, unread };
+  return <RoundContext.Provider value={held}>{children}</RoundContext.Provider>;
 }
 
 // The questions a step can wait for: each makes its step his to move, until he has answered it. An answer that did not
@@ -108,7 +107,7 @@ export function RoundProvider({
 // answer, or he wrote back without an option and the agent is at it; so they neither wait for him nor are answered, and
 // the word says how that stands.
 export function useAsked() {
-  const { work } = useScreen();
+  const { stopped = [], work } = useScreen();
   const reachOf = useReach();
   const { unread = [] } = useContext(RoundContext) ?? {};
   const isTaken = useIsTaken();
@@ -118,6 +117,7 @@ export function useAsked() {
   const told = new Set<string>();
   const asks = new Set<string>();
   const gone = new Set<string>();
+  const halted = new Map(stopped.map(row => [row.id, row] as const));
   for (const row of waits) {
     const { given, reach } = reachOf(row);
     if (isGone(work, row) && !isBack(row, given)) gone.add(row.key);
@@ -133,6 +133,7 @@ export function useAsked() {
     // Those of these steps that wait for him.
     rowsOf: (steps: Of[]) =>
       waits.filter(({ key }) => asks.has(key) && steps.some(step => step.questions.includes(key))),
+    halted,
     pressed: useNeeding().told,
     dropped: new Set(all.filter(isTaken).map(({ key }) => key)),
     // Whether he took away what it asked him; and whether he answered all of it.
@@ -292,10 +293,13 @@ export function firstRows<Row>(rows: Row[], must: (row: Row) => boolean) {
   return rows.filter(row => wanted.includes(row) || more.includes(row));
 }
 
-// The one to begin with: the first that he can answer, his own before those of others.
+// The one to begin with: the first that he can answer, his own before those of others. What is stuck comes before all of
+// them.
 function useLead() {
   const { waits, others } = useRound();
   const reach = useReach();
+  const { agents, pieces } = useStuck();
+  if (agents.length || pieces.length) return undefined;
   return [...waits, ...others].find(row => standingOf(row, reach(row)) === 'open');
 }
 // What stands over the questions that are not of what the panel shows, and that there is none of its own.
@@ -362,6 +366,8 @@ export function WaitingCard() {
   const { waits, others } = useRound();
   const lead = useLead();
   const words = useOthersWords();
+  const stuck = useStuck().others;
+  const lacking = useOthersNeed();
   const needs = usePieces().his.filter(({ state }) => state === 'needs').length;
   const fresh = useNew([...waits, ...others].map(({ key }) => key));
   // A row that he answered may still stand there; it does not call him.
@@ -369,6 +375,7 @@ export function WaitingCard() {
   const calls = waits.some(row => !['held', 'told', 'over'].includes(standingOf(row, reach(row))));
   return (
     <View style={{ gap: 12 }}>
+      <StuckCard />
       <Asks
         testID="work-waits"
         rows={waits}
@@ -395,11 +402,14 @@ export function WaitingCard() {
           </Words>
         )}
       </Asks>
-      {others.length > 0 && (
-        <Asks testID="work-others" rows={others} lead={lead}>
+      {others.length + stuck.length + lacking.length > 0 && (
+        <Asks testID="work-others" rows={others} lead={lead} foot={<OthersNeed pieces={lacking} />}>
           <View style={{ marginBottom: 4 }}>
             <Heading name={words.head} count={others.length} />
           </View>
+          {stuck.map(row => (
+            <StoppedRow key={row.id} row={row} />
+          ))}
         </Asks>
       )}
     </View>

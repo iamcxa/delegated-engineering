@@ -89,7 +89,7 @@ export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?
   const away = useAwayFoot(thing);
   const goThere = () => {
     open(null);
-    show(id);
+    show?.(id);
   };
   return (
     <PopView
@@ -102,7 +102,7 @@ export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?
       }
       tools={
         <View style={{ flexDirection: 'row' }}>
-          {!(place.kind === 'work' && place.unit.id === id) && !away && (
+          {show && !(place.kind === 'work' && place.unit.id === id) && !away && (
             <IconButton
               act="only"
               look="small"
