@@ -272,6 +272,7 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
   const page = async (write?: true | string) => {
     const focus: unknown[][] = [];
     const { WorkView } = (await compiled('work-view.tsx', {
+      './live.ts': { useLive: () => () => false },
       ...entry,
       './work-box.tsx': {
         useWorkBox: (...args: unknown[]) => {

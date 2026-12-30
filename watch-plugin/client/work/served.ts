@@ -18,5 +18,5 @@ export function servedBy(work: Work, row: Row, card?: string | null) {
   const bet = held?.bet ?? outcome?.bets.find(entry => entry.id === row.bet);
   const loose = work.loose.find(entry => entry.key === (card ?? row.pieces?.[0]));
   const piece = held?.piece ?? loose;
-  return { outcome, bet, piece: piece && nameOf(piece) };
+  return { outcome, bet, piece: piece && nameOf(piece), untried: piece?.state === 'untried' };
 }

@@ -1,4 +1,5 @@
 import { PiecePrompt } from './piece-ask.tsx';
+import { useLive } from './live.ts';
 import { useWorkBox } from './work-box.tsx';
 import { View } from 'react-native';
 import type { Purpose } from '../../shared/work.ts';
@@ -18,10 +19,10 @@ import { lineNames, pieceAsPop } from './progress.tsx';
 import { CoursePart, StepRow } from './purpose.tsx';
 import { Section } from './section.tsx';
 import { useKept } from './stack.tsx';
-import { signOf, usePieceStands } from './stands.tsx';
+import { signOf, usePieceStands, type Stands } from './stands.tsx';
 import { reportOf } from './step.tsx';
 import { TimelinePart } from './timeline.tsx';
-import { lineOfPiece, piecesOf, type Piece } from './view.ts';
+import { lineOfPiece, movesOf, piecesOf, type Piece } from './view.ts';
 import { AskBlock, useAsked } from './waiting-list.tsx';
 import { Quiet } from './who.tsx';
 
@@ -83,15 +84,29 @@ function useWorkFoot(
   return box ? { act: null, above: box } : ask;
 }
 
-function useCurrent({ steps, unit }: Piece) {
+function useCurrent({ steps, unit, state }: Piece, { asks, halted }: ReturnType<typeof useAsked>) {
   const { say } = useScreen();
-  const current = steps.find(s => s.state === 'working') ?? steps.find(s => !isOver(s.state)) ?? steps.at(-1);
+  const live = useLive();
+  const { newest } = movesOf(
+    steps.filter(step => !halted?.has(step)),
+    asks,
+  );
+  const current = newest ?? steps.find(s => !isOver(s.state)) ?? steps.at(-1);
   const number =
     current && unit.kind === 'purpose'
       ? say('stepNumber', { n: steps.indexOf(current) + 1, all: steps.length })
       : undefined;
   const description = number && current && [number, nameOf(current)].join(' ');
-  return { current, description, report: current && reportOf(current) };
+  const moving = state === 'moving' && current;
+  const summary =
+    moving && [description, live(current) ? say('runningNow') : say('working')].filter(Boolean).join(' · ');
+  return { current, summary, description: !moving && description, report: current && reportOf(current) };
+}
+
+function currentStands(stands: Stands, { summary, current }: ReturnType<typeof useCurrent>) {
+  if (!summary || !current) return stands;
+  const more = stands.more.filter(bit => bit !== nameOf(current) && bit !== current.note);
+  return { ...stands, state: summary, more };
 }
 
 // Everything about one piece of work, from any page: where it stands, what waits for him, why it is done, its steps and
@@ -118,7 +133,9 @@ export function WorkView({
   const { state, steps, unit } = piece;
   const { row } = unit;
   const at = lineOfPiece(work, piece);
-  const { current, description, report } = useCurrent(piece);
+  const progress = useCurrent(piece, asked);
+  const { current, description, report } = progress;
+  const stands = currentStands(pieceStands(piece), progress);
   const inNeed = useNeedIn()(piece);
   const over = isOver(unit.state);
   const waits = asked.rowsOf(steps);
@@ -151,7 +168,7 @@ export function WorkView({
       }}
     >
       <NowPart
-        stands={away ? { state: say('tookAway'), when: away.when, more: [] } : pieceStands(piece)}
+        stands={away ? { state: say('tookAway'), when: away.when, more: [] } : stands}
         placement={!away && at ? say(lineNames[at.line]) : undefined}
         sign={!away && state !== 'moving' && signOf(state, 14)}
         done={state === 'done' && unit.state === 'done'}

@@ -14,6 +14,7 @@ export function restAfter(rest: Rest, more: boolean, direction: number): Rest {
 type Pull = { clientY: number; pointerId: number; currentTarget: { setPointerCapture?: (id: number) => void } };
 function Handle({ count, rest, turn }: { count: number; rest: Rest; turn: (direction: number) => void }) {
   const { colors, phone, say } = useScreen();
+  const lift = rest === 'shut' ? (phone ? 24 : 14) : 0;
   const start = useRef<number | undefined>(undefined);
   const pulled = useRef(false);
   const events = {
@@ -52,7 +53,7 @@ function Handle({ count, rest, turn }: { count: number; rest: Rest; turn: (direc
         {
           position: 'absolute',
           alignSelf: 'center',
-          top: 0,
+          top: -lift,
           width: 90,
           height: phone ? 44 : 32,
           zIndex: 2,
@@ -62,7 +63,9 @@ function Handle({ count, rest, turn }: { count: number; rest: Rest; turn: (direc
         } as ViewStyle
       }
     >
-      <View style={{ width: 40, height: 4, borderRadius: 2, marginTop: 7, backgroundColor: colors.foregroundMuted }} />
+      <View
+        style={{ width: 40, height: 4, borderRadius: 2, marginTop: 7 + lift, backgroundColor: colors.foregroundMuted }}
+      />
     </Pressable>
   );
 }
@@ -105,7 +108,7 @@ function drawerStyle(
   content: number,
   height: number,
 ) {
-  const header = phone ? 65 : 51;
+  const header = phone ? 65 : 53;
   const limit = Math.max(header + 55, Math.floor(height / 3));
   const more = content + header > limit;
   const rest = choice ?? (width < 400 ? 'shut' : 'open');
@@ -135,7 +138,7 @@ function useDrawerRows(length: number, arrival: number, limit: number, header: n
       return next;
     });
   const top = ends[arrival - 1] ?? 0;
-  const hidden = top < offset || ends[arrival] > offset + visible;
+  const hidden = top < offset - 1 || ends[arrival] > offset + visible + 1;
   const reveal = () => scroll.current?.scrollTo({ y: top, animated: false });
   const openHeight = header + wholeRows(ends.slice(0, length), limit - header);
   return { scroll, move, locate, hidden, reveal, resize, openHeight };
@@ -193,7 +196,7 @@ export function Card({
         }}
       >
         {any && <Handle count={count} rest={rest} turn={turn} />}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: phone ? 44 : 30 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: phone ? 44 : 32 }}>
           <Title count={count} fresh={fresh > 0} shut={!any || shut} />
           <View style={{ flex: 1 }}>
             {shut ? (

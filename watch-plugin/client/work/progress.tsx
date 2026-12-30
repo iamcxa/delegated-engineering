@@ -190,7 +190,13 @@ function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<strin
   const first = rows[0]?.unit;
   if (!first) return null;
   const reason = line === 'waiting' && stands(rows[0]).state;
-  const preview = [pieceNumber(first.row), nameOf(first.row), typeof reason === 'object' ? reason?.text : reason]
+  const unchecked = line === 'today' && goal(rows[0]).untried && say('untried');
+  const preview = [
+    pieceNumber(first.row),
+    nameOf(first.row),
+    typeof reason === 'object' ? reason?.text : reason,
+    unchecked,
+  ]
     .filter(Boolean)
     .join(' ');
   return (

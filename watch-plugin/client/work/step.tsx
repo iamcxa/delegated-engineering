@@ -1,6 +1,8 @@
 import { View } from 'react-native';
-import { Small } from './rows.tsx';
-import { Words } from './parts.tsx';
+import type { ReactNode } from 'react';
+import { Icon } from '@getpaseo/plugin/client/ui';
+import { Small, type Bit } from './rows.tsx';
+import { Words, useScreen, type Tone } from './parts.tsx';
 import { lasted, long } from './model.ts';
 import { useLive } from './live.ts';
 import { useWorkBox } from './work-box.tsx';
@@ -10,7 +12,6 @@ import { isOver, nameOf, pieceTitle, type Found } from './model.ts';
 import { HeldBy } from './page-parts.tsx';
 import { NeedPart } from './need.tsx';
 import { useNeedIn, useShownState } from './needing.tsx';
-import { useScreen } from './parts.tsx';
 import { stepAsPop } from './purpose.tsx';
 import { signOf, useStepStands } from './stands.tsx';
 import { TimelinePart } from './timeline.tsx';
@@ -20,11 +21,54 @@ import { Mild, Quiet } from './who.tsx';
 export const reportOf = ({ detail, percent }: Found['step']) =>
   percent !== null && [`${percent}%`, detail].filter(Boolean).join(' ');
 
-function timeOfStep(step: Found['step'], at: string, say: ReturnType<typeof useScreen>['say']) {
-  return step.started && lasted(step.started, step.ended ?? at, say);
+function StepState({
+  sign,
+  state,
+  running,
+  words,
+}: {
+  sign: ReactNode;
+  state: Parameters<typeof signOf>[0];
+  running: boolean;
+  words: Bit;
+}) {
+  const { colors, say } = useScreen();
+  const tone: Tone = running || state === 'done' ? 'success' : 'plain';
+  const borderColor =
+    tone === 'success' ? colors.statusSuccess : state === 'stuck' ? colors.statusDanger : colors.foregroundMuted;
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        alignSelf: 'flex-start',
+        gap: 5,
+        borderRadius: 14,
+        borderColor,
+        borderWidth: 1,
+        paddingHorizontal: 9,
+        paddingVertical: 1,
+      }}
+    >
+      {state === 'done' ? <Icon name="Check" size={14} color={borderColor} /> : sign}
+      <View style={{ flexShrink: 1 }}>
+        <Small bits={[running ? say('runningNow') : words]} as="note" tone={tone} />
+      </View>
+    </View>
+  );
 }
-function resultOf(step: Found['step']) {
-  return step.note ?? step.line.at(-1)?.notes.at(-1)?.text ?? step.news;
+
+function stepDetails(step: Found['step'], at: string, say: ReturnType<typeof useScreen>['say'], more: Bit[]) {
+  const over = isOver(step.state);
+  const result = step.line.at(-1)?.notes.at(-1)?.text ?? step.note ?? step.news;
+  const time = step.started && lasted(step.started, step.ended ?? at, say);
+  const duration = time && say(over ? 'stageTook' : 'elapsedNow', { time });
+  const estimate = step.estimate != null && say('stepEstimate', { time: long(step.estimate, say) });
+  const timing = [duration, estimate].filter(Boolean).join(' · ');
+  const reported = result && say('reported', { what: result });
+  const details = more.filter(b => b !== result && b !== reported && b !== duration);
+
+  return { timing, result: reported && more.includes(reported) ? reported : result, details };
 }
 
 // All that is known of one step of a piece of work.
@@ -44,21 +88,17 @@ export function StepView({ found }: { found: Found }) {
   const name = pieceTitle(row);
   const inNeed = needIn({ unit, steps: [step] });
   const index = unit.row.steps.findIndex(({ id }) => id === step.id);
-  const over = isOver(step.state);
-  const result = resultOf(step);
+  const running = shown === 'working' && live(step);
   const state = shown === 'waiting' && restIn([step]) ? 'resting' : shown;
-  const sign = state === 'working' && !live(step) ? null : signOf(state, 14);
-  const time = timeOfStep(step, work.at, say);
+  const sign = state === 'working' && !running ? null : signOf(state, 14);
+  const { timing, result, details } = stepDetails(step, work.at, say, stands.more);
   return (
     <PopView
       title={nameOf(step)}
       quiet={
         <View style={{ gap: 8, marginTop: 8 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-            {sign}
-            <Small bits={[live(step) ? say('runningNow') : stands.state, reportOf(step)]} as="note" tone="plain" />
-          </View>
-          {result && <Words>{result}</Words>}
+          <StepState sign={sign} running={running} state={state} words={stands.state} />
+          {result && <Words tone={state === 'stuck' ? 'danger' : 'plain'}>{result}</Words>}
           <Quiet wrap>
             <HeldBy by={step.by} />
             <Mild
@@ -71,14 +111,9 @@ export function StepView({ found }: { found: Found }) {
               }}
               style={{ flexShrink: 9, minWidth: phone ? 64 : 104 }}
             />
+            {timing && <Mild mark="clock" after={timing} />}
           </Quiet>
-          <Small
-            bits={[
-              time && say(over ? 'stageTook' : 'elapsedNow', { time }),
-              step.estimate != null && say('stepEstimate', { time: long(step.estimate, say) }),
-              ...stands.more.filter(b => b !== result && b !== (over && time && say('stageTook', { time }))),
-            ]}
-          />
+          <Small bits={[reportOf(step), ...details]} />
         </View>
       }
       above={ask.above}
