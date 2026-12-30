@@ -14,10 +14,10 @@ A question, an activity and an output each have a number on their board, and a t
 
 ## Decision
 
-**Words:** Captain, 2026-12-29, yes to the name and to the numbers, and in a second answer yes to storing the list of numbers (private decision record).
+**Words:** Captain, 2026-12-29, yes to the name and to the numbers, and in a second answer yes to storing the list of numbers. On 2026-12-30 he ruled that the name is the English word (private decision record).
 
 **Options considered:**
-- the panel is called 艦橋 (Bridge), and it keeps a list of which talk has which number (chosen)
+- the panel is called Bridge, and it keeps a list of which talk has which number (chosen)
 - it keeps the name DE, and a talk stays without a number
 - a number is counted anew at every read
 
@@ -26,7 +26,7 @@ A question, an activity and an output each have a number on their board, and a t
 **Protects:**
 - `paseo-plugin/server/talk-numbers.ts` — gives a number once and never again, and never lets a fault hide a talk
 
-**The name.** Bridge is the name of this panel alone: on its tab and on its button. The plugin's ID stays `watcher-activity` and the panel's stays `work`, so an installed copy and its settings go on. ADR 0006 and 0010 use the name for what is the Fleet panel now.
+**The name.** Bridge is the name of this panel alone: on its tab and on its button, in the Chinese interface too. The plugin's ID stays `watcher-activity` and the panel's stays `work`, so an installed copy and its settings go on. ADR 0006 and 0010 use the name for what is the Fleet panel now.
 
 **What is stored.** `talk-numbers.json` in `~/.local/state/delegated-engineering/pane/` on the host, readable by the host's user alone: the ID of each talk and its number, and nothing of what was said. `talk-numbers.json.last` beside it holds the highest number given and is written first. After a loss the list also holds the time from which it counts again. While the list is written, a `.new` file stands beside it for a moment, and a `.lock-` file of each host that wants to write. A host that sees the `.lock-` file of another running one gives no number and tries again at the next read. However long a host stops while it writes, nobody writes meanwhile; the file of one that no longer runs is removed. A host is known by its process number alone. So when one crashes while it writes and another program gets that number, no new talk gets a number until that program ends. He can end that sooner without losing a number: delete the `.lock-` file with that process number in its name, and leave the other two files. A talk gets its number when the panel first lists it, in the order of asking, from one count for all projects of the host. It keeps it after the record drops the talk, and no other talk gets it. No `de` command reads the list.
 
