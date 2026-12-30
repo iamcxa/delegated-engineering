@@ -179,7 +179,7 @@ class CodeChecks(unittest.TestCase):
                 self.write_copies(left, right)
                 self.check(0, base, self.commit())
 
-    def test_rewrites_and_moves_do_not_add_copies(self):
+    def test_rewrites_pass_but_moving_a_copy_to_another_file_is_refused(self):
         self.write(".code-checks.json", settings("jscpd"))
         old = copy_block("old")
         self.write_copies(surrounded_copy("a", old), surrounded_copy("b", old))
@@ -194,7 +194,7 @@ class CodeChecks(unittest.TestCase):
                                   surrounded_copy("b", replacement))
                 if moved:
                     self.write("c.py", surrounded_copy("c", replacement))
-                self.check(0, base, self.commit())
+                self.check(int(moved), base, self.commit())
 
     def test_editing_an_old_pair_does_not_pay_for_more_copies_of_its_old_text(self):
         self.write(".code-checks.json", settings("jscpd"))
@@ -236,7 +236,7 @@ class CodeChecks(unittest.TestCase):
                 self.write_copies(new_left, new_right)
                 self.check(expected, base, self.commit())
 
-    def test_copy_growth_counts_lines_per_file_and_spends_moves_once(self):
+    def test_copy_growth_counts_lines_per_file_including_moved_copies(self):
         self.write(".code-checks.json", settings("jscpd"))
         old, unrelated, new = map(copy_block, ("old", "yy", "nn"))
         for tag, body in zip("abcdef", (old, old, copy_block("cc"), copy_block("dd"), unrelated, unrelated), strict=True):
@@ -246,7 +246,7 @@ class CodeChecks(unittest.TestCase):
             ("copy over unique lines", {"e": [], "c": new, "d": new}, 1),
             ("two additions", {"e": [], "g": old, "h": old}, 1),
             ("one addition", {"e": [], "g": old}, 1),
-            ("one move", {"a": [], "g": old}, 0),
+            ("one move", {"a": [], "g": old}, 1),
             ("move and addition", {"a": [], "g": old, "h": old}, 1),
             ("removal", {"e": []}, 0),
         )
@@ -264,6 +264,23 @@ class CodeChecks(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         paths = re.findall(r"(?m)^([^:\n]+):\d+ duplicate ([^:\n]+):\d+ ", result.stdout)
         self.assertEqual([set(pair) for pair in paths], [{"a.py", "c.py"}])
+
+    def test_shared_lines_with_a_removed_pair_do_not_offset_a_new_pair(self):
+        def block(name, size, shared):
+            own = [f"{name}_{i} = build_{name}(alpha_{name}, beta_{name}, gamma_{name}, delta_{name}, {i})"
+                   for i in range(size - len(shared))]
+            return own[:2] + shared + own[2:]
+
+        self.write(".code-checks.json", settings("jscpd"))
+        for size, shared in ((5, [""]), (6, ["", "else_value = None"])):
+            with self.subTest(size=size):
+                old, new = block("old", 12, shared), block("fresh", size, shared)
+                for tag, body in zip("abcd", (old, old, [], []), strict=True):
+                    self.write(f"{tag}.py", surrounded_copy(tag, body))
+                base = self.commit()
+                for tag, body in zip("abcd", ([], [], new, new), strict=True):
+                    self.write(f"{tag}.py", surrounded_copy(tag, body))
+                self.check(1, base, self.commit())
 
     def test_nested_shellcheck_configuration_is_not_source(self):
         self.write(".code-checks.json", settings("shellcheck"))

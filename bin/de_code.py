@@ -7,7 +7,6 @@ import subprocess
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 from fnmatch import fnmatchcase
-from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
@@ -202,44 +201,21 @@ def copied_lines(pairs, text):
             covered[path].update(enumerate(text[path][start - 1:end], start))
     return covered
 
-def spend_moves(donors, added, gain):
-    moved = Counter()
-    for path, (loss, available) in donors.items():
-        credit = Counter(islice((added & available).elements(), min(loss, gain - moved.total())))
-        donors[path] = loss - credit.total(), available - credit
-        moved += credit
-        added -= credit
-    return moved
-
-def new_copy_lines(old, new, before, after, moved):
+def new_copy_lines(old, new, before, after):
     aligned = {head + offset: base + offset for base, head, size in
                SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks()
                for offset in range(1, size + 1)}
     fresh = after.keys() - {line for line in after if aligned.get(line) in before}
-    for line in sorted(fresh):
-        if moved[after[line]]:
-            fresh.remove(line)
-            moved[after[line]] -= 1
     return fresh, after.keys() - aligned.keys()
 
 def copy_faults(old, new, base_files, head_files, renames):
     old_paths = {path for pair in old for path, _, _ in pair}
     origins = {path: renames.get(path, path) for pair in new for path, _, _ in pair}
-    destinations = {base: head for head, base in renames.items()}
     old_text = {path: [line.strip() for line in base_files.get(path, b"").splitlines()]
                 for path in old_paths.union(origins.values())}
     new_text = {path: [line.strip() for line in head_files.get(path, b"").splitlines()]
-                for path in origins.keys() | {destinations.get(path, path) for path in old_paths}}
+                for path in origins}
     before, after = copied_lines(old, old_text), copied_lines(new, new_text)
-
-    donors = {}
-    for path, lines in sorted(before.items()):
-        head_path = destinations.get(path, path)
-        now = after.get(head_path, {})
-        loss = len(lines) - len(now)
-        if loss > 0:
-            removed = Counter(old_text[path]) - Counter(new_text[head_path])
-            donors[path] = loss, removed & (Counter(lines.values()) - Counter(now.values()))
 
     fresh = {}
     for path, lines in sorted(after.items()):
@@ -248,9 +224,7 @@ def copy_faults(old, new, base_files, head_files, renames):
         gain = len(lines) - len(had)
         if gain < COPY_MIN_LINES:
             continue
-        moved = spend_moves(donors, Counter(lines.values()) - Counter(had.values()), gain)
-        if gain - moved.total() >= COPY_MIN_LINES:
-            fresh[path] = new_copy_lines(old_text[origin], new_text[path], had, lines, moved)
+        fresh[path] = new_copy_lines(old_text[origin], new_text[path], had, lines)
 
     for pair in sorted(new):
         ranks = []
