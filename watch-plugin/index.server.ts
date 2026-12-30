@@ -45,7 +45,7 @@ import {
 } from './server/follow-ups.ts';
 import { followAsk, followBack, followDraft, followLook, followRead } from './shared/follow-up.ts';
 import { discussionRead } from './shared/discussion.ts';
-import { workRead } from './shared/work.ts';
+import { hasLeft, workRead } from './shared/work.ts';
 import { pictureRead } from './shared/picture.ts';
 import { pictureOf, withPictures } from './server/pictures.ts';
 import { askedOf } from './server/asked.ts';
@@ -361,30 +361,34 @@ export default function contribute(server: PluginServerContext) {
       rows: all.rows.map(row => ({ ...row, talk: entries.find(({ id }) => row.kind === 'talk' && id === row.key) })),
     };
   };
-  // What the records say of a thing that he takes away. What he puts back may be gone from them, so that is told as it
-  // stood when he took it away.
-  const aboutThing = async (thing: Thing, root: string) => {
-    if (thing.kind === 'talk') {
-      const failed = workTalks.list(root).find(t => t.id === thing.key && t.state === 'failed');
-      if (failed) return aboutTalk(failed, numbers.of([failed])[failed.id]);
-      const read = await talks.read(root);
-      const talk = read.ok ? read.data.entries?.find(({ id }) => id === thing.key) : undefined;
-      return talk && aboutTalk(talk, numbers.of([talk])[talk.id]);
-    }
-    const read = await work.boards(root);
-    if (!read.ok) throw new Error('The boards cannot be read');
-    return thing.kind === 'question' ? aboutQuestion(read.data, thing) : aboutPiece(read.data, thing);
+  const recordedTalk = async (key: string, root: string) => {
+    const failed = workTalks.list(root).find(t => t.id === key && t.state === 'failed');
+    if (failed) return aboutTalk(failed, numbers.of([failed])[failed.id]);
+    const read = await talks.read(root);
+    const talk = read.ok ? read.data.entries?.find(entry => entry.id === key) : undefined;
+    return talk && aboutTalk(talk, numbers.of([talk])[talk.id]);
+  };
+  const awayTarget = async (store: TakenAway, thing: Thing, root: string, back: boolean) => {
+    const before = back ? store.lastOf(thing)?.target : undefined;
+    if (thing.kind === 'talk') return { found: back ? before : await recordedTalk(thing.key, root), ids: [] };
+
+    // Put back what was taken away, even if it left the board. The notice follows the holder at delivery.
+    const now = await freshWork(root);
+    const current = thing.kind === 'question' ? aboutQuestion(now, thing) : aboutPiece(now, thing);
+    const holders = new Set([before?.agent, current?.agent]);
+    const ids = [...holders].filter((id): id is string => !!id && !hasLeft(now.boards, id));
+    return { found: back ? before : current, ids };
   };
   server.handle(awayRead, ({ workspaceId }, context) => awayIn(context, workspaceId));
   server.handle(awayDo, async ({ workspaceId, kind, key, asked, act, press }, context) => {
     const [project] = await rootsOf(context, workspaceId);
     if (!project) throw new Error('No project for this workspace');
     const thing = { kind, key, asked };
-    const before = takenAway(context).lastOf(thing)?.target;
-    const found = act === 'back' ? before : await aboutThing(thing, project.root);
+    const store = takenAway(context);
+    const { found, ids } = await awayTarget(store, thing, project.root, act === 'back');
     if (!found) throw new Error('No such thing on record');
-    const send = await senders.forPress(context, found.agent);
-    const { refused } = await takenAway(context).act({ ...found, project: project.root }, act, press, send);
+    const send = await senders.forPress(context, ...ids);
+    const { refused } = await store.act({ ...found, project: project.root }, act, press, send);
     return { ...(await awayIn(context, workspaceId)), refused };
   });
   server.handle(awayLook, async ({ workspaceId, press }, context) => {

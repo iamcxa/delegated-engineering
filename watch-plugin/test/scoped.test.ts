@@ -8,7 +8,7 @@ import { DeTool } from '../server/de.ts';
 import { DiscussionCommand } from '../server/discussion.ts';
 import { WorkCommand } from '../server/work.ts';
 import { boxOf, giveAnswer, holdFor, readAnswers } from '../shared/answer.ts';
-import { awayDo, questionThing } from '../shared/away.ts';
+import { awayDo, awayRead, pieceThing, questionThing, talkThing, type AllTaken } from '../shared/away.ts';
 import { followAsk } from '../shared/follow-up.ts';
 import { needTell } from '../shared/need.ts';
 import { stopUpdates } from '../shared/stops.ts';
@@ -30,12 +30,16 @@ async function host(t: TestContext) {
     starts: { [board]: at(0) },
     people: { [agent]: { name: 'Gardener', seat: null, workspaceId: workspace } },
   });
-  for (const read of ['boards', 'fresh'] as const)
-    t.mock.method(WorkCommand.prototype, read, async () => ({ ok: true, data: work }));
+  const cached = structuredClone(work);
+  t.mock.method(WorkCommand.prototype, 'boards', async () => ({ ok: true, data: cached }));
+  t.mock.method(WorkCommand.prototype, 'fresh', async () => ({ ok: true, data: work }));
   t.mock.method(DeTool.prototype, 'tool', async () => ({ de: '/garden/de' }));
-  t.mock.method(DiscussionCommand.prototype, 'read', async () => ({ ok: false, why: 'empty' }));
+  const talk = { agent, id: 'garden', asked: at(1), said: 'More water?', answer: null, state: 'chat' };
+  t.mock.method(DiscussionCommand.prototype, 'read', async () => ({ ok: true, data: { entries: [talk] } }));
   const calls = new Map<unknown, (input: object | null, context: object) => Promise<unknown>>();
   const sent: string[] = [];
+  const recipients: string[] = [];
+  const hidden = new Set<string>();
   const reads: string[] = [];
   function session(name: string, signal?: AbortSignal, visible = true) {
     const check = () => {
@@ -60,11 +64,13 @@ async function host(t: TestContext) {
             current: () => null,
             refresh: async () => {
               check();
-              return visible;
+              if (name !== 'service' && hidden.has(id)) throw new Error('Access denied');
+              return visible && id in work.boards.agents;
             },
             send: async () => {
               check();
               sent.push(name);
+              recipients.push(id);
             },
           };
         },
@@ -104,7 +110,27 @@ async function host(t: TestContext) {
     press: 'pot',
   };
   const aim = { workspaceId: workspace, where: onWork(work, ticket), agent, talk: null, language: 'en' };
-  return { call, listen, flush, reads, give, aim, row };
+  const things = { piece: pieceThing(aim.where.piece), question: questionThing(row), talk: talkThing(talk.id) };
+  const last = async () => ((await call(awayRead, { workspaceId: workspace })) as AllTaken).rows[0];
+  const move = (kind: 'piece' | 'question', id: string) => {
+    work.boards.agents[id] = work.boards.agents[agent];
+    (kind === 'piece' ? ticket : row).by = id;
+  };
+  return {
+    call,
+    listen,
+    flush,
+    reads,
+    give,
+    aim,
+    row,
+    things,
+    last,
+    move,
+    recipients,
+    hidden,
+    agents: work.boards.agents,
+  };
 }
 
 test('membership uses the current caller after the cache expires', async t => {
@@ -154,4 +180,70 @@ test('an owner-only RPC cannot spend the service permission to send', async t =>
   await assert.rejects(call(giveAnswer, give, true, false), Error);
   assert.deepEqual(((await call(readAnswers, {})) as { given: unknown[] }).given, []);
   assert.deepEqual(await flush(), []);
+});
+
+for (const kind of ['piece', 'question'] as const) {
+  test(`putting a ${kind} back tells its current holder even while the cached board names the first`, async t => {
+    const { call, things, move, flush, last, recipients, agents } = await host(t);
+    const target = { workspaceId: workspace, ...things[kind] };
+    await call(awayDo, { ...target, act: 'away', press: 'away' });
+    await flush();
+    move(kind, 'second');
+    if (kind === 'question') delete agents[agent];
+    await call(awayDo, { ...target, act: 'back', press: 'back' });
+    await flush();
+    assert.deepEqual(recipients, [agent, 'second']);
+    assert.equal((await last()).state, 'sent');
+  });
+}
+
+test('another handover during the hold needs a new press and the retry tells the newest holder', async t => {
+  const { call, things, move, flush, last, recipients } = await host(t);
+  const target = { workspaceId: workspace, ...things.piece };
+  await call(awayDo, { ...target, act: 'away', press: 'away' });
+  await flush();
+  move('piece', 'second');
+  await call(awayDo, { ...target, act: 'back', press: 'back' });
+  move('piece', 'third');
+  await flush();
+  assert.equal((await last()).state, 'failed');
+  assert.deepEqual(recipients, [agent]);
+  await call(awayDo, { ...target, act: 'back', press: 'retry' });
+  await flush();
+  assert.deepEqual(recipients, [agent, 'third']);
+  assert.equal((await last()).state, 'sent');
+});
+
+for (const kind of ['talk', 'question', 'piece'] as const)
+  test(`a ${kind} with a deleted agent can be taken away and put back with write permission alone`, async t => {
+    const { call, things, agents, flush, last } = await host(t);
+    delete agents[agent];
+    for (const act of ['away', 'back']) {
+      const input = { workspaceId: workspace, ...things[kind], act, press: act };
+      await assert.rejects(call(awayDo, input, false), Error);
+      assert.notEqual((await last())?.act, act);
+      await call(awayDo, input);
+      assert.deepEqual(await flush(), []);
+      const row = await last();
+      assert.equal(row.act, act);
+      assert.equal(row.state, kind === 'talk' ? 'sent' : 'gone');
+    }
+  });
+
+test('a hidden holder blocks the act even when the former holder is visible', async t => {
+  const { call, things, move, hidden, flush, last, recipients } = await host(t);
+  const target = { workspaceId: workspace, ...things.piece };
+  hidden.add(agent);
+  const away = { ...target, act: 'away', press: 'away' };
+  await assert.rejects(call(awayDo, away), Error);
+  assert.equal(await last(), undefined);
+  hidden.clear();
+  await call(awayDo, away);
+  await flush();
+  move('piece', 'second');
+  hidden.add('second');
+  await assert.rejects(call(awayDo, { ...target, act: 'back', press: 'back' }), Error);
+  await flush();
+  assert.equal((await last()).act, 'away');
+  assert.deepEqual(recipients, [agent]);
 });
