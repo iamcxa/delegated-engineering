@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from 'react';
 import { useScreen } from './parts.tsx';
 import { hasRegister } from './register.ts';
+import { parentWords } from './halts.ts';
+import { useAsked } from './waiting-list.tsx';
 import { watch } from './stopped.ts';
-import { placedSteps, labelled } from './whose.ts';
+import { placedSteps, labelled, inConversation } from './whose.ts';
 import { ChatButton } from './who.tsx';
 import { Row, Dot } from './rows.tsx';
 import { calledOf } from './model.ts';
@@ -19,19 +21,28 @@ function unmatched(work: Work, workers: Set<string>, owner: string) {
 export function Unregistered() {
   const { work, say, place, incomplete, old } = useScreen();
   const mine = place.kind === 'mine' ? place.whose : undefined;
+  const { quiet, agents } = useAsked();
+  const pending = quiet.filter(row => !row.unit && (mine ? inConversation(mine, row.id) : place.kind === 'all'));
   const candidates =
     mine?.workers && !incomplete && !old && hasRegister(work) ? unmatched(work, mine.workers, mine.id) : [];
-  const running = () => candidates.filter(id => watch.isRunning(id)).join('\n');
+  const running = () =>
+    [
+      ...new Set([
+        ...pending.map(row => row.id),
+        ...candidates.filter(id => watch.isRunning(id) && !agents.some(a => a.id === id)),
+      ]),
+    ].join('\n');
   const ids = useSyncExternalStore(watch.hear, running, running);
   if (!ids) return null;
   return ids.split('\n').map(id => {
-    const name = calledOf(work, id, say) ?? id;
+    const stop = pending.find(row => row.id === id);
+    const name = calledOf(work, id, say) ?? stop?.name ?? id;
     return (
       <Row
         key={id}
         title={name}
         lead={<Dot />}
-        bits={[say('unregistered')]}
+        bits={stop ? [parentWords(stop, work.at, say), say('noPieceYet')] : [say('unregistered')]}
         act={
           <ChatButton
             by={id}

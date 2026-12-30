@@ -1,3 +1,4 @@
+import { parentLines } from './halts.ts';
 import { PieceControls, canMove, usePendingPiece } from './piece-controls.tsx';
 import { loadOf } from './record-words.ts';
 import { hasRegister } from './register.ts';
@@ -50,7 +51,7 @@ export function PieceRow({ piece, active, bet }: PieceProps) {
         testID={`work-unit-${unit.id}`}
         id={id}
         title={nameOf(unit.row)}
-        bits={message ? [message] : [missed, news, ...asBits(stands(piece)), bet]}
+        bits={message ? [message] : [missed, news, ...parentLines(piece, work.at, say), ...asBits(stands(piece)), bet]}
         pop={pop}
         lineEnd={wide || message ? 'beside' : 'below'}
         act={canMove(work, record) && <PieceControls row={record} />}
@@ -64,7 +65,7 @@ function showMoving({ state, unit }: Piece) {
   return state === 'moving' || (unit.record?.place === 'doing' && ['his', 'lost'].includes(state));
 }
 function BoardRow({ piece, active, bet, news, missed }: PieceProps & { news: Bit; missed: Bit }) {
-  const { say } = useScreen();
+  const { say, work } = useScreen();
   const stands = usePieceStands()(piece);
   const { unit, state } = piece;
 
@@ -90,7 +91,7 @@ function BoardRow({ piece, active, bet, news, missed }: PieceProps & { news: Bit
       lead={active ? <PieceNumber unit={unit} /> : undefined}
       tone={['his', 'lost', 'needs'].includes(state) ? 'his' : 'muted'}
       title={nameOf(unit.row)}
-      bits={[inNeed?.failure, missed, news, ...asBits(stands), bet]}
+      bits={[inNeed?.failure, missed, news, ...parentLines(piece, work.at, say), ...asBits(stands), bet]}
       sign={signOf(state)}
       act={state === 'needs' && inNeed && !inNeed.away && mayTell(inNeed.need) && <AskMe row inNeed={inNeed} />}
       pop={pop}
@@ -110,7 +111,12 @@ function Halted({ piece }: { piece: Piece }) {
       testID={`work-unit-${piece.unit.id}`}
       lead={<PieceNumber unit={piece.unit} />}
       title={nameOf(piece.unit.row)}
-      bits={[{ text: say(permission ? 'haltPermission' : 'haltError'), tone: 'his' }, when, label]}
+      bits={[
+        { text: say(permission ? 'haltPermission' : 'haltError'), tone: 'his' },
+        when,
+        label,
+        ...parentLines(piece, work.at, say),
+      ]}
       sign={!phone && signOf('halted')}
       to={phone ? false : 'right'}
       pop={pieceAsPop(piece)}
@@ -134,7 +140,7 @@ export function PieceNumber({ unit }: { unit: Piece['unit'] }) {
   );
 }
 function QuietPiece({ piece, missed }: { piece: Piece; missed: Bit }) {
-  const { say } = useScreen();
+  const { say, work } = useScreen();
   const { unit } = piece;
   const stands = usePieceStands()(piece);
   const news = useNews(unit.row.board, unit.id);
@@ -148,6 +154,7 @@ function QuietPiece({ piece, missed }: { piece: Piece; missed: Bit }) {
       title={nameOf(unit.row)}
       bits={[
         ask.status || missed || news,
+        ...parentLines(piece, work.at, say),
         stands.state,
         unit.kind === 'purpose' && silent ? stepLine(piece.steps, silent, say) : stands.who,
       ]}
@@ -476,6 +483,7 @@ export function ProgressPart() {
           {say('limitAll', { n: by.size - Number(by.has('')) })}
         </Words>
       )}
+      <Unregistered />
       {[...by].map(([id, rows]) => (
         <Block key={id} agent={id ? (calledOf(work, id, say) ?? say('notPlaced')) : say('noOneOwns')} pieces={rows} />
       ))}
@@ -483,9 +491,21 @@ export function ProgressPart() {
   );
 }
 
+function movingTimes(
+  piece: Piece,
+  current: Piece['steps'][number] | undefined,
+  live: ReturnType<typeof useLive>,
+  screen: ReturnType<typeof useScreen>,
+) {
+  const { work, say } = screen;
+  if (piece.quiet?.length) return parentLines(piece, work.at, say);
+  const at = current?.updated ?? lastOf(piece.unit);
+  return [current && live(current) ? say('runningNow') : say('noMove', { time: ago(at, work.at, say) })];
+}
 function useMoving(piece: Piece, extra: Bit[]) {
   const { unit, steps } = piece;
-  const { say, work } = useScreen();
+  const screen = useScreen();
+  const { say, work } = screen;
   const { asks, halted } = useAsked();
   const { newest, stuck, held } = movesOf(
     steps.filter(step => !halted.has(step)),
@@ -505,15 +525,13 @@ function useMoving(piece: Piece, extra: Bit[]) {
           true,
         )
       : undefined;
-  const at = current?.updated ?? lastOf(unit);
-  const time = current && live(current) ? say('runningNow') : say('noMove', { time: ago(at, work.at, say) });
   const end = current?.eta;
   const eta = end && Date.parse(end) > Date.parse(work.at) ? ago(work.at, end, say) : undefined;
   const report = current?.percent != null && `${current.percent}%`;
   const bits = [
     ...extra,
     number,
-    time,
+    ...movingTimes(piece, current, live, screen),
     [report, eta && say('stepLeft', { time: eta })].filter(Boolean).join(say('comma')),
     ids && (newest && !unit.record ? say('alsoWaits', { ids }) : `${ids} ${say('waiting')}`),
     !n && current?.news,

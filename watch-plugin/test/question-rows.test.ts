@@ -14,7 +14,7 @@ import * as answers from '../shared/answer.ts';
 import type { Given } from '../shared/answer.ts';
 import { work, type Question } from '../shared/work.ts';
 import { compiled, textReader } from './compiled.ts';
-import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
+import { accepted, agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
 const read = textReader(['label', 'title', 'tools', 'children', 'foot']);
 
@@ -75,6 +75,7 @@ async function rowsOf(
       ...{ Words: 'Words', Press: 'Press', Arrow: nothing, keyOf: nothing, useSight: nothing, softGround: nothing },
       useScreen: () => ({ colors: {}, say, work, place, wide: true }),
     },
+    './stopped.ts': { useProjectWorkspaces: () => new Set([workspace]) },
     './halts.ts': await import('../client/work/halts.ts'),
     './model.ts': model,
     './reach.ts': reaches,
@@ -96,7 +97,7 @@ async function rowsOf(
         },
         lostOf: () => lost,
         ...{ of: (question: Question) => standsOf(question).given, here: work.boards.questions, held: [] },
-        ...{ pressedOf: nothing, leftOf: () => 5000, give: nothing, takeBack: nothing },
+        ...{ pressedOf: nothing, leftOf: () => 5000, give: accepted, takeBack: nothing },
         unsavedOf: nothing,
         boxOf: nothing,
       }),

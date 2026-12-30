@@ -26,5 +26,11 @@ export function useOpenAgent(workspaceId: string, compact: boolean) {
   const covered = compact || tab?.paneId === null;
   const beside = !covered && tab?.panelId === 'paseo/agent' ? focused : undefined;
   const reveal = covered ? () => layout.explorer.hide() : undefined;
-  return { id, live: live ?? undefined, beside, reveal };
+  return {
+    id,
+    conversation: tab?.panelId === 'paseo/file' ? id : focused,
+    live: live ?? undefined,
+    beside,
+    reveal,
+  };
 }

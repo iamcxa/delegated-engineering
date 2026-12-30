@@ -11,7 +11,7 @@ import type { Given } from '../shared/answer.ts';
 import type { Question } from '../shared/work.ts';
 import * as away from '../shared/away.ts';
 import { compiled, textReader } from './compiled.ts';
-import { agent, at, question, workOf } from './work-harness.ts';
+import { accepted, agent, at, question, workOf } from './work-harness.ts';
 
 const { reachIn } = reaches;
 
@@ -56,7 +56,12 @@ const noAway = { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: ()
 const questionWork = (questions: Question[]) => workOf({ questions, people: { [agent]: { name: null, seat: null } } });
 const openAnswer = (nothing: () => null) => ({
   useReach: () => () => ({ reach: 'open' }),
-  useAnswering: () => ({ draftOf: () => 'Dark', pickOf: () => '', lostOf: nothing, give: nothing }),
+  useAnswering: () => ({
+    draftOf: () => 'Dark',
+    pickOf: () => '',
+    lostOf: nothing,
+    give: accepted,
+  }),
 });
 
 test('what he typed last is saved when the pane closes, and once', async t => {
@@ -230,14 +235,26 @@ async function popUpOf(
   draft = '',
   pressed?: reaches.Reach,
   lost = false,
-  seated?: boolean,
+  seated?: boolean | 'elsewhere',
 ) {
   const work = workOf({
     questions: [row],
     people:
-      seated === undefined ? { [agent]: { name: null, seat: null }, other: { name: 'Other', seat: 'paint' } } : {},
+      seated === undefined
+        ? { [agent]: { name: null, seat: null }, other: { name: 'Other', seat: 'paint', workspaceId: row.workspace } }
+        : {},
     agents: seated
-      ? { other: { name: 'Painter', seat: 'paint', created: null, parent: null, ticket: null, task: null } }
+      ? {
+          other: {
+            name: 'Painter',
+            workspaceId: seated === 'elsewhere' ? 'elsewhere' : row.workspace,
+            seat: 'paint',
+            created: null,
+            parent: null,
+            ticket: null,
+            task: null,
+          },
+        }
       : undefined,
   });
   const reach = pressed ?? reachIn(work, row, given);
@@ -245,6 +262,7 @@ async function popUpOf(
   const shared = {
     react: { useState: (value: unknown) => [value, nothing], useEffect: nothing },
     'react/jsx-runtime': jsx,
+    './stopped.ts': { useProjectWorkspaces: () => new Set([row.workspace]) },
     './parts.tsx': {
       ...{ Words: 'Words', softGround: nothing },
       useScreen: () => ({ colors: {}, say: (key: string) => key, work, place: {} }),
@@ -450,9 +468,9 @@ test('a press nobody knows about yet shows with its words, wherever the question
 
 type Way = { question: Question; ways: string[] };
 // What is said of the answers he sent, with these answers at the host; `answer`: he answers one from here, which `arrives` or not.
-async function saidOf(kept: Given[], records: Question[], arrives = true) {
+async function saidOf(kept: Given[], records: Question[], arrives = true, missing = false) {
   const nothing = () => {};
-  const none = { given: arrives ? [] : kept, drafts: {}, now: 0, refused: !arrives };
+  const none = { missing, given: arrives ? [] : kept, drafts: {}, now: 0, refused: !arrives };
   const held: unknown[] = [];
   let next = 0;
   const react = {
@@ -497,11 +515,25 @@ async function saidOf(kept: Given[], records: Question[], arrives = true) {
   })) as { useWays: () => Way[] };
   return {
     ways: () => useWays().map(({ question, ways }) => [question, ...ways]),
-    answer: (row: Question) => answering().give(row, { choice: null, words: 'As dark as you can' }),
+    answer: (row: Question, after?: () => void) =>
+      answering().give(row, { choice: null, words: 'As dark as you can' }, undefined, after),
     here: () => answering().here,
     see: (row: Question) => answering().see(row),
   };
 }
+
+test('only advance after the host confirms the recipient is still present', async () => {
+  for (const missing of [false, true]) {
+    const row = question();
+    const { answer } = await saidOf([], [row], true, missing);
+    let advanced = false;
+    answer(row, () => {
+      advanced = true;
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(advanced, !missing);
+  }
+});
 
 test('what is said of an answer is of the question he answered, never a later one with its key, and none of another project', async () => {
   const first = question();
@@ -1370,7 +1402,7 @@ test('a failed preset stops showing on the page and progress row when the stop o
 });
 
 test('a deleted asker offers copy and only offers hand-over with a seated agent', async () => {
-  for (const seated of [true, false]) {
+  for (const seated of [true, false, 'elsewhere'] as const) {
     const shown = await popUpOf(
       'WaitingView',
       question(),
@@ -1381,7 +1413,7 @@ test('a deleted asker offers copy and only offers hand-over with a seated agent'
       seated,
     );
     assert.ok(shown.includes('work-copy'));
-    assert.equal(shown.includes('work-hand'), seated);
+    assert.equal(shown.includes('work-hand'), seated === true);
   }
 });
 test('a lost clarification can only be copied, a lost answer can be handed over', async () => {

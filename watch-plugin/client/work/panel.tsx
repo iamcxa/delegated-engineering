@@ -30,9 +30,10 @@ import { isChinese, sayIn, words } from './words.ts';
 import { lineOf, whoseOf } from './whose.ts';
 
 function Retry({ retry }: { retry: () => void }) {
-  const { say } = useScreen();
+  const { say, width } = useScreen();
   return (
     <IconButton
+      alone={!!width && width < 350}
       testID="work-retry"
       act="retry"
       look="end"
@@ -42,7 +43,7 @@ function Retry({ retry }: { retry: () => void }) {
     />
   );
 }
-function Notice({ retry, talks }: { retry: () => void; talks?: Talks }) {
+export function Notice({ retry, talks }: { retry: () => void; talks?: Talks }) {
   const { work, say, colors, old } = useScreen();
   const problem = noticeOf(work, say, !!old);
   const message = problem || (talks && (talks.why !== null || talks.failed.length) && say('talksUnread'));
@@ -306,7 +307,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
     wide,
     phone: layout.compact,
     beside: shown.agent.beside,
-    conversation: shown.agent.id,
+    conversation: shown.agent.conversation,
     workspaceId,
     line,
     off,

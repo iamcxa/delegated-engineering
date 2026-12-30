@@ -132,6 +132,7 @@ async function host(t: TestContext) {
     hidden,
     agents: work.boards.agents,
     cached: cached.boards,
+    fresh: work.boards,
   };
 }
 
@@ -202,14 +203,32 @@ for (const seated of [false, true])
     );
   });
 
+test('an asker deleted after the kept read leaves a recoverable answer on the first press', async t => {
+  const { call, flush, give, agents, cached } = await host(t);
+  delete agents[agent];
+  assert.ok(cached.agents[agent]);
+  const reply = (await call(giveAnswer, give)) as { missing?: boolean };
+  assert.equal(reply.missing, true);
+  assert.deepEqual(await flush(), []);
+  assert.equal(((await call(readAnswers, {})) as { given: Given[] }).given[0].state, 'gone');
+});
+
+test('a seated agent in a different project cannot receive the hand-over', async t => {
+  const { call, give, agents, cached } = await host(t);
+  agents.other = cached.agents.other = { ...agents[agent], workspaceId: 'far', seat: 'paint' };
+  delete agents[agent];
+  delete cached.agents[agent];
+  await assert.rejects(call(giveAnswer, { ...give, to: 'other' }));
+});
+
 test('a hidden asker or incomplete list never offers a hand-over', async t => {
-  const { call, flush, give, agents, hidden, cached } = await host(t);
+  const { call, flush, give, agents, hidden, cached, fresh } = await host(t);
   hidden.add(agent);
   await assert.rejects(call(giveAnswer, give));
   hidden.clear();
   delete agents[agent];
   delete cached.agents[agent];
-  cached.agents_read = false;
+  fresh.agents_read = cached.agents_read = false;
   await assert.rejects(call(giveAnswer, give));
   assert.deepEqual(await flush(), []);
   assert.deepEqual(((await call(readAnswers, {})) as { given: Given[] }).given, []);

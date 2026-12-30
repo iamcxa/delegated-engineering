@@ -1,3 +1,4 @@
+import type { Halt } from './halts.ts';
 import type { Activity, Deliverable, Question, Step, Work } from '../../shared/work.ts';
 import {
   calledOf,
@@ -104,7 +105,7 @@ export type State =
   // He took away what it asked him, and its agent has not gone on yet.
   | 'dropped'
   | 'resting';
-export type Piece = { unit: Unit; state: State; steps: Step[]; waiting?: boolean };
+export type Piece = { unit: Unit; state: State; steps: Step[]; quiet?: Halt[]; waiting?: boolean };
 // The questions a step can wait for, by their keys: those without his answer, those of them whose asker is gone, those
 // he answered while the records still say that they wait, and those whose answer is still being noted.
 export type Asked = { asks: Set<string>; gone?: Set<string>; told?: Set<string>; noted?: Map<string, unknown> } & {
@@ -114,6 +115,7 @@ export type Asked = { asks: Set<string>; gone?: Set<string>; told?: Set<string>;
   dropped?: Set<string>;
   rests?: Map<string, unknown>;
   // The agents that cannot go on.
+  quiet?: Halt[];
   halted?: Map<Step, unknown>;
   agents?: { unit?: Unit; step?: Step }[];
 };
@@ -205,7 +207,8 @@ export function piecesOf(work: Work, place: Place, asked: Asked): Piece[] {
   return units
     .map(unit => {
       const steps = stepsIn(unit);
-      return { unit, state: stateOf(work, unit, asked), steps, waiting: askedBy(steps, asked.asks).length > 0 };
+      const quiet = asked.quiet?.filter(stop => stop.unit?.id === unit.id);
+      return { unit, state: stateOf(work, unit, asked), steps, quiet, waiting: askedBy(steps, asked.asks).length > 0 };
     })
     .sort((a, b) => Date.parse(lastOf(b.unit)) - Date.parse(lastOf(a.unit)));
 }

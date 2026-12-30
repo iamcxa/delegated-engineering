@@ -8,7 +8,7 @@ import type { Entry, opened as Opened, turnedTo as TurnedTo, wentOn as WentOn } 
 import * as talking from '../client/work/talking.ts';
 import { madeIn } from '../client/work/view.ts';
 import { sayIn } from '../client/work/words.ts';
-import { compiled, textReader } from './compiled.ts';
+import { compiled, textReader, paneHooks } from './compiled.ts';
 import { agent, at, loneOf, purposeOf, stepOf, workOf } from './work-harness.ts';
 
 const react = { createContext: () => ({}) };
@@ -391,4 +391,52 @@ test('the way back stands eight pixels below the filter', async () => {
     './answering.tsx': { useReach: () => null },
   })) as { Aside: (props: object) => { props: { style: { marginTop?: number } } } };
   assert.equal(Aside({ stack: [{ pop: { kind: 'asks' } }] }).props.style.marginTop, 8);
+});
+
+test('a late answer receipt cannot close the page opened since the press', async () => {
+  const hooks = paneHooks();
+  const { useStack } = (await compiled('stack.tsx', {
+    react: hooks.react,
+    './parts.tsx': { keyOf: (pop: Pop) => pop.kind },
+  })) as typeof import('../client/work/stack.tsx');
+  const draw = () => {
+    hooks.begin();
+    return useStack(1, { current: 0 });
+  };
+  draw().open({ kind: 'asks' });
+  const { goOn, open } = draw();
+  open({ kind: 'work', id: 'new' });
+  goOn(null, false);
+  assert.equal(draw().stack.at(-1)?.pop.kind, 'work');
+});
+
+test('hovering a timeline time leaves it relative like its neighbours', async () => {
+  const hooks = paneHooks();
+  const work = workOf();
+  const say = sayIn(true);
+  const { Moment } = (await compiled('pulse.tsx', {
+    react: hooks.react,
+    'react/jsx-runtime': jsx,
+    'react-native': { Pressable: 'Pressable' },
+    './parts.tsx': { Words: 'Words', useScreen: () => ({ work, say }) },
+    './model.ts': model,
+  })) as { Moment: (props: object) => { props: { onHoverIn?: () => void } } };
+  const draw = () => {
+    hooks.begin();
+    return Moment({ at: at(55) });
+  };
+  draw().props.onHoverIn?.();
+  assert.deepEqual(textReader()(draw()), [model.whenOf(at(55), work.at, say)]);
+});
+
+test('a narrow read notice leaves room for the register name beside retry', async () => {
+  const work = workOf({}, { issues: [{ kind: 'register' }] });
+  const { Notice } = (await compiled('panel.tsx', {
+    'react/jsx-runtime': jsx,
+    'react-native': { View: 'View' },
+    './parts.tsx': { Words: 'Words', useScreen: () => ({ work, colors: {}, say: sayIn(true), width: 310 }) },
+    './acts.tsx': { IconButton: ({ alone }: { alone: boolean }) => (alone ? 'icon' : 'full') },
+    './notices.ts': await import('../client/work/notices.ts'),
+  })) as { Notice: (props: object) => unknown };
+  assert.deepEqual(textReader()(Notice({})), ['有 1 份紀錄讀不到：工作紀錄', 'icon']);
 });

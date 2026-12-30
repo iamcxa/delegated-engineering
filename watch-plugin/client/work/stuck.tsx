@@ -13,7 +13,7 @@ import { pieceAsPop, PieceNumber } from './progress.tsx';
 import { Row } from './rows.tsx';
 import { useCalled } from './stands.tsx';
 import { watch, type Stopped } from './stopped.ts';
-import { blockedStep, byProgram, reasonOf, whyOf, wordsOf, type Halt } from './halts.ts';
+import { parentLines, blockedStep, byProgram, reasonOf, whyOf, wordsOf, type Halt } from './halts.ts';
 import type { Step } from '../../shared/work.ts';
 import type { Say } from './words.ts';
 import type { Piece } from './view.ts';
@@ -159,6 +159,7 @@ export function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
       reason={(!program || reason !== title) && <Reason icon="TriangleAlert" text={reason} />}
       bits={[
         say('blockedFor', { time }),
+        ...parentLines(piece, work.at, say),
         handling && who ? say('handling', { name: who }) : who,
         kind === 'purpose' && stepLine(piece.steps, step, say),
         stepSource(step, ask.status, say),

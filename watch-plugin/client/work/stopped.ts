@@ -49,10 +49,13 @@ export const watch = {
   },
 };
 
-// Those of the project of this workspace.
+export function useProjectWorkspaces(workspaceId: string) {
+  const project = useWorkspace(workspaceId, workspace => workspace.projectId);
+  const peers = useWorkspaces({ where: ({ projectId }) => !!project && projectId === project });
+  return new Set([workspaceId, ...peers.map(({ id }) => id)]);
+}
 export function useStopped(workspaceId: string) {
   const rows = useSyncExternalStore(watch.hear, watch.now, watch.now);
-  const project = useWorkspace(workspaceId, workspace => workspace.projectId);
-  const near = new Set(useWorkspaces({ where: ({ projectId }) => projectId === project }).map(({ id }) => id));
+  const near = useProjectWorkspaces(workspaceId);
   return rows.filter(row => near.has(row.workspaceId));
 }

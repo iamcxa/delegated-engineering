@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import contribute from '../index.server.ts';
 import type { Stopped } from '../client/work/stopped.ts';
-import { agent as fullId, at } from './work-harness.ts';
+import { agent as fullId, at, workOf, loneOf } from './work-harness.ts';
 
-import { whyOf } from '../client/work/halts.ts';
+import { whyOf, stopsOf } from '../client/work/halts.ts';
 import { sayIn } from '../client/work/words.ts';
 
 const minute = 60_000;
@@ -104,7 +104,8 @@ async function host(t: TestContext, initial: object[], fault?: 'send' | 'list' |
     reads: () => reads,
     lookups: () => lookups,
     missed: <T extends { id: string }>(agent: T) => changes.set(agent.id, agent),
-    rows: () => rows,
+    all: () => rows,
+    rows: () => rows.filter(row => !row.parent?.waiting),
     connect: async (
       refresh: (id: string) => Promise<unknown> = async () => ({}),
       record?: (value: Stopped[]) => void,
@@ -200,6 +201,28 @@ test('a permission without a parent carries its short request or command', async
   assert.equal(whyOf(h.rows()[0], say), say('runCommand'));
   assert.equal(h.rows()[0].command?.length, 160);
   assert.equal(h.sent.length, 0);
+});
+
+test('a worker waits quietly at its piece before and after the parent notice', async t => {
+  const h = await host(t, [child, parent]);
+  await h.connect();
+  const ticket = loneOf('T1', 'working', { by: child.id });
+  const work = workOf({ tickets: [ticket] });
+  const read = () => stopsOf(work, h.all());
+  await h.tick(2 * minute);
+  assert.equal(h.all().length, 1);
+  const { parentWords } = await import('../client/work/halts.ts');
+  assert.deepEqual([read().agents.length, read().halted.size], [0, 0]);
+  const [early] = read().quiet;
+  assert.equal(early.unit?.row, ticket);
+  assert.equal(parentWords(early, at(2), sayIn(true)), '等 Bakery 允許 · 2 分鐘');
+  assert.equal(parentWords({ ...early, why: 'error' }, at(2), sayIn(true)), '出錯停了 · 2 分鐘');
+  await h.tick(minute);
+  const [unplaced] = stopsOf(workOf(), h.all()).quiet;
+  assert.equal(unplaced.unit, undefined);
+  assert.equal(parentWords(unplaced, at(5), sayIn(true)), '等 Bakery 允許 · 5 分鐘 · 通知 Bakery 了');
+  await h.tick(10 * minute);
+  assert.deepEqual([read().agents.length, read().quiet.length, h.sent.length], [1, 0, 1]);
 });
 
 const permissionNotice = [

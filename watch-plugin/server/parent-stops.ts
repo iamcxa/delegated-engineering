@@ -142,12 +142,21 @@ export class ParentStops {
       if (why === 'error' && !this.failures.has(id)) this.failures.set(id, { since, detail: row.detail });
       const parentId = agent.labels?.['paseo.parent-agent-id'];
       const parent = parentId && this.check(group, parentId, agents.get(parentId), api, again, ready);
-      if (parentId && !parent) continue;
-      rows.push({ key: row.key, id, workspaceId, name, why, since, ...requestText(row), ...(parent && { parent }) });
+      const base = { key: row.key, id, workspaceId, name, why, since };
+      rows.push(
+        parentId && !parent
+          ? { ...base, parent: this.pending(group, parentId, agents.get(parentId)) }
+          : { ...base, ...requestText(row), ...(parent && { parent }) },
+      );
     }
     this.replaceClocks(clocks);
     if (this.due !== Infinity) this.timer = setTimeout(again, Math.max(1, this.due - Date.now()));
     return rows;
+  }
+
+  private pending(group: Stop[], id: string, agent?: Seen): Stopped['parent'] {
+    const sent = group.some(stop => this.notices.get(stop.key)?.state === 'sent');
+    return { id, name: agent?.title ?? null, failed: false, waiting: sent ? 'notified' : 'pending' };
   }
 
   private replaceClocks(clocks: Map<string, string>) {

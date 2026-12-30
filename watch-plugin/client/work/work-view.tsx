@@ -1,3 +1,4 @@
+import { parentLines } from './halts.ts';
 import { PiecePrompt } from './piece-ask.tsx';
 import { useLive } from './live.ts';
 import { useWorkBox } from './work-box.tsx';
@@ -178,7 +179,7 @@ export function WorkView({ whole, write }: { whole: Unit; steps?: boolean; write
         placement={!away && at ? say(lineNames[at.line]) : undefined}
         sign={!away && state !== 'moving' && signOf(state, 14)}
         done={state === 'done' && unit.state === 'done'}
-        more={[description, report]}
+        more={[description, report, ...parentLines(piece, work.at, say)]}
       >
         {!away && current?.note && state === 'moving' && <Words>{current.note}</Words>}
         {!away &&

@@ -7,6 +7,7 @@ import type { TestContext } from 'node:test';
 import { lone, purpose, step, type Question, type Step, type Work } from '../shared/work.ts';
 import { fleetTools, setEnv } from './fleet-harness.ts';
 
+export const accepted = (_q: Question, _a: unknown, _to?: string, after?: () => void) => after?.();
 export const workspace = `wks_${'a'.repeat(16)}`;
 export const agent = ['1'.repeat(8), '1111', '4111', '8111', '1'.repeat(12)].join('-');
 export const at = (minute: number) => new Date(Date.parse('2026-01-02T03:00:00Z') + minute * 60_000).toISOString();

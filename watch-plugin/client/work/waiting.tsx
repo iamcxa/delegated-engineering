@@ -1,3 +1,4 @@
+import { useProjectWorkspaces } from './stopped.ts';
 import { ChatButton } from './who.tsx';
 import { LaterNote } from './later.tsx';
 import { useState, type ReactNode } from 'react';
@@ -95,7 +96,10 @@ export function Nobody({ question, given, text }: { question: Question; given: G
   const goOn = useGoOn(question);
   const [handing, setHanding] = useState(false);
   const people = given.kind !== 'ask' && (question.waits || given.from) ? Object.entries(work.boards.agents) : [];
-  const others = people.filter(([id, agent]) => id !== question.by && agent.seat);
+  const near = useProjectWorkspaces(question.workspace);
+  const others = people.filter(
+    ([id, agent]) => id !== question.by && agent.seat && agent.workspaceId && near.has(agent.workspaceId),
+  );
   const words = given.choice === null ? given.said : (given.words ?? '');
   const hand = handing && others.length > 0;
   const what: Word =
@@ -362,7 +366,7 @@ function sizes(phone: boolean, selected: boolean) {
 }
 
 export function useSending(question: Question, shut: boolean, after?: () => void, prior?: Prior) {
-  const { say, phone } = useScreen();
+  const { say, phone, open } = useScreen();
   const { draftOf, pickOf, give } = useAnswering();
   const words = draftOf(question);
   const chosen = choiceOf(pickOf(question), words);
@@ -371,8 +375,13 @@ export function useSending(question: Question, shut: boolean, after?: () => void
   const choice = chosen === inOwnWords ? null : chosen;
   const both = !!question.by && !prior && !!words.trim();
   const send = () => {
-    give(question, { choice, words, change: prior?.at });
-    after?.();
+    give(
+      question,
+      { choice, words, change: prior?.at },
+      undefined,
+      after,
+      after ? undefined : () => open(asPop(question)),
+    );
   };
   const action = (() => {
     if (prior && !off) return say(choice ? 'instead' : 'replaceWords', { letter: chosen });

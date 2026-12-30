@@ -39,7 +39,7 @@ export function Pulse({ state, size = 12 }: { state: Step['state']; size?: numbe
   );
 }
 
-// How long ago something was; the exact time under the pointer or after a press.
+// How long ago something was; the exact time after a press.
 export function Moment({ at }: { at: string }) {
   const { say, work } = useScreen();
   const [exact, setExact] = useState(false);
@@ -47,8 +47,6 @@ export function Moment({ at }: { at: string }) {
     <Pressable
       testID="work-moment"
       accessibilityLabel={clock(at)}
-      onHoverIn={() => setExact(true)}
-      onHoverOut={() => setExact(false)}
       onBlur={() => setExact(false)}
       onPress={() => setExact(!exact)}
     >

@@ -94,7 +94,7 @@ export const giveAnswer = defineRpc({
   name: 'work.answer.give',
   input: pressed,
   // `refused`: another answer to it is on its way, and this one is his draft.
-  output: kept.extend({ refused: z.boolean() }),
+  output: kept.extend({ refused: z.boolean(), missing: z.boolean().optional() }),
 });
 // Asked when a press got no reply. `refused`: the host does not have it, and will not take it any more.
 export const lookForAnswer = defineRpc({

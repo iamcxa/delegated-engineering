@@ -121,15 +121,42 @@ export default function contribute(server: PluginServerContext) {
   server.handle(draftAnswer, ({ box, text }, context) => answers(context).draft(box, text));
   server.handle(takeAnswerBack, ({ id }, context) => answers(context).takeBack(id));
   // What he pressed, with the rest of it from the board.
-  const pressedOn = async ({ key, asked, answer, to, kind }: PressedOn, project?: { root: string }) => {
+  const pressedOn = async (
+    { key, asked, answer, to, kind }: PressedOn,
+    project?: { root: string },
+    context?: PluginHandlerContext,
+  ) => {
     const read = project && (await work.boards(project.root));
     if (!project || !read?.ok) throw new Error('The boards cannot be read');
     const pressed = answerTo(read.data, key, asked, answer, to);
     const { boards } = read.data;
-    const { by } = pressed.question;
+    const { question } = pressed;
+    const { by } = question;
+    if (to && context) {
+      const id = boards.agents[to]?.workspaceId;
+      if (!id || (id !== question.workspace && (await rootsOf(context, id))[0]?.root !== project.root))
+        throw new Error('No recipient in this project');
+    }
+
     // Only a complete server list can establish absence. A scoped lookup alone cannot.
     const asker = kind !== 'ask' && boards.agents_read && by && !(by in boards.agents) ? null : by;
     return { ...pressed, asker, boards, project: project.root };
+  };
+  const recipient = async (
+    context: PluginHandlerContext,
+    pressed: Awaited<ReturnType<typeof pressedOn>>,
+    to: string | null,
+  ) => {
+    const { project, question, asker } = pressed;
+    const by = to ? asker : question.by;
+    try {
+      return { send: await senders.forPress(context, by, to), missing: false };
+    } catch (error) {
+      if (to || !by) throw error;
+      const read = await work.fresh(project);
+      if (!read.ok || !read.data.boards.agents_read || by in read.data.boards.agents) throw error;
+      return { send: await senders.forPress(context), missing: true };
+    }
   };
   server.handle(giveAnswer, async (input, context) => {
     const { press } = input;
@@ -137,7 +164,8 @@ export default function contribute(server: PluginServerContext) {
       return answers(context).look(press, { ...input, choice: null, words: null, said: input.answer.words ?? '' });
     const still = answers(context).asItStood(input);
     const [root] = await rootsOf(context, input.workspaceId);
-    const { question, target, answer, boards, project, asker } = await pressedOn(input, root);
+    const pressed = await pressedOn(input, root, context);
+    const { question, target, answer, boards, project, asker } = pressed;
     const store = answers(context);
     const { kind, change } = input;
     const last = (await store.read()).given.find(row => boxOf(row) === boxOf(question));
@@ -156,12 +184,13 @@ export default function contribute(server: PluginServerContext) {
         { press, still, send },
       );
     }
-    const send = await senders.forPress(context, asker, input.to);
-    return store.give(target, { ...answer, kind }, prior => mayFollow(boards, question, last ?? prior), {
+    const { send, missing } = await recipient(context, pressed, input.to);
+    const result = await store.give(target, { ...answer, kind }, prior => mayFollow(boards, question, last ?? prior), {
       press,
       still,
       send,
     });
+    return { ...result, missing };
   });
   server.handle(lookForAnswer, async (input, context) => {
     const { press, key, asked, answer: own, to } = input;

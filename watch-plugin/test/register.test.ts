@@ -147,6 +147,7 @@ async function progress(w: Work) {
     './register.ts': await import('../client/work/register.ts'),
     './record-words.ts': await import('../client/work/record-words.ts'),
     './served.ts': await import('../client/work/served.ts'),
+    './halts.ts': await import('../client/work/halts.ts'),
     './pieces.ts': { usePieces: () => groups },
     './work-box.tsx': { useWorkAsk: () => ({}) },
     './following.tsx': { useNews: () => null },

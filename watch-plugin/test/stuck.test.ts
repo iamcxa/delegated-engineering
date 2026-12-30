@@ -358,6 +358,14 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
   return { cardRows, visits, blocks, rows, StoppedRow, progress, pages, ask, sent, rounds, undone, page };
 }
 
+test('a quiet permission stays at a silent piece without becoming a block', async () => {
+  const work = workOf({ tickets: [loneOf('T1', 'silent', { by: agent })] });
+  const parent = { name: 'Baker', waiting: 'pending', failed: false } as const;
+  const { progress, blocks } = await rowFixture(work, [{ ...stop(agent), parent }]);
+  assert.equal(blocks.count, 0);
+  assert.ok(progress().bits?.includes('等 Baker 允許 · 55 分鐘'));
+});
+
 test('all rows are reachable, conversations open for stops and reports open the piece', async () => {
   const tickets = [
     loneOf('T1', 'stuck', { by: 'a' }),

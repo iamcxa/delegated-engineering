@@ -155,7 +155,7 @@ export function useAsked() {
   const asks = new Set<string>();
   const gone = new Set<string>();
   const rests = new Map<string, Later>();
-  const { halted, agents } = stopsOf(work, stopped);
+  const { halted, agents, quiet } = stopsOf(work, stopped);
   const waitingForAgent = (given: Given | undefined, reach: Reach) => given?.kind === 'ask' && reach === 'held';
   waits.forEach(row => {
     const read = reachOf(row);
@@ -190,6 +190,7 @@ export function useAsked() {
       ),
     halted,
     agents,
+    quiet,
     pressed: useNeeding().told,
     dropped: new Set(all.filter(isTaken).map(({ key }) => key)),
     // Whether he took away what it asked him; and whether he answered all of it.

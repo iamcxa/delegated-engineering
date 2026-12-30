@@ -51,7 +51,7 @@ type Answering = {
   lostOf: (question: Asked) => boolean;
   // What he wrote or chose is not with the host yet, and is tried again.
   unsavedOf: (question: Asked) => boolean;
-  give: (question: Question, answer: Own, to?: string) => void;
+  give: (question: Question, answer: Own, to?: string, after?: () => void, missing?: () => void) => void;
   takeBack: (given: Given) => void;
   // The box he writes in.
   boxOf: (question: Asked) => Box;
@@ -301,7 +301,7 @@ export function AnsweringProvider({
     kept?.drafts,
   );
   useAway(flush);
-  const { goingOf, lostOf, press } = usePresses<Given, Timed<Kept>>(
+  const { goingOf, lostOf, press } = usePresses<Given, Timed<Kept> & { missing?: boolean; refused?: boolean }>(
     kept,
     ({ given }, box) => given.filter(row => nameOf(row) === box).map(row => idIn(box, row))[0],
   );
@@ -322,7 +322,7 @@ export function AnsweringProvider({
     readAt: kept?.since,
     here,
     see: question => setHere(without(nameOf(question))),
-    give: (question, { choice, words, ask, change }, to) => {
+    give: (question, { choice, words, ask, change }, to, after, missing) => {
       const { key, asked } = question;
       const box = nameOf(question);
       setHere(rows => [...without(box)(rows), question]);
@@ -345,6 +345,8 @@ export function AnsweringProvider({
           take: data => {
             take(data);
             askAgain();
+            if (data.missing) missing?.();
+            else if (!data.refused) after?.();
           },
           back: saved => {
             const put = saved ? show : type;

@@ -51,7 +51,8 @@ function findUnit(work: Work) {
 export function stopsOf(work: Work, stopped: Stopped[]) {
   const halted = new Map<Step, Halt>();
   const agents: Halt[] = [];
-  if (!stopped.length) return { agents, halted };
+  const quiet: Halt[] = [];
+  if (!stopped.length) return { agents, halted, quiet };
   const find = findUnit(work);
   for (const row of [...stopped].sort((a, b) => Number(a.why === 'error') - Number(b.why === 'error'))) {
     const agent: Halt = { ...row, ...find(row) };
@@ -60,10 +61,24 @@ export function stopsOf(work: Work, stopped: Stopped[]) {
       const name = work.boards.agents[parent.id]?.name || work.boards.people[parent.id]?.name;
       if (name) agent.parent = { ...parent, name };
     }
+    if (parent?.waiting) {
+      quiet.push(agent);
+      continue;
+    }
     agents.push(agent);
     if (agent.step && !halted.has(agent.step)) halted.set(agent.step, agent);
   }
-  return { agents, halted };
+  return { agents, halted, quiet };
+}
+
+export const parentLines = (piece: Piece, now: string, say: Say) =>
+  (piece.quiet ?? []).map(stop => parentWords(stop, now, say));
+export function parentWords(row: Halt, now: string, say: Say) {
+  const name = row.parent?.name || say('unnamed');
+  const why = row.why === 'error' ? say('haltError').trim() : say('parentPermission', { name });
+  return [why, ago(row.since, now, say), row.parent?.waiting === 'notified' && say('notifiedParent', { name })]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 // The current block alone speaks for it. A note from an earlier stage can say the opposite.

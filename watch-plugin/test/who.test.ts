@@ -111,6 +111,7 @@ test('an output and an activity link to their own signers, but a question attach
 async function conversationPanel(chinese: boolean) {
   const tabs = [
     { id: 'chat', panelId: 'paseo/agent', paneId: 'main', params: { agentId: agent } },
+    { id: 'draft', panelId: 'paseo/agent', paneId: 'main', params: {} },
     { id: 'file', panelId: 'paseo/file', paneId: 'main', params: {} },
     { id: 'child', panelId: 'paseo/subagent', paneId: 'main', params: { parentAgentId: agent } },
     { id: 'over', panelId: 'paseo/agent', paneId: null, params: { agentId: agent } },
@@ -192,6 +193,7 @@ async function conversationPanel(chinese: boolean) {
     const stopped = StoppedRow({ row: { id: agent, why: 'error', since: work.at } }).props;
     const button = ChatButton({ by: agent, word: 'Open', testID: 'chat' }).props;
     return {
+      conversation: (held.screen as { conversation?: string }).conversation,
       asker: Who({ by: agent, as: 'askedByName' }).props,
       who: Who({ by: agent }).props,
       other: Who({ by: helper }).props,
@@ -201,6 +203,12 @@ async function conversationPanel(chinese: boolean) {
   };
   return { show, actions };
 }
+
+test('a new draft keeps the filter but cannot reveal a permission in the previous chat', async () => {
+  const { show } = await conversationPanel(true);
+  assert.equal(show('chat').conversation, agent);
+  assert.equal(show('draft').conversation, undefined);
+});
 
 test('the visible conversation alone is plain text on both the signer and stopped row', async () => {
   for (const chinese of [true, false]) {

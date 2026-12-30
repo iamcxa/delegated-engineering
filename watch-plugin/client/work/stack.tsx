@@ -68,7 +68,12 @@ export function useStack(turn: number, scrolled: RefObject<number>) {
     putAway: () => setAside(none),
     turnTo: (pop: Pop) => setStack(entries => turnedTo(entries, pop)),
     back: () => setStack(entries => entries.slice(0, -1)),
-    goOn: (pop: Pop | null, left: boolean) => setStack(entries => wentOn(entries, pop, left)),
+    goOn: (pop: Pop | null, left: boolean) =>
+      setHeld(state =>
+        state.turn === turn && state.stack.at(-1)?.pop === held.stack.at(-1)?.pop
+          ? { turn, stack: wentOn(state.stack, pop, left) }
+          : state,
+      ),
     keep: ((name, value) =>
       setStack(entries =>
         change(entries, last => ({ ...last, kept: { ...last.kept, [name]: value } })),
