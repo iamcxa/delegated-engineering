@@ -19,6 +19,22 @@ const stop = (id: string, why: Stopped['why'] = 'permission'): Stopped => ({
 const en = sayIn(false);
 const zh = sayIn(true);
 
+test('a phone keeps the step number together across the slash', async () => {
+  const { compiled, textReader } = await import('./compiled.ts');
+  const { Small } = (await compiled('rows.tsx', {
+    'react/jsx-runtime': await import('react/jsx-runtime'),
+    './parts.tsx': { useScreen: () => ({ phone: true, wide: false }), Words: 'Words' },
+  })) as typeof import('../client/work/rows.tsx');
+  const label = zh('stepNumber', { n: 2, all: 4 });
+  assert.equal(textReader()(Small({ bits: [label] })).join(''), '步驟\u00a02\u2060／\u20604');
+});
+
+test('a wait under a minute has no extra space in Chinese', () => {
+  assert.equal(zh('waited', { time: zh('now') }), '等了不到 1 分');
+  assert.equal(zh('waited', { time: '2 分' }), '等了 2 分');
+  assert.equal(en('waited', { time: en('now') }), `waits ${en('now')}`);
+});
+
 test('a quiet piece waits with the last event, on the page and in progress', () => {
   const row = loneOf('T8', 'silent', { state_since: at(-120), news: 'ground flour', stage: 'prepare' });
   const work = workOf({ tickets: [row] });

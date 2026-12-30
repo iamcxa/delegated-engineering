@@ -1355,5 +1355,7 @@ export type Say = (key: Word, args?: Record<string, string | number>) => string;
 export const isChinese = (locale: string) => /^zh/i.test(locale) || /^zh/i.test(globalThis.navigator?.language ?? '');
 export const sayIn =
   (inChinese: boolean): Say =>
-  (key, args = {}) =>
-    (inChinese ? chinese : english)[key].replace(/{{(\w+)}}/g, (_, name) => String(args[name] ?? ''));
+  (key, args = {}) => {
+    if (inChinese && key === 'waited' && args.time === chinese.now) return `等了${chinese.now}`;
+    return (inChinese ? chinese : english)[key].replace(/{{(\w+)}}/g, (_, name) => String(args[name] ?? ''));
+  };

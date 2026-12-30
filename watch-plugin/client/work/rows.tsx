@@ -37,7 +37,7 @@ export function Small({
         <Words key={text} as={as} tone={plain}>
           {index > 0 && ' · '}
           <Words as={as} tone={tone} style={together}>
-            {wide ? text : text.replaceAll(' ', '\u00a0')}
+            {wide ? text : text.replaceAll(' ', '\u00a0').replaceAll('／', '\u2060／\u2060')}
           </Words>
         </Words>
       ))}
@@ -107,9 +107,9 @@ function goEnd(
   press: unknown,
   beside: ReactNode,
   does: string | false | undefined,
-  to: 'right' | 'beside' | 'outside',
+  to: 'right' | 'beside' | 'outside' | false,
 ) {
-  return !!press && !beside && <Goes does={does} to={to} />;
+  return !!press && !beside && to && <Goes does={does} to={to} />;
 }
 function End({ reason, children }: { reason: ReactNode; children: ReactNode }) {
   const { timeline } = useScreen();
@@ -175,7 +175,7 @@ export function Row({
   pop?: Pop;
   onPress?: () => void;
   // Where a press leads: into the pop-up, or out of the pane.
-  to?: 'right' | 'beside' | 'outside';
+  to?: 'right' | 'beside' | 'outside' | false;
   lit?: ViewStyle | false;
   testID?: string;
 }) {

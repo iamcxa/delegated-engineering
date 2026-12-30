@@ -1,22 +1,22 @@
 import { holdFor } from '../../shared/answer.ts';
 import type { Say } from './words.ts';
 
-type Agent = { id: string; name: string; halt: string };
+type Agent = { id: string; name: string; why: 'permission' | 'error'; here: boolean };
 // A piece of work: `number` where he knows it by one.
 type Work = { id: string; number?: string; name: string };
 type Asked = { arrival?: string; key: string; id: string; title: string };
 // What the pill can undo is one particular answer or reminder. The number alone may have been reused.
 export type Waits = {
-  blocks: { count: number; agent?: Agent; work?: Work };
+  blocks: { pieces: number; stops: number; agent?: Agent; work?: Work };
   questions: { mine: Asked[]; others: Asked[] };
   takes?: { id: string; action: string };
   needs: (Work & { told?: boolean })[];
 };
 export type To = { kind: 'agent' | 'work' | 'question' | 'ask' | 'back'; id: string };
-// `says`: what holds and how many wait, a number of questions apart; `does`: what a press does; `whole`: all of it with
+// `says`: what holds and how many wait, the number for this page; `does`: what a press does; `whole`: all of it with
 // nothing cut. `sign`: what the colour stands on.
 export type Pill = {
-  sign: 'stuck' | 'count' | 'ask' | 'back';
+  sign: Agent['why'] | 'stuck' | 'count' | 'ask' | 'back';
   count: number;
   says: (string | number)[];
   does: string;
@@ -30,9 +30,18 @@ const opens = (say: Say, { number }: Work) => (number ? say('openPiece', { id: n
 const joined = (parts: (string | number)[][]) =>
   parts.filter(part => part.length).flatMap((part, at) => (at ? [' · ', ...part] : part));
 
-function questionsIn(say: Say, { questions: { mine, others } }: Waits, led: boolean): (string | number)[] {
-  const here = led ? [`${say('waiting')} `, mine.length] : [say('waiting')];
-  return joined([mine.length ? here : [], others.length ? [say('pillOthers', { count: others.length })] : []]);
+function wordsOf(
+  say: Say,
+  { blocks: { agent, pieces }, questions: { others } }: Waits,
+  count: number,
+  name: (s: string) => string,
+) {
+  const waiting = agent || pieces ? [`${say('waiting')} `, count] : [say('waiting')];
+  const stopped = agent && name(agent.name) + say(agent.why === 'permission' ? 'haltPermission' : 'haltError');
+  const stuck = pieces ? [say('pillStuck', { count: pieces })] : [];
+  const rest = others.length ? [say('pillOthers', { count: others.length })] : [];
+  if (stopped) return joined([waiting, [stopped], stuck, rest]);
+  return joined([stuck, count ? waiting : [], rest]);
 }
 // For the five seconds to undo, that action comes before everything.
 function takingBack(say: Say, { id, action }: NonNullable<Waits['takes']>): Pill {
@@ -66,29 +75,22 @@ function lesser(say: Say, { needs }: Waits): Pill | undefined {
 // What the pill over the message box says; nothing where nothing waits. Its order is that of the pane.
 export function pillOf(say: Say, waits: Waits): Pill | undefined {
   const {
-    blocks: { count: held, agent, work },
+    blocks: { stops, pieces, agent, work },
     questions,
     takes,
   } = waits;
   if (takes) return takingBack(say, takes);
-  const count = questions.mine.length;
-  if (!count && !held && !questions.others.length) return lesser(say, waits);
+  const count = questions.mine.length + stops;
+  if (!count && !pieces && !questions.others.length) return lesser(say, waits);
   const question = questions.mine[0] ?? questions.others[0];
-  const led = !!agent || !!work;
-  const asked = questionsIn(say, waits, led);
-  const says = (name: (name: string) => string) =>
-    joined([
-      held ? [say('pillStuck', { count: held })] : [],
-      agent && held === 1 ? [`${name(agent.name)}${agent.halt}`] : [],
-      asked,
-    ]);
+  const says = (clip: (s: string) => string) => wordsOf(say, waits, count, clip);
   const told = (does: string, more: string, to: To): Pill => ({
-    ...{ sign: led ? 'stuck' : 'count', count, says: says(cut), does, to },
+    ...{ sign: agent?.why ?? (work ? 'stuck' : 'count'), count, says: says(cut), does, to },
     whole: say('pillSays', { says: says(name => name).join(''), does: more }),
   });
   if (agent) {
-    const named = (name: string) => say('goTo', { name });
-    return told(held > 1 ? named(cut(agent.name)) : say('goToShort'), named(agent.name), {
+    const allow = agent.here && agent.why === 'permission';
+    return told(say(allow ? 'goAllow' : 'goToShort'), allow ? say('goAllow') : say('goTo', { name: agent.name }), {
       kind: 'agent',
       id: agent.id,
     });

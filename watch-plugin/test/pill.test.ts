@@ -12,14 +12,14 @@ const { pillOf } = says;
 type Waits = says.Waits;
 
 const none: Waits = {
-  blocks: { count: 0 },
+  blocks: { pieces: 0, stops: 0 },
   questions: { mine: [], others: [] },
   needs: [],
 };
 const asked = (...ids: string[]) => ids.map(id => ({ id, key: `shed#${id}`, title: `關於 ${id}` }));
 const [long, short] = ['照顧院子最裡面那三個菜圃和花的', '木工'];
-const waiting = (name: string) => ({ id: name, name, halt: '等你允許' });
-const failed = (name: string) => ({ id: name, name, halt: '出錯了' });
+const waiting = (name: string) => ({ id: name, name, why: 'permission' as const, here: false });
+const failed = (name: string) => ({ id: name, name, why: 'error' as const, here: true });
 const [T8, whole] = [
   { id: 'shed#T8', number: 'T8', name: '接水管' },
   { id: 'beds', name: '翻菜圃' },
@@ -33,25 +33,31 @@ test('the pill says what stands first in the pane, how many questions wait, and 
   const one = { questions: { mine: asked('Q1'), others: [] } };
   const both = { questions: { mine: asked('Q1'), others: asked('Q7', 'Q8') } };
   const far = { questions: { mine: [], others: asked('Q7', 'Q8') } };
-  const blocks = { count: 1, agent: waiting(short) };
+  const blocks = { pieces: 0, stops: 1, agent: waiting(short) };
   const states: [Partial<Waits>, ReturnType<typeof says>][] = [
     [{}, undefined],
     [one, ['count', 1, '等你 | 打開 Q1 來回答', 'question shed#Q1']],
     [both, ['count', 1, '等你 · 2 題是其他代理問的 | 打開 Q1 來回答', 'question shed#Q1']],
     [far, ['count', 0, '2 題是其他代理問的 | 打開 Q7 來回答', 'question shed#Q7']],
-    [{ ...one, blocks }, ['stuck', 1, '1 件卡住 · 木工等你允許 · 等你 1 | 開對話', `agent ${short}`]],
+    [{ ...one, blocks }, ['permission', 2, '等你 2 · 木工等你允許 | 開對話', `agent ${short}`]],
+    [{ ...both, blocks }, ['permission', 2, '等你 2 · 木工等你允許 · 2 題是其他代理問的 | 開對話', `agent ${short}`]],
     [
-      { ...both, blocks },
-      ['stuck', 1, '1 件卡住 · 木工等你允許 · 等你 1 · 2 題是其他代理問的 | 開對話', `agent ${short}`],
+      { ...one, blocks: { pieces: 0, stops: 1, agent: waiting(long) } },
+      ['permission', 2, '等你 2 · 照顧院子最裡面那三個菜圃…等你允許 | 開對話', `agent ${long}`],
     ],
     [
-      { ...one, blocks: { count: 1, agent: waiting(long) } },
-      ['stuck', 1, '1 件卡住 · 照顧院子最裡面那三個菜圃…等你允許 · 等你 1 | 開對話', `agent ${long}`],
+      { blocks: { pieces: 0, stops: 1, agent: failed(short) } },
+      ['error', 1, '等你 1 · 木工出錯停了 | 開對話', `agent ${short}`],
     ],
-    [{ blocks: { count: 1, agent: failed(short) } }, ['stuck', 0, '1 件卡住 · 木工出錯了 | 開對話', `agent ${short}`]],
-    [{ ...one, blocks: { ...blocks, count: 2 } }, ['stuck', 1, '2 件卡住 · 等你 1 | 去木工的對話', `agent ${short}`]],
-    [{ ...one, blocks: { count: 1, work: T8 } }, ['stuck', 1, '1 件卡住 · 等你 1 | 打開工作 T8', 'work shed#T8']],
-    [{ blocks: { count: 1, work: whole } }, ['stuck', 0, '1 件卡住 | 打開工作', 'work beds']],
+    [
+      { ...one, blocks: { ...blocks, pieces: 1, work: T8 } },
+      ['permission', 2, '等你 2 · 木工等你允許 · 1 件卡住 | 開對話', `agent ${short}`],
+    ],
+    [
+      { ...one, blocks: { pieces: 1, stops: 0, work: T8 } },
+      ['stuck', 1, '1 件卡住 · 等你 1 | 打開工作 T8', 'work shed#T8'],
+    ],
+    [{ blocks: { pieces: 1, stops: 0, work: whole } }, ['stuck', 0, '1 件卡住 | 打開工作', 'work beds']],
     [{ needs: [T8] }, ['ask', 0, '1 件工作要你，代理還沒問 | 請它問我', 'ask shed#T8']],
     [{ needs: [{ ...T8, told: true }] }, ['back', 0, '5 秒內可以收回 | 收回', 'back shed#T8']],
     [{ needs: [T8, whole] }, ['ask', 0, '2 件工作要你，代理還沒問 | 打開工作 T8', 'work shed#T8']],
@@ -62,8 +68,8 @@ test('the pill says what stands first in the pane, how many questions wait, and 
     [{ ...one, needs: [T8] }, ['count', 1, '等你 | 打開 Q1 來回答', 'question shed#Q1']],
   ];
   for (const [state, expected] of states) assert.deepEqual(says(state), expected);
-  const full = pillOf(sayIn(true), { ...none, ...one, blocks: { count: 1, agent: waiting(long) } })?.whole;
-  assert.equal(full, `1 件卡住 · ${long}等你允許 · 等你 1。按一下：去${long}的對話`);
+  const full = pillOf(sayIn(true), { ...none, ...one, blocks: { pieces: 0, stops: 1, agent: waiting(long) } })?.whole;
+  assert.equal(full, `等你 2 · ${long}等你允許。按一下：去${long}的對話`);
 });
 
 const nothing = () => null;
@@ -267,7 +273,7 @@ test('the pill takes back the answer it counts down, not an older one to a quest
     './needing.tsx': { useNeedIn: nothing, useNeeding: () => ({}) },
     './parts.tsx': { his: {}, faded: nothing, useScreen: () => ({ colors: {}, say: sayIn(chinese) }) },
     './pill-says.ts': says,
-    './pieces.ts': { usePieces: () => ({ his: [], stuck: [] }) },
+    './pieces.ts': { usePieces: () => ({ his: [], blocks: { agents: [], pieces: [] } }) },
     './reading.ts': {
       holdsWork: () => true,
       useFilterOff: () => [false],
@@ -276,7 +282,7 @@ test('the pill takes back the answer it counts down, not an older one to a quest
     },
     './stack.tsx': { useStack: () => ({ stack: [] }) },
     './stopped.ts': { useStopped: () => [] },
-    './stuck.tsx': { useStoppedName: nothing, useStuck: () => ({ count: 0, agents: [], others: [], pieces: [] }) },
+    './stuck.tsx': { useStoppedName: nothing },
     './view.ts': { placeOf: () => ({ kind: 'all', missing: false }) },
     './waiting-list.tsx': {
       arrivalOf: () => current.key,
@@ -323,10 +329,16 @@ test('the pill takes back the answer it counts down, not an older one to a quest
   assert.ok(visible() && numbered(), 'clearing the filter makes that question count');
 });
 
-test('the pill uses the card count even when permissions have no recorded work', () => {
-  const blocks = { count: 4, agent: waiting(short) };
+test('the pill counts stops with its own questions and offers Allow only in the requesting chat', () => {
+  const blocks = { pieces: 0, stops: 1, agent: { ...waiting(short), here: true } };
   const pill = pillOf(sayIn(true), { ...none, blocks });
-  assert.equal(pill?.says.join(''), '4 件卡住');
+  assert.deepEqual(
+    [pill?.sign, pill?.count, pill?.says.join(''), pill?.does],
+    ['permission', 1, '等你 1 · 木工等你允許', '去按允許'],
+  );
+  const more = pillOf(sayIn(true), { ...none, blocks, questions: { mine: asked('a', 'b'), others: [] } });
+  assert.equal(more?.says.join(''), '等你 3 · 木工等你允許');
+  assert.equal(pillOf(sayIn(true), { ...none, blocks: { ...blocks, stops: 4 } })?.count, 4);
   assert.deepEqual(pill?.to, { kind: 'agent', id: short });
 });
 

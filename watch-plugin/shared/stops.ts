@@ -15,7 +15,7 @@ const stopped = z.object({
       name: z.string().nullable(),
       failed: z.boolean(),
       uncertain: z.boolean().optional(),
-      detail: z.string(),
+      detail: z.string().optional(),
       command: z.string().optional(),
     })
     .optional(),

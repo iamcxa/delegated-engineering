@@ -105,13 +105,17 @@ async function host(t: TestContext, initial: object[], fault?: 'send' | 'list' |
     lookups: () => lookups,
     missed: <T extends { id: string }>(agent: T) => changes.set(agent.id, agent),
     rows: () => rows,
-    connect: async () => {
+    connect: async (
+      refresh: (id: string) => Promise<unknown> = async () => ({}),
+      record?: (value: Stopped[]) => void,
+    ) => {
       const signal = new AbortController().signal;
       listen(null, {
-        paseo,
+        paseo: { agents: { ref: (id: string) => ({ refresh: () => refresh(id) }) } },
         signal,
         push: async (value: { rows: Stopped[] }) => {
-          rows = value.rows;
+          if (record) record(value.rows);
+          else rows = value.rows;
         },
       });
       await turn();
@@ -127,6 +131,63 @@ async function host(t: TestContext, initial: object[], fault?: 'send' | 'list' |
     },
   };
 }
+
+test('each subscriber sees stop text only after its own check, once per stop', async t => {
+  const alone = {
+    ...child,
+    id: 'a',
+    labels: {},
+    pendingPermissions: [{ id: 's', name: 'shell', input: { command: 'ls pies' } }],
+  };
+  const h = await host(t, [child, alone]);
+  const allowed: Stopped[][] = [],
+    denied: Stopped[][] = [];
+  const calls: string[] = [];
+  let allow = () => {};
+  const gate = new Promise<void>(resolve => {
+    allow = resolve;
+  });
+  await h.connect(
+    async id => {
+      calls.push(`yes ${id}`);
+      await gate;
+      return { agent: { id } };
+    },
+    rows => allowed.push(rows),
+  );
+  await h.connect(
+    async id => {
+      calls.push(`no ${id}`);
+      if (id === 'c') throw new Error('closed');
+      return null;
+    },
+    rows => denied.push(rows),
+  );
+  const hidden = (rows: Stopped[]) => {
+    assert.equal(rows.length, 2);
+    for (const row of rows)
+      for (const part of [row, row.parent])
+        if (part) {
+          assert.equal('detail' in part, false);
+          assert.equal('command' in part, false);
+        }
+  };
+  assert.ok(allowed.length);
+  allowed.forEach(hidden);
+  allow();
+  await turn();
+  const latest = allowed.at(-1);
+  assert.equal(latest?.[0].detail, 'Read the oven log');
+  assert.equal(latest?.[0].parent?.detail, 'Read the oven log');
+  assert.equal(latest?.[1].command, 'ls pies');
+  await h.change({ ...alone, title: 'Mill' });
+  assert.deepEqual(calls.sort(), ['no a', 'no c', 'yes a', 'yes c']);
+  await h.change({ ...alone, pendingPermissions: [{ ...alone.pendingPermissions[0], id: 'another' }] });
+  assert.deepEqual(calls.slice(4).sort(), ['no a', 'yes a']);
+  assert.equal(allowed.at(-2)?.[1].command, undefined);
+  assert.ok(denied.length);
+  denied.forEach(hidden);
+});
 
 test('a permission without a parent carries its short request or command', async t => {
   const alone = { ...child, labels: {} };
@@ -606,11 +667,12 @@ test('a long retry before the first notice starts over even if the error update 
   assert.ok(h.sent[0].message.includes(at(31)));
 });
 
-test('worker permissions prefer a description, then a shell command, never a generic tool title', async t => {
+test('permissions prefer a description, then a specific title, then the command', async t => {
   const requests = [
-    { description: 'Read the menu', input: { command: 'ls menu' } },
+    { title: 'Read a recipe', description: 'Read the menu', input: { command: 'ls menu' } },
     { description: ' ', detail: { type: 'shell', command: 'ls pies' } },
-    { input: { command: 'ls cakes' } },
+    { title: ' Shell ', input: { command: 'ls cakes' } },
+    { title: ' Read the flour list ', input: { command: 'ls flour' } },
     {},
   ];
   const h = await host(
@@ -628,6 +690,7 @@ test('worker permissions prefer a description, then a shell command, never a gen
       ['Read the menu', undefined],
       ['', 'ls pies'],
       ['', 'ls cakes'],
+      ['Read the flour list', undefined],
       ['', undefined],
     ],
   );

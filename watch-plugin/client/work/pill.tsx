@@ -25,9 +25,8 @@ import { pillOf, type Pill, type To, type Waits } from './pill-says.ts';
 import { usePieces } from './pieces.ts';
 import { holdsWork, useFilterOff, useWork } from './reading.ts';
 import { useStack } from './stack.tsx';
-import { haltWord } from './stands.tsx';
 import { useStopped } from './stopped.ts';
-import { useStoppedName, useStuck } from './stuck.tsx';
+import { useStoppedName } from './stuck.tsx';
 import { placeOf, type Piece } from './view.ts';
 import { arrivalOf, useAsked, useRound } from './waiting-list.tsx';
 import { lineOf, whoseOf } from './whose.ts';
@@ -46,20 +45,18 @@ const restId = ({ question, rest }: ReturnType<typeof useRound>['putting'][numbe
   `later ${boxOf(question)} ${rest.until} ${rest.due}`;
 // The same rows as the pane, including the conversation he has open.
 function useWaits(footer: boolean) {
-  const { say } = useScreen();
+  const { conversation } = useScreen();
   const round = useRound();
   const { asks } = useAsked();
   const { held, here, resting } = useAnswering();
   const needing = useNeeding();
   const inNeed = useNeedIn();
   const nameOfStopped = useStoppedName();
-  const {
-    agents: [first],
-    pieces: [piece],
-    count,
-  } = useStuck();
   const all = usePieces();
-  const agent = first && { id: first.id, name: nameOfStopped(first), halt: say(haltWord[first.why]) };
+  const { agents, pieces } = all.blocks;
+  const [first] = agents;
+  const [piece] = pieces;
+  const agent = first && { id: first.id, name: nameOfStopped(first), why: first.why, here: conversation === first.id };
   const asked = (rows: typeof round.waits) =>
     rows
       .filter(({ key }) => asks.has(key))
@@ -79,7 +76,7 @@ function useWaits(footer: boolean) {
     return told || needing.mayTell(found.need) ? [{ ...asWork(piece), told, found }] : [];
   });
   const waits: Waits = {
-    blocks: { count, agent, work: piece && asWork(piece) },
+    blocks: { pieces: pieces.length, stops: agents.length, agent, work: piece && asWork(piece) },
     questions: { mine: asked(round.waits), others: asked(round.others) },
     takes: taking ?? (undo && { id: undo.question.id, action: restId(undo) }),
     needs,
@@ -164,6 +161,8 @@ function Does({ left, children }: { left: number; children: ReactNode }) {
   );
 }
 function Sign({ sign, count, danger, fresh }: Pick<Pill, 'sign' | 'count'> & { danger: string; fresh: boolean }) {
+  if (sign === 'permission' || sign === 'error')
+    return <Icon name={sign === 'permission' ? 'Hand' : 'TriangleAlert'} size={16} color={his.fill} />;
   if (sign === 'stuck') return <Icon name="TriangleAlert" size={16} color={danger} />;
   if (sign === 'count' && !count) return null;
   return (

@@ -549,9 +549,10 @@ test('the pane and pill count the open conversation and its workers and group th
     const piece = blocks.pieces[0]?.unit;
     const pill = pillOf(sayIn(true), {
       blocks: {
-        count: blocks.count,
+        pieces: blocks.pieces.length,
+        stops: blocks.agents.length,
         work: piece && { id: piece.id, name: piece.row.title },
-        agent: first && { id: first.id, name: first.id, halt: '' },
+        agent: first && { id: first.id, name: first.id, why: first.why, here: first.id === open },
       },
       questions: { mine: [], others: [] },
       needs: [],
@@ -560,7 +561,9 @@ test('the pane and pill count the open conversation and its workers and group th
     Object.assign(shown.stuck, blocks);
     const page = shown.page();
     const mine = place.kind === 'mine';
-    assert.deepEqual([blocks.count, pill?.says[0]], [count, count ? `${count} 件卡住` : undefined]);
+    assert.equal(blocks.count, count);
+    assert.equal(pill?.count ?? 0, blocks.agents.length);
+    if (piece) assert.ok(pill?.says.includes(`${blocks.pieces.length} 件卡住`));
     assert.deepEqual(
       page.filter(line => line.startsWith('stopped ')),
       blocks.agents.map(row => `stopped ${row.id}`),

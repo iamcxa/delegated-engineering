@@ -1,6 +1,6 @@
 import { background, type Senders } from './senders.ts';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
-import { stopUpdates, type StopSnapshot } from '../shared/stops.ts';
+import { stopUpdates, type StopSnapshot, type Stopped } from '../shared/stops.ts';
 import { ParentStops, type Seen, type TurnStatus } from './parent-stops.ts';
 import type { Paseo } from './send-answer.ts';
 
@@ -31,7 +31,7 @@ export function agentWatch() {
   const parents = new ParentStops();
   const heard = new Set<() => void>();
   let found = new Map<string, Seen>();
-  let snapshot: StopSnapshot = { rows: [], running: [] };
+  let snapshot: Omit<StopSnapshot, 'rows'> & { rows: ReturnType<ParentStops['read']> } = { rows: [], running: [] };
   let api: Agents;
   let ready = false;
   let closed = false;
@@ -128,6 +128,53 @@ export function agentWatch() {
   };
 }
 
+function publicRow({ detail, command, parent, ...row }: Stopped): Stopped {
+  if (!parent) return row;
+  const { detail: request, command: shell, ...rest } = parent;
+  return { ...row, parent: rest };
+}
+
+async function mayRead(agents: Agents, id: string) {
+  try {
+    return !!(await agents.ref(id).refresh());
+  } catch {
+    return false;
+  }
+}
+
+function subscribe(
+  watch: ReturnType<typeof agentWatch>,
+  agents: Agents,
+  signal: AbortSignal,
+  push: (value: StopSnapshot) => Promise<unknown>,
+) {
+  const checks = new Map<string, { allowed: boolean }>();
+  const tell = () => {
+    if (signal.aborted) return;
+    const snapshot = watch.snapshot();
+    const active = new Set<string>();
+    const rows = snapshot.rows.map(({ key, ...row }) => {
+      const stop = JSON.stringify([row.workspaceId, key, row.since]);
+      active.add(stop);
+      const known = checks.get(stop);
+      if (known) return known.allowed ? row : publicRow(row);
+      const check = { allowed: false };
+      checks.set(stop, check);
+      void mayRead(agents, row.id).then(allowed => {
+        if (!allowed || checks.get(stop) !== check) return;
+        check.allowed = true;
+        tell();
+      });
+      return publicRow(row);
+    });
+    for (const key of checks.keys()) if (!active.has(key)) checks.delete(key);
+    void push({ ...snapshot, rows }).catch(() => {});
+  };
+  const off = watch.hear(tell);
+  signal.addEventListener('abort', off, { once: true });
+  tell();
+}
+
 // Hooks supply the host session even without a connected client. Closing a pane removes only its listener.
 export function watchStops(server: PluginServerContext, senders: Senders) {
   const watch = agentWatch();
@@ -155,10 +202,7 @@ export function watchStops(server: PluginServerContext, senders: Senders) {
     senders.listen(context);
     const { paseo, signal, push } = context;
     start(paseo);
-    const tell = () => void push(watch.snapshot()).catch(() => {});
-    const off = watch.hear(tell);
-    signal.addEventListener('abort', off, { once: true });
-    tell();
+    subscribe(watch, paseo.agents, signal, push);
   });
   return () => {
     for (const off of hooks) off?.();

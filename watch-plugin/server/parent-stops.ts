@@ -39,6 +39,12 @@ function requestText(row: Stop) {
 
 const permissionKey = (id: string, request: string) => `permission/${id}/${request}`;
 
+function specificTitle(request: Seen['pendingPermissions'][number]) {
+  const title = request.title?.trim() ?? '';
+  const generic = ['permission', request.name?.trim().toLowerCase()];
+  return generic.includes(title.toLowerCase()) ? '' : title;
+}
+
 function stops(agent: Seen, previous: Map<string, string>): Stop[] {
   const { id, title, workspaceId, pendingPermissions, status, updatedAt } = agent;
   if (!workspaceId || !live(agent)) return [];
@@ -46,10 +52,11 @@ function stops(agent: Seen, previous: Map<string, string>): Stop[] {
   if (pendingPermissions.length)
     return pendingPermissions.map(request => {
       const key = permissionKey(id, request.id);
-      const description = request.description?.trim() ?? '';
+      const description = request.description?.trim() || specificTitle(request);
       const raw = request.detail?.type === 'shell' ? request.detail.command : request.input?.command;
-      const command = !description && typeof raw === 'string' ? raw.trim() : undefined;
-      const detail = description || command || request.title || request.name || '';
+      const shell = typeof raw === 'string' ? raw.trim() : undefined;
+      const command = description ? undefined : shell;
+      const detail = request.description?.trim() || shell || request.title || request.name || '';
       return { ...base, key, detail, description, command, why: 'permission', since: previous.get(key) ?? updatedAt };
     });
   if (status !== 'error') return [];
@@ -121,11 +128,11 @@ export class ParentStops {
     clearTimeout(this.timer);
   }
 
-  read(agents: Map<string, Seen>, api: Paseo['agents'], again: () => void, ready = true): Stopped[] {
+  read(agents: Map<string, Seen>, api: Paseo['agents'], again: () => void, ready = true) {
     clearTimeout(this.timer);
     this.due = Infinity;
     const clocks = new Map<string, string>();
-    const rows: Stopped[] = [];
+    const rows: (Stopped & { key: string })[] = [];
     for (const agent of agents.values()) {
       const group = this.current(agent);
       const row = group[0];
@@ -136,7 +143,7 @@ export class ParentStops {
       const parentId = agent.labels?.['paseo.parent-agent-id'];
       const parent = parentId && this.check(group, parentId, agents.get(parentId), api, again, ready);
       if (parentId && !parent) continue;
-      rows.push({ id, workspaceId, name, why, since, ...requestText(row), ...(parent && { parent }) });
+      rows.push({ key: row.key, id, workspaceId, name, why, since, ...requestText(row), ...(parent && { parent }) });
     }
     this.replaceClocks(clocks);
     if (this.due !== Infinity) this.timer = setTimeout(again, Math.max(1, this.due - Date.now()));

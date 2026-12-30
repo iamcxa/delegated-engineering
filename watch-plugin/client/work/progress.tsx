@@ -99,7 +99,7 @@ function BoardRow({ piece, active, bet, news, missed }: PieceProps & { news: Bit
 }
 
 function Halted({ piece }: { piece: Piece }) {
-  const { work, say } = useScreen();
+  const { work, say, phone } = useScreen();
   const stop = useAsked().agents.find(a => a.unit?.id === piece.unit.id);
   if (!stop) return null;
   const permission = stop.why === 'permission';
@@ -111,7 +111,8 @@ function Halted({ piece }: { piece: Piece }) {
       lead={<PieceNumber unit={piece.unit} />}
       title={nameOf(piece.unit.row)}
       bits={[{ text: say(permission ? 'haltPermission' : 'haltError'), tone: 'his' }, when, label]}
-      sign={signOf('halted')}
+      sign={!phone && signOf('halted')}
+      to={phone ? false : 'right'}
       pop={pieceAsPop(piece)}
     />
   );
