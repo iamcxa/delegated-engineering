@@ -96,7 +96,8 @@ export function Name({ quiet, lines, children }: { quiet?: boolean; lines?: numb
   );
 }
 
-function endBelow(screen: ReturnType<typeof useScreen>, drawer?: number) {
+function endBelow(screen: ReturnType<typeof useScreen>, drawer?: number, lineEnd?: 'below' | 'beside') {
+  if (lineEnd) return lineEnd === 'below';
   return !(screen.timeline || drawer !== undefined || screen.popped || screen.wide || screen.phone);
 }
 function timelineStyle(wide: boolean, action: boolean) {
@@ -125,6 +126,7 @@ function End({ reason, children }: { reason: ReactNode; children: ReactNode }) {
 // the right end one thing to do. A press opens the pop-up, or does what `onPress` says.
 const titleLines = (shut?: boolean, popped?: boolean) => (shut ? 1 : popped ? undefined : 3);
 export function Row({
+  lineEnd,
   id,
   tone,
   broad,
@@ -147,6 +149,7 @@ export function Row({
   testID,
 }: {
   id?: string;
+  lineEnd?: 'below' | 'beside';
   // The colour of the number.
   tone?: Tone;
   broad?: boolean;
@@ -183,7 +186,7 @@ export function Row({
   const press = onPress ?? (pop && (() => open(pop)));
   const end = act || goEnd(press, beside, does, to);
   // Words at the end take the room of the title in a narrow pane, so they stand under it there.
-  const below = endBelow(screen, drawer) && Boolean(act ?? does);
+  const below = endBelow(screen, drawer, lineEnd) && Boolean(act ?? does);
 
   const action = Boolean(does || beside);
   const body = (

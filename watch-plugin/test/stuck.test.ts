@@ -230,7 +230,11 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
       pieceAsPop: ({ unit }: { unit: { id: string } }) => ({ id: unit.id }),
     },
   };
-  const entry = { ...modules, './piece-ask.tsx': await compiled('piece-ask.tsx', modules) };
+  const entry = {
+    ...modules,
+    './piece-controls.tsx': { usePendingPiece: () => () => undefined },
+    './piece-ask.tsx': await compiled('piece-ask.tsx', modules),
+  };
   const { StuckPiece, StoppedRow } = (await compiled('stuck.tsx', entry)) as typeof import('../client/work/stuck.tsx');
   const { PieceRow } = (await compiled('progress.tsx', {
     ...entry,
@@ -461,6 +465,7 @@ test('the progress heading counts one piece when another step is moving', async 
   const groups = groupedBy(work, piecesOf(work, all, { ...asked, asks: new Set() }));
   const blocks = blocksOf(all, asked.agents, groups.open);
   const { ProgressPart } = (await compiled('progress.tsx', {
+    './register.ts': await import('../client/work/register.ts'),
     react: { useState: () => [] },
     'react/jsx-runtime': await import('react/jsx-runtime'),
     './parts.tsx': { useScreen: () => ({ work, place: all, say: zh }) },
@@ -469,7 +474,7 @@ test('the progress heading counts one piece when another step is moving', async 
     './pieces.ts': { usePieces: () => ({ ...groups, blocks }) },
     './taking.tsx': { useTaking: () => ({}) },
   })) as typeof import('../client/work/progress.tsx');
-  assert.equal(ProgressPart().props.children[1].length, 1);
+  assert.equal(ProgressPart().props.children.at(-1).length, 1);
 });
 
 test('a whole with no unique step is marked once without marking any step', () => {

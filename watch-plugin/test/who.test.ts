@@ -138,6 +138,7 @@ async function conversationPanel(chinese: boolean) {
   };
   type Held = { screen: object; openAgent: (id: string) => void };
   const { WorkPanel } = (await compiled('panel.tsx', {
+    './piece-controls.tsx': { usePieceChanges: () => undefined },
     ...shared,
     react: { useRef: (current: unknown) => ({ current }), useState: (x: unknown) => [x, () => {}] },
     'react-native': { View: 'View' },

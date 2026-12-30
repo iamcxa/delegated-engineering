@@ -10,6 +10,7 @@ import {
   type Registered,
   type Work,
 } from '../../shared/work.ts';
+import { visibleId } from './record-words.ts';
 import { IconButton } from './acts.tsx';
 
 import { useScreen, Words } from './parts.tsx';
@@ -65,7 +66,9 @@ function pendingText(work: Work, move: PieceMove, say: Say) {
   if (move.act === 'request') return say('heldRequest');
   const running = work.register?.pieces.filter(r => r.owner === move.owner && r.place === 'doing' && !r.quiet) ?? [];
   const last = running.find(r => r.order === 2);
-  return running.length === 2 && last && !last.legacy ? say('heldSwap', { id: last.id }) : say('heldFirst');
+  return running.length === 2 && last && !last.legacy
+    ? say('heldSwap', { id: visibleId(work, last.id) })
+    : say('heldFirst');
 }
 
 export function usePendingPiece() {

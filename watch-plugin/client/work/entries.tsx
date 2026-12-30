@@ -280,7 +280,7 @@ function addition(
     ),
   };
 }
-function changes(unit: ReturnType<typeof everyUnit>[number], screen: ReturnType<typeof useScreen>) {
+function changes(unit: ReturnType<typeof everyUnit>[number], screen: ReturnType<typeof useScreen>, handedBy?: string) {
   const { work, popped, say } = screen;
   const entries: Entry[] = [];
   const { row, id, record } = unit;
@@ -290,10 +290,11 @@ function changes(unit: ReturnType<typeof everyUnit>[number], screen: ReturnType<
   const events = record
     ? (work.register?.events.filter(e => e.id === record.id || e.ids?.includes(record.id)) ?? [])
     : [];
-  const added = addition(unit, events, screen);
+  const added = !handedBy && addition(unit, events, screen);
   if (added) entries.push(added);
   if (!record) return entries;
   for (const e of events) {
+    if (handedBy && (e.kind !== 'hand' || e.by !== handedBy)) continue;
     const label = changeOf(work, record, e, say);
     if (label)
       entries.push({
@@ -312,7 +313,8 @@ function useAdditions({ place, step }: Of): Entry[] {
   const mine = place.kind === 'mine' ? new Set([...place.whose.units.map(u => u.id), ...place.whose.over]) : undefined;
   const entries: Entry[] = [];
   for (const unit of units) {
-    if (!mine || mine.has(unit.id)) entries.push(...changes(unit, screen));
+    const outside = place.kind === 'mine' && !mine?.has(unit.id);
+    if (!outside || unit.record) entries.push(...changes(unit, screen, outside ? place.whose.id : undefined));
   }
   return entries;
 }

@@ -157,6 +157,9 @@ async function timelineOf(
   };
   return { counts, unread, rows: entries.map(rowOf) };
 }
+const mine = (id: string) =>
+  ({ kind: 'mine', whose: { id, steps: [], units: [], over: [] } }) as unknown as Of['place'];
+
 const answer = { choice: 'A', words: null, by: agent, at: at(20) };
 const asked = question({ answer, waits: false, ticket: 'T01', board: 'shed' });
 const made = {
@@ -198,8 +201,6 @@ test('the timeline holds what was asked, made, talked over and done, the newest 
     { question: 40, output: 1, talk: undefined, move: 4 },
     'no number before it is read',
   );
-  const mine = (id: string) =>
-    ({ kind: 'mine', whose: { id, steps: [], units: [], over: [] } }) as unknown as Of['place'];
   for (const [of, count] of [
     [agent, 7],
     [null, 0],
@@ -502,6 +503,25 @@ test('an activity or output at the first move carries the note without a second 
   }
 });
 
+test('the previous owner sees the hand-over but no later moves of the recipient', async () => {
+  const work = workOf(
+    { people },
+    {
+      register: {
+        failed: [],
+        cut: false,
+        pieces: [{ id: 'P2', title: 'Gate', owner: 'helper', order: 1, legacy: false, place: 'doing', at: at(2) }],
+        events: [
+          { kind: 'hand', id: 'all', ids: ['P2'], at: at(1), by: agent, to: 'helper', v: 1 },
+          { kind: 'start', id: 'P2', at: at(2), by: 'helper', v: 1 },
+        ],
+      },
+    },
+  );
+  const place = mine(agent);
+  const { rows } = await timelineOf(work, { place });
+  assert.deepEqual(rows, ['move handed helper']);
+});
 test('a covering activity displays both first notes and the estimate, without repeating its title', async () => {
   const notes = ['Sand', 'Dry'].map(text => ({ at: made.at, text }));
   const step = stepOf('working', {

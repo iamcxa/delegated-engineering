@@ -1130,6 +1130,7 @@ test('a stuck piece keeps its reason, one ask box and one copy of the failed sen
     './needing.tsx': { useNeeding: () => ({}), useNeedIn: () => nothing },
   };
   const { WorkView } = (await compiled('work-view.tsx', {
+    './piece-controls.tsx': { usePendingPiece: () => () => undefined },
     './live.ts': { useLive: () => () => false },
     ...shared,
     './progress.tsx': { lineNames: { doing: 'barMoving' } },

@@ -1,7 +1,11 @@
 import type { Registered, Work } from '../../shared/work.ts';
 import type { Say } from './words.ts';
-import { day, daysBetween } from './model.ts';
+import { day, daysBetween, everyUnit, pieceNumber } from './model.ts';
 export const shortQuestion = (key: string) => key.slice(key.lastIndexOf('#') + 1);
+export function visibleId(work: Work, id: string) {
+  const known = everyUnit(work).find(u => u.record?.id === id);
+  return (known && pieceNumber(known.row)) || id;
+}
 export function loadOf(rows: Registered[], say: Say) {
   const permission = rows.find(r => r.allowed)?.allowed;
   if (rows.length === 3 && permission) return say('agreedThree', { id: shortQuestion(permission) });
@@ -18,7 +22,7 @@ function queued(work: Work, row: Registered, say: Say) {
     .find(e => e.id === row.id || e.swap === row.id);
   if (action && Date.parse(action.at) >= Date.parse(row.at)) {
     if (action.kind === 'refused') return say(hasTwo(work, row) ? 'thirdRefused' : 'refusedMove');
-    if (action.swap === row.id) return say('swapOut', { id: action.id });
+    if (action.swap === row.id) return say('swapOut', { id: visibleId(work, action.id) });
   }
   const release = row.released;
   if (release?.question)

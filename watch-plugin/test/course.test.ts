@@ -100,7 +100,7 @@ test('the course says of each step who has it, and moves only while an agent is 
     'asking back alone does not prove anyone is running',
   );
   assert.deepEqual(await wayOf(steps.slice(2, 3), { old: at(1) }), ['idle', false], 'nobody knows any more');
-  assert.deepEqual(await wayOf(steps.slice(2, 3), { halted: new Map([[steps[2], true]]) }), ['stuck', false]);
+  assert.deepEqual(await wayOf(steps.slice(2, 3), { halted: new Map([[steps[2], { why: 'error' }]]) }), ['his', false]);
   assert.deepEqual(await wayOf(steps.slice(0, 2)), ['done', true]);
   const needs = { needs: { what: 'pick a red', since: at(0) } };
   const his = (['stuck', 'working', 'queued'] as const).map(state => stepOf(state, needs));

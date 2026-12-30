@@ -31,6 +31,7 @@ async function onScreen(
   check = async () => true,
   board = mine,
   phone = true,
+  agentId = agent,
 ) {
   const hooks = paneHooks();
   const { begin, react } = hooks;
@@ -42,7 +43,10 @@ async function onScreen(
   const work = workOf({
     questions: [board, child, other],
     purposes: [purposeOf('T8', [stepOf('working', { id: 'T3', title: 'Mix' })], { title: 'Paint', board: 'shed' })],
-    agents: { helper: { parent: agent, name: 'Helper', task: null, ticket: null, created: null } },
+    agents: {
+      [agent]: { parent: null, name: 'Painter', task: null, ticket: null, created: null },
+      helper: { parent: agent, name: 'Helper', task: null, ticket: null, created: null },
+    },
   });
   const of = (q: Question) => (q.key === mine.key ? sent : undefined);
   const answering = {
@@ -111,7 +115,7 @@ async function onScreen(
   ) => {
     ({ waits = waits, message = message, sent = sent, permission = permission, draft = draft } = change);
     begin();
-    const props = { agentId: agent };
+    const props = { agentId };
     ForCard(props);
     return read(Footer(props));
   };
@@ -172,6 +176,12 @@ test('the quiet row follows a correction back to the first choice while the boar
   }
 });
 
+test('the worker card shares the owner questions and excludes other teams', async () => {
+  const draw = await onScreen({}, undefined, mine, false, 'helper');
+  const page = draw({ waits: [child, mine, other] });
+  assert.ok(page.includes(mine.title!));
+  assert.ok(!page.includes(other.title!));
+});
 test('a reopened question shows its failed change only in the open row', async () => {
   const actions: Record<string, () => void> = {};
   const draw = await onScreen(actions, undefined, mine, false);

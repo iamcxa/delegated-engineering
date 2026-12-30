@@ -35,7 +35,7 @@ export const pieceAsPop = ({ unit }: Piece): Pop => ({ kind: 'work', id: unit.id
 type PieceProps = { piece: Piece; active?: boolean; bet?: string };
 export function PieceRow({ piece, active, bet }: PieceProps) {
   const { unit } = piece;
-  const { say, work } = useScreen();
+  const { say, work, wide } = useScreen();
   const news = useNews(unit.row.board, unit.id);
   const missed = useWorkAsk(unit.row).failed && { text: say('missedRow'), tone: 'danger' as const };
   const record = unit.record;
@@ -52,6 +52,7 @@ export function PieceRow({ piece, active, bet }: PieceProps) {
         title={nameOf(unit.row)}
         bits={message ? [message] : [missed, news, ...asBits(stands(piece)), bet]}
         pop={pop}
+        lineEnd={wide || message ? 'beside' : 'below'}
         act={canMove(work, record) && <PieceControls row={record} />}
       />
     );
