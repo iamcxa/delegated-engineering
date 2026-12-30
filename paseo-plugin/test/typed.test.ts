@@ -748,3 +748,47 @@ test("the words of a talk's icons claim no more of his last one than is so", asy
   assert.deepEqual(await wordsOf({ state: 'waiting', said }), ['cannotSendTalk']);
   assert.deepEqual(await wordsOf({ state: 'answered', said }), ['sendTalkDoes']);
 });
+
+test('the work box previews the chosen talk and sends only the draft he pressed on', async () => {
+  const { loneOf } = await import('./work-harness.ts');
+  const talks = await import('../shared/work-talks.ts');
+  const row = loneOf('T7', 'stuck');
+  const work = workOf({
+    tickets: [row],
+    starts: { shared: at(1) },
+    people: { [agent]: { name: 'Baker', seat: null } },
+  });
+  const where = talks.onWork(work, row);
+  const text = 'Ready?';
+  const sent: unknown[] = [];
+  const preview = { press: 'a'.repeat(32), along: 'Heat' };
+  const tied = {
+    rows: [{ where, agent, talk: 'oven', state: 'sent', number: 2 }],
+    boxOf: () => ({ value: text }),
+    goingOf: () => undefined,
+    lostOf: () => false,
+    unsaved: () => false,
+    send: (...args: unknown[]) => sent.push(args),
+  };
+  const { useWorkBox } = (await compiled('work-box.tsx', {
+    'react/jsx-runtime': jsx,
+    react: { useState: () => [undefined, () => {}] },
+    '@tanstack/react-query': { useQuery: () => ({ data: preview }) },
+    '@getpaseo/plugin/client': { useRpc: () => () => preview },
+    '../../shared/work-talks.ts': talks,
+    '../../shared/work.ts': await import('../shared/work.ts'),
+    '../../shared/need.ts': await import('../shared/need.ts'),
+    './model.ts': model,
+    './following.tsx': { useFollowing: () => ({ tied }) },
+    './parts.tsx': { useScreen: () => ({ work, workspaceId: 'bread', say: (word: string) => word }) },
+  })) as { useWorkBox: (piece: typeof row) => { act?: { props: { off: boolean; onPress: () => void } } } };
+  const button = useWorkBox(row).act;
+  assert.ok(button && !button.props.off);
+  assert.deepEqual(sent, []);
+  button.props.onPress();
+  assert.deepEqual(sent, [[{ where, workspaceId: 'bread', agent, language: 'en', talk: 'oven' }, preview, text]]);
+  tied.rows[0].state = 'held';
+  assert.equal(useWorkBox(row).act?.props.off, true);
+  delete work.boards.agents[agent];
+  assert.equal(useWorkBox(row).act, undefined);
+});

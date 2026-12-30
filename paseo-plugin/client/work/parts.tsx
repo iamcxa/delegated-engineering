@@ -35,6 +35,7 @@ export function keyOf(pop: Pop): string {
 }
 // Something said that he can go on from: his own question to an agent, or one an agent asked him.
 export type Said = {
+  where?: import('../../shared/work-talks.ts').Location;
   kind: 'talk' | 'question';
   // Its number, as he knows it.
   id?: string;

@@ -9,7 +9,7 @@ import type { Paseo } from '../server/send-answer.ts';
 import { TalkNumbers } from '../server/talk-numbers.ts';
 import { holdFor } from '../shared/answer.ts';
 import { locationKey, onWork, type Aim } from '../shared/work-talks.ts';
-import { at, agent, workspace, loneOf, workOf } from './work-harness.ts';
+import { at, agent, workspace, loneOf, purposeOf, stepOf, workOf } from './work-harness.ts';
 
 const board = `shop:${workspace}`;
 const de = '/bridge/bin/de';
@@ -109,5 +109,32 @@ test('a new run, another holder or another workspace stops delivery and restores
     await later();
     assert.equal((await store.rounds(project)).drafts[locationKey(where)], 'Ready?');
   }
+  assert.deepEqual(sent, []);
+});
+
+test('preview follows the piece or its step exactly and a stale preview never goes out', async t => {
+  const { store, work, aim, sent, later } = fixture(t);
+  const step = stepOf('done', {
+    id: 'T8',
+    title: 'Mix',
+    activity: [{ id: 'A1', at: at(2), by: agent, text: 'Mixed' }],
+  });
+  const whole = purposeOf('oven', [step], {
+    board,
+    now: { at: at(4), text: 'All ready' },
+    activity: [...step.activity, { id: 'A2', at: at(3), by: agent, text: 'Packed' }],
+  });
+  work.boards.purposes = [whole];
+  const about = { ...aim, where: onWork(work, whole) };
+  const all = await store.preview(work, project, about, de);
+  assert.match(all.along, /All ready[\s\S]*Packed[\s\S]*Mixed/);
+  const part = { ...aim, where: onWork(work, whole, step) };
+  const preview = await store.preview(work, project, part, de);
+  assert.match(preview.along, /Step T8 · Mix[\s\S]*Mixed/);
+  assert.doesNotMatch(preview.along, /Packed/);
+  whole.title = 'Another label';
+  await assert.rejects(store.ask(work, project, { ...part, ...preview, said: 'Ready?' }, de));
+  assert.deepEqual((await store.rounds(project)).rows, []);
+  await later();
   assert.deepEqual(sent, []);
 });

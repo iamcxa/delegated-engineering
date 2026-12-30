@@ -1,3 +1,4 @@
+import { useNews } from './following.tsx';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { nameOfNeed } from '../../shared/need.ts';
@@ -22,6 +23,7 @@ export function PieceRow({ piece }: { piece: Piece }) {
   const { say } = useScreen();
   const stands = usePieceStands()(piece);
   const { unit, state } = piece;
+  const news = useNews(unit.row.board, unit.id);
   const whole = unit.kind === 'purpose';
   const id = whole ? say('whole') : unit.row.id;
   const pop = pieceAsPop(piece);
@@ -37,7 +39,7 @@ export function PieceRow({ piece }: { piece: Piece }) {
       id={id}
       tone={['his', 'lost', 'needs'].includes(state) ? 'his' : 'muted'}
       title={nameOf(unit.row)}
-      bits={asBits(stands)}
+      bits={[news, ...asBits(stands)]}
       sign={signOf(state)}
       act={state === 'needs' && inNeed && !inNeed.away && mayTell(inNeed.need) && <AskMe row inNeed={inNeed} />}
       pop={pop}

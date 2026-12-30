@@ -1,4 +1,4 @@
-import type { Step, Work } from '../shared/work.ts';
+import type { Lone, Purpose, Step, Work } from '../shared/work.ts';
 import { locate, type Aim, type Round } from '../shared/work-talks.ts';
 import { workspaceOf } from '../shared/need.ts';
 import { hasLeft } from './send-answer.ts';
@@ -21,13 +21,11 @@ const stateNames: Record<Step['state'], string> = {
   unfinished: '未完成',
   skipped: '跳過',
 };
-function recent(steps: Step[]) {
-  return steps
-    .flatMap(s => [
-      ...s.line.map(move => ({ at: move.at, text: [s.id, move.stage, ...move.notes.map(n => n.text)].join(' ') })),
-      ...s.activity,
-      ...s.outputs.map(o => ({ at: o.at, text: o.title })),
-    ])
+function recent(row: Lone | Purpose | Step, steps: Step[]) {
+  const moves = steps.flatMap(s =>
+    s.line.map(move => ({ at: move.at, text: [s.id, move.stage, ...move.notes.map(n => n.text)].join(' ') })),
+  );
+  return [...moves, ...row.activity, ...row.outputs.map(o => ({ at: o.at, text: o.title }))]
     .filter(e => e.text)
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
     .slice(0, 3);
@@ -46,11 +44,12 @@ export function enclosure(work: Work, aim: Aim, prior: Round[]) {
   const lines = [
     `${zh ? '工作' : 'Work'}${label} · ${row.name ?? row.title}`,
     step && `${zh ? '步驟' : 'Step'} ${step.id} · ${step.name ?? step.title}`,
+    !step && 'steps' in row && row.now?.text,
     ...now.map(s =>
       [s.id, zh ? stateNames[s.state] : s.state, s.stage, s.detail ?? s.note].filter(Boolean).join(' · '),
     ),
     `${zh ? '負責' : 'Owner'} · ${name}`,
-    ...recent(steps).map(e => `${e.at} · ${e.text}`),
+    ...recent(step ?? row, steps).map(e => `${e.at} · ${e.text}`),
     ...prior.flatMap(r => [`${zh ? '先前問過' : 'Previously asked'} · ${r.said}`, r.reply?.answer]),
   ];
   return lines.filter(Boolean).join('\n');

@@ -1,0 +1,173 @@
+import { useEffect, useRef } from 'react';
+import { View } from 'react-native';
+import { locate, missed, type Location, type Round } from '../../shared/work-talks.ts';
+import { Counting, NumberedLine } from './counting.tsx';
+import { useFollowing } from './following.tsx';
+import { PopView, useGoOnTo } from './frame.tsx';
+import { calledOf, clock, dayTime } from './model.ts';
+import { Words, useScreen, useSight, type Said } from './parts.tsx';
+import { Row, Small } from './rows.tsx';
+import { Chat, useWorkBox } from './work-box.tsx';
+
+function Answer({ row, full }: { row: Round; full: boolean }) {
+  const { say, work, popped } = useScreen();
+  const { mark, fresh } = useFollowing().tied;
+  const view = useRef<View>(null);
+  const unread = popped && fresh(row);
+  useEffect(() => {
+    if (!unread || !view.current) return;
+    if (typeof IntersectionObserver === 'undefined') return mark(row.press);
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) mark(row.press);
+    });
+    observer.observe(view.current as unknown as Element);
+    return () => observer.disconnect();
+  }, [unread, row.press, mark]);
+  if (row.state === 'held') return null;
+  if (!row.reply)
+    return (
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <Words as="note" tone="muted" style={{ flex: 1 }}>
+          {say(row.state === 'sending' ? 'onItsWay' : row.unsure ? 'unsure' : 'noLink')}
+        </Words>
+        {row.state === 'sent' && <Chat agent={row.agent} />}
+      </View>
+    );
+  const name = calledOf(work, row.agent, say) ?? say('holder');
+  return (
+    <View ref={view} testID="work-linked-answer">
+      <Words as="small" tone="muted">
+        {name} · {clock(row.reply.at)}
+      </Words>
+      <Words tone="soft" lines={full ? undefined : 3} style={{ lineHeight: 22, marginTop: 4 }}>
+        {row.reply.answer}
+      </Words>
+    </View>
+  );
+}
+
+function useUndo(row: Round) {
+  const { say } = useScreen();
+  const { tied } = useFollowing();
+  return {
+    name: `work ${row.press}`,
+    counts: row.state === 'held' ? { left: tied.left(row) } : undefined,
+    back: { word: say('takeBack'), press: () => tied.undo(row.press) },
+  };
+}
+
+export function WorkTalkRow({ rows }: { rows: Round[] }) {
+  const { work, say, open, popped } = useScreen();
+  const last = rows[rows.length - 1];
+  const { agent, where } = last;
+  const name = calledOf(work, agent, say) ?? say('holder');
+  const id = last.number ? `C${last.number}` : undefined;
+  const talk: Said = {
+    kind: 'talk',
+    id,
+    key: last.talk,
+    agent,
+    name,
+    closed: false,
+    said: rows[0].said,
+    answer: null,
+    at: rows[0].at,
+    where,
+  };
+  const undo = useUndo(last);
+  const held = last.state === 'held';
+  const see = useSight(!!popped && held);
+  const pop = { kind: 'talk', talk } as const;
+  if (held && popped)
+    return (
+      <View ref={see}>
+        <Counting
+          key={last.press}
+          {...undo}
+          testID="work-ask-held"
+          line={soon => (
+            <NumberedLine id={id} title={last.said} lines={2} onPress={() => open(pop)}>
+              <Small bits={[soon, name]} />
+            </NumberedLine>
+          )}
+        />
+      </View>
+    );
+  const bits = [
+    say(last.reply ? 'talkAnswered' : 'talkAsking'),
+    name,
+    dayTime(last.at, work.at, say),
+    rows.length > 1 && say('rounds', { count: rows.length }),
+  ];
+  return (
+    <View>
+      <Row testID="work-ask-row" id={id} title={last.said} bits={bits} pop={pop} />
+      {popped && <Answer row={last} full={false} />}
+      {popped &&
+        rows
+          .slice(0, -1)
+          .reverse()
+          .map(row => (
+            <View key={row.press} style={{ marginTop: 12 }}>
+              <Words as="note" lines={2}>
+                {row.said}
+              </Words>
+              <Answer row={row} full={false} />
+            </View>
+          ))}
+    </View>
+  );
+}
+
+function Exchange({ row }: { row: Round }) {
+  const { colors, say } = useScreen();
+  const undo = useUndo(row);
+  return (
+    <View testID="work-exchange" style={{ gap: 8 }}>
+      <View style={{ alignSelf: 'flex-end', maxWidth: '90%' }}>
+        <Counting
+          testID="work-ask-sentence"
+          {...undo}
+          over={say('youAt', { time: clock(row.at) })}
+          style={{ borderRadius: 14, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: colors.surface2 }}
+          line={() => <Words style={{ flexShrink: 1, lineHeight: 22 }}>{row.said}</Words>}
+        />
+      </View>
+      <Answer row={row} full />
+    </View>
+  );
+}
+
+export function WorkConversation({ talk, where }: { talk: Said; where: Location }) {
+  const { work, say } = useScreen();
+  const { tied } = useFollowing();
+  const rows = tied.rows.filter(r => r.talk === talk.key && !missed(r));
+  const back = useGoOnTo();
+  const found = locate(work, where);
+  useEffect(() => {
+    if (tied.ready && !rows.length) back(null, true);
+  }, [tied.ready, rows.length, back]);
+  const content = rows.map(r => <Exchange key={r.press} row={r} />);
+  const head = { title: talk.said, bits: [talk.name], end: true, children: content };
+  if (!found || found.agent !== talk.agent)
+    return (
+      <PopView {...head}>
+        <Words as="note">{say('ownerGone')}</Words>
+        {content}
+      </PopView>
+    );
+  return <ConversationWithBox head={head} found={found} talk={talk.key} />;
+}
+
+function ConversationWithBox({
+  head,
+  found,
+  talk,
+}: {
+  head: React.ComponentProps<typeof PopView>;
+  found: NonNullable<ReturnType<typeof locate>>;
+  talk: string;
+}) {
+  const ask = useWorkBox(found.row, found.step, talk);
+  return <PopView {...head} above={ask.above} foot={{ act: ask.act }} />;
+}

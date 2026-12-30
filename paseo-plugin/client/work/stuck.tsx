@@ -1,3 +1,4 @@
+import { useNews } from './following.tsx';
 import { useLayoutEffect, useEffect, useRef, useState, type RefObject } from 'react';
 import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
@@ -78,7 +79,7 @@ function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
       testID={`work-stuck-${piece.unit.id}`}
       lead={<Warning />}
       title={who ?? nameOf(row)}
-      bits={[state, when]}
+      bits={[useNews(row.board, piece.unit.id), state, when]}
       under={[kind === 'purpose' && !!who && nameOf(row)]}
       act={
         <IconSign act="open" look={lead ? 'lead' : 'end'} word={say('openNamed', { name: nameOf(row) })} short={does} />

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
 import type { Entry, Of } from '../client/work/entries.tsx';
+import * as workTalks from '../shared/work-talks.ts';
 import * as model from '../client/work/model.ts';
 import type { asBits as AsBits, Stands } from '../client/work/stands.tsx';
 import * as view from '../client/work/view.ts';
@@ -113,7 +114,8 @@ async function timelineOf(
     '../../shared/answer.ts': { boxOf: ({ key }: Question) => key },
     './answering.tsx': { useReach: () => () => ({ given: { said: 'As dark as you can', words: null } }) },
     '../../shared/asked.ts': { textOf },
-    './following.tsx': { useFollowing: () => ({ of: () => [] }) },
+    '../../shared/work-talks.ts': workTalks,
+    './following.tsx': { useFollowing: () => ({ tied: { rows: [] }, of: () => [] }) },
     './taking.tsx': { useTaking: () => ({ of: () => did }) },
     '../../shared/away.ts': { pieceThing: nothing },
     './lists.tsx': { ActivityRow: named('noted'), OutputRow: named('output') },
@@ -305,4 +307,29 @@ test('only what got through stands on the page of a piece of work as taken away 
     for (const state of ['sent', 'gone', 'unsure']) assert.equal(await told(act, state), 1, `${act} ${state}`);
     for (const state of ['held', 'failed', 'closed']) assert.equal(await told(act, state), 0, `${act} ${state}`);
   }
+});
+
+test('a step keeps overlapping rounds together and a new run never inherits them', () => {
+  const step = stepOf('working');
+  const piece = purposeOf('shed', [step]);
+  const work = workOf({ purposes: [piece], starts: { shed: at(1) } });
+  const where = workTalks.onWork(work, piece, step);
+  const whole = workTalks.onWork(work, piece);
+  const first: workTalks.Round = {
+    where,
+    agent,
+    said: 'Ready?',
+    press: 'a'.repeat(32),
+    state: 'sent',
+    due: 1,
+    talk: 'oven',
+    at: at(1),
+    number: 1,
+  };
+  const next = { ...first, press: 'b'.repeat(32), reply: { answer: 'The second batch is ready.', at: at(2) } };
+  const separate = { ...first, where: whole, talk: 'shop', number: 2, press: 'c'.repeat(32) };
+  const rows = [first, separate, next, { ...first, state: 'failed' as const }];
+  assert.deepEqual(workTalks.talksHere(rows, where), [[first, next]]);
+  assert.deepEqual(workTalks.talksHere(rows, whole), [[first, next], [separate]]);
+  assert.deepEqual(workTalks.talksHere(rows, { ...whole, run: at(3) }), []);
 });

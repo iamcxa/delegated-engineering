@@ -101,6 +101,7 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
         due,
         state,
         unsure,
+        at: r.at,
         number: numbers[talk] ?? null,
         reply: collectReply(this.pane, r),
       };
@@ -115,7 +116,11 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
   async preview(work: Work, project: string, aim: Aim, de: string, press = pressId()) {
     const prior = aim.talk
       ? (await this.rounds(project)).rows.filter(
-          r => r.talk === aim.talk && !missed(r) && locationKey(r.where) === locationKey(aim.where),
+          r =>
+            r.talk === aim.talk &&
+            r.agent === aim.agent &&
+            !missed(r) &&
+            locationKey(r.where) === locationKey(aim.where),
         )
       : [];
     if (aim.talk && !prior.length) throw new Error('No such talk here');

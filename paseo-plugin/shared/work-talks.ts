@@ -48,6 +48,7 @@ const round = z.object({
   number: z.number().nullable(),
   press,
   said: z.string(),
+  at: z.string(),
   due: z.number(),
   state: z.enum(answerStates),
   unsure: z.boolean().optional(),
@@ -75,3 +76,17 @@ export const draftWork = defineRpc({
   input: workspace.extend({ where: location, text: z.string() }),
   output: z.boolean(),
 });
+
+// A piece includes its steps. A step shows its own talks alone.
+export function talksHere(rows: Round[], here: Location) {
+  const groups = new Map<string, Round[]>();
+  for (const row of rows) {
+    const { board, run, piece, step } = row.where;
+    if (missed(row) || board !== here.board || run !== here.run || piece !== here.piece) continue;
+    if (here.step !== null && step !== here.step) continue;
+    const group = groups.get(row.talk) ?? [];
+    group.push(row);
+    groups.set(row.talk, group);
+  }
+  return [...groups.values()];
+}
