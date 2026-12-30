@@ -28,6 +28,7 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
   const undo = useRpc(undoWork);
   const draft = useRpc(draftWork);
   const query = useQuery({
+    networkMode: 'always',
     queryKey,
     queryFn: () => read({ workspaceId }),
     refetchInterval: ({ state }) => {

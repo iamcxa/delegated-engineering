@@ -68,6 +68,7 @@ async function paneAt(t: TestContext, place: (typeof places)[keyof typeof places
   const modules = {
     ...{ react, 'react/jsx-runtime': jsx, './reach.ts': reaches },
     './parts.tsx': { useAway: () => {}, useScreen: () => ({ work: workOf({}) }) },
+    './work-rounds.ts': { useWorkRounds: () => ({ rows: [] }) },
     ...{ '../../shared/answer.ts': answers, '../../shared/follow-up.ts': followUps },
     '@tanstack/react-query': {
       useQueryClient: () => ({

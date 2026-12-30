@@ -773,7 +773,12 @@ test('the work box previews the chosen talk and sends only the draft he pressed 
   const { useWorkBox } = (await compiled('work-box.tsx', {
     'react/jsx-runtime': jsx,
     react: { useState: () => [undefined, () => {}] },
-    '@tanstack/react-query': { useQuery: () => ({ data: preview }) },
+    '@tanstack/react-query': {
+      useQuery: ({ networkMode }: { networkMode?: string }) => {
+        assert.equal(networkMode, 'always');
+        return { data: preview };
+      },
+    },
     '@getpaseo/plugin/client': { useRpc: () => () => preview },
     '../../shared/work-talks.ts': talks,
     '../../shared/work.ts': await import('../shared/work.ts'),
@@ -952,4 +957,21 @@ test('a failed step question stays on its piece until that step sends again', as
   assert.ok(page.box().includes('copy Warm?'));
   page.rows.push({ ...other, where: page.row.where, press: 'c'.repeat(32) });
   assert.ok(!page.box().includes('workMissed'));
+});
+
+test('the work conversations read the local host while the app is offline', async () => {
+  const { useWorkRounds } = (await compiled('work-rounds.ts', {
+    react: { useCallback: (callback: unknown) => callback },
+    '@getpaseo/plugin/client': { useRpc: () => () => undefined },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({}),
+      useQuery: ({ networkMode }: { networkMode?: string }) => {
+        assert.equal(networkMode, 'always');
+        return { data: { rows: [] } };
+      },
+    },
+    './answering.tsx': { useTyped: () => ({}), usePresses: () => ({}) },
+    './parts.tsx': { useAway: () => {} },
+  })) as typeof import('../client/work/work-rounds.ts');
+  assert.ok(useWorkRounds('host', 'project').ready);
 });

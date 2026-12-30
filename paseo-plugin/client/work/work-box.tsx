@@ -89,6 +89,7 @@ function useTarget(row: Lone | Purpose, step?: Step, fixed?: string) {
   const aim: Aim = { where, workspaceId, agent: agent ?? '', language: chinese ? 'zh' : 'en', talk };
   const prepare = useRpc(prepareWork);
   const preview = useQuery({
+    networkMode: 'always',
     queryKey: ['work-preview', aim, written, last?.press, prior?.reply?.at],
     queryFn: () => prepare(aim),
     enabled: !!available && written,
