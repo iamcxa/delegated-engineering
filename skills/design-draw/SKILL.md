@@ -14,10 +14,16 @@ The frame or shared component sets the spacing. Use one theme value per kind of 
 
 ## The story
 
-One worker takes three commands in order, each saying the next, and starts nothing in between. Before the first picture file is written, write `<card>/design/story.md` as `${CLAUDE_PLUGIN_ROOT}/bin/de design story` says, and run `${CLAUDE_PLUGIN_ROOT}/bin/de design story <file>` until it prints `ok`. Then draw `<card>/design/index.html` as `${CLAUDE_PLUGIN_ROOT}/bin/de design draw` says. Then run `${CLAUDE_PLUGIN_ROOT}/bin/de design look <card>/design/index.html <his window width>` and do what it says. `<card>` is the calling card's own folder beside the card; for a direct request it is `design-align/<slug>`. The first picture is that story as a clickable page in the product's real look: one person finishing one real task in three to five steps, which shows the reason he gave for the screen being met. It is one artboard, drawn at his actual window width. His yes to it is a yes to the direction, not to the whole mock-up.
+For the first picture only, work in `<card>/design/` beside the calling card (`<card>` is `design-align/<slug>` for a direct request). One worker runs the commands below in order. Use `${CLAUDE_PLUGIN_ROOT}/bin/de` for `de`.
+
+1. Follow `de design story`. Run `de design story story.md` until `ok` before writing a picture.
+2. Follow `de design draw` for `index.html`. Show his reason being met on one clickable artboard in the product's real look at his window width.
+3. Run `de design look index.html <his window width>`. Follow the printed instructions. Hand the caller icon cut-outs, plain pictures and `Must know` questions without answers, then stop. The caller starts both readers.
 
 ## The rest of the mock-up
 
-Options, states, widths, light and dark. The icon rule that `${CLAUDE_PLUGIN_ROOT}/bin/de design draw` prints holds here too, and two readers in clean sessions, started as for `de design look`, are asked about icons as it says.
+Only when the caller requests the rest, draw options, states, widths, light and dark. Apply the same icon rule and reader handoff as above.
 
-Save `First look: <first>; <second>; quiet: <what>` on the calling card, naming groups, before the first mock-up file is written. Make the whole picture read in that order at each width and keep quiet groups from taking either place. Draw the mock-up at his actual window width and at the narrow width. For a screen inside a host, draw inside a capture of the host's real frame. When answer 4's decision has more than one reasonable look, draw two or three options in the mock-up, each its own artboard in that one design, and name one as recommended with one line why. Every mock-up of a screen whose content differs by viewer has a toggle for each identity it serves (for example guest, signed-in reader, owner) and for each open and closed state of its menus, and shows the phone and desktop widths, light and dark, where the product has them. Options share one tokens and fonts stylesheet and differ in tokens only when the tokens are the decision.
+Before drawing the mock-up, record `First look: <first>; <second>; quiet: <what>` on the calling card. Keep groups in that visual order at every width. Draw at his actual and narrow widths, inside a capture of any host's real frame. For several reasonable looks, give two or three artboards in one design and recommend one with a reason. Share one tokens and fonts stylesheet. Vary tokens only when they are the decision.
+
+When content varies by viewer, include toggles for every identity and each menu's open and closed states. Show phone and desktop, light and dark, wherever supported.

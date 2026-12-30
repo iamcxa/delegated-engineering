@@ -7,13 +7,13 @@ In pass 2a of `delegated-engineering:design-director`, fill the angle brackets f
 > Criteria: <the criteria naming the running screen, verbatim>
 > Screenshots: <paths of the built screen's pictures under review>
 >
-> Work in two passes. At the start of pass 1, glance at each whole picture at its shown size before reading its words. For each main picture, record the first and second things your eye lands on, including any tie or absent second. Then read the criteria and check these three rules:
+> Before reading words, glance at each picture at its shown size. Record what leads, what comes second, ties and any absent second in `first_glance:`. Read the criteria. Record hierarchy, section gaps and proximity without raising findings from these observations.
 >
-> - **Hierarchy.** Judge only against `First look:`. First, second and quiet name groups (a question with its answers or a list with its rows). Ignore order and ties within groups. Fail if the wrong group leads, another group matches the named first's strongest text style and only position or a box distinguishes it, quiet precedes second, or second fails to lead every group outside first. A story page has no line: the reason in the `Goal` line of `story.md` is first, shown largest in step 1. For a mock-up without the line, record the glance and skip judgment. In pass 2a record what you saw and measured in `first_glance:` without raising findings from these three rules.
+> - **Hierarchy.** Name the groups that stand out and any that share the strongest text style.
 > - **Section gaps.** Main sections are blocks with different purposes. Exclude the page title or header. Where spacing alone separates adjacent main sections, the section gap must be at least 2 times the largest gap between adjacent rows in either section. Measure edge to edge in picture px and name the pairs. A divider or a container with its own fill or border already separates what it encloses. Skip that boundary and judge the contents on their own. Count gaps between form fields as row gaps. Exclude the break before a sub-group heading and gaps between controls within one field or answer set.
 > - **Proximity.** From a label, heading or control, compare the shortest edge-to-edge gap to its intended value, group or item with the gap to the nearest plausible alternative. The intended match must be closer. A tie or a closer wrong match fails. With no plausible alternative, there is no comparison to fail. Within a section, use this check for sub-groups in place of a gap ratio. A sub-group heading must sit closer to its own rows than to the preceding rows.
 >
-> Check the layout at each size shown, including table rows and row groups, form fields and sections, and stacked groups on a phone. Record unavailable comparisons and why. A picture that passes the applicable checks gets no first-glance finding.
+> Check the layout at each size shown, including table rows and row groups, form fields and sections, and stacked groups on a phone. Record unavailable comparisons and why.
 >
 > Pass 1, inventory: for the main picture of each size shown, list in order every block above the first piece of content (header, profile, card, row, line of help text), and every control with its kind (text button, icon button, link, checkbox, chip, menu) and its approximate size. Pass 2, one dimension at a time, report only what you can see in a picture, read in the measurements table or tell is missing from the set:
 >
@@ -36,7 +36,7 @@ In pass 2a of `delegated-engineering:design-director`, fill the angle brackets f
 >     - picture: <main picture path or state and size>
 >       first: <what the eye saw first, or tie with contenders>
 >       second: <what the eye saw second, or none>
->       hierarchy: <intended order and quiet if given, result, and any texts tied for style>
+>       hierarchy: <prominent groups and any texts tied for style>
 >       gaps: <compared section and row pairs, gaps in px and result, or why comparison does not apply>
 >       proximity: <intended and competing pairs, gaps in px and result, or reason unavailable>
 >   findings:

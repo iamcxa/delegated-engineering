@@ -8,13 +8,11 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:design-align`
 
-Follow this skill before putting a design in front of him, called from the plan skill's `Cut` step, a development task at `scope`, or his direct request. Write six answers on the card before a picture reaches him and end with one line naming the design he said yes to.
-
-The calling card is the plan or development card; for a direct request, `design-align/<slug>.md` inside the worktree, which you create. Parts 1 to 3 need no reply from him except where they ask; each ladder step starts only on his yes to the one before, never on a reply that merely raises no objection. Step back on a wrong turn.
+At plan `Cut` or development `scope`, use the calling card. For a direct request create `design-align/<slug>.md` in the worktree. Parts 1–3 need replies only where stated. Advance only on an explicit yes. Step back on a wrong turn.
 
 ## The six answers
 
-The calling card holds six answers under `Design alignment:`, one for each of parts 1 to 6; `Design:` is not one. Write each on reaching its part, also when you stop there; all written are on the card before any picture.
+Under `Design alignment:` record each answer as you reach its part, even if stopping there. Complete all six before showing him a picture. `Design:` is separate.
 
 1. Does the work change something he sees, and is there a design he said yes to?
 2. In one sentence, what can its user do after this that they cannot do now? And the real case that shows it: who, what they did, what happened, and what they do today without it.
@@ -49,41 +47,51 @@ Put the questions from parts 2 and 3 and step 1 together in words. For a develop
   - For a screen, read the product’s information architecture (IA) page and approved designs first and walk the running screen where it exists. For a new screen, settle the things on it in conversation, no picture, file or worker. Tell him each thing it holds and where it is made, edited, moved and shown; ask whether that is all. Settled only when he says that is all and adds nothing; a reply that adds, refuses, or does not say so is not.
   - For an existing screen, list what it does today from its code and a capture of it running. Mark each item kept, changed, removed or deferred. Ask him about each removal or deferral with the other questions before building. If a capture is impossible, say so and settle the list as for a new screen.
   - Before pictures, write the settled IA on the screen's page. Say what people come to do and how often, what they see at once, what they can ask for and what lives elsewhere. Name the one source that decides each thing shown. On the IA page, link the screens into one clickable path. Say what stays, what moves, how people know where they are and how they get back. Give one rule for when a view is large or small.
-- Ladder step 2: the drawing, as below. The build is not started here: his yes settles the design; the build follows the task list and development workflow.
+- Ladder step 2: the drawing.
 
-Step 2 is drawn on the Paseo Design canvas where present, and his comments come from it; before step 2, read the [design-canvas extension](../../extensions/design-canvas/EXTENSION.md) and do what it says; the canvas may hold several versions. Where absent, the drawing is one self-contained HTML file he opens. The final design goes on the canvas where present.
+Before drawing, follow the [design-canvas extension](../../extensions/design-canvas/EXTENSION.md). Where present, use the Paseo Design canvas for versions, comments and the final design. Otherwise give him one self-contained HTML file per drawing.
 
 Rounds he has not approved stay out of git. Commit only the version he said yes to, with at most one picture per state that has to be seen.
 
 ## 5. Brief, skill, drawing, look
 
-**Choose the skill** (before anything is drawn, criticised or worded).
-Read the project's `docs/reference/design-skills.md` first if present, then [skills.md](skills.md). For a named skill without a row, read its first page and scripts and add the row to the project, creating the file with the same columns on the first addition.
+**Choose before drawing, critique or wording.** Read the project's `docs/reference/design-skills.md` first if present, then [skills.md](skills.md). Skip rows whose Host excludes this host. If this session does not list a named skill, tell him and wait. For a named skill missing from both tables, read its first page and scripts and add the row to the project, creating the table with the same columns if needed. Drawing skills list `new page` or `change of a screen` under Kinds.
 
-1. Take the design skill he names, else the first drawing skill in the current stage's `skills:` that applies (check any `if:`). His naming is his yes to its use, not to what point 3 lists.
-2. Else name the kind of work (new page, change of a screen, critique, motion, words) and the place (own page, or a panel inside another program). Take the first row that has both, takes what you have, and that this session itself lists. Place not said: only rows with both.
-3. The row says it downloads, commits, sends or adds a hook: ask him before its first use. One he named waits for his answer; else take the next row that fits.
-4. No row fits: a new page or a change is drawn from the brief alone; anything else is done without a skill.
-5. One skill for one page, unless he names more. The brief wins over the skill, his words over both.
-6. Use `brief alone` for the skill name when none fits. Say one line, in his language: `Using <skill> for <kind>: <why>. Name another to swap it.`
+1. Take the skill he names. If it has no row for this host, tell him and wait.
+2. If he names none, the first officer reads the current stage's `skills:` on the project's workflow page. A worker reads them in the assignment. For drawings take the first drawing skill whose `if:` holds or is absent.
+3. If neither names one, take the first matching row in table order whose skill this session lists. Match inputs, kind (new page, change of a screen, critique, motion, words) and place (own page or embedded panel, require both if unknown). Without a match draw from the brief alone or do other work without a skill.
+4. If Runs lists downloads, commits, sends or hooks without his recorded permission, naming the skill alone grants none. If he named it, ask and wait. Record his yes and its limits under Runs in the project row, copying a package row into the project if needed. If he did not name it, skip it immediately without asking, take the next fit and mention the skip in the line below.
+5. One skill per page unless he names more. His words outrank the brief, which outranks the skill. Say in his language: `Using <skill or brief alone> for <kind>: <why>. Name another to swap it.`
 
 **Brief.** At most 250 words, on the card, after he said yes to what the screen holds:
-- the first picture of a screen: one person finishing one real task in three to five clickable steps, with what the screen already does and what was asked before in it. His yes to this settles the direction alone (ADR 0025).
-- the outcome or bet it serves; who looks, when, for how long;
-- `Situation:` when he looks, and what happened the last time;
-- what must be seen, in the order of need; what must be possible;
-- for each action: what one press does, whether it can be taken back, and whether an answer in his own words is possible;
-- for each thing that waits: who asks, what stands still until it is answered, and the word for it. "Waiting for you" and "stuck" are never the same word;
-- the states and widths to draw, the host's real frame, the product's own parts, his rulings in force;
-- the facts, in one data file.
-- `Not settled:` our own proposals, marked as not his.
+- first picture of a screen (ADR 0025): one person finishing one real task in three to five clickable steps, including existing functions and earlier requests;
+- outcome or bet, audience, timing and duration;
+- `Situation:` when he looks and what happened last time;
+- essentials in order of need, possible actions, what each press does, whether it can be undone and whether he can answer in his own words;
+- for each wait, who asks, what stops and the label. Distinguish waiting for him from being stuck;
+- states, themes and widths by round, real host frame, product parts, rulings in force and exact permissions from the project row;
+- facts in one data file;
+- `Not settled:` our proposals, marked as ours.
 
-**Draw.** The caller starts any reading sessions the skill calls for. The drawer starts none. Give the drawer the chosen skill (if any), the brief, the data file and the frame, and say:
-> This brief is the person's yes. Nobody answers questions and nobody else can be started. Do not interview, offer directions, write a product or design document, download, or turn on hooks. Where you wanted one of these, write it in `choices.md`. Where you and the brief disagree, the brief wins. Give back `index.html`, pressable, in every state and width named, and `choices.md`, at most ten lines.
+**Draw.** Give the drawer the skill if any, brief, data and frame. Start any reading sessions yourself. Send the drawer only this round's opening and the shared instructions.
 
-**Look.** Take pictures of every state and width. One reader who did not draw gets the pictures and four questions from the brief (what needs you, what do you press, what moves, what is wrong), then names at most five faults. A wrong fact or a "blocks" goes back before he sees it. Sort each fault: a rule missing in the brief goes into the brief; the rest goes to the drawer. Two rounds at most, then he looks.
+> This round: the first picture. He agreed to what the screen holds. He has yet to approve any drawing. Draw only one person finishing one real task in three to five clickable steps. Leave all other states and widths for later.
 
-**His yes.** For a screen, show the first picture and wait for his yes to the direction before the rest. He may name another skill and have it drawn again from the same brief. Write one line: `Drawn with <skill>; rounds <n>; he sent back: <words>`. Only after his yes to the design, write `Design: <path>`.
+After Look, show him the first picture. His yes settles direction only. Wait for it before sending:
+
+> This round: the rest, he said yes to the first. Draw every state, theme and width named in the brief.
+
+Shared instructions:
+
+> Return a pressable `index.html` for this round and `choices.md` (ten lines maximum). The brief wins. Record unresolved choices in `choices.md`. Start nobody, interview nobody and offer no directions. Write no product or design document except files the chosen skill's commands require. Download, commit, send or add hooks only as expressly approved in the brief.
+
+**Look each round.** Capture each state, theme and width due this round. Give the pictures and relevant brief requirements to one reader who did not draw. Ask four questions (what needs you, what do you press, what moves, what is wrong). Any reader he named looks too. Hold if a required reader is unavailable.
+
+Ask the reader to flag a repeated fact, one state drawn two ways, an irreversible one-press action, a state or theme due this round but missing from the pictures, phone touch targets too small and a broken ruling in force.
+
+Get at most five faults. Return wrong facts and blockers before he sees it. Add missing rules to the brief. Send other faults to the drawer. At most two review rounds, then he looks.
+
+**His yes.** He may swap skills and reuse the brief. Record `Drawn with <skill>; rounds <n>; he sent back: <words>`.
 
 ## 6. He can open it
 
