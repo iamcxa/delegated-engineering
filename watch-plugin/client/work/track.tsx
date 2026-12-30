@@ -7,12 +7,7 @@ const moves = StyleSheet.create(
   (Platform.OS === 'web'
     ? {
         through: {
-          animationKeyframes: [
-            {
-              '0%': { transform: [{ translateX: '-100%' }] },
-              ...{ '60%': { transform: [{ translateX: '100%' }] }, '100%': { transform: [{ translateX: '100%' }] } },
-            },
-          ],
+          animationKeyframes: [{ '0%': { left: '-100%' }, '60%': { left: '100%' }, '100%': { left: '100%' } }],
           ...{ animationDuration: '3.6s', animationIterationCount: 'infinite', animationTimingFunction: 'ease-in-out' },
         },
       }
@@ -49,7 +44,10 @@ export function Stretch({ look, nth = 0, lit }: { look: Look; nth?: number; lit?
     none: { height: 2, borderRadius: 1, backgroundColor: faded(muted, '66') },
   }[look] as ViewStyle;
   const light = isDark(surface0) ? 'rgba(255,255,255,0.65)' : 'rgba(255,255,255,0.75)';
-  const wave = { backgroundImage: `linear-gradient(90deg, transparent 20%, ${light}, transparent 80%)` } as ViewStyle;
+  const wave = {
+    width: '100%',
+    backgroundImage: `linear-gradient(90deg, transparent 20%, ${light}, transparent 80%)`,
+  } as ViewStyle;
   const late = { animationDelay: `${(nth * 0.22 - 0.7).toFixed(2)}s` } as ViewStyle;
   const around = { outlineWidth: 1.5, outlineStyle: 'solid', outlineOffset: 2, outlineColor: foreground } as const;
   return (

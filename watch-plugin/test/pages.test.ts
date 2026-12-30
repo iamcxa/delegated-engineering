@@ -8,7 +8,7 @@ import type { Entry, opened as Opened, turnedTo as TurnedTo, wentOn as WentOn } 
 import * as talking from '../client/work/talking.ts';
 import { madeIn } from '../client/work/view.ts';
 import { compiled } from './compiled.ts';
-import { agent, at, purposeOf, stepOf, workOf } from './work-harness.ts';
+import { agent, at, loneOf, purposeOf, stepOf, workOf } from './work-harness.ts';
 
 const react = { createContext: () => ({}) };
 
@@ -214,6 +214,7 @@ test('the goal page keeps the way to the map beside previous and next', async ()
     './model.ts': model,
     './frame.tsx': { besideOf: () => ({ after: 'garden' }) },
     './map.tsx': { SeeMap: 'SeeMap' },
+    './pieces.ts': { usePieces: () => ({ open: [], today: [] }) },
   })) as { OutcomeView: (props: object) => { props: { foot: { act: { type: string }; beside: object } } } };
   const { foot } = OutcomeView({ outcome }).props;
   assert.equal(foot.act.type, 'SeeMap');
@@ -311,4 +312,15 @@ test('reverse tab from the sheet itself stays inside it', async () => {
     () => assert.fail(),
   );
   assert.deepEqual([trapped, focused], [true, 1]);
+});
+
+test('a goal links a piece without steps by root or card and leaves unrelated work alone', () => {
+  const ticket = loneOf('T3', 'todo', { root: 'dev/roof', card: 'plan/roof' });
+  const work = workOf({ tickets: [ticket] });
+  for (const key of ['dev/roof', 'plan/roof']) {
+    const found = model.stepsOf(work, key);
+    assert.equal(found?.purpose.id, 'T3');
+    assert.ok(found?.lone);
+  }
+  assert.equal(model.stepsOf(work, 'dev/fence'), undefined);
 });
