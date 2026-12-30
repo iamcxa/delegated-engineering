@@ -143,7 +143,7 @@ function conflict(question: Question, { from, previous }: Answer) {
   const board = question.answer;
   if (!board || !from || board.at === from.at) return false;
   if (previous) return !recordedSince(question, previous, from.at);
-  return board.by !== question.by || !matches(board, from);
+  return board.by !== question.by || !matches(question, from);
 }
 function contextFor({ id }: AnswerTarget, { from }: Answer) {
   if (!from) return 'Progress ' + id + ': clarify only. Keep open.';

@@ -126,17 +126,34 @@ export const spokeAfter = defineRpc({
 });
 export const readAnswers = defineRpc({ name: 'work.answer.read', input: z.object({}), output: kept });
 
-const letterOf = (choice: string | null) => /^([A-Z])(?:[\s\p{P}].+)?$/su.exec(choice?.trim() ?? '')?.[1];
+function picked({ answer, options }: Question) {
+  const choice = even(answer?.choice ?? null);
+  if (!/^[A-Z]/.test(choice)) return;
+  const option = options.find(row => row.letter === choice[0]);
+  if (!option) return;
+  const rest = choice.slice(1);
+  if (!rest || /^(?: ?[,，、:：;；.。(（]| \p{Pd}) ?\S/u.test(rest)) return option;
+  const label = even(option.label);
+  if (label && rest.startsWith(` ${label}`)) return option;
+}
 
-// An agent can restate a pick in its own words, or put a summary of a written answer in the choice field.
-export function matches(board: NonNullable<Question['answer']>, prior: Prior) {
-  if (prior.choice !== null) return letterOf(board.choice) === prior.choice;
+const quotes = ['「」', '『』', '“”', '‘’', '""', "''"];
+
+export function matches(question: Question, prior: Prior) {
+  if (prior.choice !== null) return picked(question)?.letter === prior.choice;
+  const text = even(question.answer?.words ?? null);
   const said = even(prior.said);
-  return !!said && even(board.words).includes(said);
+  if (!said) return false;
+  if (text === said) return true;
+  const prefix = /^(Q\d+) *[:：]? */.exec(text);
+  const body = prefix && prefix[1] === question.id ? text.slice(prefix[0].length) : text;
+  if (body === said) return true;
+  return quotes.some(pair => body.startsWith(pair[0]) && body.endsWith(pair[1])) && body.slice(1, -1).trim() === said;
 }
 
 // The editor may have opened between delivery and the agent recording that answer.
-export function recordedSince({ answer, by }: Question, last: Given | undefined, change: string) {
+export function recordedSince(question: Question, last: Given | undefined, change: string) {
+  const { answer, by } = question;
   const sent = sentAnswer(last);
   return (
     !!answer &&
@@ -144,7 +161,7 @@ export function recordedSince({ answer, by }: Question, last: Given | undefined,
     sent?.at === change &&
     answer.by === (last.to ?? by) &&
     Date.parse(answer.at) >= last.due &&
-    matches(answer, sent)
+    matches(question, sent)
   );
 }
 
@@ -154,9 +171,8 @@ export function currentAnswer(q: Question, last?: Given): Prior | undefined {
   const sent = sentAnswer(last);
   if (!a) return sent;
   if (sent && recordedSince(q, last, sent.at)) return { ...sent, at: a.at };
-  const choice = letterOf(a.choice);
-  const option = choice && q.options.find(o => o.letter === choice);
-  if (choice && option) return { at: a.at, choice, said: option.label ?? choice, words: a.words };
+  const option = picked(q);
+  if (option?.letter) return { at: a.at, choice: option.letter, said: option.label ?? option.letter, words: a.words };
   return { at: a.at, choice: null, said: a.words ?? a.choice ?? '', words: null };
 }
 

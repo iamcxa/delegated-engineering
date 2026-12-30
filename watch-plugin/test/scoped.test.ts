@@ -272,14 +272,37 @@ for (const issue of ['same', 'reopened', 'choice', 'words', 'signer', 'earlier',
   });
 
 const request = '先用長木盆，試一週再說';
+const nonPicks = ['A new plan: skip the paint', 'A-frame instead', "A's idea", 'A big coat', 'A＋C', 'A+C'];
+const picks = [
+  'A Dark red',
+  'A Dark red in spring',
+  'A - label',
+  ...Array.from(',，、:：;；.。', mark => `A${mark} label`),
+  'A(label)',
+  'A（label）',
+];
 const records = [
+  ...nonPicks.map(choice => [{ choice: 'A' }, choice, null, false] as const),
+  ...picks.map(choice => [{ choice: 'A' }, choice, null, true] as const),
   [{ choice: 'A' }, 'A', 'Q1 A', true],
   [{ choice: 'A' }, 'A', 'Q1 選 A', true],
   [{ choice: 'A', words: 'Only in spring' }, 'A', 'A, but in spring', true],
   [{ choice: 'B' }, 'B：陶盆', 'Q1 B', true],
   [{ words: request }, '用長木盆，先試一週', 'Q1: 先用長木盆，試一週再說', true],
   [{ words: 'Two coats' }, null, 'Two  coats', true],
-  [{ words: 'Two coats' }, 'Short summary', 'Q1: Two\n coats today', true],
+  [{ words: '要' }, null, '不要，先不做', false],
+  [{ words: 'no' }, null, 'Chose B: another pot', false],
+  [{ words: 'ok' }, null, 'It broke, stop', false],
+  [{ words: 'Two coats' }, 'Short summary', 'Q1: Two\n coats today', false],
+  [{ words: 'Two coats' }, 'Short summary', 'Q1: Two\n coats', true],
+  [{ words: 'Two coats' }, null, 'Q1Two coats', true],
+  [{ words: 'Two coats' }, null, 'Q1 ： 「Two coats」', true],
+  [{ words: 'Two coats' }, null, 'Q1:“Two coats”', true],
+  [{ words: 'Two coats' }, null, '"Two coats"', true],
+  [{ words: 'Two coats' }, null, 'Q12: Two coats', false],
+  [{ words: '2: Two coats' }, null, 'Q12: Two coats', false],
+  [{ words: 'Two coats' }, null, 'Q1: 「“Two coats”」', false],
+  [{ words: 'Two coats' }, null, 'Q1: 「Two coats”', false],
   [{ words: 'Two coats' }, null, 'Three coats', false],
   [{ words: 'Two coats' }, 'Two coats', null, false],
   [{ choice: 'A' }, 'B：陶盆', 'Q1 A', false],
@@ -293,6 +316,7 @@ for (const during of [false, true])
       const input = { ...give, kind: 'answer' };
       await call(giveAnswer, { ...input, answer });
       await flush();
+      const [sent] = ((await call(readAnswers, {})) as { given: Given[] }).given;
       const record = () => {
         row.waits = false;
         row.answer = { at: at(6), choice, words, by: agent };
@@ -308,6 +332,11 @@ for (const during of [false, true])
       assert.equal(given[0].state, during && !same ? 'closed' : 'sent');
       assert.equal(drafts[boxOf(row)], same ? undefined : change.answer.words);
       assert.deepEqual(recipients, same ? [agent, agent] : [agent]);
+      if (!same && 'words' in answer && words) assert.equal(currentAnswer(row, sent)?.said, words);
+      if (!same && words === null && choice) {
+        assert.equal(currentAnswer(row)?.choice, null);
+        assert.equal(currentAnswer(row)?.said, choice);
+      }
       if (same && 'choice' in answer) {
         assert.equal(currentAnswer(row)?.choice, answer.choice);
         assert.equal(given[0].from?.choice, answer.choice);
