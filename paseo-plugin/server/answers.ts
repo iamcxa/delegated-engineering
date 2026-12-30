@@ -55,6 +55,7 @@ type File<Row> = Omit<z.infer<ReturnType<typeof fileOf>>, 'given'> & { given: Ro
 export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>> {
   private path: string;
   private deliver: Deliver<Target>;
+  protected onFailure?: (target: Target) => void;
   private row: z.ZodType<Row>;
   private now: () => number;
   private kept?: File<Row>;
@@ -150,7 +151,10 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     const last = this.last(target);
     if (this.file.given.some(row => row.press === press)) return;
     if (last && ['held', 'sending', 'sent'].includes(last.state)) return;
-    this.step(file => file.given.push(this.rowOf(target, answer, 'failed', press)));
+    this.step(file => {
+      file.given.push(this.rowOf(target, answer, 'failed', press));
+      this.onFailure?.(target);
+    });
   }
 
   // `id`: from `idIn`. Another answer may stand for the same question by now, and that one stays.
@@ -217,6 +221,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
 
   // What went nowhere stands again as he left it.
   protected lost(file: File<Row>, row: Row) {
+    this.onFailure?.(row.target);
     this.restore(file, row);
   }
 
@@ -295,8 +300,14 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
 
 const answer = given.extend({ target: answerTarget });
 export class Answers extends Kept<AnswerTarget> {
-  constructor(path: string, deliver: Deliver, now?: () => number) {
-    super(path, answer, deliver, now);
+  // Sending or failing makes the question leave its rest. Taking the answer back only restores the draft.
+  constructor(path: string, deliver: Deliver, now?: () => number, endRest?: (target: AnswerTarget) => void) {
+    const send: Deliver = (target, row, had) => {
+      endRest?.(target);
+      return deliver(target, row, had);
+    };
+    super(path, answer, send, now);
+    this.onFailure = endRest;
   }
 
   protected boxOf(aim: Aim) {
