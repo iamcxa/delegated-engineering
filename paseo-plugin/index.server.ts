@@ -241,10 +241,17 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     const { choice, words = null } = 'choice' in own ? own : { ...own, choice: null };
     const found = await answers(context).look(press, { key, asked, said: words ?? '', choice, words });
     // The boards may take a while, and he is told at once. The one he named may be gone by now, which changes nothing.
-    if (found.refused)
+    if (found.refused) {
+      mustRun();
+      // Even an unreadable board must leave a failed answer waiting. A held answer can still be taken back.
+      const going = found.given.some(
+        row => boxOf(row) === boxOf(input) && (row.state === 'held' || row.state === 'sending'),
+      );
+      if (!going) rests.answered({ key, asked });
       void pressedOn({ ...input, to: null }, context)
         .then(({ target, answer }) => answers(context).lose(press, target, { ...answer, to }))
         .catch(error => console.error('An answer that did not arrive could not be noted', error));
+    }
     return found;
   });
   server.handle(workRead, async ({ workspaceId, open = [], agents }, context) => {
@@ -339,13 +346,16 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     await followUps(context).draft(key, text);
     return threads(context, workspaceId);
   });
+  const freshWork = async (project: string) => {
+    const read = await work.fresh(project);
+    if (!read.ok) throw new Error(read.why);
+    return read.data;
+  };
   let keptTellings: Tellings | undefined;
   const tellings = ({ paseo }: PluginHandlerContext) => {
     mustRun();
     const path = join(homedir(), FIXED_STATE, '..', 'pane', 'told-to-ask.json');
-    const stillOf = ({ project, key, asked }: { project: string; key: string; asked: string }) =>
-      work.stillInNeed(project, { key, since: asked });
-    keptTellings ??= new Tellings(path, sendTelling(paseo, stillOf));
+    keptTellings ??= new Tellings(path, sendTelling(paseo, freshWork));
     return keptTellings;
   };
   server.handle(needRead, (_, context) => tellings(context).all());
@@ -372,14 +382,9 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
   const takenAway = (context: PluginHandlerContext) => {
     mustRun();
     const path = join(homedir(), FIXED_STATE, '..', 'pane', 'taken-away.json');
-    const fresh = async (project: string) => {
-      const read = await work.fresh(project);
-      if (!read.ok) throw new Error(read.why);
-      return read.data;
-    };
     const begunOf = async (question: { key: string; asked: string }) =>
       (await answers(context).read()).drafts[boxOf(question)];
-    keptAway ??= new TakenAway(path, sendAway(context.paseo, { fresh, begunOf }));
+    keptAway ??= new TakenAway(path, sendAway(context.paseo, { fresh: freshWork, begunOf }));
     return keptAway;
   };
   const awayIn = async (context: PluginHandlerContext, workspaceId: string) => {

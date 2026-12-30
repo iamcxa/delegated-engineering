@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import {
@@ -100,7 +100,11 @@ test('what may have been read too early, and who could not be read, is read agai
   const start = { type: 'run.start', title: 'Paint the shed' };
   const { home, root } = await projectWithBoard(t, [start]);
   let runs = 0;
-  let meanwhile = () => writeBoard(home, root, [start]);
+  // A disk may date a file some milliseconds before the clock says, so its time is set here.
+  let meanwhile = async () => {
+    const soon = new Date(Date.now() + 1000);
+    await utimes(await writeBoard(home, root, [start]), soon, soon);
+  };
   const work = new WorkCommand(async () => {
     runs += 1;
     await meanwhile();
@@ -121,7 +125,7 @@ test('what may have been read too early, and who could not be read, is read agai
   assert.deepEqual([await ran(), await ran()], [1, 1], 'Paseo did not say who is there');
 });
 
-test('a file that cannot be looked at costs no read, and the next one tries again', async t => {
+test('while a file cannot be checked each look reads again, and what was read is kept once it can be', async t => {
   const { root } = await projectWithBoard(t, [
     { type: 'run.start', title: 'Paint the shed' },
     { type: 'ticket.add', id: 'T1', title: 'Sand it', status: 'done' },

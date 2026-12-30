@@ -426,3 +426,47 @@ test('a refused reminder without a future time of its own has a reminder failure
     );
   }
 });
+
+test('a refused answer ends the reminder even when the board cannot be read, unless another answer is held', async t => {
+  const { call, cleanup, give, row } = await pluginAt(t);
+  t.after(cleanup);
+  const target = { workspaceId: workspace, key: row.key, asked: row.asked };
+  const until = Date.now() + 3600000;
+  await call(reminders.restPut, { ...target, until });
+  t.mock.timers.tick(holdFor);
+  const {
+    given: [held],
+  } = (await give('first')) as answers.Kept;
+  t.mock.method(WorkCommand.prototype, 'boards', async () => ({ ok: false, why: 'unreadable' }));
+  t.mock.method(console, 'error', () => {});
+  const tryAgain = async (press: string) => {
+    const input = { ...target, answer: { words: 'Two coats' }, to: null, press };
+    await assert.rejects(call(giveAnswer, input));
+    const result = (await call(lookForAnswer, input)) as answers.Kept & { refused: boolean };
+    assert.ok(result.refused);
+    assert.equal(result.drafts[boxOf(row)], 'Two coats');
+    await turns();
+    return ((await call(reminders.restRead, {})) as reminders.AllRests).rows;
+  };
+  assert.equal((await tryAgain('second'))[0]?.until, until);
+  await call(answers.takeAnswerBack, { id: answers.idIn(boxOf(row), held) });
+  assert.deepEqual(await tryAgain('third'), []);
+});
+
+test('a lost reply to a stored reminder leaves its exact undo on the pill for this page', async t => {
+  const { call, cleanup, row } = await pluginAt(t);
+  t.after(cleanup);
+  const page = await laterOn(async (rpc, input) => {
+    const result = await call(rpc, input);
+    if (rpc === reminders.restPut) throw new Error('reply lost');
+    return result;
+  });
+  const until = Date.now() + 3600000;
+  assert.equal(await page().put(row, until), true);
+  const stored = (await call(reminders.restRead, {})) as reminders.AllRests;
+  assert.deepEqual(page().here, stored.rows);
+  const [press] = page().here;
+  assert.equal(press.due, Date.now() + holdFor);
+  assert.equal(await page().end(row, until, press.due), true);
+  assert.equal(page().of(row), undefined);
+});

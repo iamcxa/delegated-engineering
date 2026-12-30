@@ -13,6 +13,8 @@ import type { Purpose, Work } from '../shared/work.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
 const helper = agent.replaceAll('1', '2');
+const person = { name: null, seat: null, workspaceId: workspace };
+const everyone = { [agent]: person, [helper]: person };
 const board = `shared:${workspace}`;
 const asks = question({ key: `${board}#Q1`, board });
 const roof = loneOf('T01', 'working', { board, by: agent, title: 'the roof' });
@@ -26,7 +28,7 @@ async function storeAt(t: TestContext, work: Work, left: string[] = [], moved: s
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse(at(60)) });
   const got: [string, string, string][] = [];
   // `meanwhile`: what happens while an agent is looked up, once.
-  const now: { work: Work; meanwhile?: () => void } = { work };
+  const now: { work: Work; people: Work['boards']['people']; meanwhile?: () => void } = { work, people: everyone };
   const paseo = {
     agents: {
       ref: (id: string) => ({
@@ -41,7 +43,8 @@ async function storeAt(t: TestContext, work: Work, left: string[] = [], moved: s
       }),
     },
   } as unknown as Paseo;
-  const sources = { fresh: async () => now.work, begunOf: async () => 'as dark as' };
+  const fresh = async () => workOf({ ...now.work.boards, people: now.people });
+  const sources = { fresh, begunOf: async () => 'as dark as' };
   const store = new TakenAway(join(folder, 'away.json'), sendAway(paseo, sources));
   let press = 0;
   const act = (what: Omit<Taken, 'project'> | undefined, name: 'away' | 'back') => {
@@ -144,6 +147,21 @@ test('the agent that is told is the one that has the work right before it goes o
   }
 });
 
+test('an agent that the last look finds in another workspace, or no more, is neither told nor stopped', async t => {
+  const own = `${board}#T01`;
+  const mine = workOf({ tickets: [roof] });
+  for (const people of [{ [agent]: { ...person, workspaceId: 'another' } }, { [helper]: person }]) {
+    const { store, act, later, got, now } = await storeAt(t, mine);
+    now.meanwhile = () => {
+      now.people = people;
+    };
+    await act(aboutPiece(mine, pieceThing(own)), 'away');
+    await later();
+    assert.deepEqual([got, store.all('/project').rows[0].state], [[], 'gone']);
+    t.mock.timers.reset();
+  }
+});
+
 test('where no single agent holds the work nobody is stopped, not even who was at it last, and its row says so', async t => {
   const third = agent.replaceAll('1', '3');
   const step = (id: string, by: string, state: 'working' | 'done', minute: number) =>
@@ -166,7 +184,7 @@ test('a question that has its answer by now is not asked for again when he puts 
   const answer = { at: at(9), choice: 'A', words: null, by: agent };
   for (const answered of [
     { questions: [{ ...asks, waits: false, answer }] },
-    { closed: [asks.key], answered: { [asks.key]: answer } },
+    { closed: [asks.key], answered: { [asks.key]: { ...answer, since: asks.asked } } },
   ]) {
     const { store, act, later, away, got, now, folder } = await storeAt(t, workOf({ questions: [asks] }));
     const reminders = new Resting(join(folder, 'resting.json'));
@@ -195,7 +213,10 @@ test('a question he puts back is asked for again with what he had begun to write
   await later();
   assert.deepEqual([away(), got[0][1]], [[asks.key], 'steer']);
   assert.ok(got[0][2].includes('does not answer it'));
-  now.work = workOf();
+  // The board gave its number to another question since, and that one has an answer.
+  const [since, later2] = [1, 2].map(more => new Date(Date.parse(asks.asked) + more * 60_000).toISOString());
+  const another = { at: later2, choice: null, words: 'A steel handle', by: agent, since };
+  now.work = workOf({ closed: [asks.key], answered: { [asks.key]: another } });
   await act(about, 'back');
   await later();
   assert.deepEqual(away(), []);

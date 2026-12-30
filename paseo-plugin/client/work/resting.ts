@@ -52,10 +52,11 @@ export function useResting(hostId: string, workspaceId: string) {
       client.setQueryData<Timed<AllRests>>(queryKey, old => (old && old.since > result.since ? old : result));
     }
     const found = result?.rows.find(other => boxOf(other) === name);
-    // A second page may have put it off first. Show that time, but only offer the pill here for our own press.
+    // A second page may have put it off first. A matching time on re-read recovers our undo after a lost reply.
     const ok = !!result && (begin ? !!found && found.until > result.now : found?.until !== row.until);
     setLost(ok ? undefined : { name, begin });
-    if (ok && begin && reply && found) setHere(before => [found, ...before.filter(other => boxOf(other) !== name)]);
+    if (ok && begin && found && (reply || found.until === row.until))
+      setHere(before => [found, ...before.filter(other => boxOf(other) !== name)]);
     return ok;
   };
   return {
