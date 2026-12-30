@@ -241,10 +241,17 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     const { choice, words = null } = 'choice' in own ? own : { ...own, choice: null };
     const found = await answers(context).look(press, { key, asked, said: words ?? '', choice, words });
     // The boards may take a while, and he is told at once. The one he named may be gone by now, which changes nothing.
-    if (found.refused)
+    if (found.refused) {
+      mustRun();
+      // Even an unreadable board must leave a failed answer waiting. A held answer can still be taken back.
+      const going = found.given.some(
+        row => boxOf(row) === boxOf(input) && (row.state === 'held' || row.state === 'sending'),
+      );
+      if (!going) rests.answered({ key, asked });
       void pressedOn({ ...input, to: null }, context)
         .then(({ target, answer }) => answers(context).lose(press, target, { ...answer, to }))
         .catch(error => console.error('An answer that did not arrive could not be noted', error));
+    }
     return found;
   });
   server.handle(workRead, async ({ workspaceId, open = [], agents }, context) => {
