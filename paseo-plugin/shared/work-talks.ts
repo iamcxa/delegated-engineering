@@ -94,7 +94,7 @@ export type Rounds = z.infer<typeof rounds>;
 export const readWorkTalks = defineRpc({ name: 'work.talk.read', input: workspace, output: rounds });
 export const askWork = defineRpc({
   name: 'work.talk.ask',
-  input: aim.extend({ ...preview.shape, said: z.string().regex(/\S/) }),
+  input: aim.extend({ ...preview.shape, said: z.string().regex(/\S/), preset: z.literal(true).optional() }),
   output: rounds,
 });
 export const lookWork = defineRpc({ name: 'work.talk.look', input: workspace.extend({ press }), output: rounds });

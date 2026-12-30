@@ -86,6 +86,7 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
     left: (r: Round) => leftBy(r.due, query.data?.now, query.dataUpdatedAt),
     send: (aim: Aim, preview: Preview | undefined, said: string) => {
       const key = locationKey(aim.where);
+      const preset = !preview;
       forget(key);
       press(
         key,
@@ -93,14 +94,17 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
         {
           send: async () => {
             preview ??= await prepare(aim);
-            return ask({ ...aim, ...preview, said });
+            return ask({ ...aim, ...preview, said, preset: preset || undefined });
           },
           look: async () => {
             if (preview) return look({ workspaceId, press: preview.press });
             return { ...(await read({ workspaceId })), refused: true };
           },
           take,
-          back: () => type(key, said),
+          back: () => {
+            const draft = client.getQueryData<Rounds>(queryKey)?.drafts[key];
+            if (!preset || !draft || draft === said) type(key, said);
+          },
         },
       );
     },

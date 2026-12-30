@@ -300,3 +300,26 @@ test('the preview and prompt share readable stage names and the local timeline',
   await later();
   assert.deepEqual(sent, [`Warm?\n\n${along}`]);
 });
+
+test('a preset checks the saved draft again after preview and accepts the same words after undo', async t => {
+  const { store, work, aim, where, sent, later } = fixture(t);
+  const key = JSON.stringify(project) + ' ' + locationKey(where);
+  const said = 'Hot?';
+  const ask = async () => ({ ...aim, ...(await store.preview(work, project, aim, de)), said, preset: true as const });
+  const before = await ask();
+  await store.draft(key, 'Independent draft');
+  const refused = await store.ask(work, project, before, de);
+  assert.equal(refused.refused, true);
+  assert.equal(refused.drafts[locationKey(where)], 'Independent draft');
+  await store.draft(key, '');
+  const first = await ask();
+  await store.ask(work, project, first, de);
+  const undone = await store.undo(project, first.press);
+  assert.equal(undone.drafts[locationKey(where)], said);
+  const retry = await ask();
+  t.after(() => rmSync(dropFor(retry.press), { force: true, recursive: true }));
+  const held = await store.ask(work, project, retry, de);
+  assert.equal(held.rows[0].state, 'held');
+  await later();
+  assert.deepEqual(sent, [`${said}\n\n${retry.along}`]);
+});
