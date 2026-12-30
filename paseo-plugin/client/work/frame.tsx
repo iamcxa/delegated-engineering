@@ -25,7 +25,6 @@ type Frame = {
 };
 const FrameContext = createContext<Frame>({ turnTo: () => {}, brief: () => '', goOn: () => {} });
 export const FrameProvider = FrameContext.Provider;
-export const useTurnTo = () => useContext(FrameContext).turnTo;
 export const useGoOnTo = () => useContext(FrameContext).goOn;
 export const useStoodOn = () => useContext(FrameContext).on;
 // Opens a question from wherever he is: in the place of another question, else over what he looks at.

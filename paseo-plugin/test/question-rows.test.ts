@@ -101,7 +101,7 @@ async function rowsOf(
       CopyButton: nothing,
     },
     './frame.tsx': {
-      ...{ PopView: 'PopView', useTurnTo: nothing, useShow: nothing, useStoodOn: nothing },
+      ...{ PopView: 'PopView', useShow: nothing, useStoodOn: nothing },
       useGoOnTo: () => (pop: { question: Question } | null) => went.push(pop?.question.id),
       besideOf: (rows: Question[]) => {
         beside = rows.map(({ id }) => id);

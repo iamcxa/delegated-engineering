@@ -1,0 +1,46 @@
+{
+  "ignoreExportsUsedInFile": true,
+  "ignore": [
+    "workflow-core/dist/**",
+    "**/*.d.mts"
+  ],
+  "workspaces": {
+    ".": {
+      "entry": [
+        "scripts/{de_map,map_check,map_deps}.mjs",
+        "design/blueprint-tech-tree/{data,tech-tree}.js"
+      ]
+    },
+    "product-map": {
+      "vite": false,
+      "entry": [
+        "server/client/main.tsx",
+        "lib/journey-*.mjs",
+        "checks/*.mjs",
+        "server/{canvas-server,sites-entry}.ts",
+        "server/map-canvas.mjs",
+        "server/host/{cloudflare,cutover}.ts",
+        "vite*.config.mts"
+      ]
+    },
+    "workflow-core": {
+      "entry": [
+        "browser/standalone.tsx",
+        "editor/host.ts",
+        "writer/{actions,cli}.mjs"
+      ]
+    },
+    "paseo-plugin": {
+      "entry": [
+        "server/timeline-source.ts",
+        "preview/*.mjs",
+        "test/legacy-flow-view.tsx"
+      ]
+    },
+    "blueprint-plugin": {
+      "entry": [
+        "index.client.tsx"
+      ]
+    }
+  }
+}

@@ -2,7 +2,7 @@ import type { Lone, Outcome, Piece, Purpose, Question, Step, Work } from '../../
 import { ahead, isActive, isOver, urgency } from '../../shared/signers.ts';
 import type { Say, Word } from './words.ts';
 
-export { ahead, isActive, isAt, isOver, signersOf } from '../../shared/signers.ts';
+export { ahead, isAt, isOver, signersOf } from '../../shared/signers.ts';
 
 type Named = { name: string | null; title: string };
 export const nameOf = (row: Named) => row.name ?? row.title;
@@ -252,9 +252,6 @@ export const backgroundOf = (question: Question) =>
     .filter(line => !/^\s*(?:His|Before|之前談過)\s*[:：]/.test(line))
     .join('\n')
     .trim();
-
-// How a text begins: its first sentence, or its first line where that ends sooner.
-export const firstOf = (text: string) => /^[^\n]*?(?:[。！？]|[.!?](?=\s))/.exec(text)?.[0] ?? text.split('\n')[0];
 
 // Answering in his own words is a choice like the letters, and what he does when he writes and chooses nothing.
 export const inOwnWords = 'own';
