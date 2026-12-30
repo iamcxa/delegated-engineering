@@ -67,7 +67,8 @@ def load_settings(data):
     if set(config) != {"tools", "leave"} or not all(isinstance(config[k], dict) for k in config):
         raise ValueError(f"{SETTINGS} needs tools and leave objects")
     for name, version in config["tools"].items():
-        if name not in TOOLS or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", version):
+        dots = "{1,3}" if name == "vulture" else "{2,3}"
+        if name not in TOOLS or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)" + dots, version):
             raise ValueError(f"unknown tool or unpinned version: {name}={version}")
     for path, reason in config["leave"].items():
         if not path or Path(path).is_absolute() or ".." in Path(path).parts or not reason.strip():
@@ -119,6 +120,9 @@ def launch(name, version, flags, root, statuses=(0, 1)):
         argv = [*launcher, f"{package}=={version}", name]
     else:
         argv = ["npx", "--yes", "--package", f"{package}@{version}", "--", name]
+    if name == "vulture":
+        # The file paths Vulture matches never end in a slash.
+        argv.append("--exclude=*/")
     run = subprocess.run([*argv, *flags], cwd=root, capture_output=True, text=True, timeout=120)
     required_output = name not in ("jscpd", "vulture") or run.returncode == 3
     bad_input = False

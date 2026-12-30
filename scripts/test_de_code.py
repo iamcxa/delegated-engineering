@@ -159,6 +159,31 @@ class CodeChecks(unittest.TestCase):
                     self.check(2, base, self.commit())
                 self.write("pyproject.toml", config)
 
+    def test_vulture_exclude_cannot_hide_the_snapshot_folders(self):
+        self.write(".code-checks.json", settings("vulture"))
+        temporary = Path(tempfile.gettempdir()).resolve().parts[1]
+        for pattern in ("head", "code", temporary):
+            with self.subTest(pattern=pattern):
+                self.write("pyproject.toml", f'[tool.vulture]\nexclude = ["{pattern}"]\n')
+                self.write("app.py", "print(1)\n")
+                base = self.commit()
+                self.write("app.py", "def unused_item():\n    return 1\n")
+                self.check(1, base, self.commit())
+
+    def test_vulture_exclude_cannot_hide_only_the_base(self):
+        self.write(".code-checks.json", settings("vulture"))
+        self.write("pyproject.toml", '[tool.vulture]\nexclude = ["base"]\n')
+        self.write("old.py", "def already_unused():\n    return 1\n")
+        base = self.commit()
+        self.write("app.py", "print(1)\n")
+        self.check(0, base, self.commit())
+
+    def test_one_dot_version_is_not_accepted_for_a_range_launcher(self):
+        for tool, version in (("biome", "2.6"), ("jscpd", "5.5")):
+            with self.subTest(tool=tool):
+                with self.assertRaises(ValueError):
+                    code.load_settings(json.dumps({"tools": {tool: version}, "leave": {}}).encode())
+
     def test_vulture_fails_closed_on_bad_input_or_missing_launcher(self):
         self.write(".code-checks.json", settings("vulture"))
         self.write("app.py", "def dormant():\n    return 1\n")
