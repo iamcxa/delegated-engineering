@@ -35,6 +35,8 @@ export class DiscussionCommand {
 // `hidden`: those he took away.
 export type Hung = { taken: Set<string>; from: Talk[]; hidden?: Set<string> };
 export type Asked = { line: string[]; off: boolean; find: string; limit: number };
+const stateOf = ({ via, state, sent, error }: Talk) =>
+  via === 'board' && state === 'asking' && !sent && error ? 'unsure' : state;
 const newest = (rows: Talk[]) => [...rows].sort((a, b) => Date.parse(b.asked) - Date.parse(a.asked));
 
 // `numbersOf`: the number of each talk, by its ID.
@@ -47,7 +49,7 @@ export function talksOf(
   const { agents, older_dropped, why, failed } = data;
   const numbered = (rows: Talk[]) => {
     const numbers = numbersOf(rows);
-    return newest(rows).map(row => ({ ...row, number: numbers[row.id] ?? null }));
+    return newest(rows).map(row => ({ ...row, state: stateOf(row), number: numbers[row.id] ?? null }));
   };
   const shown = (rows: Talk[]) => numbered(rows).filter(row => !hidden.has(row.id));
   if (!data.entries) return { why: why ?? 'no reason given', agents, kept: shown(from) };

@@ -326,14 +326,14 @@ How steps are grouped, named, timed and judged is held by `scripts/test_de_fleet
 
 ### `de fleet discussion [--json] [--root <path>]`
 
-Reads what the Captain asked the agents of one project, from the Follow-up plugin's own file. It changes no record. `--root` and the exit codes are those of `de fleet progress`.
+Reads what the Captain asked the agents of one project, from the Follow-up plugin's own file and from the files in `~/.local/state/blueprint/questions/`, where Blueprint keeps what he asked on its board. It changes no record. `--root` and the exit codes are those of `de fleet progress`.
 
 The plain print has one line for each entry, the newest first: its time, its state, the agent and the first line of the question. `--json` prints one object:
 
 - `root` and `at`.
-- `entries`, each with its `agent`, the question (`said`), the `answer` and its `state`: `asking`, `answered`, `chat`, `failed` or `withdrawn`. When the record cannot be read, `entries` is `null`, `why` gives the reason, and `unplaced` and `older_dropped` mean nothing.
-- `agents`, those of the entries, with their `name` and whether they are `closed`.
-- `unplaced`, how many of the questions that could be read, in any project, went to an agent that could not be looked up.
+- `entries`, each with its `agent`, the question (`said`), the `answer` and its `state`: `asking`, `answered`, `chat`, `failed` or `withdrawn`. One asked on a board has `via` `board`, and in `about` the names of up to five of its cards, or of the open board. It belongs to the project its map lies in, whoever was asked, also after the linked checkout of the map was moved or removed. While nobody knows whether it went out, it is `asking` without `sent` and with an `error`. The print stays within the 16 MiB that the Bridge panel takes, unless the entries from Follow-up, with the sentence about what is left out, are more. For that the oldest questions from boards are left out when the questions alone are too much, and then answers from boards are shortened to a note; newer answers get the room first, and an older short one can still fit. `failed` says how many questions and how many answers that are, and names their files. When Follow-up's record cannot be read, the entries from the board are listed and `failed` gives the reason; without any in this project `entries` is `null`, `why` gives the reason, and `unplaced` and `older_dropped` mean nothing.
+- `agents`, those of the entries, with their `name` and whether they are `closed`; one that Paseo no longer knows is not among them.
+- `unplaced`, how many of the questions in Follow-up's record, of any project, went to an agent that could not be looked up.
 - `older_dropped`, `true` when a workspace of these entries holds as many as Follow-up keeps.
 - `failed`, as above.
 

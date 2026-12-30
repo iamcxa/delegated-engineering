@@ -502,6 +502,7 @@ export const LABELS = {
   'ask.why.other': { 'zh-TW': '主統籌剛換了人。看一下現在是誰，再送一次。', en: 'The main first officer has just changed. See who it is now, then send again.' },
   'ask.why.unsure': { 'zh-TW': '先看你跟他的對話，那裡沒有再送一次。', en: 'Look in your conversation first, and send it again only if it is not there.' },
   'ask.why.not-sent': { 'zh-TW': '白板的服務沒有收下。你寫的還在，可以再送一次。', en: 'The service of this board did not take it. Your words are kept: send them again.' },
+  'ask.why.not-kept': { 'zh-TW': '這題沒能存進下面這個檔案，所以沒有送出。你寫的還在。', en: 'The question could not be stored in this file, so it was not sent. Your words are kept:' },
   'ask.why.older': { 'zh-TW': '白板的服務還是舊版。停掉再開一次，就可以問。', en: 'The service of this board is an older version. Stop it and start it again, then you can ask.' },
   'ask.why.no-service': { 'zh-TW': '白板的服務現在沒有回應。', en: 'The service of this board does not answer now.' },
   'gone.known': { 'zh-TW': '知道了', en: 'OK' },
