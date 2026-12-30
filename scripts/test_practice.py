@@ -45,6 +45,176 @@ class Practice(unittest.TestCase):
             practice.hook("submit", self.call)
         return out.getvalue()
 
+    def cli(self, *args, text=None, code=0):
+        result = subprocess.run([Path(practice.__file__).parents[1] / "bin/de", "practice", *args],
+                                cwd=self.repo, input=text, encoding="utf-8", capture_output=True)
+        self.assertEqual(result.returncode, code, result.stderr)
+        return result
+
+    def fake_model(self, line):
+        tool = self.root / "claude"
+        response = json.dumps(dict(subtype="success", result=line))
+        tool.write_text("#!/bin/sh\n" + ("echo " + shlex.quote(response) if line else "exit 1") + "\n")
+        tool.chmod(0o755)
+        os.environ["PATH"] = str(self.root) + os.pathsep + os.environ["PATH"]
+
+    def test_stale_close_undo(self):
+        old, current = "Label trays.", "Label every tray."
+        practice.append_line(self.directory, "close:bread", old, from_close=True)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            practice.report_close(self.directory, old)
+        kept = shlex.split(out.getvalue().splitlines()[-1])[1:]
+        self.fake_model(current)
+        self.cli("rewrite", "P1", "--stdin", text="每盤都標示。")
+        result = subprocess.run(kept, cwd=self.root, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(self.rows()[0]["active"])
+        self.assertIn(current, result.stderr)
+        subprocess.run(shlex.split(result.stderr.splitlines()[-1])[1:], cwd=self.root, check=True)
+        self.assertFalse(self.rows()[0]["active"])
+
+    def start(self):
+        with patch("practice.shutil.which", return_value="present"), contextlib.redirect_stdout(io.StringIO()) as out:
+            practice.hook("start", self.call)
+        return out.getvalue()
+
+    def test_start_fallback(self):
+        d = self.directory
+        practice.append_line(d, "test", "First.")
+        record = d / "practices.json"
+        (d / "lines.md").write_text("First.\nRemoved.\n")
+        (d / "undone.md").write_text("Removed.\n")
+        for broken in ("{oops", "", '{"version":2,"next":2,"rows":[]}'):
+            with self.subTest(broken=broken):
+                record.write_text(broken)
+                self.assert_fallback()
+                self.assertEqual(record.read_text(), broken)
+        record.unlink()
+        with patch("practice.replace", side_effect=PermissionError):
+            self.assert_fallback()
+        self.assertFalse(record.exists())
+
+    def assert_fallback(self):
+        shown = self.start()
+        self.assertIn("First.", shown.splitlines())
+        self.assertNotIn("Removed.", shown)
+        self.assertIn(str(self.directory / "practices.json"), shown)
+
+    def test_non_utf8_locale(self):
+        quote = "第一盤先做。"
+        practice.append_line(self.directory, "test", "First.", zh="第一。", source={"quote": quote})
+        os.environ.update(LC_ALL="en_US.ISO8859-1", PYTHONUTF8="0", PYTHONIOENCODING="latin-1")
+        self.cli("seen", "P1")
+        with self.subTest("record"):
+            self.assertEqual(self.rows()[0]["source"]["quote"], quote)
+        self.fake_model("Label the tray.")
+        self.cli("rewrite", "P1", "--stdin", text=quote)
+        with self.subTest("stdin"):
+            self.assertEqual(self.rows()[0]["versions"][-1]["zh"], quote)
+
+    def test_backfill_keeps_removal_valid(self):
+        d = self.directory
+        practice.append_line(d, "close:bread", "Label trays.", from_close=True)
+        rev = self.rows()[0]["rev"]
+        with patch("practice.model", return_value="標示烤盤。"):
+            self.assertTrue(practice.translate(d, "P1", missing=True))
+        practice.edit(d, "remove", "P1", rev)
+        self.assertFalse(self.rows()[0]["active"])
+        practice.edit(d, "restore", "P1")
+        changed = practice.edit(d, "rewrite", "P1", text="標示時間。")
+        with patch("practice.model", return_value="Label the time."):
+            self.assertTrue(practice.translate(d, "P1"))
+        self.assertEqual(self.rows()[0]["rev"], changed + 1)
+
+    def failed_rewrite(self):
+        practice.append_line(self.directory, "test", "Label trays.")
+        self.fake_model(None)
+        return self.cli("rewrite", "P1", "--stdin", text="標示時間。", code=1)
+
+    def test_repeat_failed_rewrite(self):
+        self.failed_rewrite()
+        with self.subTest("text list"):
+            self.assertIn("untranslated", self.cli("list").stdout.split())
+        self.fake_model("Label the time.")
+        self.cli("rewrite", "P1", "--stdin", text="標示時間。")
+        row, = self.rows()
+        self.assertEqual(len(row["versions"]), 2)
+        self.assertEqual(practice.effective(row), "Label the time.")
+        self.assertNotIn("untranslated", self.cli("list").stdout.split())
+
+    def test_interrupted_backfill(self):
+        d = self.directory
+        practice.append_line(d, "test", "Label trays.")
+        with patch("practice.model", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            practice.translate(d, "P1", missing=True)
+        self.assertEqual(self.rows()[0]["versions"][0]["translation"], "pending")
+        with patch("practice.model", return_value="標示烤盤。"):
+            self.assertTrue(practice.translate(d, "P1", missing=True))
+        self.assertEqual(self.rows()[0]["versions"][0]["zh"], "標示烤盤。")
+
+    def test_retry_from_other_project(self):
+        other = self.root / "second"
+        subprocess.run(["git", "init", "-q", other], check=True)
+        theirs = practice.common_directory(other)
+        practice.append_line(theirs, "test", "Count trays.")
+        before = self.rows(theirs)
+        result = self.failed_rewrite()
+        self.fake_model("Label the time.")
+        os.environ["PATH"] = str(Path(practice.__file__).parents[1] / "bin") + os.pathsep + os.environ["PATH"]
+        command = shlex.split(result.stderr.split("Retry with ")[-1])
+        subprocess.run(command, cwd=other, check=True)
+        self.assertEqual(self.rows(theirs), before)
+        self.assertEqual(practice.effective(self.rows()[0]), "Label the time.")
+
+    def test_duplicate_translations(self):
+        d = self.directory
+        practice.append_line(d, "test", "Label trays.")
+        practice.edit(d, "rewrite", "P1", text="標示時間。")
+
+        def finish_first(*_):
+            with patch("practice.model", return_value="Label the time."):
+                self.assertTrue(practice.translate(d, "P1"))
+            return "Add a timestamp."
+
+        with patch("practice.model", side_effect=finish_first):
+            self.assertTrue(practice.translate(d, "P1"))
+        self.assertEqual(practice.effective(self.rows()[0]), "Label the time.")
+
+    def test_no_english_record(self):
+        practice.append_line(self.directory, "test", "Label trays.")
+        path = self.directory / "practices.json"
+        book = json.loads(path.read_text())
+        for versions in ([], [{"at": None, "en": None, "zh": "標示烤盤。"}]):
+            with self.subTest(versions=versions):
+                book["rows"][0]["versions"] = versions
+                damaged = json.dumps(book)
+                path.write_text(damaged)
+                result = self.cli("list", code=1)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertIn("damaged", result.stderr)
+                self.assertEqual(path.read_text(), damaged)
+
+    def test_start_busy_lock(self):
+        practice.append_line(self.directory, "test", "First.")
+        self.fake_model(None)
+        with practice.locked(self.directory):
+            result = subprocess.run([sys.executable, "-B", practice.__file__, "start"],
+                                    input=json.dumps(self.call), encoding="utf-8", capture_output=True,
+                                    timeout=3, check=True)
+        self.assertIn("First.", result.stdout.splitlines())
+        self.assertIn(str(self.directory / "practices.json"), result.stdout)
+
+    def test_judge_without_zh(self):
+        self.transcript_with_reply()
+        job = {**self.call, "transcript_size": self.transcript.stat().st_size}
+        reply = json.dumps({"en": "Label trays.", "quote": self.call["prompt"]})
+        with patch("practice.model", return_value=reply):
+            practice.worker(job)
+        row, = self.rows()
+        self.assertEqual(practice.effective(row), "Label trays.")
+        self.assertIsNone(row["versions"][0]["zh"])
+        self.assertEqual(row["source"]["quote"], self.call["prompt"])
+
     def test_targeted_undo_preserves_later_undo_and_notices(self):
         practice.append_line(self.directory, 'one', 'First line.')
         practice.append_line(self.directory, 'two', 'Second line.')
@@ -294,29 +464,20 @@ class Practice(unittest.TestCase):
         self.assertFalse(row["seen"])
 
     def test_commands_seen_restore_and_rewrite(self):
-        def run(*args, text=None, code=0):
-            result = subprocess.run([Path(practice.__file__).parents[1] / "bin/de", "practice", *args],
-                                    cwd=self.repo, input=text, text=True, capture_output=True)
-            self.assertEqual(result.returncode, code, result.stderr)
-            return result.stdout
-
-        tool = self.root / "claude"
-        tool.write_text('#!/bin/sh\necho \'{"subtype":"success","result":"Label every loaf."}\'\n')
-        tool.chmod(0o755)
-        os.environ["PATH"] = str(self.root) + os.pathsep + os.environ["PATH"]
+        self.fake_model("Label every loaf.")
         d = self.directory
         practice.append_line(d, "close:bread", "Label trays.", from_close=True)
         practice.append_line(d, "other", "Count trays.")
-        run("seen", "P1")
-        first, second = json.loads(run("list", "--json"))
+        self.cli("seen", "P1")
+        first, second = json.loads(self.cli("list", "--json").stdout)
         self.assertEqual(first["source"], {"kind": "close", "slug": "bread"})
         self.assertTrue(first["seen"])
         self.assertFalse(second["seen"])
-        run("remove", "P1", "--if-rev", "1")
+        self.cli("remove", "P1", "--if-rev", "1")
         self.assertIsNotNone(self.rows()[0]["removedAt"])
-        run("restore", "P1", "--if-rev", "1", code=1)
-        run("restore", "P1", "--if-rev", "2")
-        run("rewrite", "P1", "--stdin", text="每條麵包都要標示。")
+        self.cli("restore", "P1", "--if-rev", "1", code=1)
+        self.cli("restore", "P1", "--if-rev", "2")
+        self.cli("rewrite", "P1", "--stdin", text="每條麵包都要標示。")
         row = self.rows()[0]
         self.assertEqual(row["versions"][-1]["zh"], "每條麵包都要標示。")
         self.assertEqual(practice.effective(row), "Label every loaf.")

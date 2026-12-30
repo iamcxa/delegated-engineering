@@ -4,6 +4,7 @@ import argparse
 import contextlib
 from datetime import datetime, timezone
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 WORKER = "DE_PRACTICE_WORKER"
 TAGS = ("<paseo-message", "<task-notification>", "<paseo-system")
@@ -42,7 +44,7 @@ Return exactly NONE or one JSON object with these fields:
 def common_directory(cwd):
     result = subprocess.run(
         ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        cwd=cwd, capture_output=True, text=True, check=True, timeout=2,
+        cwd=cwd, capture_output=True, encoding="utf-8", check=True, timeout=2,
     )
     return Path(result.stdout.strip()) / "de-practice"
 
@@ -59,16 +61,27 @@ def record(directory, code):
 
 
 @contextlib.contextmanager
-def locked(directory):
+def locked(directory, timeout=None):
     directory.mkdir(mode=0o700, exist_ok=True)
     with (directory / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if timeout is None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        else:
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError
+                    time.sleep(0.02)
         yield
 
 
 def read(path, default=""):
     try:
-        return path.read_text()
+        return path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return default
 
@@ -124,7 +137,8 @@ def load(directory):
     book = json.loads(read(path, '{"version":1,"next":1,"rows":[]}'))
     rows = book["rows"]
     if (book["version"] != 1 or book["next"] != len(rows) + 1 or
-            any(r["id"] != f"P{i}" for i, r in enumerate(rows, 1))):
+            any(r["id"] != f"P{i}" or not any(v["en"] for v in r["versions"])
+                for i, r in enumerate(rows, 1))):
         raise ValueError("Unknown or damaged project practice record")
     lines = read(directory / "lines.md").splitlines()
     undone = set(read(directory / "undone.md").splitlines())
@@ -171,9 +185,9 @@ def publish(directory, book):
 
 
 @contextlib.contextmanager
-def practices(directory):
+def practices(directory, *, timeout=None):
     # see docs/adr/0033-project-practices-in-bridge.md
-    with locked(directory):
+    with locked(directory, timeout):
         book = load(directory)
         publish(directory, book)
         yield book
@@ -205,9 +219,14 @@ def undo(directory, line=None):
                 return
         else:
             row = by_english(book).get(line)
-            if not row or not row["active"] or effective(row) != line:
+            if not row or not row["active"]:
                 print("That project practice line is not in force.")
                 return
+            current = effective(row)
+            if current != line:
+                print(f"Practice rewritten. Still in force: {current}", file=sys.stderr)
+                print(f"Undo: {undo_command(directory, current)}", file=sys.stderr)
+                return 1
         remove(book, row, now())
         publish(directory, book)
         print("Undid the latest project practice addition." if line is None else "Removed the project practice line.")
@@ -294,7 +313,7 @@ def has_parent(source=None):
         return False
     result = subprocess.run(
         [os.environ.get("PASEO_CLI", "paseo"), "agent", "inspect", agent, "--json"],
-        capture_output=True, text=True, check=True, timeout=10,
+        capture_output=True, encoding="utf-8", check=True, timeout=10,
     )
     # A missing field means the lookup is inconclusive; fail closed.
     details = json.loads(result.stdout)
@@ -315,7 +334,7 @@ def model(rules, data):
          "--no-session-persistence", "--max-turns", "1", "--output-format", "json",
          "--system-prompt", rules],
         input=json.dumps(data),
-        capture_output=True, text=True, check=True, timeout=90, env=environment,
+        capture_output=True, encoding="utf-8", check=True, timeout=90, env=environment,
     )
     response = json.loads(result.stdout)
     if response.get("is_error") or response.get("subtype") != "success":
@@ -341,7 +360,7 @@ def judge(prompt, assistant):
     quote = value.get("quote")
     if not isinstance(quote, str) or not quote.strip() or quote not in prompt:
         quote = None
-    return english(value["en"]), value["zh"].strip() or None, quote
+    return english(value["en"]), (value.get("zh") or "").strip() or None, quote
 
 
 def worker(job):
@@ -377,6 +396,17 @@ def start_worker(job):
         )
 
 
+def start_lines(directory):
+    try:
+        with practices(directory, timeout=1) as book:
+            return rendered(book, True)
+    except Exception:
+        print(f"Cannot load {directory / 'practices.json'}. Using the last published English practices.")
+        removed = set(read(directory / "undone.md").splitlines())
+        return "".join(line + "\n" for line in read(directory / "lines.md").splitlines()
+                       if line and line not in removed)
+
+
 def hook(action, event):
     directory = None
     try:
@@ -389,8 +419,7 @@ def hook(action, event):
         if action == "start":
             if not directory.exists():
                 return
-            with practices(directory) as book:
-                lines = rendered(book, True)
+            lines = start_lines(directory)
             if lines:
                 print(HEADING + "\n" + lines)
             return
@@ -437,8 +466,9 @@ def edit(directory, action, identifier, rev=None, text=None):
         elif action == "rewrite":
             if not text or not text.strip():
                 raise ValueError("Supply the wording on stdin")
-            if text == row["versions"][-1]["zh"]:
-                return
+            latest = row["versions"][-1]
+            if text == latest["zh"]:
+                return None if latest["en"] else row["rev"]
             row["versions"].append({"at": now(), "zh": text, "en": None})
             row["rev"] += 1
         else:
@@ -453,10 +483,11 @@ def translate(directory, identifier, *, missing=False, rev=None):
         version = row["versions"][-1]
         if version["en"] and version["zh"]:
             return True
-        if missing and (version.get("translation") or not version["en"]):
+        if missing and (version.get("translation") == "failed" or not version["en"]):
             return True
         version["translation"] = "pending"
         started = row["rev"]
+        count = len(row["versions"])
         publish(directory, book)
     to_en = not version["en"]
     language = ("English, beginning with an English letter and ending in a period, "
@@ -473,15 +504,32 @@ def translate(directory, identifier, *, missing=False, rev=None):
         row = find(book, identifier)
         current = row["versions"][-1]
         if row["rev"] != started or current.get("translation") != "pending":
-            return False
+            return len(row["versions"]) == count and bool(current["en"] and current["zh"])
         if not result or (to_en and by_english(book).get(result, row) is not row):
             current["translation"] = "failed"
         else:
             current["en" if to_en else "zh"] = result
             del current["translation"]
-            row["rev"] += 1
+            if to_en:
+                row["rev"] += 1
         publish(directory, book)
         return "translation" not in current
+
+
+def list_practices(directory, as_json):
+    rows = []
+    if any((directory / name).exists() for name in ("practices.json", "lines.md", "undone.md")):
+        with practices(directory) as book:
+            rows = book["rows"]
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False))
+        return
+    for row in reversed(rows):
+        state = "removed" if not row["active"] else "seen" if row["seen"] else "new"
+        latest = row["versions"][-1]
+        if not latest["en"] or not latest["zh"]:
+            state += " untranslated"
+        print(row["id"], state, latest["zh"] or "", effective(row))
 
 
 def command(args):
@@ -497,23 +545,17 @@ def command(args):
             verb.add_argument("--stdin", action="store_true", required=True)
     retry = verbs.add_parser("translate")
     retry.add_argument("id", nargs="?")
-    retry.add_argument("--missing", action="store_true", help="skip translations already attempted")
+    retry.add_argument("--missing", action="store_true", help="fill missing Chinese except failed attempts")
+    retry.add_argument("--project", help="project directory for a saved retry command")
     options = parser.parse_args(args)
-    directory = common_directory(os.getcwd())
+    directory = common_directory(getattr(options, "project", None) or os.getcwd())
     if options.action == "seen":
         with practices(directory) as book:
             for identifier in options.ids:
                 find(book, identifier)["seen"] = True
             publish(directory, book)
     elif options.action == "list":
-        with practices(directory) as book:
-            rows = book["rows"]
-        if options.json:
-            print(json.dumps(rows, ensure_ascii=False))
-            return 0
-        for row in reversed(rows):
-            state = "removed" if not row["active"] else "seen" if row["seen"] else "new"
-            print(row["id"], state, row["versions"][-1]["zh"] or "", effective(row))
+        list_practices(directory, options.json)
     elif options.action == "translate":
         with practices(directory) as book:
             ids = [options.id] if options.id else [r["id"] for r in book["rows"]]
@@ -526,8 +568,9 @@ def command(args):
         rev = edit(directory, options.action, options.id, options.if_rev, text)
         if rev and options.action == "rewrite":
             if not translate(directory, options.id, rev=rev):
-                print("Wording saved. English unchanged. Retry with de practice translate " + options.id,
-                      file=sys.stderr)
+                retry_command = shlex.join([sys.executable, "-B", str(Path(__file__).resolve()),
+                                            "command", "translate", options.id, "--project", os.getcwd()])
+                print("Wording saved. English unchanged. Retry with " + retry_command, file=sys.stderr)
                 return 1
     return 0
 
@@ -542,7 +585,8 @@ def main():
             return 1
     if action == "undo":
         try:
-            undo(Path(sys.argv[2]) if len(sys.argv) > 2 else common_directory(os.getcwd()), sys.argv[3] if len(sys.argv) > 3 else None)
+            directory = Path(sys.argv[2]) if len(sys.argv) > 2 else common_directory(os.getcwd())
+            return undo(directory, sys.argv[3] if len(sys.argv) > 3 else None) or 0
         except Exception:
             print("Could not undo project practice.", file=sys.stderr)
             return 1
@@ -558,4 +602,7 @@ def main():
 
 
 if __name__ == "__main__":
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8")
     sys.exit(main())

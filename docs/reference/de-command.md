@@ -126,12 +126,12 @@ Holds (Node tests in `scripts/de_map.test.mjs`, run by CI's `map` job when the m
 
 Run from the project checkout or a linked worktree. The commands share the [project practice record](../adr/0033-project-practices-in-bridge.md) with Bridge and the hooks.
 
-- `de practice list` lists active and removed practices. Add `--json` for each stable ID, revision, source, dates and versions in number order. The last nonempty English version is what new sessions read for an active practice.
+- `de practice list` lists active and removed practices and marks rows missing either language as `untranslated`. Add `--json` for each stable ID, revision, source, dates and versions in number order. The last nonempty English version is what new sessions read for an active practice.
 - `de practice remove P1` takes it out. `de practice restore P1` puts the same number back. A running session keeps what it read on startup.
-- `de practice rewrite P1 --stdin` reads the new wording from standard input. The wording is saved before translating it into English. If translation fails, the command exits 1 and agents still read the earlier English.
+- `de practice rewrite P1 --stdin` reads the new wording from standard input. The wording is saved before translating it into English. If translation fails, the command exits 1 and agents still read the earlier English. Resending the same wording retries without adding another version.
 - These three edits accept `--if-rev N`. A stale revision exits 1 without applying the edit.
 - `de practice seen P1 P2` marks those numbers seen. Listing alone leaves them new.
-- `de practice translate [P1]` retries missing translations for one practice or all. `--missing` translates only English lines without a Chinese version or prior attempt. A failed translation exits 1.
+- `de practice translate [P1]` retries missing translations for one practice or all. `--missing` fills missing Chinese, retrying interrupted translations and skipping failed ones. The printed retry uses `--project` to target the original checkout from any directory. A failed translation exits 1.
 
 ### `de close <slug> [--service <url>]`
 
