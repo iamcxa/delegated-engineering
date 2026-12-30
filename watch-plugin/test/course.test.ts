@@ -89,7 +89,7 @@ test('the course says of each step who has it, and moves only while an agent is 
     const { rows, there } = useWay('shed', 'shed', of);
     return [rows.map(({ look }) => look).join(' '), there];
   };
-  assert.deepEqual(await wayOf(steps), ['done moving stuck his rest none rest', false]);
+  assert.deepEqual(await wayOf(steps), ['done moving stuck his rest none idle', false]);
   const waits = steps.slice(4, 5);
   assert.deepEqual(await wayOf(waits, { later: true }), ['rest', false]);
   assert.deepEqual(await wayOf(waits, { told: true }), ['rest', false]);
@@ -135,7 +135,7 @@ test('a step that needs him has his sign on its row and on its page, whatever it
       ...{ asBits: () => [], useStepStands: () => () => ({ more: [] }) },
       signOf: (state: string) => signs.push(state),
     },
-    './frame.tsx': { besideOf: nothing },
+    './frame.tsx': { besideOf: nothing, usePrevious: nothing },
     './page-parts.tsx': { useFlow: () => nothing },
   });
   const toneOf = async (...told: Step[]) => {
@@ -159,6 +159,7 @@ test('a step row shows the reminder clock only while the step is waiting', async
     './model.ts': model,
     './live.ts': { useLive: () => () => true },
     './needing.tsx': await needing(),
+    './parts.tsx': { useScreen: () => ({ work: workOf(), say: (word: string) => word }) },
     './following.tsx': { useNews: () => undefined },
     './waiting-list.tsx': { useAsked: () => ({ restIn: () => ({ until: 5000 }) }) },
     './stands.tsx': { asBits: () => [], useStepStands: () => () => ({}), signOf: (state: string) => state },

@@ -2,27 +2,45 @@ import { useLive } from './live.ts';
 import { useNews } from './following.tsx';
 import { View } from 'react-native';
 import type { Purpose, Step } from '../../shared/work.ts';
-import { Course, useWay } from './course.tsx';
-import { counted, day, nameOf } from './model.ts';
+import { Course, useWay, Since } from './course.tsx';
+import { day, nameOf, stepTiming } from './model.ts';
 import { useShownState } from './needing.tsx';
 import { Words, useScreen } from './parts.tsx';
 import { Row } from './rows.tsx';
-import { asBits, signOf, useStepStands } from './stands.tsx';
+import { signOf, useStepStands } from './stands.tsx';
 import { useAsked } from './waiting-list.tsx';
 
 export function Why({ why }: { why: NonNullable<Purpose['why']> }) {
   const { say } = useScreen();
   return (
-    <Words as="note">
-      {why.why}
-      <Words as="note" tone="muted">
-        {`　${why.said ? say('said', { date: day(why.said) }) : say('saidUndated')}`}
+    <Words>
+      {say('quotedReason', { why: why.why })}
+      <Words as="small" tone="muted">
+        {` ${why.said ? say('said', { date: day(why.said) }) : say('saidUndated')}`}
       </Words>
     </Words>
   );
 }
 
 export const stepAsPop = (board: string, { id }: Step) => ({ kind: 'step', board, id }) as const;
+function useStepBits(board: string, step: Step) {
+  const { say, work } = useScreen();
+  const { asks } = useAsked();
+  const stands = useStepStands()(board, step);
+  const questions = step.questions
+    .filter(key => asks.has(key))
+    .map(key => work.boards.questions.find(q => q.key === key)?.id)
+    .filter(Boolean);
+  const count = step.outputs.length;
+  const waiting = questions.length && step.state === 'waiting';
+  return [
+    useNews(board, undefined, step.id),
+    !waiting && stands.state,
+    stepTiming(step, work.at, say),
+    !!questions.length && { text: `${questions.join('、')} ${say('waiting')}`, tone: 'his' as const },
+    count > 0 && say('outputCount', { count }),
+  ];
+}
 export function StepRow({ board, step, number }: { board: string; step: Step; number?: number }) {
   const { restIn, halted, isDropped, isTold, notedIn } = useAsked();
   const state = useShownState(halted)(board, step);
@@ -35,39 +53,20 @@ export function StepRow({ board, step, number }: { board: string; step: Step; nu
       id={number ? String(number) : step.id}
       tone={state === 'needs' || (state === 'waiting' && !settled) ? 'his' : 'muted'}
       title={nameOf(step)}
-      bits={[useNews(board, undefined, step.id), ...asBits(useStepStands()(board, step))]}
+      bits={useStepBits(board, step)}
       sign={resting ? signOf('resting') : !settled && (state !== 'working' || live(step)) && signOf(state)}
       pop={stepAsPop(board, step)}
     />
   );
 }
 
-// The way of one piece of work, and in one line how many of its steps are done, at which one it is, and how far it came
-// since he last looked. `onAll`: what shows all its steps, on the page that has them.
-export function CoursePart({ purpose, onAll }: { purpose: Purpose; onAll?: () => void }) {
-  const { say, wide } = useScreen();
+export function CoursePart({ purpose }: { purpose: Purpose }) {
   const { board, id, steps } = purpose;
-  const { all, done } = counted(steps);
   const way = useWay(board, id, steps);
-  const at = (['stuck', 'his', 'moving', 'idle', 'rest'] as const).flatMap(look =>
-    way.rows.filter(row => row.look === look),
-  )[0];
   return (
-    <View testID="work-course" style={{ marginTop: 6, marginBottom: 6 }}>
-      <Course way={way} steps={steps} board={board} id={id} onAll={onAll} />
-      <View style={{ flexDirection: 'row', flexWrap: wide ? 'nowrap' : 'wrap', alignItems: 'center', columnGap: 12 }}>
-        <Words testID="work-standing" as="note" tone="muted" lines={1} style={{ flexShrink: 1, flexGrow: 1 }}>
-          <Words as="note" bold>
-            {way.there ? say('arrived', { count: all }) : say('stepsOfDone', { all, done })}
-          </Words>
-          {at && `\u00a0\u00a0 ${say('nowAt', { name: `${at.step.id} ${nameOf(at.step)}` })}`}
-        </Words>
-        {way.fresh > 0 && (
-          <Words testID="work-since" as="small" tone="success" style={{ flexShrink: 0 }}>
-            {say('stepsSince', { count: way.fresh })}
-          </Words>
-        )}
-      </View>
+    <View testID="work-course" style={{ marginVertical: 6 }}>
+      <Course way={way} steps={steps} board={board} id={id} />
+      <Since count={way.fresh} />
     </View>
   );
 }

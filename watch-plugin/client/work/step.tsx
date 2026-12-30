@@ -3,12 +3,12 @@ import type { ReactNode } from 'react';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { Small, type Bit } from './rows.tsx';
 import { Words, useScreen, type Tone } from './parts.tsx';
-import { lasted, long } from './model.ts';
+import { stepTiming } from './model.ts';
 import { useLive } from './live.ts';
 import { useWorkBox } from './work-box.tsx';
 import { AskBlock, useAsked } from './waiting-list.tsx';
-import { PopView, besideOf } from './frame.tsx';
-import { isOver, nameOf, pieceTitle, type Found } from './model.ts';
+import { PopView, besideOf, usePrevious } from './frame.tsx';
+import { nameOf, pieceTitle, type Found } from './model.ts';
 import { HeldBy } from './page-parts.tsx';
 import { NeedPart } from './need.tsx';
 import { useNeedIn, useShownState } from './needing.tsx';
@@ -59,14 +59,10 @@ function StepState({
 }
 
 function stepDetails(step: Found['step'], at: string, say: ReturnType<typeof useScreen>['say'], more: Bit[]) {
-  const over = isOver(step.state);
   const result = step.line.at(-1)?.notes.at(-1)?.text ?? step.note ?? step.news;
-  const time = step.started && lasted(step.started, step.ended ?? at, say);
-  const duration = time && say(over ? 'stageTook' : 'elapsedNow', { time });
-  const estimate = step.estimate != null && say('stepEstimate', { time: long(step.estimate, say) });
-  const timing = [duration, estimate].filter(Boolean).join(' · ');
+  const timing = stepTiming(step, at, say, true);
   const reported = result && say('reported', { what: result });
-  const details = more.filter(b => b !== result && b !== reported && b !== duration);
+  const details = more.filter(b => b !== result && b !== reported && b !== timing.split(say('comma'))[0]);
 
   return { timing, result: reported && more.includes(reported) ? reported : result, details };
 }
@@ -76,6 +72,8 @@ export function StepView({ found }: { found: Found }) {
   const { open, phone, say, work } = useScreen();
   const { step, at } = found;
   const { row } = at;
+  const previous = usePrevious();
+  const returning = previous?.kind === 'work' && previous.id === at.id;
   const { restIn, halted, rowsOf } = useAsked();
   const waits = rowsOf([step]);
   const stands = useStepStands()(row.board, step);
@@ -101,16 +99,18 @@ export function StepView({ found }: { found: Found }) {
           {result && <Words tone={state === 'stuck' ? 'danger' : 'plain'}>{result}</Words>}
           <Quiet wrap>
             <HeldBy by={step.by} />
-            <Mild
-              mark="step"
-              before={phone ? undefined : `${say('ofWhole')}\u00a0`}
-              name={name}
-              go={{
-                ...{ testID: 'work-whole', hint: say('openNamed', { name }) },
-                press: () => open({ kind: 'work', id: at.id }),
-              }}
-              style={{ flexShrink: 9, minWidth: phone ? 64 : 104 }}
-            />
+            {!returning && (
+              <Mild
+                mark="step"
+                before={`${say('ofWhole')}\u00a0`}
+                name={name}
+                go={{
+                  ...{ testID: 'work-whole', hint: say('openNamed', { name }) },
+                  press: () => open({ kind: 'work', id: at.id }),
+                }}
+                style={{ flexShrink: 9, minWidth: phone ? 64 : 104 }}
+              />
+            )}
             {timing && <Mild mark="clock" after={timing} />}
           </Quiet>
           <Small bits={[reportOf(step), ...details]} />

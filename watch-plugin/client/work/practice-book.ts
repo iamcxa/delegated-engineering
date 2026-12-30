@@ -84,8 +84,8 @@ export function usePracticeBook(hostId: string, workspaceId: string, enabled: bo
         () => query.refetch(),
       ),
     visit: () => update({ action: 'open' }),
-    leave: () => {
-      if (fresh.length) update({ action: 'seen', ids: fresh.map(row => row.id) });
+    markSeen: (id: string) => {
+      if (fresh.some(row => row.id === id)) update({ action: 'seen', ids: [id] });
     },
     edit: ({ id, rev }: Practice, action: Action, words?: string) =>
       press(

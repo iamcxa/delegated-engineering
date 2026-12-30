@@ -16,6 +16,8 @@ The first page uses the conversation filter for progress, the timeline and the w
 
 A piece page narrows its own contents and leaves the conversation filter alone. Closing it returns to the same view. A question keeps its standing across the drawer, timeline and page.
 
+Opening a practice marks only that practice seen. The list and its detail share one sheet, so the list disappears even when the reader is still browsing. This replaces the list exit rule in [ADR 0033](0033-project-practices-in-bridge.md).
+
 ## Consequences
 
 The drawer can be empty while another conversation needs attention. The filter in the header shows whose work is visible. A stop reaching the person can be counted alongside questions without acquiring an answer button. The conversation pill keeps its separate counts.

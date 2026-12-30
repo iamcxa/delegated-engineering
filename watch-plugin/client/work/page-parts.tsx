@@ -84,22 +84,18 @@ export function NowPart({
       <View testID="work-state" style={{ flexDirection: 'row', gap: 8 }}>
         {mark && <View style={{ height: 23, justifyContent: 'center' }}>{mark}</View>}
         <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', columnGap: 8 }}>
-          <Words as="title" tone={tone} bold>
+          <Words tone={tone} bold>
             {placement ?? text}
           </Words>
-          {placement && placement !== text && (
-            <Words as="note" tone={tone}>
-              {text}
-            </Words>
-          )}
+          {placement && placement !== text && <Words tone={tone ?? 'muted'}>{text}</Words>}
           {when && (
-            <Words tone="soft" style={{ lineHeight: 23 }}>
+            <Words tone="muted" style={{ lineHeight: 21 }}>
               {when}
             </Words>
           )}
         </View>
       </View>
-      <Small as="note" tone="soft" bits={[...stands.more, ...more]} />
+      <Small as="body" tone="muted" bits={[...stands.more, ...more]} />
       {children}
     </Section>
   );
@@ -108,7 +104,7 @@ export function NowPart({
 // Where the card of a step is among the stages of its workflow: those behind it, where it is, and what comes.
 export function useFlow() {
   const { chinese, say, work } = useScreen();
-  return ({ card, stage_of_card: at }: Step): Bit => {
+  return ({ card, stage_of_card: at }: Step) => {
     if (!at) return undefined;
     const stages = stagesOf(work, card);
     const here = stages.indexOf(at);
@@ -118,7 +114,7 @@ export function useFlow() {
       chinese && (stage === 'build' || stage === 'verify')
         ? say(stage === 'build' ? 'flowBuild' : 'flowVerify')
         : stageName(stage, chinese);
-    return line.map((stage, index) => name(stage) + (index < here ? ' ✓' : '')).join(' › ');
+    return line.map((stage, index) => ({ name: name(stage), done: index < here, now: index === here }));
   };
 }
 
@@ -130,7 +126,7 @@ export function WhyPart({
   step?: Step;
   row: Parameters<typeof servedBy>[1] & { why: Parameters<typeof Why>[0]['why'] | null };
 }) {
-  const { open, say, work } = useScreen();
+  const { open, say, work, colors } = useScreen();
   const { outcome, bet } = servedBy(work, row, step?.card);
   const flow = useFlow();
   const stages = step && flow(step);
@@ -142,8 +138,34 @@ export function WhyPart({
           <Way testID="work-serves" text={nameOf(outcome)} onPress={() => open({ kind: 'outcome', id: outcome.id })} />
         </Fact>
       )}
-      <Fact label={say('bet')}>{bet ? nameOf(bet) : say('noBetYet')}</Fact>
-      {typeof stages === 'string' && <Fact label={say('workflowLine')}>{stages}</Fact>}
+      <Fact label={say('bet')}>
+        {bet ? (
+          nameOf(bet)
+        ) : (
+          <Words as="note" tone="muted">
+            {say('noBetYet')}
+          </Words>
+        )}
+      </Fact>
+      {stages && (
+        <Fact label={say('workflowLine')}>
+          {typeof stages === 'string' ? (
+            stages
+          ) : (
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              {stages.map(({ name, done, now }, i) => (
+                <View key={name} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  {i > 0 && <Words tone="muted">›</Words>}
+                  <Words bold={now} tone={now ? 'plain' : 'muted'}>
+                    {name}
+                  </Words>
+                  {done && <Icon name="Check" size={12} color={colors.statusSuccess} />}
+                </View>
+              ))}
+            </View>
+          )}
+        </Fact>
+      )}
     </Section>
   );
 }

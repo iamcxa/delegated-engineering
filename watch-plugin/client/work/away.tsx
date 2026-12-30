@@ -289,10 +289,13 @@ function AwayRow({ last }: { last: Last }) {
   );
 }
 // Everything he took away, whoever's it was: the only way back.
+function awayEmpty(failed?: boolean, loading?: boolean) {
+  return failed ? 'partialRead' : loading ? 'reading' : 'awayNone';
+}
 export function AwayView() {
   const { say, practices } = useScreen();
   const removed = practices?.removed ?? [];
-  const { away } = useTaking();
+  const { away, failed, loading } = useTaking();
   const awaited = useAwaited();
   const heads = { piece: 'piece', question: 'lineQuestion', talk: 'talkHead' } as const;
   const here = (['piece', 'question', 'talk'] as const).filter(kind => away.some(row => row.kind === kind));
@@ -305,9 +308,9 @@ export function AwayView() {
     })),
   ].sort((a, b) => b.at - a.at);
   return (
-    <PopView title={`${say('awayList')} ${lines.length}`} bits={[]}>
+    <PopView title={lines.length ? `${say('awayList')} ${lines.length}` : say('awayList')} bits={[]}>
       {lines.map(line => line.item)}
-      {!lines.length && <Empty text={say('awayNone')} />}
+      {!lines.length && <Empty text={say(awayEmpty(failed || practices?.failed, loading || practices?.loading))} />}
       {(here.length > 0 || removed.length > 0) && (
         <Section name={say('afterBack')}>
           {removed.length > 0 && (

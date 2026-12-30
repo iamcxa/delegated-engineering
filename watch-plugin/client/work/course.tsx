@@ -255,16 +255,23 @@ function Together({
   id: string;
   onAll?: () => void;
 }) {
-  const { colors, open, phone, say } = useScreen();
+  const { colors, open, phone, say, popped } = useScreen();
   const pop: Pop = { kind: 'work', id, steps: true };
   const see = useSight(useLeft() === leftAt(pop));
   const all = say('stepsAll', { count });
+  const side = useSide();
+  if (popped && !onAll)
+    return (
+      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
+        <Drawn way={way} />
+      </View>
+    );
   return (
     <View ref={see} style={{ flex: 1 }}>
       <Press
         testID="work-blocks"
         label={`${word}${say('comma')}${all}`}
-        hint={{ word: all, side: useSide() }}
+        hint={{ word: all, side }}
         onPress={onAll ?? (() => open(pop))}
         hover={colors.surface2}
         style={{ height: phone ? 44 : 30, flexDirection: 'row', alignItems: 'center', borderRadius: 6 }}

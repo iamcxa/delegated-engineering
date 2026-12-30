@@ -132,7 +132,6 @@ export function PracticesPage({ book }: { book: PracticeBook }) {
   latest.current = book;
   useEffect(() => {
     latest.current.visit();
-    return () => latest.current.leave();
   }, []);
   const group = (name: string, rows: Practice[]) =>
     rows.length > 0 && (
@@ -152,7 +151,7 @@ export function PracticesPage({ book }: { book: PracticeBook }) {
           {say('practiceIntro')}
         </Words>
       ) : (
-        <Empty text={say('practiceEmpty')} />
+        !book.failed && <Empty text={say('practiceEmpty')} />
       )}
       {group(say('practiceNew'), book.fresh)}
       {group(say('practiceSeen'), book.seen)}
@@ -374,5 +373,11 @@ function PracticeDetail({ row, book }: { row: Practice; book: PracticeBook }) {
 export function PracticeView({ id }: { id: string }) {
   const { practices: book } = useScreen();
   const row = book?.rows.find(r => r.id === id);
+  const latest = useRef(book);
+  latest.current = book;
+  const fresh = row?.active && !row.seen;
+  useEffect(() => {
+    if (fresh) latest.current?.markSeen(id);
+  }, [id, fresh]);
   return row && book ? <PracticeDetail row={row} book={book} /> : null;
 }

@@ -73,6 +73,17 @@ export function dayTime(at: string, now: string, say: Say) {
   const word = days === -1 ? 'tomorrow' : (['today', 'yesterday'] as const)[days];
   return word ? say(word, { time: timeOf(at) }) : clock(at);
 }
+export function stepTiming(step: Step, at: string, say: Say, full = false) {
+  if (step.state === 'stuck') return say('blockedFor', { time: ago(step.state_since ?? step.updated, at, say) });
+  const end = step.ended ?? (!isOver(step.state) && at);
+  const duration =
+    step.started && end && say(step.ended ? 'stageTook' : 'elapsedNow', { time: lasted(step.started, end, say) });
+  const estimate =
+    step.estimate != null &&
+    (!duration || full) &&
+    say(duration ? 'stepEstimate' : 'shortEstimate', { time: long(step.estimate, say) });
+  return [duration, estimate].filter(Boolean).join(say('comma'));
+}
 export const lasted = (from: string, to: string, say: Say) => long(minutesBetween(from, to), say);
 
 export { stageName } from '../../shared/work.ts';
@@ -212,7 +223,8 @@ export function stepsOf(work: Work, piece: string) {
     const step = purpose.steps.find(row => row.card === piece);
     if (step) return { purpose, step: step.id };
   }
-  return undefined;
+  const lone = work.boards.tickets.find(t => !t.same_as && (t.root === piece || t.card === piece));
+  return lone ? { purpose: lone, lone: true } : undefined;
 }
 
 export type Found = { step: Step; at: { id: string; row: Purpose | Lone; whole: boolean } };

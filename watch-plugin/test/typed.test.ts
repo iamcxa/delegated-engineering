@@ -1122,7 +1122,7 @@ test('a stuck piece keeps its reason, one ask box and one copy of the failed sen
   const say = (await import('../client/work/words.ts')).sayIn(false);
   const shared = {
     ...modules,
-    './parts.tsx': { useScreen: () => ({ work, say }) },
+    './parts.tsx': { useScreen: () => ({ work, say, place: { kind: 'all' } }) },
     './view.ts': await import('../client/work/view.ts'),
     './halts.ts': await import('../client/work/halts.ts'),
     './answering.tsx': { useAnswering: () => ({}), useNext: () => nothing },
@@ -1139,7 +1139,7 @@ test('a stuck piece keeps its reason, one ask box and one copy of the failed sen
       besideOf: nothing,
       PopView: ({ children, above }: { children: unknown; above: unknown }) => [children, above],
     },
-    './pieces.ts': { usePieces: () => ({ open: [] }) },
+    './pieces.ts': { usePieces: () => ({ open: [], today: [] }) },
     './stuck.tsx': { useStoppedName: () => nothing },
     './step.tsx': { reportOf: nothing },
     './page-parts.tsx': {

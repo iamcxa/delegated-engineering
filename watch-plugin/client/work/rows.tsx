@@ -24,7 +24,7 @@ export function Small({
   bits: Bit[];
   lines?: number;
   tone?: Tone;
-  as?: 'small' | 'note';
+  as?: 'small' | 'note' | 'body';
 }) {
   const { wide } = useScreen();
   const said = bits.flatMap(bit => (bit ? [typeof bit === 'string' ? { text: bit, tone: plain } : bit] : []));
@@ -353,9 +353,9 @@ export function AllLine({
   );
 }
 
-export function Group({ text, children }: { text: string; children?: ReactNode }) {
+export function Group({ text, children, gap = 28 }: { text: string; children?: ReactNode; gap?: number }) {
   return (
-    <View style={{ marginTop: 28 }}>
+    <View style={{ marginTop: gap }}>
       <Words as="note" bold style={{ marginBottom: 8 }}>
         {text}
       </Words>

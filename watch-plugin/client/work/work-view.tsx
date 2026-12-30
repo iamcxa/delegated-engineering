@@ -9,7 +9,7 @@ import { IconButton } from './acts.tsx';
 import { PopView, besideOf } from './frame.tsx';
 import { pieceThing, stopsFor, toldOf } from '../../shared/away.ts';
 import { useAwayFoot, useAwayTool } from './away.tsx';
-import { ahead, calledOf, doneAt, isAt, isOver, nameOf, signersOf, type Unit } from './model.ts';
+import { ago, calledOf, doneAt, isOver, nameOf, signersOf, type Unit } from './model.ts';
 import { HolderOf, NowPart, Took, WhyPart } from './page-parts.tsx';
 import { Words, useScreen } from './parts.tsx';
 import { NeedPart } from './need.tsx';
@@ -18,7 +18,6 @@ import { usePieces } from './pieces.ts';
 import { lineNames, pieceAsPop } from './progress.tsx';
 import { CoursePart, StepRow } from './purpose.tsx';
 import { Section } from './section.tsx';
-import { useKept } from './stack.tsx';
 import { signOf, usePieceStands, type Stands } from './stands.tsx';
 import { reportOf } from './step.tsx';
 import { TimelinePart } from './timeline.tsx';
@@ -26,25 +25,14 @@ import { pageOrder, lineOfPiece, movesOf, piecesOf, type Piece } from './view.ts
 import { AskBlock, useAsked } from './waiting-list.tsx';
 import { Quiet } from './who.tsx';
 
-// Its steps: the way of them, those under way, and all of them in their order when he wants them.
-function StepsPart({ purpose, whole }: { purpose: Purpose; whole: boolean }) {
+function StepsPart({ purpose }: { purpose: Purpose }) {
   const { say } = useScreen();
-  const [all, setAll] = useKept('steps', true);
   const { board, steps } = purpose;
-  const now = steps.filter(isAt);
-  const first = now.length ? now : ahead(steps).slice(0, 1);
-  const shown = all || whole ? steps : steps.filter(step => first.includes(step));
-  const left = steps.length - first.length;
   return (
-    <Section
-      testID="work-steps"
-      name={say('stepsTitle')}
-      count={steps.length}
-      folds={!whole && left > 0 ? { open: all, turn: setAll, more: say('moreSteps', { count: left }) } : undefined}
-    >
-      <CoursePart purpose={purpose} onAll={() => setAll(true)} />
-      {shown.map(step => (
-        <StepRow key={step.id} board={board} step={step} number={steps.indexOf(step) + 1} />
+    <Section testID="work-steps" name={say('stepsTitle')} count={steps.length}>
+      <CoursePart purpose={purpose} />
+      {steps.map((step, index) => (
+        <StepRow key={step.id} board={board} step={step} number={index + 1} />
       ))}
     </Section>
   );
@@ -85,13 +73,13 @@ function useWorkFoot(
 }
 
 function useCurrent({ steps, unit, state }: Piece, { asks, halted }: ReturnType<typeof useAsked>) {
-  const { say } = useScreen();
+  const { say, work } = useScreen();
   const live = useLive();
   const { newest } = movesOf(
     steps.filter(step => !halted?.has(step)),
     asks,
   );
-  const current = newest ?? steps.find(s => !isOver(s.state)) ?? steps.at(-1);
+  const current = newest ?? steps.find(s => s.state === 'working') ?? steps.find(s => !isOver(s.state)) ?? steps.at(-1);
   const number =
     current && unit.kind === 'purpose'
       ? say('stepNumber', { n: steps.indexOf(current) + 1, all: steps.length })
@@ -99,7 +87,10 @@ function useCurrent({ steps, unit, state }: Piece, { asks, halted }: ReturnType<
   const description = number && current && [number, nameOf(current)].join(' ');
   const moving = state === 'moving' && current;
   const summary =
-    moving && [description, live(current) ? say('runningNow') : say('working')].filter(Boolean).join(' · ');
+    moving &&
+    [description, live(current) ? say('runningNow') : say('noMove', { time: ago(current.updated, work.at, say) })]
+      .filter(Boolean)
+      .join(' · ');
   return { current, summary, description: !moving && description, report: current && reportOf(current) };
 }
 
@@ -111,15 +102,7 @@ function currentStands(stands: Stands, { summary, current }: ReturnType<typeof u
 
 // Everything about one piece of work, from any page: where it stands, what waits for him, why it is done, its steps and
 // what happened. `steps`: he wants to see all of these.
-export function WorkView({
-  whole,
-  steps: opened = false,
-  write,
-}: {
-  whole: Unit;
-  steps?: boolean;
-  write?: true | string;
-}) {
+export function WorkView({ whole, write }: { whole: Unit; steps?: boolean; write?: true | string }) {
   const { id } = whole;
   const { say, work, place } = useScreen();
   const asked = useAsked();
@@ -175,7 +158,7 @@ export function WorkView({
         done={state === 'done' && unit.state === 'done'}
         more={[description, report]}
       >
-        {!away && current?.note && state === 'moving' && <Words as="note">{current.note}</Words>}
+        {!away && current?.note && state === 'moving' && <Words>{current.note}</Words>}
         {!away &&
           openAgent &&
           stops.map(stop => (
@@ -196,7 +179,7 @@ export function WorkView({
       <AskBlock questions={waits} />
       <WhyPart row={row} step={current} />
       {unit.kind === 'purpose' ? (
-        <StepsPart purpose={unit.row} whole={opened} />
+        <StepsPart purpose={unit.row} />
       ) : (
         <Section testID="work-steps" name={say('stepsTitle')}>
           <Words as="note" tone="muted">

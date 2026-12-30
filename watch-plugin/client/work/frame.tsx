@@ -21,6 +21,7 @@ type Frame = {
   // them. `on`: what it stood on.
   goOn: (pop: Pop | null, left: boolean) => void;
   on?: Pop['kind'];
+  previous?: Pop;
   // How far down this one is.
   scrolled?: RefObject<number>;
 };
@@ -28,6 +29,7 @@ const FrameContext = createContext<Frame>({ turnTo: () => {}, brief: () => '', g
 export const FrameProvider = FrameContext.Provider;
 export const useTurnTo = () => useContext(FrameContext).turnTo;
 export const useGoOnTo = () => useContext(FrameContext).goOn;
+export const usePrevious = () => useContext(FrameContext).previous;
 export const useStoodOn = () => useContext(FrameContext).on;
 // Opens a question from wherever he is: in the place of another question, else over what he looks at.
 export function useShow() {
@@ -68,9 +70,9 @@ export function PopView({
   start?: number;
   children?: ReactNode;
 }) {
-  const { colors, phone, width, wide } = useScreen();
+  const { colors, phone, width } = useScreen();
   const inline = width !== undefined;
-  const side = wide ? 24 : 14;
+  const side = 24;
   const scroll = useRef<Scroll>(null);
   const top = useRef<View>(null);
   const { scrolled, stood, at } = useContext(FrameContext);
@@ -173,7 +175,7 @@ const inBar = { position: 'absolute', top: -49, right: 52, height: 32, justifyCo
 
 function toolsStyle(inline: boolean, phone: boolean) {
   if (!inline) return inBar;
-  return { ...inBar, top: phone ? -48 : -42, right: phone ? 64 : 52 };
+  return { ...inBar, top: phone ? -52 : -42, height: phone ? 44 : 32, right: phone ? 56 : 52 };
 }
 function Turn({ to, unit, pop, testID }: { to: 'previous' | 'next'; unit: Word; pop?: Pop; testID: string }) {
   const { say } = useScreen();

@@ -21,6 +21,8 @@ import { foldTime } from './drain.tsx';
 import { useScreen } from './parts.tsx';
 
 type Taking = {
+  failed: boolean;
+  loading: boolean;
   // The last thing he did with it, as the host has it.
   of: (thing: Thing) => Last | undefined;
   pressedOf: (thing: Thing) => ({ act: Last['act'] } & Pressed) | undefined;
@@ -106,6 +108,8 @@ export function TakingProvider({
       const last = of(thing);
       return !!last && isAway(last);
     },
+    failed: query.isError,
+    loading: !kept && !query.isError,
     away: rows.filter(isAway).reverse(),
     back: rows.filter(row => row.act === 'back' && !isAway(row) && ['sent', 'gone', 'unsure'].includes(row.state)),
     held: rows.filter(({ state }) => state === 'held'),

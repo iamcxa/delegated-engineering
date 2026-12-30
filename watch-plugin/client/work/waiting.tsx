@@ -527,7 +527,7 @@ function useQuestionTools(question: Question, read: ReturnType<ReturnType<typeof
   const { rest } = read;
   const standing = standingOf(question, read);
   const { resting } = useAnswering();
-  const back = useStoodOn();
+
   const list = <ToList question={question} />;
   const { tool, box } = useAwayTool(
     questionThing(question),
@@ -537,7 +537,7 @@ function useQuestionTools(question: Question, read: ReturnType<ReturnType<typeof
     },
     {
       list: standing === 'rests' ? null : list,
-      menu: phone || !wide || !!back,
+      menu: phone || !wide,
       question: standing === 'open' || standing === 'rests' || standing === 'noted' ? question : undefined,
       wake: standing === 'rests' && rest ? () => void resting.end(question, rest.until) : undefined,
     },
@@ -562,7 +562,7 @@ export function WaitingView({ question, change }: { question: Question; change?:
   const { tools, box, note } = useQuestionTools(question, read, sent);
   const when = (answered: boolean) => {
     const time = ago(question.asked, work.at, say);
-    if (!answered || !given) return phone ? time : say('waited', { time });
+    if (!answered || !given) return say('waited', { time });
     return !isUnknown(reach) && say('youAnsweredAt', { time: dayTime(given.at, work.at, say) });
   };
   return (

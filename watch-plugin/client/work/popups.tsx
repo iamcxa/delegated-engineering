@@ -224,10 +224,11 @@ function useCarried() {
 // A list has no name of its own.
 function useBackWord() {
   const { say } = useScreen();
-  return (to?: Names) =>
-    to && !to.list
-      ? say('backTo', { name: to.work && to.id ? `${say('piece')} ${to.id}` : brief(to, 10) })
-      : say('backToList');
+  return (to?: Names) => {
+    if (!to || to.list) return say('backToList');
+    const name = to.work && to.id ? `${say('piece')} ${to.id}` : brief(to, 10);
+    return say(/^[\u3400-\u9fff]/.test(name) ? 'backChinese' : 'backTo', { name });
+  };
 }
 
 // The pages that stepped aside, over the page of the pane: the way back to them, and away with them.
@@ -329,7 +330,18 @@ export function PopUp({
     <>
       {carried(
         <KeptProvider value={{ kept: entry.kept, keep }}>
-          <FrameProvider value={{ turnTo, goOn, on: before?.pop.kind, at: pop.kind, stood, scrolled, brief: briefly }}>
+          <FrameProvider
+            value={{
+              turnTo,
+              goOn,
+              on: before?.pop.kind,
+              previous: before?.pop,
+              at: pop.kind,
+              stood,
+              scrolled,
+              brief: briefly,
+            }}
+          >
             <HintSurface free style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
               <Shown key={keyOf(pop)} pop={pop} />
             </HintSurface>
@@ -340,7 +352,13 @@ export function PopUp({
   );
   if (width !== undefined)
     return (
-      <Sheet key={entry.id} title={names.head} back={arrow} close={shut}>
+      <Sheet
+        tools={pop.kind === 'question' ? 'question' : pop.kind === 'work' ? 'work' : undefined}
+        key={entry.id}
+        title={names.head}
+        back={arrow}
+        close={shut}
+      >
         {body}
       </Sheet>
     );
@@ -371,11 +389,13 @@ export function sheetKeys(e: React.KeyboardEvent<HTMLElement>, close: () => void
   }
 }
 function Sheet({
+  tools,
   title,
   back,
   children,
   close,
 }: {
+  tools?: 'work' | 'question';
   title: string;
   back: ReactNode;
   children: ReactNode;
@@ -431,22 +451,35 @@ function Sheet({
           boxShadow: '0 8px 28px #0004',
         }}
       >
+        {phone && (
+          <View
+            style={{
+              width: 40,
+              height: 4,
+              marginTop: 7,
+              borderRadius: 2,
+              alignSelf: 'center',
+              backgroundColor: colors.foregroundMuted,
+            }}
+          />
+        )}
         <View
           style={{
             flexDirection: 'row',
             alignItems: 'center',
             gap: 6,
-            paddingLeft: wide ? 24 : 12,
+            paddingLeft: 24,
             paddingRight: 8,
-            minHeight: 52,
+            minHeight: phone ? 60 : 52,
             borderBottomWidth: 1,
             borderColor: colors.border,
           }}
         >
           {back}
-          <Words bold lines={1} style={{ flex: 1 }}>
+          <Words bold lines={1} style={{ flex: 1, flexShrink: 1, minWidth: 0 }}>
             {title}
           </Words>
+          {tools && <View style={{ width: wide && tools === 'question' ? 266 : phone ? 66 : 52 }} />}
           <IconButton
             testID="work-close"
             act="close"

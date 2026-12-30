@@ -91,7 +91,7 @@ test('real practice RPC and command share a temporary project, reject a stale pr
   while (result.changes[0].state === 'sending') result = await call(read);
   assert.equal(result.changes[0].state, 'failed');
   assert.equal(result.rows[0].active, true);
-  assert.equal(await readFile(join(dir, 'lines.md'), 'utf8'), agentText(rows[0]) + '\n');
+  assert.equal(await readFile(join(dir, 'lines.md'), 'utf8'), `${agentText(rows[0])}\n`);
 });
 
 test('only opening the page asks for missing Chinese and the old English remains readable during a rewrite', async () => {
@@ -179,7 +179,7 @@ test('a saved rewrite with trailing newlines survives translation failure and re
     await tick();
     return state();
   };
-  assert.equal(await send('first', words + '\r\n\n'), 'sent');
+  assert.equal(await send('first', `${words}\r\n\n`), 'sent');
   assert.equal(submitted, words);
   row.versions[1] = { at: null, zh: words, en: 'Label each tray with the time.' };
   assert.equal(await state(), 'sent');
@@ -229,16 +229,14 @@ async function practiceScreen(chinese = true, observe?: (options: QueryObserverO
   })) as typeof import('../client/work/practice-book.ts');
   const current = () => createBook('host', 'ws', true);
   const book = current();
-  let leave: () => void = () => {};
+
   let draft: unknown;
   const screen = { practices: book, say: sayIn(chinese), work: workOf() };
   const page = (await compiled('practices.tsx', {
     'react/jsx-runtime': jsx,
     react: {
       useRef: (current: unknown) => ({ current }),
-      useEffect: (enter: () => () => void) => {
-        leave = enter();
-      },
+      useEffect: (enter: () => void) => enter(),
       useState: () => [
         draft,
         (next: unknown) => {
@@ -273,7 +271,6 @@ async function practiceScreen(chinese = true, observe?: (options: QueryObserverO
     actions,
     row,
     changes,
-    leave,
     refuse: () => {
       refuse = true;
     },
@@ -343,7 +340,10 @@ for (const chinese of [true, false]) {
     button.onPress();
     button.onPress();
     assert.equal(retry().off, true);
-    assert.deepEqual(actions.slice(1), [{ action: 'translate', id: one.id }]);
+    assert.deepEqual(
+      actions.filter(a => a.action === 'translate'),
+      [{ action: 'translate', id: one.id }],
+    );
     await tick();
     assert.ok(!retry().off);
     row.versions[1].translation = 'pending';
@@ -359,7 +359,7 @@ for (const chinese of [true, false]) {
   test(`closing work names its board step without quoting anyone in ${chinese ? 'Chinese' : 'English'}`, async () => {
     const { screen, row, list, detail, page } = await practiceScreen(chinese);
     const slug = 'kitchen-count';
-    const card = 'dev/' + slug;
+    const card = `dev/${slug}`;
     const name = chinese ? '盤點烤盤' : 'Count the trays';
     const fallback = chinese ? '來自一件做完的工作' : 'From a completed task';
     const intro = chinese ? '從你說過的話和做完的工作自動整理' : 'what you said and completed work';
@@ -462,19 +462,21 @@ test('rewrite recovers words taken back on a row or refused by the host', async 
     });
 });
 
-test('leaving the list marks its displayed new IDs and an edit keeps the revision the person began with', async () => {
-  const { detail, actions, row, book, leave } = await practiceScreen();
+test('opening one practice marks only that practice and edits keep the original revision', async () => {
+  const { detail, actions, row, book } = await practiceScreen();
   assert.deepEqual(actions, [{ action: 'open' }]);
   assert.deepEqual(
     book.active.map(r => r.id),
     ['P1', 'P3'],
   );
+  book.fresh.push({ ...row, id: 'P4' });
   detail().foot.act.props.onPress();
+  assert.deepEqual(actions.at(-1), { action: 'seen', ids: ['P1'] });
+  row.seen = true;
   assert.equal(detail().above.props.box.value, row.versions[0].zh);
   detail().above.props.box.onChange('每盤都要標時間。');
   row.rev = 2;
   detail().above.props.send();
   assert.deepEqual(actions.at(-1), { ...one, action: 'rewrite', press: 'press', words: '每盤都要標時間。' });
-  leave();
-  assert.deepEqual(actions.at(-1), { action: 'seen', ids: ['P1'] });
+  assert.equal(actions.filter(a => a.action === 'seen').length, 1);
 });

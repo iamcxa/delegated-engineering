@@ -1,6 +1,11 @@
 import { defineTranslations } from '@getpaseo/plugin/client';
 
 const chinese = {
+  partialRead: '讀不到完整的紀錄',
+  shortEstimate: '估 {{time}}',
+  quotedReason: '「{{why}}」',
+  backChinese: '回到{{name}}',
+  earlierLabel: '之前談過',
   helpsTask: '{{worker}} 幫 {{name}} 做 {{task}}',
   yesterdayShort: '昨天',
   addedBy: '{{name}}加的',
@@ -193,7 +198,7 @@ const chinese = {
   outcome: '目標',
   bet: '賭注',
   whyTitle: '為什麼',
-  said: '你 {{date}} 說',
+  said: '你 {{date}} 說的',
   saidUndated: '你說的，日期沒有記錄',
   lastDoing: '最後在做：{{what}}',
   waiting: '等你',
@@ -629,6 +634,11 @@ const chinese = {
 };
 type Words = Record<keyof typeof chinese, string>;
 const english: Words = {
+  partialRead: 'Could not read all records',
+  shortEstimate: 'Estimated {{time}}',
+  quotedReason: '“{{why}}”',
+  backChinese: 'Back to {{name}}',
+  earlierLabel: 'Previously discussed',
   helpsTask: '{{worker}} helps {{name}} with {{task}}',
   yesterdayShort: 'Yesterday',
   addedBy: 'Added by {{name}}',

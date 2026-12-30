@@ -44,6 +44,7 @@ async function rowsOf(
   let effects: (() => unknown)[] = [];
   let counting: string[] = [];
   let undoFailed: Question | undefined;
+  let restFailed = false;
   let lost = false;
   let picked = '';
   let draft = '';
@@ -84,6 +85,7 @@ async function rowsOf(
       useOwnWords: () => nothing,
       useAnswering: () => ({
         resting: {
+          failed: restFailed,
           now: Date.parse(at(60)),
           lost: undoFailed && { name: answers.boxOf(undoFailed), word: 'undoRestFailed' },
         },
@@ -220,6 +222,9 @@ async function rowsOf(
       shown('WaitingView', { question });
       return box;
     },
+    failRest: () => {
+      restFailed = true;
+    },
     failUndo: (question: Question) => {
       undoFailed = question;
     },
@@ -282,7 +287,15 @@ test('the question it was talked about in before stands by its number too', asyn
   const found = { ...row, waits: false, answer: { choice: null, words: 'Dark', by: agent, at: at(5) } };
   const shown = await rowsOf([found]);
   const later = question({ id: 'Q42', key: 'shed#Q42', earlier: found.key });
-  assert.deepEqual(shown('Earlier', { question: later }), ['Q41', 'earlier Which red?', 'youSaid Dark']);
+  assert.deepEqual(shown('Earlier', { question: later }), [
+    'earlierLabel',
+    ' ',
+    'Q41',
+    ' ',
+    'Which red?',
+    ' ',
+    'youSaid Dark',
+  ]);
 });
 
 test('until the host has his answer, its question neither waits for him nor is answered, and says how that stands', async () => {
@@ -1203,4 +1216,22 @@ test('an idle interval before a slow start never calls the person back', () => {
     const reach = reaches.reachOf(row, ask, true, reaches.awaitingReply(running, -elapsed));
     assert.equal(reaches.isHis(reaches.standingOf(row, { reach, given: ask, rest: undefined })), his);
   }
+});
+
+test('a failed read of deferred questions cannot claim the list is empty', async () => {
+  const shown = await rowsOf([]);
+  assert.ok(shown('LaterView').includes('asksNone'));
+  shown.failRest();
+  assert.ok(shown('LaterView').includes('waitingUnknown'));
+  assert.ok(!shown('LaterView').includes('asksNone'));
+});
+
+test('a stuck step counts from the stop and a finished one keeps its estimate', () => {
+  const say = sayIn(true);
+  const step = stepOf('stuck', { started: at(0), state_since: at(60), estimate: 60 });
+  assert.equal(model.stepTiming(step, at(180), say, true), '卡住 2 小時');
+  assert.equal(
+    model.stepTiming({ ...step, state: 'done', ended: at(120) }, at(180), say, true),
+    '花了 2 小時，原本估 1 小時',
+  );
 });
