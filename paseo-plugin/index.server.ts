@@ -11,6 +11,8 @@ import { councilCard, councilCards } from './shared/council.ts';
 import { bridgeCards, type BridgeCard } from './shared/bridge.ts';
 import { readEditor, applyEditor, readSkills } from './shared/editor.ts';
 import { editorSnapshot, applyPages } from './server/editor.ts';
+import { Practices, practiceCommand } from './server/practices.ts';
+import { projectPractices } from './shared/practices.ts';
 import { FlowTool } from './server/flow.ts';
 import { homedir } from 'node:os';
 import { Answers } from './server/answers.ts';
@@ -353,6 +355,18 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     await tellings(context).takeBack(id);
     return tellings(context).all();
   });
+  const practiceBooks = new Map<string, Practices>();
+  server.handle(projectPractices, async ({ workspaceId, request }, context) => {
+    const [project] = await rootsOf(context, workspaceId, false);
+    if (!project) throw new Error('No project for this workspace');
+    mustRun();
+    let book = practiceBooks.get(project.root);
+    if (!book) {
+      book = new Practices(practiceCommand(flow, project.root));
+      practiceBooks.set(project.root, book);
+    }
+    return book.handle(request);
+  });
   let keptAway: TakenAway | undefined;
   const takenAway = (context: PluginHandlerContext) => {
     mustRun();
@@ -513,6 +527,7 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
       keptFollowUps?.stop();
       keptTellings?.stop();
       keptAway?.stop();
+      for (const book of practiceBooks.values()) book.stop();
     }
   };
 }

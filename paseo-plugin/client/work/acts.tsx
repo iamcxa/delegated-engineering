@@ -32,6 +32,7 @@ export const icons = {
   previous: 'CircleChevronLeft',
   putBack: 'ArchiveRestore',
   reply: 'Reply',
+  rewrite: 'Pencil',
   send: 'Send',
   step: 'Footprints',
   talk: 'MessageSquare',
