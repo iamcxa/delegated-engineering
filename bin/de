@@ -104,7 +104,7 @@ def print_help(stream):
     print("de code show [--since <commit>], de code install and de check code <base>..<head>", file=stream)
     print("de merge exit codes: 0 merged, 1 refuses, 2 cannot run or cannot read the answer", file=stream)
     print("de flow exit codes: 0 done, 1 check found a problem, 2 refused, 3 stale apply base (de flow --help)", file=stream)
-    print("de fleet status prints the fleet, de fleet progress where one project stands and de fleet discussion what was asked of its agents; every other de fleet verb is the watcher command with the same arguments and exit code", file=stream)
+    print("de fleet status prints the fleet, de fleet progress where one project stands and de fleet discussion what was asked of its agents. de fleet reply records an answer for Bridge. Every other de fleet verb is the watcher command with the same arguments and exit code", file=stream)
     print("de dispatch model exit codes: 0 printed, 2 missing or unreadable", file=stream)
     print("de pages write exit codes: 0 written or current, 2 cannot run", file=stream)
     print("de check blueprint, de progress and de blueprint sync exit 2 when the map packages are missing; de setup blueprint exits with npm's code", file=stream)

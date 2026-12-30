@@ -1,0 +1,87 @@
+"""Leave one answer for Bridge to collect. See ADR 0035."""
+import json
+import os
+import re
+import stat
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from de_fleet_discussion import holds
+
+
+def check_press(watcher, pane, press):
+    talks = json.loads((pane / "work-talks.json").read_bytes())
+    if talks["version"] != 1:
+        raise ValueError("unknown version of work-talks.json")
+    rows = [row for row in talks["given"] if row["press"] == press]
+    # The agent can run before Paseo returns from send.
+    if len(rows) != 1 or rows[0]["state"] not in ("sending", "sent"):
+        raise ValueError("no outstanding question for this press")
+    target = rows[0]["target"]
+    agent = os.environ.get("PASEO_AGENT_ID")
+    if not agent or target["agent"] != agent:
+        raise ValueError("the question was sent to another agent")
+    project = str(Path(target["project"]).resolve(strict=True))
+    if not holds(watcher, watcher.registered_worktrees(project) or [project], os.getcwd()):
+        raise ValueError("run this in the project that asked")
+    return target
+
+
+def recorded(path, answer):
+    try:
+        kept = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return False
+    if kept["answer"] != answer:
+        raise ValueError("a different answer is already recorded")
+    return True
+
+
+def publish(pane, press, target, answer):
+    final = pane / "replies" / (press + ".json")
+    if recorded(final, answer):
+        return
+    drop = Path(target["drop"])
+    try:
+        info = drop.lstat()
+        if not drop.is_absolute() or drop.name != "de-reply-" + press or info.st_uid != os.getuid() or info.st_mode != stat.S_IFDIR | 0o700:
+            raise ValueError("the reply folder is not private or does not match the press")
+        path = drop / "answer.json"
+        data = {"press": press, "agent": target["agent"], "project": target["project"],
+                "answer": answer, "at": datetime.now(timezone.utc).isoformat()}
+        # A hard link publishes a complete answer only while the name is still free.
+        with tempfile.NamedTemporaryFile(dir=drop, mode="w", encoding="utf-8") as draft:
+            json.dump(data, draft)
+            draft.flush()
+            os.fsync(draft.fileno())
+            try:
+                os.link(draft.name, path)
+                recorded(final, answer)
+            except FileExistsError:
+                if not recorded(path, answer):
+                    raise FileNotFoundError
+    except FileNotFoundError:
+        # Collection may have finished between the first read and the link.
+        if not recorded(final, answer):
+            raise ValueError("the reply folder is gone, answer in chat")
+
+
+def reply(watcher, args):
+    if len(args) != 1 or not re.fullmatch("[a-f0-9]{32}", args[0]):
+        print("usage: de fleet reply <press> (answer on stdin)", file=sys.stderr)
+        return 2
+    scratch = os.environ.get("DE_TEST_PANE_DIR")
+    pane = Path(scratch) if scratch else Path.home() / ".local/state/delegated-engineering/pane"
+    try:
+        target = check_press(watcher, pane, args[0])
+        answer = sys.stdin.buffer.read().decode("utf-8")
+        if not answer.strip():
+            raise ValueError("the answer is empty")
+        publish(pane, args[0], target, answer)
+    except (KeyError, TypeError, ValueError, OSError) as error:
+        print("de fleet reply refused:", " ".join(str(error).splitlines()), file=sys.stderr)
+        return 2 if isinstance(error, OSError) else 1
+    print("Answer recorded.")
+    return 0
