@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
 import * as model from '../client/work/model.ts';
 import * as reaches from '../client/work/reach.ts';
+import * as away from '../shared/away.ts';
 import * as view from '../client/work/view.ts';
 import type { Place } from '../client/work/view.ts';
 import * as whose from '../client/work/whose.ts';
@@ -41,6 +42,8 @@ async function rowsOf(
   stands: Stands = { reach: 'open' },
   there: Parameters<typeof workOf>[0] = {},
 ) {
+  // Those he took away.
+  const taken = new Set<string>();
   let round: whose.Round = { waits: questions, others: [], sent: [] };
   // What the provider keeps between two drawings, and what it does after one.
   const refs: { current: unknown }[] = [];
@@ -119,6 +122,13 @@ async function rowsOf(
     './card.tsx': {
       Card: ({ calls, children }: { calls?: boolean; children: unknown }) => [calls ? 'it calls' : [], children],
     },
+    './needing.tsx': { useNeeding: () => ({ told: new Set() }) },
+    './taking.tsx': {
+      useTaking: () => ({ of: nothing }),
+      useIsTaken: () => (question: Question) => taken.has(question.id),
+    },
+    '../../shared/away.ts': away,
+    './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
     './pieces.ts': { usePieces: () => ({ his: [] }) },
     './calling.tsx': {
       ...{ Arrives: 'Arrives', useNew: () => [] },
@@ -186,6 +196,11 @@ async function rowsOf(
     count: (...ids: string[]) => {
       counting = ids;
     },
+    // He takes these away.
+    take: (...ids: string[]) => {
+      for (const id of ids) taken.add(id);
+    },
+    leave: (id: string) => taken.delete(id),
     asked: () => (waiting as { useAsked: () => view.Asked }).useAsked(),
     states: (asked: view.Asked) => view.piecesOf(work, everywhere, asked).map(({ state }) => state),
     round: () => round,
@@ -374,6 +389,22 @@ test('whatever state his questions are in, each open one stands in one of the tw
         check(Array(old).fill(before), true, `${old} ${before}`);
         check(mixed, true, `${old} ${before}, then ${many} with ${now}, while he looks`);
       }
+});
+
+test('one he took away leaves the number and the list at once, whatever state it is in, and its work waits for its agent', async () => {
+  for (const name of Object.keys(states).filter(name => !states[name].settled)) {
+    const shown = await rowsOf([]);
+    const { boards, standsOf } = recordsOf([name, 'open']);
+    shown.become(boards, standsOf);
+    for (const still of [false, true]) {
+      assert.equal(numberIn(shown.page(still), 'waiting'), 2, name);
+      shown.take('Q1');
+      const page = shown.page(still);
+      assert.deepEqual([numberIn(page, 'waiting'), idsIn(page), idsIn(shown('AsksView'))], [1, ['Q2'], ['Q2']], name);
+      assert.deepEqual(shown.states(shown.asked()).sort(), ['dropped', 'his'], name);
+      if (!still) shown.leave('Q1');
+    }
+  }
 });
 
 test('one that comes while he looks stands last in its group, so that no row moves', async () => {

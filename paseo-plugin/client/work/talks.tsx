@@ -9,6 +9,9 @@ import { PopView } from './frame.tsx';
 import { asTitled, calledOf, clock } from './model.ts';
 import { Words, useScreen, type Said } from './parts.tsx';
 import { AllLine, Empty, More, Row, Small } from './rows.tsx';
+import { talkThing } from '../../shared/away.ts';
+import { AwayCount } from './away.tsx';
+import { useTaking } from './taking.tsx';
 import { useKept } from './stack.tsx';
 import { newestOf } from './talking.ts';
 import { TalkCount, useTalkBack } from './talk-count.tsx';
@@ -54,7 +57,9 @@ export function TalkRow({ talk, full }: { talk: Said; full?: boolean }) {
   const { open, say } = useScreen();
   const { of } = useFollowing();
   const bits = useTalkBits()(talk);
+  const going = useTaking().of(talkThing(talk.key));
   const back = useTalkBack(talk);
+  if (going?.state === 'held') return <AwayCount last={going} id={talk.id} out="away" />;
   if (back) return <TalkCount talk={talk} />;
   const { answer, said } = newestOf(talk.answer, of(talk.key));
   const go = full && !talk.closed && (

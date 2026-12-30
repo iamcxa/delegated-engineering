@@ -1,7 +1,9 @@
 import { AskBlock, useAsked } from './waiting-list.tsx';
 import { PopView, besideOf } from './frame.tsx';
-import { isOver, nameOf, shownState, type Found } from './model.ts';
+import { isOver, nameOf, type Found } from './model.ts';
 import { HeldBy, NowPart, Took, WhyPart, useFlow } from './page-parts.tsx';
+import { NeedPart } from './need.tsx';
+import { useNeedIn, useShownState } from './needing.tsx';
 import { useScreen } from './parts.tsx';
 import { stepAsPop } from './purpose.tsx';
 import { signOf, useStepStands } from './stands.tsx';
@@ -20,9 +22,12 @@ export function StepView({ found }: { found: Found }) {
   const waits = useAsked().rowsOf([step]);
   const stands = useStepStands()(row.board, step);
   const flow = useFlow();
+  const needIn = useNeedIn();
+  const shown = useShownState()(row.board, step);
   const unit = 'steps' in row ? ({ kind: 'purpose', id: at.id, row, state: step.state } as const) : undefined;
   if (!unit) return null;
   const name = nameOf(row);
+  const inNeed = needIn({ unit, steps: [step] });
   const index = unit.row.steps.findIndex(({ id }) => id === step.id);
   const over = isOver(step.state);
   return (
@@ -48,10 +53,12 @@ export function StepView({ found }: { found: Found }) {
     >
       <NowPart
         stands={stands}
-        sign={signOf(shownState(step), 14)}
+        sign={signOf(shown, 14)}
         done={step.state === 'done'}
         more={[reportOf(step), flow(step)]}
-      />
+      >
+        {inNeed && <NeedPart inNeed={inNeed} />}
+      </NowPart>
       <AskBlock questions={waits} />
       <WhyPart row={{ ...row, why: null }} />
       <TimelinePart place={{ kind: 'work', unit }} step={step} />

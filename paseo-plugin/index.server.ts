@@ -28,6 +28,10 @@ import {
 import { WorkCommand, answerTo, forScreen } from './server/work.ts';
 import { DiscussionCommand, talksOf } from './server/discussion.ts';
 import { TalkNumbers } from './server/talk-numbers.ts';
+import { Tellings, sendTelling, stepInNeed } from './server/needs.ts';
+import { TakenAway, aboutPiece, aboutQuestion, aboutTalk, sendAway } from './server/away.ts';
+import { awayDo, awayLook, awayRead, awayTakeBack, isAway, type Thing } from './shared/away.ts';
+import { askMeText, needBack, needLook, needRead, needTell } from './shared/need.ts';
 import {
   FollowUps,
   askedAs,
@@ -288,7 +292,9 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
   server.handle(discussionRead, async ({ workspaceId, ...asked }, context) => {
     const { data, project } = await talked(context, workspaceId);
     const hung = hungOn(await followUps(context).rows(project?.root), data);
-    return talksOf(data, asked, hung, talks => numbers.of(talks));
+    const away = takenAway(context).all(project?.root).rows;
+    const hidden = away.filter(row => row.kind === 'talk' && isAway(row)).map(({ key }) => key);
+    return talksOf(data, asked, { ...hung, hidden: new Set(hidden) }, talks => numbers.of(talks));
   });
   server.handle(followRead, async ({ workspaceId }, context) => {
     if (await followUps(context).awaited()) await talked(context, workspaceId);
@@ -317,6 +323,89 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
   server.handle(followDraft, async ({ workspaceId, key, text }, context) => {
     await followUps(context).draft(key, text);
     return threads(context, workspaceId);
+  });
+  const freshWork = async (project: string) => {
+    const read = await work.fresh(project);
+    if (!read.ok) throw new Error(read.why);
+    return read.data;
+  };
+  let keptTellings: Tellings | undefined;
+  const tellings = ({ paseo }: PluginHandlerContext) => {
+    mustRun();
+    const path = join(homedir(), FIXED_STATE, '..', 'pane', 'told-to-ask.json');
+    keptTellings ??= new Tellings(path, sendTelling(paseo, freshWork));
+    return keptTellings;
+  };
+  server.handle(needRead, (_, context) => tellings(context).all());
+  // The sentence is made here from the board: the screen only names the need.
+  server.handle(needTell, async ({ workspaceId, key, since, language, press }, context) => {
+    const [project] = await rootsOf(context, workspaceId, false);
+    const read = project && (await work.boards(project.root));
+    const found = read?.ok ? stepInNeed(read.data, { key, since }) : undefined;
+    if (!project || !found) throw new Error('No such need on the boards');
+    const target = { key, asked: since, project: project.root };
+    const text = askMeText(found.step.id, found.whole, language);
+    const { refused } = await tellings(context).give(target, { said: text, to: found.step.by }, () => false, { press });
+    return { ...(await tellings(context).all()), refused };
+  });
+  server.handle(needLook, async ({ press }, context) => {
+    const { refused } = await tellings(context).look(press);
+    return { ...(await tellings(context).all()), refused };
+  });
+  server.handle(needBack, async ({ id }, context) => {
+    await tellings(context).takeBack(id);
+    return tellings(context).all();
+  });
+  let keptAway: TakenAway | undefined;
+  const takenAway = (context: PluginHandlerContext) => {
+    mustRun();
+    const path = join(homedir(), FIXED_STATE, '..', 'pane', 'taken-away.json');
+    const begunOf = async (question: { key: string; asked: string }) =>
+      (await answers(context).read()).drafts[boxOf(question)];
+    keptAway ??= new TakenAway(path, sendAway(context.paseo, { fresh: freshWork, begunOf }));
+    return keptAway;
+  };
+  const awayIn = async (context: PluginHandlerContext, workspaceId: string) => {
+    const [project] = await rootsOf(context, workspaceId, false);
+    const all = takenAway(context).all(project?.root);
+    if (!project || !all.rows.some(({ kind }) => kind === 'talk')) return all;
+    const read = await talks.read(project.root);
+    const entries = (read.ok && read.data.entries) || [];
+    return {
+      ...all,
+      rows: all.rows.map(row => ({ ...row, talk: entries.find(({ id }) => row.kind === 'talk' && id === row.key) })),
+    };
+  };
+  // What the records say of a thing that he takes away. What he puts back may be gone from them, so that is told as it
+  // stood when he took it away.
+  const aboutThing = async (thing: Thing, root: string) => {
+    if (thing.kind === 'talk') {
+      const read = await talks.read(root);
+      const talk = read.ok ? read.data.entries?.find(({ id }) => id === thing.key) : undefined;
+      return talk && aboutTalk(talk, numbers.of([talk])[talk.id]);
+    }
+    const read = await work.boards(root);
+    if (!read.ok) throw new Error('The boards cannot be read');
+    return thing.kind === 'question' ? aboutQuestion(read.data, thing) : aboutPiece(read.data, thing);
+  };
+  server.handle(awayRead, ({ workspaceId }, context) => awayIn(context, workspaceId));
+  server.handle(awayDo, async ({ workspaceId, kind, key, asked, act, press }, context) => {
+    const [project] = await rootsOf(context, workspaceId, false);
+    if (!project) throw new Error('No project for this workspace');
+    const thing = { kind, key, asked };
+    const before = takenAway(context).lastOf(thing)?.target;
+    const found = act === 'back' ? before : await aboutThing(thing, project.root);
+    if (!found) throw new Error('No such thing on record');
+    const { refused } = await takenAway(context).act({ ...found, project: project.root }, act, press);
+    return { ...(await awayIn(context, workspaceId)), refused };
+  });
+  server.handle(awayLook, async ({ workspaceId, press }, context) => {
+    const { refused } = await takenAway(context).look(press);
+    return { ...(await awayIn(context, workspaceId)), refused };
+  });
+  server.handle(awayTakeBack, async ({ workspaceId, id }, context) => {
+    await takenAway(context).takeBack(id);
+    return awayIn(context, workspaceId);
   });
   server.handle(councilCards, async ({ workspaceId, all }, context) => {
     const projects = await rootsOf(context, workspaceId, all);
@@ -420,6 +509,8 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
       keptAnswers?.stop();
     } finally {
       keptFollowUps?.stop();
+      keptTellings?.stop();
+      keptAway?.stop();
     }
   };
 }

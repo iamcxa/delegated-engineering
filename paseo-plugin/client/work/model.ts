@@ -15,8 +15,6 @@ export const counted = (steps: Step[]) => {
 // The step that holds the purpose stands first: one that waits for him, then a stuck one, then the one under way.
 export const underWay = (steps: Step[]) =>
   steps.filter(isActive).sort((a, b) => urgency.indexOf(a.state) - urgency.indexOf(b.state));
-// Its state as he meets it: one that needs him is his, whatever the board calls it.
-export const shownState = ({ needs, state }: Step) => (needs ? 'needs' : state);
 export const isOpen = (purpose: Purpose) => {
   const { all, done } = counted(purpose.steps);
   return !purpose.finished && done < all;

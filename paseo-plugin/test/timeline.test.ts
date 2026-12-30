@@ -6,6 +6,7 @@ import * as model from '../client/work/model.ts';
 import type { asBits as AsBits, Stands } from '../client/work/stands.tsx';
 import * as view from '../client/work/view.ts';
 import { textOf } from '../shared/asked.ts';
+import * as shapes from '../shared/need.ts';
 import type { Question, Step } from '../shared/work.ts';
 import { compiled } from './compiled.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf } from './work-harness.ts';
@@ -20,15 +21,18 @@ const line = [
 ];
 
 // How a step says that it stands. `answer`: how far his answer to the one question there is came.
-async function standsOf(step: Step, answer?: 'told' | 'taking', ahead: Step[] = []) {
+async function standsOf(step: Step, answer?: 'told' | 'taking', told = new Set<string>(), ahead: Step[] = []) {
   const work = workOf({ purposes: [purposeOf('shed', [step, ...ahead])], questions: [question()], people });
   const { asBits, useStepStands: standsIn } = (await compiled('stands.tsx', {
     ...{ 'react/jsx-runtime': jsx, './model.ts': model, './view.ts': view },
     './parts.tsx': { useScreen: () => ({ say, work, chinese: false }) },
+    '../../shared/need.ts': shapes,
+    './needing.tsx': { useNeeding: () => ({ of: nothing, told }) },
     './answering.tsx': { useNext: () => () => answer === 'told' && 'painter' },
     './waiting-list.tsx': {
       useAsked: () => ({
         asks: new Set(answer ? [] : [question().key]),
+        isDropped: () => false,
         isTold: () => answer === 'told',
         notedIn: () => (answer === 'taking' ? answer : undefined),
       }),
@@ -55,10 +59,12 @@ test('a step says its state, who has it, since when and what it waits for, alway
   ];
   for (const [step, told, answer] of cases) assert.deepEqual(await standsOf(step, answer), told, told[0]);
   const needs = stepOf('working', { ...more, id: 'T04', needs: { what: 'pick a red', since: at(0) } });
-  assert.deepEqual(await standsOf(needs), ['needsYou', 'painter', 'hours 1', 'pick a red']);
+  assert.deepEqual(await standsOf(needs), ['needsYou', 'painter', 'hours 1']);
+  const told = new Set([`shed#T04 ${at(0)}`]);
+  assert.deepEqual(await standsOf(needs, undefined, told), ['toldToAsk', 'painter', 'now']);
   // Quiet for long, but it is he who is waited for.
   const after = stepOf('queued', { ...ladder, waits_for_id: 'T04' });
-  assert.deepEqual(await standsOf(after, undefined, [needs]), ['todo', 'painter', 'waitsFor step T04']);
+  assert.deepEqual(await standsOf(after, undefined, told, [needs]), ['todo', 'painter', 'waitsFor step T04']);
 });
 
 test('a move lasted until the next one, and what never began lasted no time', () => {
@@ -82,9 +88,9 @@ test('a move lasted until the next one, and what never began lasted no time', ()
 async function timelineOf(
   work: ReturnType<typeof workOf>,
   of: Of,
-  more: { popped?: boolean; sent?: Question[]; talks?: object; find?: string } = {},
+  more: { popped?: boolean; sent?: Question[]; talks?: object; find?: string; did?: object } = {},
 ) {
-  const { popped = false, sent = [], talks, find = '' } = more;
+  const { popped = false, sent = [], talks, find = '', did } = more;
   const named =
     (kind: string) => (props: { row?: { id: string }; question?: Question; talk?: { said: string }; step?: string }) =>
       [kind, props.row?.id ?? props.question?.id ?? props.talk?.said, props.step].filter(Boolean).join(' ');
@@ -93,7 +99,7 @@ async function timelineOf(
     ...{ 'react/jsx-runtime': jsx, 'react-native': { View: 'View' }, './model.ts': model, './view.ts': view },
     './parts.tsx': { Words: 'Words', useScreen: () => screen },
     './rows.tsx': {
-      Row: ({ title, under }: { title: string; under: string[] }) => ['move', title, ...under].join(' '),
+      Row: ({ title, under = [] }: { title: string; under?: string[] }) => ['move', title, ...under].join(' '),
       Dot: nothing,
       Small: nothing,
     },
@@ -108,6 +114,8 @@ async function timelineOf(
     './answering.tsx': { useReach: () => () => ({ given: { said: 'As dark as you can', words: null } }) },
     '../../shared/asked.ts': { textOf },
     './following.tsx': { useFollowing: () => ({ of: () => [] }) },
+    './taking.tsx': { useTaking: () => ({ of: () => did }) },
+    '../../shared/away.ts': { pieceThing: nothing },
     './lists.tsx': { ActivityRow: named('noted'), OutputRow: named('output') },
     './question.tsx': { AskedRow: named('question'), useSaidOf: () => nothing },
     './stands.tsx': {
@@ -116,7 +124,13 @@ async function timelineOf(
     },
     './talks.tsx': { TalkRow: named('talk'), useTalks: () => talks, useSaid: () => (row: object) => row },
     './waiting-list.tsx': { useAsked: () => ({ asks: new Set() }), useRound: () => ({ sent }) },
-  })) as { useEntries: (of: Of, limit: number, find: string) => { counts: object; unread: boolean; entries: Entry[] } };
+  })) as {
+    useEntries: (
+      of: Of,
+      limit: number,
+      find: string,
+    ) => { counts: Record<string, number | undefined>; unread: boolean; entries: Entry[] };
+  };
   const { counts, entries, unread } = entriesOf(of, 20, find);
   const rowOf = ({ row }: Entry) => {
     const { type, props } = row() as { type: (props: object) => unknown; props: object };
@@ -265,4 +279,15 @@ test('a read that fails leaves the last answer in place, and after two minutes t
   await assert.rejects(async () => asked?.queryFn(), /broken/);
   readAt = 379_000;
   assert.equal(old(), work.at);
+});
+
+test('only what got through stands on the page of a piece of work as taken away or put back', async () => {
+  const work = workOf({ purposes: [purposeOf('shed', [])] });
+  const place = { kind: 'work' as const, unit: model.everyUnit(work)[0] };
+  const told = async (act: string, state: string) =>
+    (await timelineOf(work, { place }, { did: { act, state, at: at(1) } })).counts.move;
+  for (const act of ['away', 'back']) {
+    for (const state of ['sent', 'gone', 'unsure']) assert.equal(await told(act, state), 1, `${act} ${state}`);
+    for (const state of ['held', 'failed', 'closed']) assert.equal(await told(act, state), 0, `${act} ${state}`);
+  }
 });

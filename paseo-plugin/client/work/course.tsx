@@ -3,7 +3,8 @@ import { Pressable, View, type LayoutChangeEvent } from 'react-native';
 import type { Step } from '../../shared/work.ts';
 import { useHint } from './hints.tsx';
 import { useSince } from './looks.ts';
-import { counted, nameOf, shownState, underWay } from './model.ts';
+import { counted, nameOf, underWay } from './model.ts';
+import { useShownState } from './needing.tsx';
 import { Press, useScreen, useSight, type Pop } from './parts.tsx';
 import { stepAsPop } from './purpose.tsx';
 import { leftAt, useLeft } from './stack.tsx';
@@ -26,19 +27,21 @@ export function stepTo(key: string, at: number, count: number) {
 }
 
 // What a step looks like. What he answered for, and what is paused, holds the work and nobody is at it.
-function useLookOf() {
+function useLookOf(board: string) {
   const { old } = useScreen();
-  const { isTold, notedIn } = useAsked();
+  const { isDropped, isTold, notedIn } = useAsked();
+  const shown = useShownState();
   const atWork = old ? 'rest' : 'moving';
   const waiting = (step: Step): Look => {
     const noted = notedIn([step]);
     // He wrote back, and the agent is at it.
     if (noted === 'asking') return atWork;
-    return noted || isTold(step) ? 'rest' : 'his';
+    return noted || isTold(step) || isDropped(step) ? 'rest' : 'his';
   };
   return (step: Step): Look => {
-    const state = shownState(step);
+    const state = shown(board, step);
     if (state === 'needs') return 'his';
+    if (state === 'asking') return 'rest';
     if (state === 'waiting') return waiting(step);
     const looks: Partial<Record<Step['state'], Look>> = {
       ...{ done: 'done', stuck: 'stuck', working: atWork, paused: 'rest', announced: 'rest' },
@@ -73,8 +76,8 @@ function Goal({ there }: { there: boolean }) {
 
 // How the steps of one piece of work stand, each with its share of the row.
 type Way = ReturnType<typeof useWay>;
-export function useWay(id: string, steps: Step[]) {
-  const lookOf = useLookOf();
+export function useWay(board: string, id: string, steps: Step[]) {
+  const lookOf = useLookOf(board);
   const { kept } = counted(steps);
   const fresh = useSince(
     id,

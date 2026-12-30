@@ -1,7 +1,7 @@
 // see docs/adr/0028-the-de-panel-may-send-answers-and-keep-words.md
 import type { PluginHandlerContext } from '@getpaseo/plugin/server';
 import { guessFor, settling, type AnswerTarget, type Given } from '../shared/answer.ts';
-import { isAway, isThere, type Question } from '../shared/work.ts';
+import { isAway, isThere, type Question, type Work } from '../shared/work.ts';
 import { Unsure, type Answer, type Deliver } from './answers.ts';
 
 export type Paseo = PluginHandlerContext['paseo'];
@@ -30,10 +30,11 @@ export const handOverText = ({ id, title, folder, workspace }: AnswerTarget, { s
 
 type Agent = ReturnType<Paseo['agents']['ref']>;
 // Without a word on it Paseo interrupts a running turn. A steer joins it, but would drop a permission it waits for.
-// `asker`: it is the one that asked, whoever he named.
-export async function tell(agent: Agent, text: string, asker = false) {
+// `asker`: it is the one that asked, whoever he named. `stops`: its turn ends here, and it goes on from these words.
+export async function tell(agent: Agent, text: string, asker = false, stops = false) {
+  const joins = agent.pendingPermissions?.length ? 'queue' : 'steer';
   try {
-    await agent.send(text, { activeTurnBehavior: agent.pendingPermissions?.length ? 'queue' : 'steer' });
+    await agent.send(text, { activeTurnBehavior: stops ? 'interrupt' : joins });
   } catch (cause) {
     throw new Unsure(asker, cause);
   }
@@ -55,10 +56,14 @@ export async function isAtWork(paseo: Paseo, id: string, since: number) {
 }
 
 // Paseo would open an archived agent again.
-async function reached(paseo: Paseo, id: string | null, workspace?: string) {
+export async function reached(paseo: Paseo, id: string | null, workspace?: string) {
   const agent = id ? paseo.agents.ref(id) : undefined;
   return agent && (await agent.refresh()) && isThere(agent, workspace) ? agent : undefined;
 }
+
+// Whether the agents, as a read of the boards lists them, say that this one is not in that workspace any more.
+export const hasLeft = ({ agents, agents_read }: Work['boards'], id: string, workspace?: string) =>
+  id in agents ? !isThere(agents[id], workspace) : agents_read;
 
 // Sends an answer to the agent that asked, through the plugin's own Paseo session. The one he chose instead (`to`) gets
 // it only while the asker cannot be reached. `openQuestion` reads the board afresh: first to learn who asked, and again

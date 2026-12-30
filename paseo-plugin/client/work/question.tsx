@@ -8,8 +8,10 @@ import { useOwnWords, useReach } from './answering.tsx';
 import { PopView, besideOf } from './frame.tsx';
 import { useFiles } from './files.tsx';
 import { FilesPart } from './files-part.tsx';
-import { Asking, Background, QuestionQuiet } from './grounds.tsx';
-import { answerText, calledOf, clock, dayTime } from './model.ts';
+import { pieceOf, questionThing } from '../../shared/away.ts';
+import { useAwayFoot } from './away.tsx';
+import { Asking, Background, Holds, QuestionQuiet } from './grounds.tsx';
+import { ago, answerText, calledOf, clock, dayTime, everyUnit, nameOf } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type AskedOf, type Pop, type Said } from './parts.tsx';
 import { headOf, isUnknown } from './reach.ts';
@@ -118,6 +120,34 @@ export function useSaidOf() {
       answer: ownOf(question) ?? ([said?.picked, said?.words].filter(Boolean).join('。') || null),
     };
   };
+}
+
+// One he took away, by itself or with its piece of work: as he was asked it, and the way to put it back.
+export function TakenView({ question }: { question: Question }) {
+  const { say, work } = useScreen();
+  const foot = useAwayFoot(questionThing(question));
+  const piece = everyUnit(work).find(({ id }) => id === pieceOf(work, question.board, question.ticket));
+  const withIt = piece && say('awayWith', { name: nameOf(piece.row) });
+  return (
+    <PopView
+      title={question.title ?? question.question ?? question.id}
+      under={<Asking question={question} />}
+      quiet={<QuestionQuiet question={question} when={ago(question.asked, work.at, say)} />}
+      foot={{ act: foot?.act }}
+    >
+      <Words testID="work-taken" as="note" tone="soft" style={{ marginTop: 12 }}>
+        {foot ? say('youTook', { time: foot.when }) : withIt}
+      </Words>
+      <Background question={question} />
+      <FilesPart question={question} />
+      {question.options.length > 0 && (
+        <Section name={say('couldChoose')}>
+          <Options question={question} chosen={null} />
+        </Section>
+      )}
+      <Holds question={question} />
+    </PopView>
+  );
 }
 
 const neverOut: Given['state'][] = ['closed', 'gone', 'failed'];

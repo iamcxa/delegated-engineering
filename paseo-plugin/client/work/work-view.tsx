@@ -1,9 +1,14 @@
+import { View } from 'react-native';
 import type { Purpose } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
 import { PopView, besideOf } from './frame.tsx';
-import { ahead, doneAt, isAt, isOver, nameOf, type Unit } from './model.ts';
+import { pieceThing, stopsFor, toldOf } from '../../shared/away.ts';
+import { useAwayFoot, useAwayTool } from './away.tsx';
+import { ahead, calledOf, doneAt, isAt, isOver, nameOf, signersOf, type Unit } from './model.ts';
 import { HolderOf, NowPart, Took, WhyPart, useFlow } from './page-parts.tsx';
 import { Words, useScreen } from './parts.tsx';
+import { NeedPart } from './need.tsx';
+import { useNeedIn } from './needing.tsx';
 import { usePieces } from './pieces.ts';
 import { pieceAsPop } from './progress.tsx';
 import { CoursePart, StepRow } from './purpose.tsx';
@@ -12,7 +17,7 @@ import { useKept } from './stack.tsx';
 import { signOf, usePieceStands } from './stands.tsx';
 import { reportOf } from './step.tsx';
 import { TimelinePart } from './timeline.tsx';
-import { piecesOf } from './view.ts';
+import { piecesOf, type Piece } from './view.ts';
 import { AskBlock, useAsked } from './waiting-list.tsx';
 import { Quiet } from './who.tsx';
 
@@ -40,6 +45,28 @@ function StepsPart({ purpose, whole }: { purpose: Purpose; whole: boolean }) {
   );
 }
 
+// What it means to take it away: whether its agent stops, what goes with it, and what waits for it.
+function usePieceAway() {
+  const { say, work } = useScreen();
+  return ({ unit, steps }: Piece, asks: number) => {
+    const { board } = unit.row;
+    const by = toldOf(unit.row);
+    const name = calledOf(work, by, say) ?? say('holder');
+    const busy = steps.some(step => step.state === 'working');
+    const told = signersOf(unit.row).holds ? 'awayTold' : 'awaySeveral';
+    const how = busy ? (by && stopsFor(work, unit.id, by) ? 'awayStops' : told) : 'awayIdle';
+    const waits = work.boards.tickets.filter(row => row.board === board && row.waits_for_id === unit.row.id);
+    return [
+      say(how, { name }),
+      asks > 0 && say('awayAsks', { count: asks }),
+      waits.length > 0 && say('awayWaits', { name, others: waits.map(row => `${say('piece')} ${row.id}`).join('、') }),
+      say('awayDone'),
+    ]
+      .filter(Boolean)
+      .join('');
+  };
+}
+
 // Everything about one piece of work, from any page: where it stands, what waits for him, why it is done, its steps and
 // what happened. `steps`: he wants to see all of these.
 export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?: boolean }) {
@@ -52,8 +79,15 @@ export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?
   const [piece] = piecesOf(work, { kind: 'work', unit: whole }, asked);
   const { state, steps, unit } = piece;
   const { row } = unit;
+  const inNeed = useNeedIn()(piece);
   const over = isOver(unit.state);
   const waits = asked.rowsOf(steps);
+  const thing = pieceThing(id);
+  const { tool, box } = useAwayTool(thing, {
+    number: unit.kind === 'lone' ? unit.row.id : null,
+    first: usePieceAway()(piece, waits.length),
+  });
+  const away = useAwayFoot(thing);
   const goThere = () => {
     open(null);
     show(id);
@@ -68,18 +102,23 @@ export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?
         </Quiet>
       }
       tools={
-        !(place.kind === 'work' && place.unit.id === id) && (
-          <IconButton
-            act="only"
-            look="small"
-            testID="work-only-this"
-            word={say('onlyDoes')}
-            short={say('only')}
-            onPress={goThere}
-          />
-        )
+        <View style={{ flexDirection: 'row' }}>
+          {!(place.kind === 'work' && place.unit.id === id) && !away && (
+            <IconButton
+              act="only"
+              look="small"
+              testID="work-only-this"
+              word={say('onlyDoes')}
+              short={say('only')}
+              onPress={goThere}
+            />
+          )}
+          {!over && !away && tool}
+        </View>
       }
+      above={!away && box}
       foot={{
+        act: away?.act,
         unit: 'unitWork',
         beside: besideOf(
           rows,
@@ -89,11 +128,13 @@ export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?
       }}
     >
       <NowPart
-        stands={pieceStands(piece)}
-        sign={signOf(state, 14)}
+        stands={away ? { state: say('tookAway'), when: away.when, more: [] } : pieceStands(piece)}
+        sign={!away && signOf(state, 14)}
         done={state === 'done' && unit.state === 'done'}
         more={unit.kind === 'lone' ? [reportOf(unit.row), flow(unit.row)] : []}
-      />
+      >
+        {inNeed && !away && <NeedPart inNeed={inNeed} />}
+      </NowPart>
       <AskBlock questions={waits} />
       <WhyPart row={row} />
       {unit.kind === 'purpose' ? (
