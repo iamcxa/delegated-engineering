@@ -127,7 +127,17 @@ async function rowsOf(
       foldTime: 350,
     },
     './card.tsx': {
-      Card: ({ calls, children }: { calls?: boolean; children: unknown }) => [calls ? 'it calls' : [], children],
+      Card: ({
+        count,
+        children,
+        later,
+        empty,
+      }: {
+        count: number;
+        children: unknown[];
+        later: (shut: boolean) => unknown;
+        empty: string;
+      }) => [count ? 'it calls' : [], `waiting ${count}`, children.length ? children : empty, later(false)],
     },
     './needing.tsx': { useNeeding: () => ({ told: new Set() }) },
     './taking.tsx': {
@@ -145,7 +155,7 @@ async function rowsOf(
     },
     './pieces.ts': { usePieces: () => ({ his: [] }) },
     './stuck.tsx': {
-      ...{ useStuck: () => stuck, useOthersNeed: () => [], OthersNeed: nothing, StuckCard: nothing },
+      ...{ useStuck: () => stuck, useWent: () => [], useOthersNeed: () => [], OthersNeed: nothing, StuckCard: nothing },
       StoppedRow: ({ row }: { row: { id: string } }) => `stopped ${row.id}`,
     },
     './calling.tsx': {
@@ -298,7 +308,7 @@ test('a question he wrote back on stays in sight and counts when it is his again
     ['at work', wrote, true, people, 'waiting 0', 'noting', 'agentReads'],
     ['stopped', wrote, false, people, 'waiting 1', 'his', 'stillWaits'],
     ['gone', wrote, true, {}, 'waiting 1', 'his', 'stillWaits'],
-    ['an option', { ...wrote, said: 'Dark red', choice: 'A' }, false, people, 'waiting 0', 'told', 'asksNone'],
+    ['an option', { ...wrote, said: 'Dark red', choice: 'A' }, false, people, 'waiting 0', 'told', 'waitingEmpty'],
   ];
   for (const [name, given, atWork, there, head, state, told] of cases) {
     const work = workOf({ purposes, questions: [row], people: there });
@@ -379,8 +389,8 @@ test('whatever state his questions are in, each open one stands in one of the tw
         .length;
     assert.equal(numberIn(page, 'waiting'), counted(questions), `${told}: the number of all`);
     assert.deepEqual(idsIn(every('AsksView')).sort(), open, `${told}: the list of all`);
-    assert.equal(numberIn(page, 'asksAll'), open.length > 3 ? open.length : 0, `${told}: the way to the list`);
-    if (open.length <= 3) assert.deepEqual(idsIn(page).sort(), open, `${told}: the card`);
+    assert.equal(numberIn(page, 'asksAll'), 0, `${told}: the way to the list`);
+    assert.deepEqual(idsIn(page).sort(), open, `${told}: the card`);
     assert.deepEqual(
       every
         .round()
@@ -397,16 +407,14 @@ test('whatever state his questions are in, each open one stands in one of the tw
       `${told}: the work that is his`,
     );
 
-    const [own, others] = [0, 1].map(turn =>
-      questions.filter((_, at) => at % 2 === turn && open.includes(`Q${at + 1}`)),
-    );
+    const [own] = [0, 1].map(turn => questions.filter((_, at) => at % 2 === turn && open.includes(`Q${at + 1}`)));
     const asked = questions.map((row, at) =>
       at % 2 ? { ...row, by: row.by === agent ? other : row.by } : { ...row, by: agent },
     );
     one.become({ ...boards, questions: asked }, standsOf);
     const held = one.page(still);
     assert.equal(numberIn(held, 'waiting'), counted(own), `${told}: its own`);
-    assert.equal(numberIn(held, 'otherAgents'), others.length, `${told}: those of others`);
+    assert.equal(numberIn(held, 'otherAgents'), 0, `${told}: those of others`);
     assert.deepEqual(idsIn(one('AsksView')).sort(), open, `${told}: the list with both`);
 
     questions.slice(0, 2).forEach(row => {
@@ -457,7 +465,7 @@ test('one that comes while he looks stands last in its group, so that no row mov
   assert.deepEqual(heads, ['askedByName painter 2', 'Q1', 'Q3', 'otherAgents 1', 'Q2'], 'the page says who asked');
   const work = { kind: 'work', unit: { kind: 'purpose', row: purposeOf('gate', []) } } as unknown as Place;
   const alone = await rowsOf([mine], work);
-  assert.deepEqual(alone.page().slice(1, 4), ['waiting 0', 'asksNoneWork', 'otherWorks 1']);
+  assert.deepEqual(alone.page(), ['waiting 0', 'waitingEmpty']);
 });
 
 test('every row that counted down stays on the card until all of them fold together', async t => {
@@ -486,10 +494,10 @@ test('every row that counted down stays on the card until all of them fold toget
   assert.deepEqual(idsAfter(['Q1', 'Q2', 'Q3'], []), ['Q4']);
 });
 
-test('the other agents heading counts a stop even when no question waits', async () => {
+test('the drawer leaves out another agent’s stop even when no question waits', async () => {
   const shown = await rowsOf([]);
   shown.stuck.others.push({ id: 'far' });
-  assert.equal(numberIn(shown.page(), 'otherAgents'), 1);
+  assert.equal(numberIn(shown.page(), 'otherAgents'), 0);
 });
 
 test('the pane and pill count the open conversation and its workers and group their questions together', async () => {
@@ -542,9 +550,9 @@ test('the pane and pill count the open conversation and its workers and group th
     assert.deepEqual([blocks.count, pill?.says[0]], [count, `${count} 件卡住`]);
     assert.deepEqual(
       page.filter(line => line.startsWith('stopped ')),
-      mine ? ['stopped far', 'stopped alone'] : [],
+      blocks.agents.map(row => `stopped ${row.id}`),
     );
-    assert.equal(numberIn(page, 'otherAgents'), mine ? 3 : 0);
+    assert.equal(numberIn(page, 'otherAgents'), 0);
     assert.deepEqual(
       shown
         .round()
@@ -555,16 +563,16 @@ test('the pane and pill count the open conversation and its workers and group th
   }
 });
 
-test('what is stuck leads before every question, and an agent of others stands with their questions', async () => {
+test('only a stopped agent in scope leads before questions', async () => {
   const shown = await rowsOf([row, twin]);
   const leads = () => shown.page().includes('first: answerOne Q41');
   assert.equal(leads(), true);
   shown.stuck.others.push({ id: 'far' });
-  assert.deepEqual([leads(), shown.page().includes('stopped far')], [true, true]);
+  assert.deepEqual([leads(), shown.page().includes('stopped far')], [true, false]);
   for (const kind of ['agents', 'pieces'] as const) {
     shown.stuck[kind].push({ id: 'near' });
-    assert.equal(leads(), false, kind);
-    assert.equal(numberIn(shown.page(), 'waiting'), 2, 'it is no question');
+    assert.equal(leads(), kind === 'pieces', kind);
+    assert.equal(numberIn(shown.page(), 'waiting'), kind === 'agents' ? 3 : 2, 'count actionable rows');
     shown.stuck[kind].pop();
   }
 });
@@ -1067,7 +1075,7 @@ test('zero questions with two conversations to open explains what still needs at
   const shown = await rowsOf([]);
   shown.stuck.agents.push({ id: 'a' }, { id: 'b' });
   shown.stuck.pieces.push({ id: 'other' });
-  assert.ok(shown.page().includes('hands 2'));
+  assert.equal(numberIn(shown.page(), 'waiting'), 2);
 });
 
 test('an explicit ask stays on its row, is never told and calls again on its own reply', async () => {

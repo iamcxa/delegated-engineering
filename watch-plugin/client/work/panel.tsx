@@ -1,3 +1,4 @@
+import { Icon } from '@getpaseo/plugin/client/ui';
 import { useRef, useState, type ReactNode } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useTranslation, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
@@ -7,268 +8,206 @@ import { IconButton } from './acts.tsx';
 import { MapLine } from './everyone.tsx';
 import { Held } from './held.tsx';
 import { HintSurface } from './hints.tsx';
-import { clock, nameOf, openUnits, sameDay, signersOf, timeOf, type Unit } from './model.ts';
+import { clock } from './model.ts';
 import { useOpenAgent } from './open-agent.ts';
-import { ScreenProvider, Tabs, Words, useScreen, type Screen } from './parts.tsx';
+import { ScreenProvider, Press, Words, useScreen, type Screen } from './parts.tsx';
 import { Aside } from './popups.tsx';
 import { usePracticeBook } from './practice-book.ts';
-import { PracticesPage } from './practices.tsx';
 import { ProgressPart } from './progress.tsx';
-import { useSharePiece, useFilterOff, useWork } from './reading.ts';
+import { useFilterOff, useWork } from './reading.ts';
 import { useStack } from './stack.tsx';
 import { useStopped } from './stopped.ts';
 import { FootRows, useCounts } from './counts.tsx';
 import { Sight } from './sight.tsx';
-import { overAll } from './talking.ts';
-import { TalksPage, useTalker, useTalks } from './talks.tsx';
+import { useTalks } from './talks.tsx';
 import { TimelinePart } from './timeline.tsx';
 import { AwayButton } from './away.tsx';
-import { namedOf, placeOf, type Place } from './view.ts';
+import { namedOf, placeOf } from './view.ts';
 import { WaitingCard } from './waiting-list.tsx';
-import { isChinese, sayIn, words, type Word } from './words.ts';
+import { isChinese, sayIn, words } from './words.ts';
 import { lineOf, whoseOf } from './whose.ts';
 
-// What he opened in this turn: `undefined` nothing yet, `null` he went back. `visit` counts each way in, so that a
-// page begins at its top.
-type Look = { turn: number; opened?: string | null; visit: number };
-
-// With no conversation open, a workspace that has one purpose's own board opens on that purpose.
-function atFirst(work: Work, workspaceId: string) {
-  return openUnits(work).find(
-    unit => unit.kind === 'purpose' && unit.row.own_board && unit.row.workspace === workspaceId,
-  )?.id;
+function Retry({ retry }: { retry: () => void }) {
+  const { say } = useScreen();
+  return (
+    <IconButton
+      testID="work-retry"
+      act="retry"
+      look="small"
+      word={say('againRead')}
+      short={say('againRead')}
+      onPress={retry}
+    />
+  );
 }
-
-// What the panel is held to, with the way to everybody's.
-function Only({ label, clear, onClear }: { label: string; clear: string; onClear: () => void }) {
-  const { colors, phone } = useScreen();
-  const height = phone ? 44 : 32;
+function Notice({ retry, talks }: { retry?: () => void; talks?: Talks }) {
+  const { work, say, colors } = useScreen();
+  const [more, set] = useState(false);
+  const failed = [...work.failed, ...(talks?.why === null ? talks.failed : [])];
+  const messages = [
+    retry && say('oldSince', { time: clock(work.at) }),
+    !work.boards.agents_read && say('agentsUnread'),
+    failed.length > 0 && say('partly', { names: failed.join(', ') }),
+    talks?.why && say('talksUnread'),
+  ].filter(Boolean);
+  if (!messages.length) return null;
   return (
     <View
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        alignSelf: 'flex-start',
-        maxWidth: '100%',
-        height,
-        marginLeft: -8,
-        paddingLeft: 12,
-        paddingRight: 2,
-        borderRadius: height / 2,
-        backgroundColor: colors.surface2,
+        gap: 4,
+        paddingHorizontal: 14,
+        paddingVertical: 4,
+        backgroundColor: colors.surface1,
       }}
     >
-      <Words testID="work-only" as="note" lines={1} style={{ flexShrink: 1 }}>
-        {label}
+      <Words style={{ flex: 1 }} tone="warning" as="small">
+        {more ? messages.join('\n') : messages[0]}
       </Words>
-      <IconButton
-        act="all"
-        look="small"
-        side="right"
-        testID="work-clear"
-        word={clear}
-        short={clear}
-        onPress={onClear}
-        style={{ borderRadius: height / 2 }}
-      />
-    </View>
-  );
-}
-// Everybody's, with the way back to what it was held to.
-function All({ word, put, onPut }: { word: Word; put?: string; onPut: () => void }) {
-  const { colors, phone, say } = useScreen();
-  const height = phone ? 44 : 32;
-  return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: height }}>
-      <Words testID="work-all" as="note">
-        {say(word)}
-      </Words>
-      {put && (
-        <IconButton
-          act="only"
-          look="small"
-          testID="work-put"
-          word={put}
-          short={put}
-          onPress={onPut}
-          style={{
-            paddingHorizontal: 12,
-            borderRadius: height / 2,
-            backgroundColor: colors.surface2,
-          }}
-        />
+      {retry && <Retry retry={retry} />}
+      {messages.length > 1 && (
+        <Press hover={colors.surface2} onPress={() => set(!more)} style={{ minHeight: 32, justifyContent: 'center' }}>
+          <Words as="small">{more ? say('sectionLess') : say('moreWarnings', { count: messages.length - 1 })}</Words>
+        </Press>
       )}
     </View>
   );
 }
-function Note({ children }: { children: string }) {
+function Filter({ setOff }: { setOff: (v: boolean) => void }) {
+  const { place, work, say, colors } = useScreen();
+  const mine = place.kind === 'mine';
+  const whose = mine ? place.whose : place.kind === 'all' ? place.back : undefined;
+  const name = whose && namedOf(work, whose, say).name;
+  const only = say('onlyName', { name: name ?? '' });
+  if (!name && !mine) return <Words as="note">{say('seeAll')}</Words>;
   return (
-    <Words testID="work-note" as="small" tone="muted" style={{ marginTop: 4 }}>
-      {children}
-    </Words>
+    <IconButton
+      act={mine ? 'only' : 'all'}
+      look="small"
+      testID={mine ? 'work-clear' : 'work-put'}
+      word={mine ? say('onlyClear') : only}
+      short={mine ? only : say('seeAll')}
+      onPress={() => setOff(mine)}
+      style={{ borderRadius: 22, backgroundColor: colors.surface2, flexShrink: 1 }}
+    />
   );
 }
-
-type SetOff = (off: boolean) => void;
-type Ways = { setOff: SetOff; close: () => void; behind: Place };
-// Where the way out of one piece of work leads.
-function useBehind(behind: Place) {
-  const { say, work } = useScreen();
-  if (behind.kind !== 'mine') return say('onlyBack');
-  return say('onlyBackTo', { name: namedOf(work, behind.whose, say).name });
-}
-// One filter in sight: whose work this is, and the way to everybody's and back.
-function WorkFilter({ setOff, close, behind }: Ways) {
-  const { place, say, work } = useScreen();
-  const back = useBehind(behind);
-  if (place.kind === 'all') {
-    const held = place.back;
-    const put =
-      held && say(held.kind === 'above' ? 'onlyPutAbove' : 'onlyPut', { name: namedOf(work, held, say).name });
-    return <All word={place.missing ? 'filterNone' : 'seeAll'} put={put} onPut={() => setOff(false)} />;
-  }
-  if (place.kind === 'work') {
-    const label = place.unit.kind === 'lone' ? say('onlyWork', { name: place.unit.row.id }) : say('only');
-    return <Only label={label} clear={back} onClear={close} />;
-  }
-  const { name, note, args } = namedOf(work, place.whose, say);
+function Header({ setOff, children }: { setOff: (v: boolean) => void; children: ReactNode }) {
+  const { wide, work, colors, practices, say, open, phone } = useScreen();
+  const [more, set] = useState(false);
+  const fresh = practices?.fresh.length;
   return (
-    <>
-      <Only label={say('onlyName', { name })} clear={say('onlyClear')} onClear={() => setOff(true)} />
-      {note && <Note>{say(note, args)}</Note>}
-    </>
-  );
-}
-// Over the talks beside one piece of work: whose they are, and what that agent has to do with it.
-function TalksOfWork(of: { unit: Unit; of: string; name: string; clear: string; close: () => void }) {
-  const { say } = useScreen();
-  const { name, unit } = of;
-  const told = signersOf(unit.row).holds === of.of ? 'talksOfWork' : 'talksOfSigner';
-  return (
-    <>
-      <Only label={say('onlyName', { name })} clear={of.clear} onClear={of.close} />
-      <Note>{say(told, { name, work: nameOf(unit.row) })}</Note>
-    </>
-  );
-}
-// The same filter over what he asked: the open agent's own talks, else those of the nearest agent above it.
-function TalksFilter({ talks, setOff, close, behind }: Ways & { talks?: Talks }) {
-  const { line, off, place, say } = useScreen();
-  const talker = useTalker(talks?.agents);
-  const back = useBehind(behind);
-  const of = talks?.why === null ? talks.of : undefined;
-  if (of === undefined) return <View style={{ height: 32 }} />;
-  if (off || !of) {
-    const put = of ? say(of === line[0] ? 'onlyPut' : 'onlyPutAbove', { name: talker(of) }) : undefined;
-    return <All word={overAll(off, line, talks?.why === null ? talks.all : 0)} put={put} onPut={() => setOff(false)} />;
-  }
-  if (place.kind === 'work' && signersOf(place.unit.row).signers.includes(of)) {
-    return <TalksOfWork unit={place.unit} of={of} name={talker(of)} clear={back} close={close} />;
-  }
-  return (
-    <>
-      <Only label={say('onlyName', { name: talker(of) })} clear={say('onlyClear')} onClear={() => setOff(true)} />
-      {of !== line[0] && <Note>{say('talksAbove', { name: talker(of) })}</Note>}
-    </>
-  );
-}
-
-// What waits for him, where the work stands, and what happened, always in this order; the map only when nothing is
-// filtered.
-function Page() {
-  const { place, say, wide, work } = useScreen();
-  return (
-    <ScrollView
-      testID="work-scroll"
-      style={{ flex: 1 }}
-      contentContainerStyle={{
-        paddingHorizontal: wide ? 28 : 20,
-        paddingTop: wide ? 16 : 12,
-        paddingBottom: 16,
-      }}
+    <View
+      style={{ paddingHorizontal: wide ? 20 : 8, paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.border }}
     >
-      <WaitingCard />
-      <ProgressPart />
-      <TimelinePart place={place} />
-      {place.kind === 'all' && <MapLine />}
-      <View style={{ marginTop: 12 }}>
-        {work.failed.length > 0 && (
-          <Words as="small" tone="warning">
-            {say('partly', { names: work.failed.join(', ') })}
-          </Words>
+      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+        <View style={{ flex: 1, alignItems: 'flex-start' }}>
+          <Filter setOff={setOff} />
+        </View>
+        {practices && (
+          <Press
+            testID="work-practices"
+            onPress={() => open({ kind: 'practices' })}
+            hover={colors.surface2}
+            style={{
+              flexDirection: 'row',
+              gap: 5,
+              alignItems: 'center',
+              paddingHorizontal: 6,
+              minHeight: phone ? 44 : 32,
+            }}
+          >
+            <Icon name="Bookmark" size={14} color={colors.foregroundMuted} />
+            <Words as="note" tone="soft">
+              {say('tabPractices')}
+            </Words>
+            {!!fresh && (
+              <Words as="small" tone="success">
+                {wide ? say('newPractices', { count: fresh }) : fresh}
+              </Words>
+            )}
+          </Press>
         )}
-        <Words testID="work-read-at" as="small" tone="muted">
-          {say('readAt', { time: clock(work.at) })}
-        </Words>
+        <IconButton
+          act="more"
+          look="small"
+          testID="work-more-menu"
+          word={say('moreActs')}
+          short={say('moreActs')}
+          onPress={() => set(!more)}
+        />
       </View>
-    </ScrollView>
+      {more && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
+          <AwayButton />
+          <Words testID="work-read-at" as="small" tone="muted">
+            {say('readAt', { time: clock(work.at) })}
+          </Words>
+        </View>
+      )}
+      {children}
+    </View>
   );
 }
-
-// Practices belong to the project even when work and talks follow the open conversation.
-function Pages({ visit, alone, children, ...ways }: Ways & { visit: string; alone: boolean; children: ReactNode }) {
-  const { line, off, old, say, wide, practices, workspaceId } = useScreen();
-  const [tab, setTab] = useState<'work' | 'talks' | 'practices'>('work');
-  const talks = useTalks(20, tab === 'talks');
-  // Over a pop-up they stand in that.
+function Pages({
+  setOff,
+  alone,
+  children,
+  retry,
+}: {
+  setOff: (v: boolean) => void;
+  alone: boolean;
+  children: ReactNode;
+  retry?: () => void;
+}) {
+  const { place, say, wide, line, off, phone } = useScreen();
+  const [height, set] = useState(800);
   const all = useCounts();
   const counts = alone ? all : [];
-  const side = wide ? 28 : 20;
-  const tabs = [
-    { key: 'work', label: say('tabWork') },
-    { key: 'talks', label: say('tabTalks') },
-    {
-      key: 'practices',
-      label: say('tabPractices'),
-      badge:
-        tab !== 'practices' && practices?.fresh.length
-          ? say('newPractices', { count: practices.fresh.length })
-          : undefined,
-    },
-  ] as const;
+  const missing = place.kind === 'all' && place.missing;
+  const talks = useTalks(20, !missing);
+  const name = say('onlyClear');
+  if (missing)
+    return (
+      <View style={{ padding: 20, alignItems: 'flex-start' }}>
+        <Words>{say('agentEmpty')}</Words>
+        <IconButton testID="work-agents" act="all" word={name} short={name} onPress={() => setOff(true)} />
+      </View>
+    );
   return (
     <>
-      <View style={{ paddingTop: 14, paddingHorizontal: side }}>
-        {children}
-        {old && (
-          <Words testID="work-old" as="note" tone="warning" style={{ marginBottom: 8 }}>
-            {say('oldSince', { time: (sameDay(old, new Date().toISOString()) ? timeOf : clock)(old) })}
-          </Words>
-        )}
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 8 }}>
-          <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-            {tab === 'practices' ? (
-              <Words as="note" style={{ lineHeight: 32 }}>
-                {say('projectWide')}
-              </Words>
-            ) : tab === 'work' ? (
-              <WorkFilter {...ways} />
-            ) : (
-              <TalksFilter talks={talks} {...ways} />
-            )}
-          </View>
-          <AwayButton />
-        </View>
-        <View style={{ height: 4 }} />
-        <Tabs tabs={[...tabs]} chosen={tab} choose={setTab} edge={side} />
-      </View>
+      <Notice retry={retry} talks={talks} />
+      <Header setOff={setOff}>{children}</Header>
       <Sight
         names={counts.map(({ name }) => name)}
         style={{ flex: 1 }}
-        foot={out => <FootRows counts={counts} out={out} style={{ paddingHorizontal: wide ? 16 : 12 }} />}
+        foot={out => <FootRows counts={counts} out={out} style={{ paddingHorizontal: 12 }} />}
       >
-        <View key={visit} style={{ flex: 1, display: tab === 'work' ? 'flex' : 'none' }}>
-          <Page />
+        <View style={{ flex: 1 }} onLayout={e => set(e.nativeEvent.layout.height)}>
+          <ScrollView
+            key={line[0] + String(off)}
+            testID="work-scroll"
+            role="region"
+            accessibilityLabel={say('progress')}
+            tabIndex={0}
+            style={{ flex: 1 }}
+            contentContainerStyle={{
+              paddingHorizontal: wide ? 28 : phone ? 20 : 14,
+              paddingTop: 10,
+              paddingBottom: 38,
+            }}
+          >
+            <ProgressPart />
+            <TimelinePart place={place} />
+            {place.kind === 'all' && <MapLine />}
+          </ScrollView>
+          <WaitingCard height={height} />
         </View>
-        {tab === 'practices' && practices && <PracticesPage key={workspaceId} book={practices} />}
-        {tab === 'talks' && <TalksPage key={`${line[0]} ${off}`} talks={talks} />}
       </Sight>
     </>
   );
 }
-
-// Which work the panel shows, and the ways to other work. Each conversation he opens begins a new turn, without what
-// he had opened in the one before; a filter he took off stays off until he puts it back.
 function usePlace(
   workspaceId: string,
   work: Work | undefined,
@@ -276,37 +215,13 @@ function usePlace(
   stopped: ReturnType<typeof useStopped>,
 ) {
   const agent = useOpenAgent(workspaceId, compact);
-  const [off, setOff] = useFilterOff(workspaceId);
-  const turn = useRef<{ count: number; agent?: string; first?: string }>({ count: 0 });
+  const [off, filter] = useFilterOff(workspaceId);
+  const turn = useRef<{ count: number; agent?: string }>({ count: 0 });
   if (turn.current.agent !== agent.id) turn.current = { count: turn.current.count + 1, agent: agent.id };
-  const { count } = turn.current;
-  const [look, setLook] = useState<Look>({ turn: count, visit: 0 });
-  const { opened, visit }: Look = look.turn === count ? look : { turn: count, visit: 0 };
-  if (work && !agent.id) turn.current.first ??= atFirst(work, workspaceId);
   const whose = work && agent.id ? whoseOf(work, agent.id, agent.live, stopped) : undefined;
-  const place = work && placeOf(work, whose, off, opened === undefined ? turn.current.first : opened);
-  const behind = work && placeOf(work, whose, off, null);
-  const goTo = (next: string | null) => setLook({ turn: count, visit: visit + 1, opened: next });
-  // The open agent and those above it, the nearest first; with one piece of work alone, the agent that holds it, else
-  // those that were at it.
-  const { holds, signers } = place?.kind === 'work' ? signersOf(place.unit.row) : { signers: [] };
-  const own = holds ? [holds] : signers;
-  const above = work && agent.id ? lineOf(work, agent.id, agent.live).map(({ id }) => id) : [];
-  return {
-    place,
-    behind,
-    agent,
-    off: own.length ? false : off,
-    line: own.length ? own : above,
-    count,
-    visit: `${count}:${visit}`,
-    show: (next: string) => goTo(next),
-    close: () => goTo(null),
-    filter: (next: boolean) => {
-      setOff(next);
-      goTo(null);
-    },
-  };
+  const place = work && placeOf(work, whose, off);
+  const line = work && agent.id ? lineOf(work, agent.id, agent.live).map(({ id }) => id) : [];
+  return { agent, place, line, off, filter, count: turn.current.count };
 }
 
 export function WorkPanel({ theme, layout, workspaceId, host, navigation }: PluginWorkspacePanelProps) {
@@ -320,8 +235,8 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
   const practices = usePracticeBook(host.id, workspaceId, !!work);
   const stopped = useStopped(workspaceId);
   const shown = usePlace(workspaceId, work, layout.compact, stopped);
-  const { place, behind, off, line, count, show } = shown;
-  useSharePiece(workspaceId, place?.kind === 'work' ? place.unit.id : undefined);
+  const { place, off, line, count } = shown;
+
   const scrolled = useRef(0);
   const stacked = useStack(count, scrolled);
   const { stack, aside, open, stepAside, comeBack, putAway } = stacked;
@@ -346,7 +261,8 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
     line,
     off,
     open,
-    show,
+    width,
+    incomplete: query.isError || !!work?.failed.length || !work?.boards.agents_read,
     seeAll: () => shown.filter(true),
     stopped,
     practices,
@@ -365,7 +281,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
       }}
       style={{ flex: 1, backgroundColor: colors.surface0 }}
     >
-      {screen && behind ? (
+      {screen ? (
         <Held
           screen={screen}
           hostId={host.id}
@@ -375,7 +291,11 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
           over={over}
         >
           <HintSurface style={{ flex: 1 }}>
-            <Pages visit={shown.visit} setOff={shown.filter} close={shown.close} behind={behind} alone={!stack.length}>
+            <Pages
+              setOff={shown.filter}
+              alone={!stack.length}
+              retry={query.isError ? () => void query.refetch() : undefined}
+            >
               <Aside stack={aside} comeBack={comeBack} putAway={putAway} />
             </Pages>
           </HintSurface>
@@ -384,6 +304,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
         <ScreenProvider value={{ ...told, work: nothing, place: { kind: 'all', missing: false } }}>
           <View style={{ padding: 24 }}>
             <Words tone="muted">{say(status)}</Words>
+            {query.isError && <Retry retry={() => void query.refetch()} />}
             {query.isError && (
               <Words as="small" tone="muted" style={{ marginTop: 6 }}>
                 {query.error.message}

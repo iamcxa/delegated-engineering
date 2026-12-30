@@ -18,13 +18,13 @@ import { pieceThing } from '../../shared/away.ts';
 import { useTaking } from './taking.tsx';
 import { TalkRow, useSaid, useTalks } from './talks.tsx';
 import { belongsTo, madeIn, movesIn, movesOfStep, type Move, type Place } from './view.ts';
-import { useAsked, useRound } from './waiting-list.tsx';
+import { useRound } from './waiting-list.tsx';
 
 // Whose timeline it is. `step`: that of one step alone, which stands in the piece of work of `place`.
 export type Of = { place: Place; step?: Step };
 export type Kind = 'question' | 'output' | 'talk' | 'move';
 // `at`: when. Its row is drawn only when it is one of those shown.
-export type Entry = { held?: boolean; kind: Kind; at: string; row: () => ReactNode };
+export type Entry = { step?: Step; held?: boolean; kind: Kind; at: string; row: () => ReactNode };
 
 // What a step came to: the stage in the words of the workflow, or its state.
 function useCame() {
@@ -50,7 +50,6 @@ function MoveRow({ move, own }: { move: Move; own: boolean }) {
   const numbered = useNumbered();
   const { at, by, first, notes, step, unit, until } = move;
   const time = [
-    dayTime(at, work.at, say),
     until && say('stageTook', { time: lasted(at, until, say) }),
     first && !!step.estimate && say('estimated', { estimate: lasted(at, plus(at, step.estimate), say) }),
   ];
@@ -61,12 +60,21 @@ function MoveRow({ move, own }: { move: Move; own: boolean }) {
         : ({ kind: 'step', board: unit.row.board, id: step.id } as const);
     const under = `${numbered(unit.kind === 'purpose', step.id)} ${nameOf(step)}`;
     return (
-      <Row testID="work-move" lead={<Dot />} title={came} bits={[called(by), ...time]} under={[under]} pop={pop} />
+      <Row
+        testID="work-move"
+        id={step.id}
+        title={came}
+        bits={[called(by), ...time]}
+        under={[under, ...notes.map(n => n.text)]}
+        pop={pop}
+      />
     );
   }
   return (
     <View testID="work-move" style={rowStyle}>
-      <Dot />
+      <Words as="small" tone="muted">
+        {step.id}
+      </Words>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Words bold>{came}</Words>
         <Small bits={[by !== step.by && called(by), ...time]} lines={2} />
@@ -112,9 +120,7 @@ type Part = { entries: Entry[]; count?: number };
 function useQuestions(of: Of, limit: number, find: string): Part {
   const { work } = useScreen();
   const { place, step } = of;
-  const { sent } = useRound();
-  const { asks } = useAsked();
-  const reach = useReach();
+  const { sent, waits = [] } = useRound();
   const line = useStepLine(of);
   const among = { ...askedIn(place), find };
   const asked = useAskedOf({ ...among, limit }, !step);
@@ -122,11 +128,9 @@ function useQuestions(of: Of, limit: number, find: string): Part {
   const known = new Set(asked?.rows.map(({ key }) => key));
   const here = (
     step
-      ? work.boards.questions.filter(({ key }) => step.questions.includes(key) && !asks.has(key))
-      : sent.filter(row => has(row) && !known.has(row.key))
-  )
-    .filter(row => !row.waits || reach(row).given?.kind !== 'ask')
-    .filter(useFinds(find));
+      ? work.boards.questions.filter(({ key }) => step.questions.includes(key))
+      : [...new Set([...waits, ...sent])].filter(row => has(row) && !known.has(row.key))
+  ).filter(useFinds(find));
   const found = asked && (find.trim() ? asked.found : asked.all);
   return {
     count: step ? here.length : found === undefined ? undefined : here.length + found,
@@ -145,8 +149,8 @@ function useQuestions(of: Of, limit: number, find: string): Part {
 }
 
 // The talks of the agents the page shows. An agent that he asked nothing gets everybody's from the host; it has none.
-function usePageTalks(place: Place, limit: number, wanted: boolean) {
-  const read = useTalks(limit, wanted);
+function usePageTalks(place: Place, limit: number, wanted: boolean, find: string) {
+  const read = useTalks(limit, wanted, find);
   if (!wanted || !read) return undefined;
   if (place.kind !== 'mine' || read.why !== null || read.of === place.whose.id) return read;
   return { ...read, rows: [], found: 0 };
@@ -154,22 +158,35 @@ function usePageTalks(place: Place, limit: number, wanted: boolean) {
 
 // What he talked over: with the agents of the page, or, on the page of a piece of work or a step, from the questions of
 // that. `unread`: the record of it cannot be read, and only what the panel kept itself stands here.
-function useTalked({ place, step }: Of, limit: number): Part & { unread: boolean } {
+function useTalked(
+  { place, step }: Of,
+  limit: number,
+  find: string,
+): Part & { unread: boolean; since?: string | null } {
   const { popped, work } = useScreen();
   const onPage = !popped && place.kind !== 'work';
-  const talks = usePageTalks(place, limit, onPage);
+  const talks = usePageTalks(place, limit, onPage, find);
   const said = useSaid(talks?.agents);
   const saidOf = useSaidOf();
   const { of, tied } = useFollowing();
-  const groups = place.kind === 'work' ? talksHere(tied.rows, onWork(work, place.unit.row, step)) : [];
+  const matches = (...texts: unknown[]) => texts.join(' ').toLowerCase().includes(find.trim().toLowerCase());
+  const groups =
+    place.kind === 'work'
+      ? talksHere(tied.rows, onWork(work, place.unit.row, step)).filter(rs =>
+          matches(`C${rs[0].number}`, ...rs.flatMap(r => [r.said, r.reply?.answer])),
+        )
+      : [];
   const has = step ? ({ key }: { key: string }) => step.questions.includes(key) : belongsTo(place);
   const threads = work.boards.questions
     .filter(row => has(row) && of(boxOf(row)).length > 0)
     .flatMap(row => saidOf(row) ?? []);
   const unread = !!talks && talks.why !== null;
-  const rows = !onPage ? threads : !talks ? [] : (talks.why === null ? talks.rows : talks.kept).map(said);
+  const rows = (!onPage ? threads : !talks ? [] : (talks.why === null ? talks.rows : talks.kept).map(said)).filter(
+    t => talks?.why === null || matches(t.id, t.said, t.answer),
+  );
   return {
     unread,
+    since: talks?.why === null ? talks.since : null,
     count: onPage && !talks ? undefined : talks?.why === null ? talks.found : rows.length + groups.length,
     entries: [
       ...groups.map(rounds => ({
@@ -180,7 +197,7 @@ function useTalked({ place, step }: Of, limit: number): Part & { unread: boolean
       })),
       ...rows.map(talk => ({
         ...{ kind: 'talk' as const, at: of(talk.key).at(-1)?.sent ?? talk.at },
-        row: () => <TalkRow key={talk.key} talk={talk} />,
+        row: () => <TalkRow full key={talk.key} talk={talk} />,
       })),
     ],
   };
@@ -231,7 +248,7 @@ function useMade(of: Of): Record<'outputs' | 'moves', Entry[]> {
       ),
       ...moves.map(
         (move): Entry => ({
-          ...{ kind: 'move', at: move.at },
+          ...{ kind: 'move', step: move.step, at: move.at },
           row: () => (
             <MoveRow
               key={`${move.unit.id} ${move.step.id} ${move.at} ${move.stage}`}
@@ -247,13 +264,18 @@ function useMade(of: Of): Record<'outputs' | 'moves', Entry[]> {
 
 // Everything there is to tell, the newest first, and how many of each kind there are; no number while one is still being
 // read. `limit`: how many of them are wanted at most.
-export function useEntries(of: Of, limit: number, find: string) {
+export function useEntries(of: Of, limit: number, find: string, talkFind = '') {
   const questions = useQuestions(of, limit, find);
-  const talked = useTalked(of, limit);
+  const talked = useTalked(of, limit, talkFind);
   const { moves, outputs } = useMade(of);
   const counts: Record<Kind, number | undefined> = {
     ...{ question: questions.count, output: outputs.length, talk: talked.count, move: moves.length },
   };
   const entries = [...questions.entries, ...outputs, ...talked.entries, ...moves];
-  return { counts, unread: talked.unread, entries: entries.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)) };
+  return {
+    counts,
+    since: talked.since,
+    unread: talked.unread,
+    entries: entries.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
+  };
 }

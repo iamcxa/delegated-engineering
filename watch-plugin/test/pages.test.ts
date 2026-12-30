@@ -87,13 +87,14 @@ test('what counts down stands at the foot only while less than half of its row i
   assert.equal(isSeen({ top: 0, bottom: 0 }, { top: 0, bottom: 0 }), false, 'a row that is not drawn');
 });
 
-test('on the page stand three questions, but always what counts down and the one to begin with', async () => {
-  const { firstRows } = (await compiled('waiting-list.tsx', { react, 'react/jsx-runtime': jsx })) as {
-    firstRows: (rows: string[], must: (row: string) => boolean) => string[];
-  };
-  const rows = ['a', 'b', 'c', 'd', 'e'];
-  const with_ = (...must: string[]) => firstRows(rows, row => must.includes(row)).join('');
-  assert.deepEqual([with_('a'), with_('d'), with_('a', 'b', 'c', 'd')], ['abc', 'abd', 'abcd']);
+test('the handle pulls in either direction and skips the high rest for a short list', async () => {
+  const { restAfter } = (await compiled('card.tsx', {})) as typeof import('../client/work/card.tsx');
+  assert.equal(restAfter('shut', true, 1), 'open');
+  assert.equal(restAfter('open', true, 1), 'full');
+  assert.equal(restAfter('full', true, -1), 'open');
+  assert.equal(restAfter('open', false, 0), 'shut');
+  assert.equal(restAfter('open', false, 1), 'open');
+  assert.equal(restAfter('open', true, -1), 'shut');
 });
 
 test('up to four files stand open; of more a beginning stands there, and pictures come before other files', async () => {

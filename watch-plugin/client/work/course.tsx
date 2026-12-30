@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Pressable, View, type LayoutChangeEvent } from 'react-native';
 import type { Step } from '../../shared/work.ts';
 import { useHint } from './hints.tsx';
+import { useLive } from './live.ts';
 import { useSince } from './looks.ts';
 import { counted, nameOf, underWay } from './model.ts';
 import { useShownState } from './needing.tsx';
@@ -31,11 +32,11 @@ function useLookOf(board: string) {
   const { old } = useScreen();
   const { restIn, halted, isDropped, isTold, notedIn } = useAsked();
   const shown = useShownState(halted);
-  const atWork = old ? 'rest' : 'moving';
+  const live = useLive();
   const waiting = (step: Step): Look => {
     const noted = notedIn([step]);
     // He wrote back, and the agent is at it.
-    if (noted === 'asking') return atWork;
+    if (noted === 'asking') return 'rest';
     return noted || restIn([step]) || isTold(step) || isDropped(step) ? 'rest' : 'his';
   };
   return (step: Step): Look => {
@@ -45,7 +46,14 @@ function useLookOf(board: string) {
     if (state === 'halted') return 'stuck';
     if (state === 'waiting') return waiting(step);
     const looks: Partial<Record<Step['state'], Look>> = {
-      ...{ done: 'done', stuck: 'stuck', working: atWork, paused: 'rest', silent: 'rest', announced: 'rest' },
+      ...{
+        done: 'done',
+        stuck: 'stuck',
+        working: !old && live(step) ? 'moving' : 'idle',
+        paused: 'rest',
+        silent: 'rest',
+        announced: 'rest',
+      },
     };
     return looks[state] ?? 'none';
   };
@@ -61,7 +69,8 @@ function Before() {
 }
 // The end of the way; it lights when everything is done.
 function Goal({ there }: { there: boolean }) {
-  const { colors } = useScreen();
+  const { colors, popped } = useScreen();
+  if (!popped) return null;
   const color = there ? colors.statusSuccess : colors.foregroundMuted;
   const size = { width: 18, height: 18, marginLeft: 5, borderRadius: 9, borderWidth: 1.5 } as const;
   return (
@@ -154,7 +163,7 @@ function Block({
             if (onKey(event.key)) event.preventDefault();
           },
         }}
-        style={{ height: 30, justifyContent: 'center', paddingHorizontal: gap / 2, borderRadius: 6 }}
+        style={{ height: 32, justifyContent: 'center', paddingHorizontal: gap / 2, borderRadius: 6 }}
       >
         <Stretch look={look} nth={nth} lit={over} />
       </Pressable>
@@ -194,7 +203,7 @@ function Drawn({ way: { rows, there } }: { way: Way }) {
           key={row.step.id}
           style={{
             ...{ flexGrow: shareOf(row, rows.length), flexShrink: 1, flexBasis: 0, minWidth: 0 },
-            ...{ height: 30, justifyContent: 'center', paddingHorizontal: 1 },
+            ...{ height: 32, justifyContent: 'center', paddingHorizontal: 1 },
           }}
         >
           {!row.fresh && <Before />}

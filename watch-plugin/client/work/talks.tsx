@@ -1,18 +1,15 @@
-import { useState, type ReactNode } from 'react';
-import { ScrollView, View } from 'react-native';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import { discussionRead, type Talk, type Talks } from '../../shared/discussion.ts';
 import { IconButton } from './acts.tsx';
 import { useFollowing } from './following.tsx';
-import { PopView } from './frame.tsx';
 import { calledOf, clock } from './model.ts';
-import { Words, useScreen, type Said } from './parts.tsx';
-import { AllLine, Empty, More, Row, Small } from './rows.tsx';
+import { useScreen, type Said } from './parts.tsx';
+import { Row } from './rows.tsx';
 import { talkThing } from '../../shared/away.ts';
 import { AwayCount } from './away.tsx';
 import { useTaking } from './taking.tsx';
-import { useKept } from './stack.tsx';
 import { newestOf } from './talking.ts';
 import { TalkCount, useTalkBack } from './talk-count.tsx';
 import { inTalk } from '../../shared/work-talks.ts';
@@ -21,17 +18,19 @@ import { useTalkBits } from './talk.tsx';
 
 const page = 20;
 // The talks of what the page shows: `more` asks for that many.
-export function useTalks(limit: number, wanted = true): Talks | undefined {
+export function useTalks(limit: number, wanted = true, find = ''): Talks | undefined {
   const { line, off, workspaceId } = useScreen();
   const read = useRpc(discussionRead);
   return useQuery({
     networkMode: 'always',
-    queryKey: ['work-talks', workspaceId, line, off, limit],
-    queryFn: () => read({ workspaceId, line, off, find: '', limit }),
+    queryKey: ['work-talks', workspaceId, line, off, limit, find],
+    queryFn: () => read({ workspaceId, line, off, find, limit }),
     enabled: wanted,
     // The entries of the conversation he had open before are not those of this one.
     placeholderData: (before, query) =>
-      String(query?.queryKey[2]) === String(line) && query?.queryKey[3] === off ? before : undefined,
+      String(query?.queryKey[2]) === String(line) && query?.queryKey[3] === off && query?.queryKey[5] === find
+        ? before
+        : undefined,
     refetchInterval: 20_000,
   }).data;
 }
@@ -113,72 +112,6 @@ export function TalkRow({ talk, full }: { talk: Said; full?: boolean }) {
       beside={go}
       pop={{ kind: 'talk', talk }}
     />
-  );
-}
-
-// What he asked the agents and what they answered, the newest first, as many as he sees without a long way down.
-export function TalksPage({ talks }: { talks?: Talks }) {
-  const { say, wide } = useScreen();
-  const said = useSaid(talks?.agents);
-  const entries = (rows: Talk[]) => rows.map(row => <TalkRow key={row.id} full talk={said(row)} />);
-  const few = wide ? 8 : 7;
-  const side = wide ? 28 : 20;
-  const shown = (children: ReactNode) => (
-    <ScrollView
-      testID="work-talks"
-      style={{ flex: 1 }}
-      contentContainerStyle={{ paddingHorizontal: side, paddingTop: wide ? 14 : 12, paddingBottom: 14 }}
-    >
-      {children}
-    </ScrollView>
-  );
-  if (!talks) return shown(<Empty text={say('reading')} />);
-  if (talks.why !== null) {
-    return shown(
-      <>
-        <Empty text={say('talksUnread')} />
-        {talks.kept.length > 0 && <Small bits={[say('talksKept')]} />}
-        {entries(talks.kept)}
-      </>,
-    );
-  }
-  const partly = talks.failed.length > 0 && (
-    <Words as="small" tone="warning">
-      {say('partly', { names: talks.failed.join(', ') })}
-    </Words>
-  );
-  if (!talks.all) return shown(partly || <Empty text={say('talksEmpty')} />);
-  return shown(
-    <>
-      {entries(talks.rows.slice(0, few))}
-      {talks.found > few && (
-        <AllLine testID="work-talks-all" text={say('talksAll', { count: talks.found })} pop={{ kind: 'talks' }} />
-      )}
-      {partly}
-    </>,
-  );
-}
-
-export function TalksView() {
-  const { say } = useScreen();
-  const [limit, setLimit] = useKept('limit', page);
-  const talks = useTalks(limit);
-  const said = useSaid(talks?.agents);
-  const read = talks?.why === null ? talks : undefined;
-  const rows = read?.rows.map(said) ?? [];
-  const left = (read?.found ?? 0) - rows.length;
-  return (
-    <PopView title={say('talksCount', { count: read?.found ?? 0 })} bits={[say('talksNoted')]}>
-      {rows.map(talk => (
-        <TalkRow key={talk.key} talk={talk} />
-      ))}
-      <More left={left} step={50} show={count => setLimit(limit + count)} />
-      {!left && read?.since && (
-        <View testID="work-talks-since" style={{ paddingTop: 10 }}>
-          <Small bits={[say('talksSince', { date: clock(read.since).split(' ')[0] })]} />
-        </View>
-      )}
-    </PopView>
   );
 }
 

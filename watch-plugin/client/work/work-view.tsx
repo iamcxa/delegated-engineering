@@ -95,7 +95,7 @@ export function WorkView({
   write?: true | string;
 }) {
   const { id } = whole;
-  const { open, place, say, show, work } = useScreen();
+  const { say, work } = useScreen();
   const asked = useAsked();
   const { openAgent } = useAnswering();
   const nameOfStopped = useStoppedName();
@@ -116,10 +116,6 @@ export function WorkView({
   });
   const away = useAwayFoot(thing);
   const foot = useWorkFoot(row, away, box, write);
-  const goThere = () => {
-    open(null);
-    show?.(id);
-  };
   return (
     <PopView
       title={nameOf(row)}
@@ -129,21 +125,7 @@ export function WorkView({
           <Took from={row.started} to={over ? (doneAt(unit) ?? row.finished) : null} over={over} />
         </Quiet>
       }
-      tools={
-        <View style={{ flexDirection: 'row' }}>
-          {show && !(place.kind === 'work' && place.unit.id === id) && !away && (
-            <IconButton
-              act="only"
-              look="small"
-              testID="work-only-this"
-              word={say('onlyDoes')}
-              short={say('only')}
-              onPress={goThere}
-            />
-          )}
-          {!over && !away && tool}
-        </View>
-      }
+      tools={<View style={{ flexDirection: 'row' }}>{!over && !away && tool}</View>}
       above={foot.above}
       foot={{
         act: foot.act,

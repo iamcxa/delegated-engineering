@@ -2,7 +2,6 @@ import type { Activity, Deliverable } from '../../shared/work.ts';
 import { FileRow } from './files.tsx';
 import { PopView, besideOf } from './frame.tsx';
 import { EntryQuiet } from './grounds.tsx';
-import { dayTime } from './model.ts';
 import { useScreen, type Pop } from './parts.tsx';
 import { Row } from './rows.tsx';
 import { useCalled } from './stands.tsx';
@@ -12,15 +11,15 @@ const asPop = ({ row, board }: Made<Activity>): Pop => ({ kind: 'activity', id: 
 
 // Something that was done. `step`: the one it was done for, where that is not the page it stands on.
 export function ActivityRow({ step, ...made }: Made<Activity> & { step?: string }) {
-  const { say, work } = useScreen();
+  const { say } = useScreen();
   const called = useCalled();
-  const { at, by, id, text } = made.row;
+  const { by, id, text } = made.row;
   return (
     <Row
       testID={`work-activity-${id}`}
       id={id}
       title={text ?? id}
-      bits={[say('writtenDown'), called(by), dayTime(at, work.at, say)]}
+      bits={[say('writtenDown'), called(by)]}
       under={[step]}
       pop={asPop(made)}
     />
@@ -28,7 +27,7 @@ export function ActivityRow({ step, ...made }: Made<Activity> & { step?: string 
 }
 
 export function OutputRow({ step, row, board }: Made<Deliverable> & { step?: string }) {
-  const { say, work } = useScreen();
+  const { say } = useScreen();
   const called = useCalled();
   const { at, by, id, path, ticket, title, url } = row;
   return (
@@ -38,7 +37,7 @@ export function OutputRow({ step, row, board }: Made<Deliverable> & { step?: str
       id={id}
       name={title ?? path ?? url ?? id}
       about={{ board, ticket, at, id, by }}
-      bits={[say('handedIn'), called(by), dayTime(at, work.at, say)]}
+      bits={[say('handedIn'), called(by)]}
       under={step ? [step] : []}
     />
   );

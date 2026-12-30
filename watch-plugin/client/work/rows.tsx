@@ -80,10 +80,12 @@ const endStyle = (reason: ReactNode): ViewStyle => ({ alignSelf: reason ? 'flex-
 
 // The one row of every list: the number, the name of the thing itself, a small line with its state, who and when, and at
 // the right end one thing to do. A press opens the pop-up, or does what `onPress` says.
+const titleLines = (shut?: boolean, popped?: boolean) => (shut ? 1 : popped ? undefined : 3);
 export function Row({
   id,
   tone,
   broad,
+  drawer,
   quiet,
   title,
   reason,
@@ -105,6 +107,7 @@ export function Row({
   // The colour of the number.
   tone?: Tone;
   broad?: boolean;
+  drawer?: number;
   quiet?: boolean;
   title: string;
   reason?: ReactNode;
@@ -130,22 +133,22 @@ export function Row({
   lit?: ViewStyle | false;
   testID?: string;
 }) {
-  const { open, phone, popped, wide } = useScreen();
+  const { open, phone, popped, wide, shut } = useScreen();
   const left = useLeft();
   const see = useSight(left !== null && left === (pop ? keyOf(pop) : mark));
   const press = onPress ?? (pop && (() => open(pop)));
   const end = act || (press && !beside && <Goes does={does} to={to} />);
   // Words at the end take the room of the title in a narrow pane, so they stand under it there.
-  const below = !popped && !wide && !phone && !!(act || does);
+  const below = drawer === undefined && !popped && !wide && !phone && !!(act || does);
   const body = (
     <>
       {lead ?? (id !== undefined && <Numeral id={id} tone={tone} broad={broad} />)}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Name quiet={quiet} lines={popped ? undefined : 3}>
+        <Name quiet={quiet} lines={titleLines(shut, popped)}>
           {title}
         </Name>
         {reason}
-        <Lines bits={bits} sign={sign} under={under} full={!!reason} />
+        <Lines drawer={drawer} bits={bits} sign={sign} under={under} full={!!reason} />
         {below && <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>{end}</View>}
       </View>
       {!below && end && <View style={endStyle(reason)}>{end}</View>}
@@ -156,7 +159,7 @@ export function Row({
       <Ground
         testID={testID}
         press={press}
-        style={[rowStyle, lit, !!beside && { flex: 1, minWidth: 0, marginRight: 0 }]}
+        style={[rowStyle, drawerStyle(drawer, phone), lit, !!beside && { flex: 1, minWidth: 0, marginRight: 0 }]}
       >
         {body}
       </Ground>
@@ -164,6 +167,8 @@ export function Row({
     </View>
   );
 }
+const drawerStyle = (drawer: number | undefined, phone: boolean) =>
+  drawer !== undefined && { paddingVertical: 4, minHeight: phone ? 52 : 47 };
 function Ground({
   testID,
   press,
@@ -191,16 +196,26 @@ function Ground({
 }
 // The small lines under the title of a row.
 function Lines({
+  drawer,
   bits,
   sign,
   under,
   full,
 }: {
   full: boolean;
+  drawer?: number;
   bits: Bit[];
   sign?: ReactNode;
   under: (string | false | null | undefined)[];
 }) {
+  const { popped, timeline, shut, say } = useScreen();
+  if (shut && drawer !== undefined)
+    return drawer > 1 ? (
+      <Words as="small" tone="muted">
+        {say('moreQuestions', { count: drawer - 1 })}
+      </Words>
+    ) : null;
+  const lines = popped && timeline ? 2 : 1;
   return (
     <>
       <View style={{ flexDirection: 'row', gap: 6 }}>
@@ -212,7 +227,7 @@ function Lines({
       {under.map(
         text =>
           text && (
-            <Words key={text} as="small" tone="muted" lines={1}>
+            <Words key={text} as="small" tone="muted" lines={lines}>
               {text}
             </Words>
           ),

@@ -19,7 +19,7 @@ function useTime() {
   return (until: number) => dayTime(new Date(until).toISOString(), new Date(resting.now).toISOString(), say);
 }
 
-export function RestLine({ rows }: { rows: Later[] }) {
+export function RestLine({ rows, shut }: { rows: Later[]; shut?: boolean }) {
   const { colors, phone, open, say } = useScreen();
   const time = useTime()(rows[0].rest.until);
   const { lost } = useAnswering().resting;
@@ -37,17 +37,18 @@ export function RestLine({ rows }: { rows: Later[] }) {
         alignSelf: 'flex-start',
         alignItems: 'center',
         gap: 6,
-        marginTop: -4, // Eight below the card, within the twelve between cards.
+
         paddingHorizontal: 8,
         borderRadius: 9,
         minHeight: phone ? 44 : 32,
       }}
     >
       <Icon name={icons.later} size={14} color={colors.foregroundMuted} />
-      <Words as="note" tone={failed ? 'danger' : 'muted'} style={{ flexShrink: 1 }}>
-        {label}
-      </Words>
-      <Icon name={icons.open} size={14} color={colors.foregroundMuted} />
+      {!shut && (
+        <Words as="note" tone={failed ? 'danger' : 'muted'}>
+          {failed ? label : say('drawerLater', { count: rows.length })}
+        </Words>
+      )}
     </Press>
   );
 }

@@ -15,7 +15,7 @@ import { HintSurface } from './hints.tsx';
 import { ActivityView } from './lists.tsx';
 import { askedName, everyUnit, nameOf, placed, stepAt, type Found } from './model.ts';
 import { NeedingCarrier, useNeeding } from './needing.tsx';
-import { PracticeView } from './practices.tsx';
+import { PracticesList, PracticeView } from './practices.tsx';
 import { titleOfPractice } from '../../shared/practices.ts';
 import { OutcomeView } from './outcome.tsx';
 import { ScreenProvider, Words, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
@@ -26,7 +26,7 @@ import { StepView } from './step.tsx';
 import { TakingCarrier, useIsTaken, useTaking } from './taking.tsx';
 import { AwayView } from './away.tsx';
 import { TalkView } from './talk.tsx';
-import { TalksView } from './talks.tsx';
+
 import { AsksView, RoundCarrier, useRound } from './waiting-list.tsx';
 import { WaitingView } from './waiting.tsx';
 import { asItIs, turnIn } from './whose.ts';
@@ -113,10 +113,10 @@ export function useNames() {
   };
 }
 const plain = {
+  practices: 'tabPractices',
   away: 'awayList',
   map: 'map',
   off: 'off',
-  talks: 'tabTalks',
 } as const;
 
 // Once he looks at an answer that did not arrive, or may not have, no strip has to say so.
@@ -182,10 +182,10 @@ function Shown({ pop }: { pop: Pop }) {
 }
 const lists = {
   asks: AsksView,
+  practices: PracticesList,
   away: AwayView,
   map: MapView,
   off: OffView,
-  talks: TalksView,
 };
 
 // On a phone Paseo draws a pop-up as a sheet of its own, outside the panel, so what the panel holds is handed over. A

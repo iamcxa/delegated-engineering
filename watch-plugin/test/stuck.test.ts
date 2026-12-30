@@ -228,8 +228,11 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
     './progress.tsx': { pieceAsPop: ({ unit }: { unit: { id: string } }) => ({ id: unit.id }) },
   };
   const entry = { ...modules, './piece-ask.tsx': await compiled('piece-ask.tsx', modules) };
-  const { StuckCard, StuckRows } = (await compiled('stuck.tsx', entry)) as typeof import('../client/work/stuck.tsx');
-  const { PieceRow } = (await compiled('progress.tsx', entry)) as typeof import('../client/work/progress.tsx');
+  const { StuckPiece, StoppedRow } = (await compiled('stuck.tsx', entry)) as typeof import('../client/work/stuck.tsx');
+  const { PieceRow } = (await compiled('progress.tsx', {
+    ...entry,
+    './stuck.tsx': { StuckPiece },
+  })) as typeof import('../client/work/progress.tsx');
   type Row = {
     title?: string;
     bits?: unknown[];
@@ -254,7 +257,14 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
     if (type && ['Row', 'Counting', 'More'].includes(type)) return [props];
     return props ? rows(props.children) : [];
   };
-  const cardRows = () => rows(StuckCard());
+  const cardRows = () =>
+    rows([
+      ...blocks.agents.map(row => StoppedRow({ row })),
+      ...blocks.pieces.map(piece => StuckPiece({ piece })),
+      ...groups.open
+        .filter(p => !blocks.pieces.includes(p) && rounds.some(r => r.state === 'held' && r.preset === 'stuck'))
+        .map(piece => PieceRow({ piece })),
+    ]);
   const progress = () => rows(PieceRow({ piece: groups.open[0] }))[0];
   const page = async (write?: true | string) => {
     const focus: unknown[][] = [];
@@ -281,10 +291,10 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
     const shown = rows(view);
     return { focus, shown, buttons: shown.flatMap(b => (b.act ? [b.act.props.short] : [])) };
   };
-  return { cardRows, visits, blocks, rows, StuckRows, progress, pages, ask, sent, rounds, undone, page };
+  return { cardRows, visits, blocks, rows, StoppedRow, progress, pages, ask, sent, rounds, undone, page };
 }
 
-test('three rows fold in place, conversations open for stops and reports open the piece', async () => {
+test('all rows are reachable, conversations open for stops and reports open the piece', async () => {
   const tickets = [
     loneOf('T1', 'stuck', { by: 'a' }),
     loneOf('T2', 'stuck', { by: 'b', note: 'no oats' }),
@@ -292,15 +302,11 @@ test('three rows fold in place, conversations open for stops and reports open th
   ];
   const work = workOf({ tickets });
   const stopped = [stop('c', 'error'), stop('x')];
-  const { cardRows, visits, blocks, rows, StuckRows } = await rowFixture(work, stopped);
+  const { cardRows, visits } = await rowFixture(work, stopped);
   const first = cardRows();
   assert.deepEqual(
-    rows(StuckRows({ blocks })).map(row => row.id ?? row.text ?? row.title),
-    first.map(row => row.id ?? row.text ?? row.title),
-  );
-  assert.deepEqual(
     first.map(r => r.id || r.text || r.title),
-    ['x', 'T3', 'T2', '還有 1 件卡住'],
+    ['x', 'T3', 'T2', 'T1'],
   );
   assert.ok(first[2].bits?.includes(`reply ${first[2].pop?.id}`));
   first[0].onPress?.();
@@ -308,7 +314,7 @@ test('three rows fold in place, conversations open for stops and reports open th
   assert.equal(first[1].onPress, undefined);
   first[1].act?.props.onPress();
   assert.deepEqual(visits, ['x', 'c']);
-  first[3].onPress?.();
+
   assert.deepEqual(
     cardRows()
       .slice(2, 4)
@@ -354,8 +360,8 @@ test('both kinds of whole work put the step in the small line', async () => {
 
 test('a resumed agent keeps its name and a check instead of a chat action', async () => {
   const work = workOf({ tickets: [loneOf('T3', 'working', { by: 'a' })] });
-  const { rows, blocks, StuckRows } = await rowFixture(work, [stop('a')]);
-  const [row] = rows(StuckRows({ blocks: { ...blocks, agents: [], count: 0 }, went: blocks.agents }));
+  const { rows, blocks, StoppedRow } = await rowFixture(work, [stop('a')]);
+  const [row] = rows(StoppedRow({ row: blocks.agents[0], on: true }));
   assert.deepEqual(row.bits, ['接著做了', 'a']);
   assert.equal(row.beside?.props.name, 'Check');
   assert.equal(row.onPress, undefined);
@@ -455,10 +461,11 @@ test('the progress heading counts one piece when another step is moving', async 
     'react/jsx-runtime': await import('react/jsx-runtime'),
     './parts.tsx': { useScreen: () => ({ work, place: all, say: zh }) },
     './view.ts': { courseOf: () => undefined },
+    './model.ts': await import('../client/work/model.ts'),
     './pieces.ts': { usePieces: () => ({ ...groups, blocks }) },
     './taking.tsx': { useTaking: () => ({}) },
   })) as typeof import('../client/work/progress.tsx');
-  assert.equal(ProgressPart().props.count, 1);
+  assert.equal(ProgressPart().props.children[1].length, 1);
 });
 
 test('a whole with no unique step is marked once without marking any step', () => {

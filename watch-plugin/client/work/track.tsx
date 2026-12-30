@@ -19,10 +19,10 @@ const moves = StyleSheet.create(
     : { through: {} }) as Record<'through', ViewStyle>,
 );
 const all = { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 } as const;
-const height = 6;
+const height = 8;
 
 // How a piece of work or a step stands. `rest`: nobody is at it. `none`: not begun, or a group that holds nothing.
-export type Look = 'done' | 'moving' | 'his' | 'rest' | 'stuck' | 'none';
+export type Look = 'done' | 'moving' | 'idle' | 'his' | 'rest' | 'stuck' | 'none';
 // One block of either bar. Each look has a form of its own, so that they are told apart without colour and standing
 // still: full, full with a light, full with a point, hollow, striped, a thin line. Light runs only where an agent works.
 // `nth`: how manieth in its row, so that the light goes from one to the next. `lit`: the pointer or the keyboard is on it.
@@ -33,6 +33,11 @@ export function Stretch({ look, nth = 0, lit }: { look: Look; nth?: number; lit?
   const stripes = `repeating-linear-gradient(120deg, ${red} 0 4px, ${faded(red, '73')} 4px 6.5px)`;
   const style = {
     done: { backgroundColor: faded(green, '85') },
+    idle: {
+      borderWidth: 1,
+      borderColor: faded(green, '99'),
+      backgroundImage: `linear-gradient(90deg, ${faded(green, '85')} 49%, transparent 50%)`,
+    },
     moving: { backgroundColor: green },
     his: { backgroundColor: his.fill, alignItems: 'center', justifyContent: 'center' },
     rest: { borderWidth: 1.5, borderColor: muted, opacity: 0.75 },

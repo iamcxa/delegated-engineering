@@ -1,25 +1,206 @@
-import type { ReactNode } from 'react';
-import { View } from 'react-native';
-import { CallingEdge, CallingFrame } from './calling.tsx';
-import { useScreen } from './parts.tsx';
+import { useRef, useState, type ReactNode } from 'react';
+import { ScrollView, Pressable, View, type ViewStyle } from 'react-native';
+import { CallingFrame, CallingCount } from './calling.tsx';
+import { useCalm } from './calm.ts';
+import { ScreenProvider, Words, his, isDark, useScreen } from './parts.tsx';
 
-// A part of the page on a ground of its own: what waits for an answer, and nothing else has one. `calls`: something in
-// it waits for him.
-export function Card({ testID, calls, children }: { testID: string; calls?: boolean; children: ReactNode }) {
-  const { colors, wide } = useScreen();
+export type Rest = 'shut' | 'open' | 'full';
+export function restAfter(rest: Rest, more: boolean, direction: number): Rest {
+  if (direction < 0) return rest === 'full' ? 'open' : 'shut';
+  if (rest === 'shut') return 'open';
+  if (rest === 'open' && more) return 'full';
+  return direction ? rest : 'shut';
+}
+type Pull = { clientY: number; pointerId: number; currentTarget: { setPointerCapture?: (id: number) => void } };
+function Handle({ count, rest, turn }: { count: number; rest: Rest; turn: (direction: number) => void }) {
+  const { colors, phone, say } = useScreen();
+  const start = useRef<number | undefined>(undefined);
+  const pulled = useRef(false);
+  const events = {
+    onPointerDown: (e: Pull) => {
+      start.current = e.clientY;
+      pulled.current = false;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    },
+    onPointerUp: (e: Pull) => {
+      const dy = (start.current ?? e.clientY) - e.clientY;
+      start.current = undefined;
+      if (Math.abs(dy) > 10) {
+        pulled.current = true;
+        turn(Math.sign(dy));
+      }
+    },
+    onKeyDown: (e: { key: string; preventDefault: () => void }) => {
+      if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
+        e.preventDefault();
+        turn(e.key === 'ArrowUp' ? 1 : -1);
+      }
+    },
+  };
   return (
-    <View style={{ marginHorizontal: wide ? -12 : -8 }}>
+    <Pressable
+      {...(events as object)}
+      testID="work-handle"
+      accessibilityRole="button"
+      accessibilityState={{ expanded: rest !== 'shut' }}
+      accessibilityLabel={say(rest === 'shut' ? 'openDrawer' : 'closeDrawer', { count })}
+      onPress={() => {
+        if (!pulled.current) turn(0);
+        pulled.current = false;
+      }}
+      style={
+        {
+          position: 'absolute',
+          alignSelf: 'center',
+          top: 0,
+          width: 90,
+          height: phone ? 44 : 32,
+          zIndex: 2,
+          alignItems: 'center',
+          touchAction: 'none',
+          cursor: 'pointer',
+        } as ViewStyle
+      }
+    >
+      <View style={{ width: 40, height: 4, borderRadius: 2, marginTop: 7, backgroundColor: colors.foregroundMuted }} />
+    </Pressable>
+  );
+}
+const corners = { borderTopLeftRadius: 16, borderTopRightRadius: 16 };
+function Depth({ count }: { count: number }) {
+  const { colors } = useScreen();
+  const fade = { backgroundImage: `linear-gradient(transparent, ${colors.surface0})` } as ViewStyle;
+  return (
+    <View pointerEvents="none" style={{ position: 'absolute', bottom: '100%', height: 32, left: 0, right: 0, ...fade }}>
+      {[2, 1].map(
+        i =>
+          count > i && (
+            <View
+              key={i}
+              style={{
+                ...corners,
+                backgroundColor: colors.surface2,
+                borderColor: his.fill,
+                borderWidth: 1,
+                opacity: 0.55,
+                position: 'absolute',
+                height: 16,
+                bottom: i * 6 - 16,
+                left: i * 14,
+                right: i * 14,
+              }}
+            />
+          ),
+      )}
+    </View>
+  );
+}
+function drawerStyle(
+  { phone, width = 0, colors, wide }: ReturnType<typeof useScreen>,
+  choice: Rest | undefined,
+  set: (r: Rest) => void,
+  content: number,
+  height: number,
+) {
+  const header = phone ? 65 : 51;
+  const limit = Math.max(header + 55, Math.floor(height / 3));
+  const more = content + header > limit;
+  const rest = choice ?? (width < 400 ? 'shut' : 'open');
+  const turn = (d: number) => set(restAfter(rest, more, d));
+  return {
+    limit,
+    rest,
+    turn,
+    side: wide ? 28 : phone ? 20 : 14,
+    surface: isDark(colors.surface0) ? colors.surface2 : '#ffffff',
+  };
+}
+export function Card({
+  count,
+  fresh,
+  children,
+  later,
+  empty,
+  height,
+}: {
+  count: number;
+  fresh: boolean;
+  children: ReactNode[];
+  later: (shut: boolean) => ReactNode;
+  empty: string;
+  height: number;
+}) {
+  const screen = useScreen();
+  const { colors, phone, say } = screen;
+  const [choice, set] = useState<Rest>();
+  const [content, measure] = useState(0);
+  const { limit, rest, turn, side, surface } = drawerStyle(screen, choice, set, content, height);
+  const any = children.length > 0;
+  const shut = any && rest === 'shut';
+  return (
+    <View
+      testID="work-waits"
+      role="region"
+      accessibilityLabel={say('waiting')}
+      style={{ maxHeight: rest === 'full' ? height - 4 : limit }}
+    >
+      <Depth count={shut ? count : 0} />
       <View
-        testID={testID}
         style={{
-          ...{ paddingHorizontal: wide ? 16 : 12, paddingTop: 12, paddingBottom: 8 },
-          ...{ borderRadius: 14, overflow: 'hidden', backgroundColor: colors.surface1 },
+          ...corners,
+          borderColor: count ? his.fill : colors.border,
+          borderWidth: 1,
+          borderBottomWidth: 0,
+          backgroundColor: surface,
+          boxShadow: '0 -5px 18px #0002',
+          paddingHorizontal: side,
+          flexShrink: 1,
+          paddingBottom: 6,
+          paddingTop: any ? 14 : 6,
         }}
       >
-        {calls && <CallingEdge />}
-        {children}
+        {any && <Handle count={count} rest={rest} turn={turn} />}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: phone ? 44 : 30 }}>
+          {any && <Title count={count} fresh={fresh} shut={shut} />}
+          <View style={{ flex: 1 }}>
+            {shut ? (
+              <ScreenProvider value={{ ...screen, shut: true }}>{children[0]}</ScreenProvider>
+            ) : (
+              !any && (
+                <Words as="note" tone="muted">
+                  {empty}
+                </Words>
+              )
+            )}
+          </View>
+          {later(shut)}
+        </View>
+        {any && !shut && (
+          <ScrollView
+            testID="work-drawer-scroll"
+            tabIndex={0}
+            style={{ flexGrow: 0, flexShrink: 1, marginHorizontal: -8 }}
+            contentContainerStyle={{ paddingHorizontal: 8 }}
+            onContentSizeChange={(_, h) => measure(h)}
+          >
+            {children}
+          </ScrollView>
+        )}
+        {count > 0 && <CallingFrame />}
       </View>
-      {calls && <CallingFrame />}
+    </View>
+  );
+}
+
+function Title({ count, fresh, shut }: { count: number; fresh: boolean; shut: boolean }) {
+  const { say } = useScreen();
+  const motion = useCalm() ? {} : { transitionProperty: 'font-size', transitionDuration: '220ms' };
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <Words bold style={{ fontSize: shut ? 14 : 18, lineHeight: 26, ...motion }}>
+        {say('waiting')}
+      </Words>
+      {count > 0 && <CallingCount count={count} fresh={fresh} />}
     </View>
   );
 }

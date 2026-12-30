@@ -23,7 +23,7 @@ import { makerOf } from './open-agent.ts';
 import { faded, his, useScreen, type Screen } from './parts.tsx';
 import { pillOf, type To, type Waits } from './pill-says.ts';
 import { usePieces } from './pieces.ts';
-import { holdsWork, useFocusedPiece, useFilterOff, useWork } from './reading.ts';
+import { holdsWork, useFilterOff, useWork } from './reading.ts';
 import { useStack } from './stack.tsx';
 import { haltWord } from './stands.tsx';
 import { useStopped } from './stopped.ts';
@@ -295,7 +295,7 @@ function Loaded({
   const stacked = useStack(0, scrolled);
   const { open, stack, stepAside } = stacked;
   ask(stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : [])));
-  const place = placeOf(work, whoseOf(work, agentId, live, stopped), off, useFocusedPiece(workspaceId));
+  const place = placeOf(work, whoseOf(work, agentId, live, stopped), off);
   const screen: Screen = {
     ...{ work, place, stopped, old, open, stepAside, chinese, workspaceId, off },
     conversation: agentId,

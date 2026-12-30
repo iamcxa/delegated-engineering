@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { View } from 'react-native';
 import { agentText, titleOfPractice, type Practice } from '../../shared/practices.ts';
 import type { Work } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
@@ -122,8 +122,12 @@ export function PracticeRow({ row, removed = false }: { row: Practice; removed?:
   );
 }
 
+export function PracticesList() {
+  const { practices } = useScreen();
+  return practices && <PracticesPage book={practices} />;
+}
 export function PracticesPage({ book }: { book: PracticeBook }) {
-  const { say, wide } = useScreen();
+  const { say } = useScreen();
   const latest = useRef(book);
   latest.current = book;
   useEffect(() => {
@@ -139,10 +143,7 @@ export function PracticesPage({ book }: { book: PracticeBook }) {
       </Section>
     );
   return (
-    <ScrollView
-      testID="practices-page"
-      contentContainerStyle={{ paddingHorizontal: wide ? 28 : 20, paddingVertical: 16 }}
-    >
+    <PopView title={say('tabPractices')} bits={[]}>
       {book.failed && <Words tone="danger">{say('practiceReadFailed')}</Words>}
       {book.loading ? (
         !book.failed && <Empty text={say('practiceLoading')} />
@@ -160,7 +161,7 @@ export function PracticesPage({ book }: { book: PracticeBook }) {
           {say('readAt', { time: clock(new Date(book.now).toISOString()) })}
         </Words>
       )}
-    </ScrollView>
+    </PopView>
   );
 }
 

@@ -28,7 +28,7 @@ export function askedIn(place: Place): AskedOf {
   return place.kind === 'mine' ? { by: place.whose.id } : {};
 }
 
-export function Find({ value, onChange }: { value: string; onChange: (text: string) => void }) {
+export function Find({ value, onChange, talk }: { talk?: boolean; value: string; onChange: (text: string) => void }) {
   const { colors, phone, say } = useScreen();
   return (
     <View
@@ -46,8 +46,8 @@ export function Find({ value, onChange }: { value: string; onChange: (text: stri
     >
       <TextInput
         testID="work-find"
-        accessibilityLabel={say('find')}
-        placeholder={say('find')}
+        accessibilityLabel={say(talk ? 'lineFind' : 'find')}
+        placeholder={say(talk ? 'lineFind' : 'find')}
         placeholderTextColor={colors.foregroundMuted}
         value={value}
         onChangeText={onChange}

@@ -10,19 +10,24 @@ import { useTaking } from './taking.tsx';
 import { nameOf } from './model.ts';
 import { AskMe, NeedCount } from './need.tsx';
 import { useNeedIn, useNeeding } from './needing.tsx';
-import { Press, Words, useScreen, type Pop, type Tone } from './parts.tsx';
+import { Arrow, Press, Words, useScreen, type Pop } from './parts.tsx';
 import { usePieces } from './pieces.ts';
-import { CoursePart } from './purpose.tsx';
+import { Course, useWay } from './course.tsx';
+import { useLive } from './live.ts';
+import { servedBy } from './served.ts';
+import { askedBy, lineOfPiece, lines, movesOf, type Line, type Piece } from './view.ts';
+import { useAsked } from './waiting-list.tsx';
+import { useIds } from './stands.tsx';
+import { ago, clock, lastOf, signersOf, calledOf } from './model.ts';
+import { Small } from './rows.tsx';
 import { Empty, Row, type Bit } from './rows.tsx';
-import { Section } from './section.tsx';
 import { asBits, signOf, usePieceStands } from './stands.tsx';
-import { StoppedRow } from './stuck.tsx';
-import { Stretch, type Look } from './track.tsx';
-import { bar, courseOf, type Piece, type Stand } from './view.ts';
+import { StuckPiece } from './stuck.tsx';
+
 import type { Word } from './words.ts';
 
 export const pieceAsPop = ({ unit }: Piece): Pop => ({ kind: 'work', id: unit.id });
-export function PieceRow({ piece }: { piece: Piece }) {
+export function PieceRow({ piece, active, bet }: { piece: Piece; active?: boolean; bet?: string }) {
   const { say } = useScreen();
   const stands = usePieceStands()(piece);
   const { unit, state } = piece;
@@ -35,18 +40,22 @@ export function PieceRow({ piece }: { piece: Piece }) {
   const { held, mayTell } = useNeeding();
   const told = held.find(row => inNeed && nameOfNeed(row) === nameOfNeed(inNeed.need));
   const going = useTaking().of(pieceThing(unit.id));
-  const countdown = usePresetHold()(piece, 'silent');
+  const preset = usePresetHold();
+  const countdown = preset(piece, 'silent') ?? preset(piece, 'stuck');
   if (countdown) return countdown;
   if (going?.state === 'held') return <AwayCount last={going} id={id} out="away" />;
   if (told) return <NeedCount told={told} id={id} title={nameOf(unit.row)} by={inNeed?.step.by ?? null} pop={pop} />;
+  if (state === 'stuck' || (state === 'halted' && piece.steps.some(s => s.state === 'stuck')))
+    return <StuckPiece piece={piece} />;
   if (state === 'silent') return <QuietPiece piece={piece} missed={missed} />;
+  if (active && state === 'moving') return <Moving piece={piece} extra={[missed, news]} />;
   return (
     <Row
       testID={`work-unit-${unit.id}`}
       id={id}
       tone={['his', 'lost', 'needs'].includes(state) ? 'his' : 'muted'}
       title={nameOf(unit.row)}
-      bits={[missed, news, ...asBits(stands)]}
+      bits={[missed, news, ...asBits(stands), bet]}
       sign={signOf(state)}
       act={state === 'needs' && inNeed && !inNeed.away && mayTell(inNeed.need) && <AskMe row inNeed={inNeed} />}
       pop={pop}
@@ -75,148 +84,234 @@ function QuietPiece({ piece, missed }: { piece: Piece; missed: Bit }) {
   );
 }
 
-const looks: Record<Stand, Look> = { today: 'done', moving: 'moving', his: 'his', waits: 'rest', stuck: 'stuck' };
-const names: Record<Stand, Word> = {
-  ...({ today: 'barToday', moving: 'barMoving', his: 'barHis', waits: 'barWaits', stuck: 'barStuck' } as const),
+function Moving({ piece, extra }: { piece: Piece; extra: Bit[] }) {
+  const { unit } = piece;
+  const { say, work, wide, phone, open, colors } = useScreen();
+  const { way, bits, steps, stuck, held } = useMoving(piece, extra);
+  const since = unit.row.started;
+  const delta = way.fresh > 0 && (
+    <Words
+      testID="work-since"
+      as="small"
+      style={{ borderLeftWidth: 2, borderColor: colors.foreground, paddingLeft: 5 }}
+    >
+      {say('stepsSince', { count: way.fresh })}
+    </Words>
+  );
+  return (
+    <>
+      <Press
+        testID={`work-unit-${unit.id}`}
+        onPress={() => open(pieceAsPop(piece))}
+        hover={colors.surface2}
+        style={{ flexDirection: 'row', gap: 10, minHeight: phone ? 44 : 38, alignItems: 'flex-start' }}
+      >
+        <View style={{ width: 52 }}>
+          <Words as="note" tone="muted" bold>
+            {unit.kind === 'purpose' ? say('whole') : unit.row.id}
+          </Words>
+          {since && (
+            <Words as="small" tone="muted">
+              {say('startedOn', { date: clock(since).split(' ')[0] })}
+            </Words>
+          )}
+        </View>
+        <View style={{ flex: 1 }}>
+          <Words bold>{nameOf(unit.row)}</Words>
+          <Small bits={bits} />
+          {!wide && delta}
+        </View>
+        {wide && <View style={{ alignSelf: 'flex-end' }}>{delta}</View>}
+      </Press>
+      {stuck && (
+        <Press
+          onPress={() => open({ kind: 'step', board: unit.row.board, id: stuck.id })}
+          hover={colors.surface2}
+          style={{ minHeight: phone ? 44 : 32, justifyContent: 'center' }}
+        >
+          <Words tone="danger">{say('stuckIn', { count: held, time: ago(stuck.updated, work.at, say) })}</Words>
+        </Press>
+      )}
+      {!!way.rows.length && <Course way={way} steps={steps} board={unit.row.board} id={unit.id} />}
+    </>
+  );
+}
+const names: Record<Line, Word> = {
+  doing: 'barMoving',
+  next: 'lineNext',
+  waiting: 'barWaits',
+  paused: 'linePause',
+  today: 'barToday',
 };
-// One group: a block for each piece in it, and under them how many they are. Without any it cannot be pressed. `dim`:
-// another one is pressed.
-function BarGroup({
-  name,
-  count,
-  on,
-  dim,
-  press,
-}: {
-  name: Stand;
-  count: number;
-  on: boolean;
-  dim: boolean;
-  press: () => void;
-}) {
-  const { old, phone, say, wide } = useScreen();
-  const [over, setOver] = useState(false);
-  const roomy = wide && !phone;
-  const today = name === 'today';
-  const blocks = today ? 1 : Math.max(1, count);
-  // Over records that are old nothing moves.
-  const look = count ? (old && name === 'moving' ? 'rest' : looks[name]) : 'none';
-  const room = roomy
-    ? today
-      ? { minWidth: 78, marginRight: 8 }
-      : { minWidth: 46 }
-    : narrow[today ? 'today' : 'other'];
+function useGoal() {
+  const { work } = useScreen();
+  return ({ unit: { row } }: Piece) => servedBy(work, row, 'card' in row ? row.card : undefined);
+}
+function Reason({ piece }: { piece: Piece }) {
+  const { say, open, colors, phone } = useScreen();
+  const { outcome, bet } = useGoal()(piece);
+  if (!outcome || !bet)
+    return (
+      <Words tone="muted" as="small" style={{ marginVertical: 6 }}>
+        {say('noBetYet')}
+      </Words>
+    );
+  const text = say('aim', { goal: nameOf(outcome), bet: nameOf(bet) });
   return (
     <Press
-      testID={`work-group-${name}`}
-      label={`${say(names[name])} ${say('pieceCount', { count })}`}
-      disabled={!count}
-      pressed={on}
-      onPress={press}
-      onOver={setOver}
-      hover="transparent"
-      style={{
-        ...{ flexGrow: today ? 1.7 : blocks, flexShrink: 1, flexBasis: 0, ...room },
-        ...{ paddingVertical: phone ? 10 : 8, opacity: dim ? 0.4 : 1 },
-      }}
+      testID="work-reason"
+      hint={{ word: text, side: 'above' }}
+      hover={colors.surface2}
+      onPress={() => open({ kind: 'outcome', id: outcome.id })}
+      style={{ minHeight: phone ? 44 : 32, justifyContent: 'center' }}
     >
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, height: 6 }}>
-        {[...Array(blocks).keys()].map(nth => (
-          <View key={nth} style={{ flex: 1, minWidth: 0 }}>
-            <Stretch look={look} nth={nth} />
-          </View>
-        ))}
-      </View>
-      <Counted name={name} count={count} strong={on || over} on={on} />
+      <Words as="small" tone="muted" lines={1}>
+        {text}
+      </Words>
     </Press>
   );
 }
-// How many there are and what they are, under their blocks.
-function Counted({ name, count, strong, on }: { name: Stand; count: number; strong: boolean; on: boolean }) {
-  const { phone, say, wide } = useScreen();
-  const line =
-    wide && !phone
-      ? ({ flexDirection: 'row', alignItems: 'baseline', columnGap: 5 } as const)
-      : ({ alignItems: 'flex-start' } as const);
+function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<string | undefined> }) {
+  const { say, phone, colors } = useScreen();
+  const [open, set] = useState(false);
+  const goal = useGoal();
+  const first = rows[0]?.unit;
+  if (!first) return null;
+  const preview = (first.kind === 'lone' ? `${first.row.id} ` : '') + nameOf(first.row);
   return (
-    <View style={{ marginTop: 8, ...line }}>
-      <Words
-        tone={count ? tones[name] : 'muted'}
-        style={{ fontSize: 17, lineHeight: 20, fontWeight: count ? '600' : '400', fontVariant: ['tabular-nums'] }}
+    <View style={{ borderTopWidth: 1, borderColor: colors.border }}>
+      <Press
+        testID={`work-place-${line}`}
+        open={open}
+        hover={colors.surface2}
+        onPress={() => set(!open)}
+        style={{ flexDirection: 'row', alignItems: 'center', minHeight: phone ? 48 : 36, gap: 8 }}
       >
-        {count}
-      </Words>
-      <Words
-        as="small"
-        tone={strong && count > 0 ? 'plain' : 'muted'}
-        lines={1}
-        style={on && { textDecorationLine: 'underline' }}
-      >
-        {say(names[name])}
-      </Words>
+        <Words as="note" bold>
+          {say(names[line])}
+        </Words>
+        <Words as="note" tone="muted">
+          {say('pieceCount', { count: rows.length })}
+        </Words>
+        <Words as="note" tone="soft" lines={1} style={{ flex: 1, marginLeft: 10 }}>
+          {!open && preview}
+        </Words>
+        <Arrow to={open ? 'up' : 'down'} />
+      </Press>
+      {open &&
+        rows.map(piece => {
+          const bet = goal(piece).bet;
+          return (
+            <PieceRow key={piece.unit.id} piece={piece} bet={bet && !bets.has(bet.id) ? nameOf(bet) : undefined} />
+          );
+        })}
     </View>
   );
 }
-const narrow = { today: { minWidth: 54, marginRight: 4 }, other: { minWidth: 30 } };
-const tones: Partial<Record<Stand, Tone>> = { his: 'his', stuck: 'danger' };
-// How the work stands, in five groups; what was done today is one block apart from the others, which add up to the
-// number over the bar. A press shows the pieces of one group alone.
-function Bar({
-  groups,
-  chosen,
-  choose,
-}: {
-  groups: ReturnType<typeof usePieces>;
-  chosen?: Stand;
-  choose: (to?: Stand) => void;
-}) {
-  const { phone, say, wide } = useScreen();
+function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
+  const { work, say, wide, colors } = useScreen();
+  const goal = useGoal();
+  const groups = new Map<Line, Piece[]>(lines.map(line => [line, []]));
+  for (const piece of pieces) {
+    const at = lineOfPiece(work, piece);
+    if (at) groups.get(at.line)?.push(piece);
+  }
+  const active = groups.get('doing') ?? [];
+  const stuck = active.filter(p => p.state === 'stuck').length;
+  const bets = new Set(active.map(p => goal(p).bet?.id));
   return (
-    <View
-      testID="work-groups"
-      role="group"
-      accessibilityLabel={say('progress')}
-      style={{ flexDirection: 'row', gap: wide && !phone ? 10 : 8, marginTop: 2, marginBottom: 6 }}
-    >
-      {bar.map(name => (
-        <BarGroup
-          key={name}
-          name={name}
-          count={name === 'stuck' ? groups.blocks.count : groups[name].length}
-          on={chosen === name}
-          dim={!!chosen && chosen !== name}
-          press={() => choose(chosen === name ? undefined : name)}
+    <View style={{ borderBottomWidth: 1, borderColor: colors.border }}>
+      <View
+        style={{
+          flexDirection: wide ? 'row' : 'column',
+          alignItems: wide ? 'baseline' : 'flex-start',
+          gap: wide ? 12 : 4,
+          marginVertical: 4,
+        }}
+      >
+        <Words bold style={{ fontSize: 17, lineHeight: 24 }}>
+          {agent ?? say('progress')}
+        </Words>
+        <Small
+          as="note"
+          bits={[
+            `${say('barMoving')} ${say('pieceCount', { count: active.length })}`,
+            !!stuck && say('lineStuck', { count: stuck }),
+          ]}
         />
+      </View>
+      {!active.length && <Empty text={say(pieces.length ? 'noneDoing' : 'emptyWork')} />}
+      {active.map((piece, i) => {
+        const prev = i ? goal(active[i - 1]).bet : undefined;
+        return (
+          <View key={piece.unit.id}>
+            {(!prev || prev !== goal(piece).bet) && <Reason piece={piece} />}
+            <PieceRow piece={piece} active />
+            {piece.state !== 'moving' && piece.unit.kind === 'purpose' && <RestCourse piece={piece} />}
+          </View>
+        );
+      })}
+      {lines.slice(1).map(line => (
+        <Fold key={line} line={line} rows={groups.get(line) ?? []} bets={bets} />
+      ))}
+    </View>
+  );
+}
+function RestCourse({ piece: { unit, steps } }: { piece: Piece }) {
+  const way = useWay(unit.row.board, unit.id, steps);
+  return way.rows.length ? <Course way={way} steps={steps} board={unit.row.board} id={unit.id} /> : null;
+}
+export function ProgressPart() {
+  const { place, work, say } = useScreen();
+  const { open, today } = usePieces();
+  const pieces = [...open, ...today];
+  if (place.kind !== 'all' || !pieces.length) return <Block pieces={pieces} />;
+  const by = new Map<string, Piece[]>();
+  for (const piece of pieces) {
+    const id = signersOf(piece.unit.row).holds ?? '';
+    const list = by.get(id) ?? [];
+    list.push(piece);
+    by.set(id, list);
+  }
+  return (
+    <View testID="work-progress">
+      <Words bold style={{ fontSize: 17 }}>
+        {say('progress')}
+      </Words>
+      {[...by].map(([id, rows]) => (
+        <Block key={id} agent={calledOf(work, id, say) || say('notPlaced')} pieces={rows} />
       ))}
     </View>
   );
 }
 
-// Where the work stands: the bar, and under it a row for each piece that is not over. The way of the only piece there is
-// stands under its row, and stays when it has arrived.
-export function ProgressPart() {
-  const { place, say, work } = useScreen();
-  const groups = usePieces();
-  const [pressed, setPressed] = useState<Stand>();
-  const { agents, pieces, count } = groups.blocks;
-  const chosen = pressed && (pressed === 'stuck' ? count : groups[pressed].length) ? pressed : undefined;
-  const rows = chosen === 'stuck' ? pieces : chosen ? groups[chosen] : groups.open;
-  const stops = chosen === 'stuck' ? agents : [];
-  const empty = !rows.length && !stops.length;
-  const { isGone } = useTaking();
-  const last = courseOf(work, place);
-  const course = last && !isGone(pieceThing(last.id)) ? last : undefined;
-  return (
-    <Section testID="work-progress" name={say('progress')} count={groups.open.length}>
-      <Bar groups={groups} chosen={chosen} choose={setPressed} />
-      {stops.map(row => (
-        <StoppedRow key={row.id} row={row} />
-      ))}
-      {rows.map(piece => (
-        <PieceRow key={piece.unit.id} piece={piece} />
-      ))}
-      {empty && <Empty text={say(place.kind === 'work' ? 'workOver' : 'noWorkNow')} />}
-      {course && (!rows.length || rows.some(({ unit }) => unit.id === course.id)) && <CoursePart purpose={course} />}
-    </Section>
+function useMoving(piece: Piece, extra: Bit[]) {
+  const { unit, steps } = piece;
+  const { say, work } = useScreen();
+  const { asks, halted } = useAsked();
+  const { newest, stuck, held } = movesOf(
+    steps.filter(step => !halted.has(step)),
+    asks,
   );
+  const current = newest ?? steps.find(s => s.state === 'working');
+  const way = useWay(unit.row.board, unit.id, unit.kind === 'purpose' ? steps : []);
+  const n = way.rows.findIndex(r => r.step === current) + 1;
+  const ids = useIds()(askedBy(steps, asks));
+  const live = useLive();
+  const number = n && current ? `${say('stepNumber', { n, all: way.rows.length })} ${nameOf(current)}` : undefined;
+  const at = current?.updated ?? lastOf(unit);
+  const time = current && live(current) ? say('runningNow') : say('noMove', { time: ago(at, work.at, say) });
+  const end = current?.eta;
+  const eta = end && Date.parse(end) > Date.parse(work.at) ? ago(work.at, end, say) : undefined;
+  const report = current?.percent != null && `${current.percent}%`;
+  const bits = [
+    ...extra,
+    number,
+    time,
+    report,
+    eta && say('stepLeft', { time: eta }),
+    ids && `${ids} ${say('waiting')}`,
+    !n && current?.news,
+  ];
+  return { way, bits, steps, stuck, held };
 }

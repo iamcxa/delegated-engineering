@@ -25,7 +25,7 @@ export type Pop =
   | { kind: 'talk'; talk: Said; write?: boolean }
   // A file that cannot be opened, and why.
   | { kind: 'file'; id: string; name: string; about: FileOf; place: FilePlace }
-  | { kind: 'asks' | 'away' | 'talks' | 'map' | 'off' };
+  | { kind: 'practices' | 'asks' | 'away' | 'map' | 'off' };
 // Where a file belongs, and its number as an output.
 export type FileOf = { board: string; ticket: string | null; at: string; id?: string; by?: string | null };
 export type FilePlace = Pick<Deliverable, 'path' | 'url' | 'open' | 'gone' | 'too_big'>;
@@ -59,6 +59,10 @@ export type Screen = {
   say: Say;
   chinese: boolean;
   wide: boolean;
+  width?: number;
+  shut?: boolean;
+  timeline?: boolean;
+  incomplete?: boolean;
   // Paseo's narrow layout: nothing hovers there, and a pop-up is a sheet.
   phone: boolean;
   // The conversation already visible beside the Explorer, independent of the work filter.
@@ -311,68 +315,6 @@ export function Mark({ state, number, style }: { state: Piece['state']; number?:
           {number}
         </Text>
       )}
-    </View>
-  );
-}
-
-export function Tabs<Key extends string>({
-  tabs,
-  chosen,
-  choose,
-  edge,
-}: {
-  tabs: { key: Key; label: string; count?: number; badge?: string }[];
-  chosen: Key;
-  choose: (key: Key) => void;
-  // How far the line under them goes beyond them, to the edge of what they stand in.
-  edge: number;
-}) {
-  const { colors } = useScreen();
-  return (
-    <View
-      accessibilityRole="tablist"
-      style={{
-        flexDirection: 'row',
-        columnGap: 20,
-        flexWrap: 'wrap',
-        borderBottomWidth: 1,
-        borderColor: colors.border,
-        paddingHorizontal: edge,
-        marginHorizontal: -edge,
-      }}
-    >
-      {tabs.map(tab => (
-        <Press
-          key={tab.key}
-          testID={`work-tab-${tab.key}`}
-          selected={tab.key === chosen}
-          onPress={() => choose(tab.key)}
-          hover="transparent"
-          style={{
-            height: 40,
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 4,
-            marginBottom: -1,
-            borderBottomWidth: 2,
-            borderColor: tab.key === chosen ? colors.foreground : 'transparent',
-          }}
-        >
-          <Words tone={tab.key === chosen ? 'plain' : 'muted'} bold={tab.key === chosen}>
-            {tab.label}
-          </Words>
-          {tab.badge && (
-            <Words as="small" tone="success">
-              {tab.badge}
-            </Words>
-          )}
-          {tab.count !== undefined && (
-            <Words as="small" tone="muted" style={{ lineHeight: 21, paddingTop: 1 }}>
-              {tab.count}
-            </Words>
-          )}
-        </Press>
-      ))}
     </View>
   );
 }

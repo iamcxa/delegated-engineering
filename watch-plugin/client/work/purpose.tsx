@@ -47,7 +47,7 @@ export function CoursePart({ purpose, onAll }: { purpose: Purpose; onAll?: () =>
   const { board, id, steps } = purpose;
   const { all, done } = counted(steps);
   const way = useWay(board, id, steps);
-  const at = (['stuck', 'his', 'moving', 'rest'] as const).flatMap(look =>
+  const at = (['stuck', 'his', 'moving', 'idle', 'rest'] as const).flatMap(look =>
     way.rows.filter(row => row.look === look),
   )[0];
   return (

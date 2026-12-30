@@ -15,7 +15,7 @@ import { Asking, Background, Holds, QuestionQuiet } from './grounds.tsx';
 import { ago, answerText, calledOf, dayTime, everyUnit, nameOf } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type AskedOf, type Pop, type Said } from './parts.tsx';
-import { headOf, isUnknown } from './reach.ts';
+import { isHis, standingOf, headOf, isUnknown } from './reach.ts';
 import { QuestionRow } from './rows.tsx';
 import { Section } from './section.tsx';
 import { useKept } from './stack.tsx';
@@ -28,6 +28,9 @@ import type { Word } from './words.ts';
 // about, where that is not the page it stands on (`step`), and his own words.
 export function AskedRow({ question, among, step }: { question: Question; among?: AskedOf; step?: string | false }) {
   const { say, work } = useScreen();
+  const timeline = useScreen().timeline;
+  const read = useReach()(question);
+  const waiting = isHis(standingOf(question, read));
   const own = useOwnWords()(question);
   const waits = useWaitBit()(question);
   const missed = useMissedBit()(question);
@@ -44,10 +47,11 @@ export function AskedRow({ question, among, step }: { question: Question; among?
         ...(said ? [letter ? say('youChoseIt', { letter: answer?.choice ?? '' }) : say('youAnswered')] : waits),
         file && { text: say('attachedOpen'), tone: 'success' },
         said && missed && { text: say('otherNotSent'), tone: 'danger' },
-        asker,
-        dayTime(answer?.at ?? question.asked, work.at, say),
+        timeline && waiting && { text: say('waiting'), tone: 'his' },
+        timeline ? step : asker,
+        !timeline && dayTime(answer?.at ?? question.asked, work.at, say),
       ]}
-      under={[step, words?.replace(/\s+/g, ' ')]}
+      under={[timeline ? question.question !== question.title && question.question : step, words?.replace(/\s+/g, ' ')]}
       pop={{ kind: 'question', question, among }}
     />
   );

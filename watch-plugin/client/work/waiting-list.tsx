@@ -7,22 +7,21 @@ import { boxOf, type Given } from '../../shared/answer.ts';
 import type { Question, Step } from '../../shared/work.ts';
 import { IconSign } from './acts.tsx';
 import { useAnswering, useReach } from './answering.tsx';
-import { Arrives, CallingCount, useNew } from './calling.tsx';
+import { Arrives, useNew } from './calling.tsx';
 import { Card } from './card.tsx';
 import { AnswerRow, useWays } from './counting.tsx';
 import { Folds, foldTime } from './drain.tsx';
 import { PopView } from './frame.tsx';
 import { ago, calledOf, dayTime, recordIn } from './model.ts';
-import { Words, useScreen } from './parts.tsx';
+import { useScreen } from './parts.tsx';
 import { isAnswered, isBack, isHis, isListed, isNoted, standingOf, type Noted, type Reach } from './reach.ts';
-import { AllLine, Empty, QuestionRow, type Bit } from './rows.tsx';
-import { Heading, Section } from './section.tsx';
+import { Empty, QuestionRow, type Bit } from './rows.tsx';
+import { Section } from './section.tsx';
 import { questionThing } from '../../shared/away.ts';
 import { AwayCount } from './away.tsx';
 import { useIsTaken, useTaking } from './taking.tsx';
 import { useNeeding } from './needing.tsx';
-import { OthersNeed, StoppedRow, StuckCard, useOthersNeed, useStuck } from './stuck.tsx';
-import { usePieces } from './pieces.ts';
+import { StoppedRow, useWent, useStuck } from './stuck.tsx';
 import { belongsTo } from './view.ts';
 import { asItIs, isGone, isUnread, placed, roundOf, type Round, type Seen } from './whose.ts';
 import type { Say, Word } from './words.ts';
@@ -311,8 +310,29 @@ export function useAsker() {
 }
 
 // A question that waits for him, by its number in his colour until he has answered it. `lead`: the one to begin with.
-export function WaitingRow({ question, lead }: { question: Question; lead?: boolean }) {
-  const { say, work } = useScreen();
+function useWaitingBits(
+  question: Question,
+  states: Bit[],
+  asker: string,
+  over: boolean,
+  returned: boolean,
+  drawer?: number,
+): Bit[] {
+  const { say, place, work } = useScreen();
+  const time = ago(question.asked, work.at, say);
+  const waiting: Bit = { text: say('waiting'), tone: 'his' };
+  if (drawer === undefined)
+    return [
+      ...(returned || !states.some(Boolean) ? [waiting] : states),
+      asker,
+      !over && time,
+      ...(returned ? states : []),
+    ];
+  const piece = question.ticket && [question.ticket, question.ticket_title].filter(Boolean).join(' ');
+  return [piece, place.kind === 'all' && question.by && asker, ...states, !over && say('waited', { time })];
+}
+export function WaitingRow({ question, lead, drawer }: { question: Question; lead?: boolean; drawer?: number }) {
+  const { say } = useScreen();
   const read = useReach()(question);
   const standing = standingOf(question, read);
   const states = useWaitBit()(question);
@@ -320,9 +340,14 @@ export function WaitingRow({ question, lead }: { question: Question; lead?: bool
   const asker = useAsker()(question);
   const counts = useWays().some(row => row.question.key === question.key);
   const over = !isHis(standing);
-  const waiting: Bit = { text: say('waiting'), tone: 'his' };
-  const returned = standing === 'open' && read.rest?.state === 'back';
-  const status = returned || !states.some(Boolean) ? [waiting] : states;
+  const bits = useWaitingBits(
+    question,
+    states,
+    asker,
+    over,
+    standing === 'open' && read.rest?.state === 'back',
+    drawer,
+  );
   const going = useTaking().of(questionThing(question));
   if (going?.state === 'held') return <AwayCount last={going} id={question.id} out="away" />;
   if (standing === 'putOff' && read.rest) return <RestCount question={question} rest={read.rest} />;
@@ -332,7 +357,8 @@ export function WaitingRow({ question, lead }: { question: Question; lead?: bool
       question={question}
       tone={over ? 'muted' : 'his'}
       quiet={over}
-      bits={[...status, asker, !over && ago(question.asked, work.at, say), ...(returned ? states : [])]}
+      drawer={drawer}
+      bits={bits}
       under={[under]}
       act={
         (standing === 'open' || standing === 'rests') && (
@@ -371,22 +397,13 @@ export function AskBlock({ questions }: { questions: Question[] }) {
   );
 }
 
-const few = 3;
-// The rows that stand on the page itself: the first three, but always what counts down there or did until they fold
-// together (`must`) and the one to begin with, also when they are more than three.
-export function firstRows<Row>(rows: Row[], must: (row: Row) => boolean) {
-  const wanted = rows.filter(must);
-  const more = rows.filter(row => !must(row)).slice(0, Math.max(0, few - wanted.length));
-  return rows.filter(row => wanted.includes(row) || more.includes(row));
-}
-
 // The one to begin with: the first that he can answer, his own before those of others. What is stuck comes before all of
 // them.
 function useLead() {
   const { waits, others } = useRound();
   const reach = useReach();
-  const { agents, pieces } = useStuck();
-  if (agents.length || pieces.length) return undefined;
+  const { agents } = useStuck();
+  if (agents.length) return undefined;
   return [...waits, ...others].find(row => standingOf(row, reach(row)) === 'open');
 }
 // What stands over the questions that are not of what the panel shows, and that there is none of its own.
@@ -433,50 +450,6 @@ function useFolding(rows: Question[]) {
   return shown;
 }
 
-// Some of the questions, on a ground of their own, with the way to all where not all of them stand there.
-function Asks({
-  rows,
-  lead,
-  calls,
-  fresh = [],
-  foot,
-  children,
-  testID,
-}: {
-  rows: Question[];
-  lead?: Question;
-  calls?: boolean;
-  // Those that just came.
-  fresh?: string[];
-  foot?: ReactNode;
-  children: ReactNode;
-  testID: string;
-}) {
-  const { say } = useScreen();
-  const { counted, leaving, waits, others } = useRound();
-  const counting = new Set([...counted, ...useWays().map(({ question }) => question.key)]);
-  const shown = firstRows(rows, row => row === lead || counting.has(row.key) || fresh.includes(row.key));
-  return (
-    <Card testID={testID} calls={calls}>
-      {children}
-      {useFolding(shown).map(({ question: row, out }) => (
-        <Folds key={row.key} away={!!out || leaving.has(row.key)}>
-          <Arrives fresh={fresh.includes(row.key)}>
-            {out ? <RestCount {...out} /> : <WaitingRow question={row} lead={row === lead} />}
-          </Arrives>
-        </Folds>
-      ))}
-      {shown.length < rows.length && (
-        <AllLine
-          testID={`${testID}-all`}
-          text={say('asksAll', { count: waits.length + others.length })}
-          pop={{ kind: 'asks' }}
-        />
-      )}
-      {foot}
-    </Card>
-  );
-}
 // What waits for him in what the panel shows, and in a part of its own what others wait for: every open question stands
 // in one of the two, however old it is and whether its asker is still there or not.
 function useWaitingCount(rows: Question[]) {
@@ -484,63 +457,41 @@ function useWaitingCount(rows: Question[]) {
   return rows.filter(row => isHis(standingOf(row, reach(row)))).length;
 }
 
-export function WaitingCard() {
-  const { say } = useScreen();
-  const { waits, others, resting } = useRound();
+export function WaitingCard({ height = 900 }: { height?: number } = {}) {
+  const { say, place, incomplete } = useScreen();
+  const { waits, resting, leaving, over } = useRound();
   const lead = useLead();
-  const words = useOthersWords();
-  const { agents, others: stuck } = useStuck();
-  const lacking = useOthersNeed();
-  const waiting = useWaitingCount(waits);
-  const otherCount = others.length + stuck.length + lacking.length;
-  const needs = usePieces().his.filter(({ state }) => state === 'needs').length;
+  const { agents } = useStuck();
+  const went = useWent(over, agents);
   const reach = useReach();
-  const arrivals = [...waits, ...others].map(row => arrivalOf(row, reach(row).rest));
+  const waiting = useWaitingCount(waits);
+  const count = waiting + agents.length;
+  const arrivals = waits.map(row => arrivalOf(row, reach(row).rest));
   const arrived = useNew(arrivals);
-  const fresh = [...waits, ...others].filter((_, i) => arrived.includes(arrivals[i])).map(row => row.key);
-  // A row that he answered may still stand there; it does not call him.
-  const calls = waiting > 0;
+  const fresh = new Set(waits.filter((_, i) => arrived.includes(arrivals[i])).map(q => q.key));
+  const later = resting.filter(({ question }) => belongsTo(place)(question));
+  const empty = say(incomplete ? 'waitingUnknown' : place.kind === 'mine' ? 'waitingNone' : 'waitingEmpty');
+  const rows = useFolding(waits);
   return (
-    <View style={{ gap: 12 }}>
-      <StuckCard />
-      <Asks
-        testID="work-waits"
-        rows={waits}
-        lead={lead}
-        calls={calls}
-        fresh={fresh}
-        foot={
-          needs > 0 && (
-            <Words testID="work-needs" as="note" tone="muted" style={{ paddingVertical: 6 }}>
-              {say('needsNotAsked', { count: needs })}
-            </Words>
-          )
-        }
-      >
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-          <Words testID="work-head" bold style={{ fontSize: 18, lineHeight: 28 }}>
-            {say('waiting')}
-          </Words>
-          <CallingCount count={waiting} fresh={waits.some(({ key }) => fresh.includes(key))} />
-        </View>
-        {!waits.length && (
-          <Words as="note" tone="muted" style={{ paddingVertical: 4 }}>
-            {agents.length ? say('hands', { count: agents.length }) : words.none}
-          </Words>
-        )}
-      </Asks>
-      {otherCount > 0 && (
-        <Asks testID="work-others" rows={others} fresh={fresh} lead={lead} foot={<OthersNeed pieces={lacking} />}>
-          <View style={{ marginBottom: 4 }}>
-            <Heading name={words.head} count={otherCount} />
-          </View>
-          {stuck.map(row => (
-            <StoppedRow key={row.id} row={row} />
-          ))}
-        </Asks>
-      )}
-      {resting.length > 0 && <RestLine rows={resting} />}
-    </View>
+    <Card
+      count={count}
+      fresh={!!fresh.size}
+      height={height}
+      empty={empty}
+      later={shut => later.length > 0 && <RestLine rows={later} shut={shut} />}
+    >
+      {[
+        ...agents.map((row, i) => <StoppedRow key={row.id} row={row} lead={!i} />),
+        ...rows.map(({ question: row, out }) => (
+          <Folds key={row.key} away={!!out || leaving.has(row.key)}>
+            <Arrives fresh={fresh.has(row.key)}>
+              {out ? <RestCount {...out} /> : <WaitingRow question={row} lead={row === lead} drawer={waiting} />}
+            </Arrives>
+          </Folds>
+        )),
+        ...went.map(row => <StoppedRow key={row.id} row={row} on />),
+      ]}
+    </Card>
   );
 }
 

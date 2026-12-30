@@ -1,3 +1,9 @@
+import { Icon } from '@getpaseo/plugin/client/ui';
+import { ScreenProvider } from './parts.tsx';
+import { whenOf, clock, daysBetween } from './model.ts';
+import { useLive } from './live.ts';
+import { useHint } from './hints.tsx';
+import type { Entry } from './entries.tsx';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { Find } from './asked.tsx';
@@ -79,47 +85,131 @@ function useStays<Value>(name: string, initial: Value) {
 }
 // What happened in what the page shows, the newest first: what he was asked and answered, what was made, what he talked
 // over, and each move of the steps. The first few, and more whenever he asks.
+function filtered(entries: Entry[], counts: Record<Kind, number | undefined>, kind: Shown, count: number) {
+  const known = Object.values(counts);
+  const all = known.some(n => n === undefined) ? undefined : known.reduce<number>((sum, n) => sum + (n ?? 0), 0);
+  const total = kind === 'all' ? all : counts[kind];
+  const shown = entries.filter(e => kind === 'all' || e.kind === kind).slice(0, count);
+  const rows = [...entries.filter(e => e.held && !shown.includes(e)), ...shown];
+  return { all, total, rows, left: (total ?? shown.length) - shown.length, open: count > few };
+}
 export function TimelinePart(of: Of) {
-  const { say } = useScreen();
+  const { say, work } = useScreen();
   const [kind, setKind] = useStays<Shown>('kind', 'all');
   const [count, setCount] = useStays('line', few);
   const [find, setFind] = useStays('find', '');
-  const { entries, counts, unread } = useEntries(of, Math.max(page, count), kind === 'question' ? find : '');
-  const known = Object.values(counts);
-  const all = known.some(one => one === undefined)
-    ? undefined
-    : known.reduce<number>((sum, one) => sum + (one ?? 0), 0);
-  const total = kind === 'all' ? all : counts[kind];
-  const shown = entries.filter(entry => kind === 'all' || entry.kind === kind).slice(0, count);
-  const rows = [...entries.filter(e => e.held && !shown.includes(e)), ...shown];
-  const left = (total ?? shown.length) - shown.length;
-  const open = count > few;
-  const more = say('moreEntries', { count: left });
+  const { entries, counts, unread, since } = useEntries(
+    of,
+    Math.max(page, count),
+    kind === 'question' ? find : '',
+    kind === 'talk' ? find : '',
+  );
+  const { all, total, rows, left, open } = filtered(entries, counts, kind, count);
+  const more = say(entries.some(e => daysBetween(e.at, work.at) > 1) ? 'olderEntries' : 'moreEntries', { count: left });
   const show = () => setCount(open ? count + page : page);
   return (
     <Section
       testID="work-line"
       name={say('line')}
-      count={total}
-      folds={open || left > 0 ? { open, turn: on => setCount(on ? page : few), more } : undefined}
+      folds={open ? { open, turn: on => setCount(on ? page : few), more } : undefined}
     >
       <Filter
         counts={{ ...counts, all }}
         kind={kind}
         choose={next => {
+          setFind('');
           setKind(next);
           setCount(few);
         }}
       />
-      {kind === 'question' && (open || find !== '') && <Find value={find} onChange={setFind} />}
-      {unread && (
+      {(kind === 'question' || kind === 'talk') && <Find talk={kind === 'talk'} value={find} onChange={setFind} />}
+      {unread && (of.step || of.place.kind === 'work' || kind === 'talk') && (
         <Words as="small" tone="warning">
           {say('talksUnread')}
         </Words>
       )}
-      {rows.map(entry => entry.row())}
-      {!rows.length && <Empty text={say(total === undefined ? 'reading' : find ? 'foundNone' : 'lineNone')} />}
-      {open && left > 0 && <AllLine testID="work-line-more" to="down" text={more} onPress={show} />}
+      <Rail rows={rows} />
+      {!rows.length && (
+        <Empty text={say(total === undefined ? 'reading' : find ? 'nothingFound' : 'lineNone', { text: find })} />
+      )}
+      {left > 0 && <AllLine testID="work-line-more" to="down" text={more} onPress={show} />}
+      {kind === 'talk' && (
+        <Words as="small" tone="muted">
+          {say('talksNoted')}
+          {!left && since && say('talksSince', { date: clock(since).split(' ')[0] })}
+        </Words>
+      )}
     </Section>
+  );
+}
+const marks = { question: 'CircleHelp', output: 'Package', talk: 'MessageSquareText', move: 'Circle' } as const;
+function Time({ at }: { at: string }) {
+  const { work, say } = useScreen();
+  const { ref, onHoverIn, onHoverOut } = useHint({ word: clock(at), side: 'left' });
+  return (
+    <View
+      ref={ref}
+      {...{ onMouseEnter: onHoverIn, onMouseLeave: onHoverOut }}
+      style={{ position: 'absolute', top: 8, right: 0, pointerEvents: 'auto' }}
+    >
+      <Words as="small" tone="muted">
+        {whenOf(at, work.at, say)}
+      </Words>
+    </View>
+  );
+}
+function Rail({ rows }: { rows: Entry[] }) {
+  const screen = useScreen();
+  const { colors, wide } = screen;
+  const live = useLive();
+  const current = rows.find(e => e.step && live(e.step));
+  return (
+    <ScreenProvider value={{ ...screen, timeline: true }}>
+      {rows.map((entry, i) => {
+        const item = entry.row();
+        return (
+          <View
+            key={item && typeof item === 'object' && 'key' in item ? item.key : entry.at}
+            style={{ paddingLeft: 22, paddingRight: wide ? 86 : 62 }}
+          >
+            {i > 0 && (
+              <View
+                style={{
+                  position: 'absolute',
+                  left: 7,
+                  top: 0,
+                  height: 11,
+                  width: 2,
+                  backgroundColor: colors.foregroundMuted,
+                  opacity: 0.72,
+                }}
+              />
+            )}
+            {i < rows.length - 1 && (
+              <View
+                style={{
+                  position: 'absolute',
+                  left: 7,
+                  top: 26,
+                  bottom: 0,
+                  width: 2,
+                  backgroundColor: colors.foregroundMuted,
+                  opacity: 0.72,
+                }}
+              />
+            )}
+            <View style={{ position: 'absolute', top: 10, left: 0 }}>
+              <Icon
+                name={entry === current ? 'CircleDot' : marks[entry.kind]}
+                size={16}
+                color={entry === current ? colors.statusSuccess : colors.foregroundMuted}
+              />
+            </View>
+            {item}
+            <Time at={entry.at} />
+          </View>
+        );
+      })}
+    </ScreenProvider>
   );
 }

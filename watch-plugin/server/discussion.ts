@@ -55,7 +55,13 @@ export function talksOf(
   const of = line.find(id => entries.some(row => row.agent === id)) ?? null;
   const all = of && !off ? entries.filter(row => row.agent === of) : entries;
   const wanted = find.trim().toLowerCase();
-  const found = wanted ? all.filter(row => `${row.said}\n${row.answer ?? ''}`.toLowerCase().includes(wanted)) : all;
+  const found = wanted
+    ? all.filter(row =>
+        `${row.number === null ? '' : `C${row.number}`}\n${row.said}\n${row.answer ?? ''}`
+          .toLowerCase()
+          .includes(wanted),
+      )
+    : all;
   const since = entries.at(-1)?.asked ?? null;
   const rows = found.slice(0, limit);
   return { why: null, of, all: all.length, found: found.length, older_dropped, since, agents, failed, rows };

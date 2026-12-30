@@ -189,7 +189,7 @@ test('the timeline holds what was asked, made, talked over and done, the newest 
   );
   assert.deepEqual(rows, [
     ...['output D1 step T01 sand', 'talk Why?', 'question Q1 step T01 sand', 'noted A1 step T01 sand', 'question Q2'],
-    ...['move paint step T01 sand', 'move addedAs sand step T01 sand'],
+    ...['move paint step T01 sand first side done', 'move addedAs sand step T01 sand'],
   ]);
   assert.equal((await timelineOf(work, { place: all })).unread, false);
   assert.deepEqual(
@@ -220,7 +220,7 @@ test('on the page of a step stands what belongs to it alone, and nothing there s
   const lone = workOf({ tickets: [loneOf('T07', 'working', { line, title: 'gate' })], people });
   const page = { kind: 'work', unit: model.everyUnit(lone)[0] } as const;
   assert.deepEqual((await timelineOf(lone, { place: page }, { popped: true })).rows, ['own move', 'own move']);
-  assert.deepEqual((await timelineOf(lone, { place: page })).rows[0], 'move paint piece T07 gate');
+  assert.deepEqual((await timelineOf(lone, { place: page })).rows[0], 'move paint piece T07 gate first side done');
 });
 
 test('what no record holds yet and what belongs to one step is searched like the rest', async () => {
@@ -433,4 +433,19 @@ test('a step keeps overlapping rounds together and a new run never inherits them
   assert.deepEqual(workTalks.talksHere(rows, where), [[first, next]]);
   assert.deepEqual(workTalks.talksHere(rows, whole), [[first, next], [separate]]);
   assert.deepEqual(workTalks.talksHere(rows, { ...whole, run: at(3) }), []);
+});
+
+test('the line follows recorded work and never turns an internal dependency into a user pause', () => {
+  const work = workOf({ tickets: [loneOf('T8', 'working')] });
+  const [piece] = view.piecesOf(work, { kind: 'all', missing: false }, { asks: new Set() });
+  for (const [state, line] of [
+    ['moving', 'doing'],
+    ['stuck', 'doing'],
+    ['silent', 'doing'],
+    ['his', 'waiting'],
+    ['paused', 'waiting'],
+    ['next', 'next'],
+  ] as const) {
+    assert.deepEqual(view.lineOfPiece(work, { ...piece, state }), { line, reason: state });
+  }
 });

@@ -88,7 +88,7 @@ export function Section({
   const title = <Heading name={name} count={count} />;
   const stuck = stays && Platform.OS === 'web' && { position: 'sticky' as 'relative', top: 0, zIndex: 2 };
   return (
-    <View testID={`${testID ?? 'work'}-part`} style={{ marginTop: popped ? 20 : 32 }}>
+    <View testID={`${testID ?? 'work'}-part`} style={{ marginTop: popped ? 20 : 14 }}>
       <View style={{ backgroundColor: colors.surface0, ...stuck }}>
         {folds ? (
           <Folding name={name} folds={folds} testID={testID}>

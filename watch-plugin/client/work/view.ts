@@ -300,3 +300,15 @@ export function movesIn(work: Work, place: Place): Move[] {
       .flatMap(step => movesOfStep(unit, step)),
   );
 }
+
+export const lines = ['doing', 'next', 'waiting', 'paused', 'today'] as const;
+export type Line = (typeof lines)[number];
+// A paused step depends on another step. It says nothing about a decision to pause the whole piece.
+export function lineOfPiece(work: Work, piece: Piece): { line: Line; reason: State } | undefined {
+  const reason = piece.state;
+  if (reason === 'done') return standOf(work, piece) === 'today' ? { line: 'today', reason } : undefined;
+  if (['his', 'lost', 'resting', 'noting', 'told', 'dropped', 'announced', 'paused'].includes(reason))
+    return { line: 'waiting', reason };
+  if (reason === 'next' || (reason === 'old' && piece.steps.every(s => !s.started))) return { line: 'next', reason };
+  return { line: 'doing', reason };
+}
