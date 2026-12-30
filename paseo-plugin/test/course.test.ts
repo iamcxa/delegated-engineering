@@ -5,10 +5,11 @@ import type { Pop } from '../client/work/parts.tsx';
 import type { leftAt as Left, opened as Opened } from '../client/work/stack.tsx';
 import * as jsx from 'react/jsx-runtime';
 import * as model from '../client/work/model.ts';
+import * as view from '../client/work/view.ts';
 import type { Step } from '../shared/work.ts';
 import { nameOfNeed, needOf } from '../shared/need.ts';
 import { compiled } from './compiled.ts';
-import { at, purposeOf, stepOf, workOf } from './work-harness.ts';
+import { agent, at, purposeOf, stepOf, workOf } from './work-harness.ts';
 
 const react = { createContext: () => ({}) };
 const native = { Platform: {}, StyleSheet: { create: (all: object) => all } };
@@ -49,8 +50,8 @@ const needing = async (...told: Step[]) => {
   const names = told.flatMap(step => needOf('shed', step) ?? []).map(nameOfNeed);
   const { useShownState } = (await compiled('needing.tsx', {
     react: { ...react, useContext: () => ({ told: new Set(names) }) },
-    ...{ 'react/jsx-runtime': jsx, '../../shared/need.ts': { nameOfNeed, needOf } },
-  })) as { useShownState: () => (board: string, step: Step) => string };
+    ...{ 'react/jsx-runtime': jsx, '../../shared/need.ts': { nameOfNeed, needOf }, './view.ts': view },
+  })) as { useShownState: (halted?: Map<string, unknown>) => (board: string, step: Step) => string };
   return { useShownState, useNeedIn: () => () => undefined };
 };
 
@@ -65,7 +66,10 @@ test('the course says of each step who has it, and moves only while an agent is 
     stepOf('todo', { id: 'T7' }),
   ];
   type Way = { rows: { look: string }[]; there: boolean };
-  type Stands = { told?: boolean; noted?: string; old?: string; dropped?: boolean; asked?: Step[] };
+  type Stands = { told?: boolean; noted?: string; old?: string; dropped?: boolean } & {
+    asked?: Step[];
+    halted?: Map<string, unknown>;
+  };
   const wayOf = async (of: Step[], stands: Stands = {}) => {
     const { useWay } = (await compiled('course.tsx', {
       ...{ react, 'react/jsx-runtime': jsx, 'react-native': native, './model.ts': model },
@@ -73,7 +77,8 @@ test('the course says of each step who has it, and moves only while an agent is 
       './needing.tsx': await needing(...(stands.asked ?? [])),
       './waiting-list.tsx': {
         useAsked: () => ({
-          ...{ isTold: () => !!stands.told, isDropped: () => !!stands.dropped, notedIn: () => stands.noted },
+          ...{ halted: stands.halted, isTold: () => !!stands.told, isDropped: () => !!stands.dropped },
+          notedIn: () => stands.noted,
         }),
       },
       './looks.ts': { useSince: () => [] },
@@ -87,10 +92,12 @@ test('the course says of each step who has it, and moves only while an agent is 
   assert.deepEqual(await wayOf(waits, { noted: 'going' }), ['rest', false]);
   assert.deepEqual(await wayOf(waits, { noted: 'asking' }), ['moving', false], 'he asked back');
   assert.deepEqual(await wayOf(steps.slice(2, 3), { old: at(1) }), ['rest', false], 'nobody knows any more');
+  assert.deepEqual(await wayOf(steps.slice(2, 3), { halted: new Map([[agent, true]]) }), ['stuck', false]);
   assert.deepEqual(await wayOf(steps.slice(0, 2)), ['done', true]);
   const needs = { needs: { what: 'pick a red', since: at(0) } };
   const his = (['stuck', 'working', 'queued'] as const).map(state => stepOf(state, needs));
   assert.deepEqual(await wayOf(his), ['his his his', false], 'the record says that it needs him');
+  assert.deepEqual(await wayOf(his, { halted: new Map([[agent, true]]) }), ['his his his', false]);
   assert.deepEqual(await wayOf(his, { asked: his.slice(1) }), ['his rest rest', false], 'he told the agents to ask');
   assert.deepEqual(await wayOf(waits, { dropped: true }), ['rest', false], 'he took the question away');
 });

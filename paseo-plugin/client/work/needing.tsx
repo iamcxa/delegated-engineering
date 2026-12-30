@@ -18,7 +18,7 @@ import { isThere, type Step } from '../../shared/work.ts';
 import { leftBy, lookAgain, timed, usePresses, type Pressed, type Timed } from './answering.tsx';
 import { isOver } from './model.ts';
 import { useScreen } from './parts.tsx';
-import type { Piece } from './view.ts';
+import { isHalted, type Piece } from './view.ts';
 
 type Needing = {
   // What he told an agent to ask, as the host has it.
@@ -99,12 +99,12 @@ export function NeedingProvider({
 }
 
 // The state of a step as he meets it: one that needs him is his, whatever the board calls it, until he told its agent to
-// ask him.
-export function useShownState() {
+// ask him. `halted`: the agents that cannot go on by themselves.
+export function useShownState(halted?: Map<string, unknown>) {
   const { told } = useNeeding();
   return (board: string, step: Step) => {
     const need = needOf(board, step);
-    if (!need) return step.state;
+    if (!need) return isHalted(step, halted) ? 'halted' : step.state;
     return told.has(nameOfNeed(need)) ? 'asking' : 'needs';
   };
 }

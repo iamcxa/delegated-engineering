@@ -19,11 +19,12 @@ export function StepView({ found }: { found: Found }) {
   const { open, phone, say } = useScreen();
   const { step, at } = found;
   const { row } = at;
-  const waits = useAsked().rowsOf([step]);
+  const { halted, rowsOf } = useAsked();
+  const waits = rowsOf([step]);
   const stands = useStepStands()(row.board, step);
   const flow = useFlow();
   const needIn = useNeedIn();
-  const shown = useShownState()(row.board, step);
+  const shown = useShownState(halted)(row.board, step);
   const unit = 'steps' in row ? ({ kind: 'purpose', id: at.id, row, state: step.state } as const) : undefined;
   if (!unit) return null;
   const name = nameOf(row);

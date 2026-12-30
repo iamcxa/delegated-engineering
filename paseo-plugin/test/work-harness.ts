@@ -30,7 +30,9 @@ export async function writeBoard(home: string, root: string, events: object[]) {
   const lines = events.map((event, index) =>
     JSON.stringify({ v: 1, ts: at(index), ws: workspace, by: agent, ...event }),
   );
-  await writeFile(join(folder, 'progress.jsonl'), withOddNumbers(`${lines.join('\n')}\n`));
+  const file = join(folder, 'progress.jsonl');
+  await writeFile(file, withOddNumbers(`${lines.join('\n')}\n`));
+  return file;
 }
 
 // `good` with each of its parts replaced by each thing a damaged record may hold there.

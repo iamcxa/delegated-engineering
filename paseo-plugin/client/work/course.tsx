@@ -29,8 +29,8 @@ export function stepTo(key: string, at: number, count: number) {
 // What a step looks like. What he answered for, and what is paused, holds the work and nobody is at it.
 function useLookOf(board: string) {
   const { old } = useScreen();
-  const { isDropped, isTold, notedIn } = useAsked();
-  const shown = useShownState();
+  const { halted, isDropped, isTold, notedIn } = useAsked();
+  const shown = useShownState(halted);
   const atWork = old ? 'rest' : 'moving';
   const waiting = (step: Step): Look => {
     const noted = notedIn([step]);
@@ -42,6 +42,7 @@ function useLookOf(board: string) {
     const state = shown(board, step);
     if (state === 'needs') return 'his';
     if (state === 'asking') return 'rest';
+    if (state === 'halted') return 'stuck';
     if (state === 'waiting') return waiting(step);
     const looks: Partial<Record<Step['state'], Look>> = {
       ...{ done: 'done', stuck: 'stuck', working: atWork, paused: 'rest', announced: 'rest' },
