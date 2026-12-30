@@ -125,7 +125,7 @@ def add(book, line, *, zh=None, source=None, imported=False, active=True):
 
 def remove(book, row, at):
     version = row["versions"][-1]
-    if version.get("translation") == "pending":
+    if not version["en"] and version.get("translation") == "pending":
         version["translation"] = "failed"
     row.update(active=False, removedAt=at, rev=row["rev"] + 1)
     if row["id"] == book.get("undo"):

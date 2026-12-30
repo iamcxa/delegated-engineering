@@ -33,11 +33,12 @@ export class Practices extends Kept<Target, z.infer<typeof change>> {
     super(null, change, async ({ key, rev }, { said, words }) => {
       const args = [said, key, '--if-rev', String(rev)];
       if (said === 'rewrite') args.push('--stdin');
-      const result = await command(args, words ?? undefined);
+      const input = words?.replace(/[\r\n]+$/, '');
+      const result = await command(args, input);
       if (result.exit === 0) return 'sent';
       if (said === 'rewrite') {
         const row = (await list(command)).find(r => r.id === key);
-        if (row?.versions.at(-1)?.zh === words) return 'sent';
+        if (row?.versions.at(-1)?.zh === input) return 'sent';
       }
       return 'failed';
     });

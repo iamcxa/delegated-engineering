@@ -149,9 +149,10 @@ test('a poll spanning delivery cannot pair the old list with a sent removal', as
   assert.equal(after.rows[0].active, false);
 });
 
-test('a saved rewrite survives translation failure and retry while a stale change fails', async t => {
+test('a saved rewrite with trailing newlines survives translation failure and retry while a stale change fails', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const words = '每盤都標時間。';
+  const words = '每盤都標時間。\n保留空格。 ';
+  let submitted: string | undefined;
   const version = { at: null, en: 'Label trays.', zh: null };
   const row = {
     ...one,
@@ -161,9 +162,10 @@ test('a saved rewrite survives translation failure and retry while a stale chang
     removedAt: null,
     versions: [version] as practice.Practice['versions'],
   };
-  const book = new Practices(async args => {
+  const book = new Practices(async (args, input) => {
     if (args[0] === 'list') return { exit: 0, stdout: JSON.stringify([row]) };
     if (row.rev === 1) {
+      submitted = input;
       row.versions.push({ at: null, zh: words, en: null, translation: 'failed' });
       row.rev++;
     }
@@ -176,7 +178,8 @@ test('a saved rewrite survives translation failure and retry while a stale chang
     await tick();
     return state();
   };
-  assert.equal(await send('first', words), 'sent');
+  assert.equal(await send('first', words + '\r\n\n'), 'sent');
+  assert.equal(submitted, words);
   row.versions[1] = { at: null, zh: words, en: 'Label each tray with the time.' };
   assert.equal(await state(), 'sent');
   assert.equal(await send('second', '每盤都要編號。'), 'failed');

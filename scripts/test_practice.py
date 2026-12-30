@@ -220,6 +220,27 @@ class Practice(unittest.TestCase):
         self.assertIsNone(row["versions"][0]["zh"])
         self.assertEqual(row["source"]["quote"], self.call["prompt"])
 
+    def test_removal_during_translation_retries_only_chinese(self):
+        d = self.directory
+        practice.append_line(d, "test", "Label trays.")
+
+        def remove_while_translating(*_):
+            practice.edit(d, "remove", "P1")
+            return "Discard this result."
+
+        with patch("practice.model", side_effect=remove_while_translating):
+            self.assertFalse(practice.translate(d, "P1", missing=True))
+        practice.edit(d, "restore", "P1")
+        self.assertEqual(self.rows()[0]["versions"][-1]["translation"], "pending")
+        with patch("practice.model", return_value="標示烤盤。"):
+            self.assertTrue(practice.translate(d, "P1", missing=True))
+        self.assertEqual(self.rows()[0]["versions"][-1]["zh"], "標示烤盤。")
+
+        practice.edit(d, "rewrite", "P1", text="標示時間。")
+        with patch("practice.model", side_effect=remove_while_translating):
+            self.assertFalse(practice.translate(d, "P1"))
+        self.assertEqual(self.rows()[0]["versions"][-1]["translation"], "failed")
+
     def test_targeted_undo_preserves_later_undo_and_notices(self):
         practice.append_line(self.directory, 'one', 'First line.')
         practice.append_line(self.directory, 'two', 'Second line.')

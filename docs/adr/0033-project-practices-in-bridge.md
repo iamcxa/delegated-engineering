@@ -46,4 +46,4 @@ The record contains personal words outside tracked files. Anyone with access to 
 
 Alternating older and newer versions can make “undo the latest” remove an older practice, which the person can restore from the removed list.
 
-A host restart loses a pending press or an unsent rewrite.
+A host restart loses a pending press. An unsent rewrite is held only on screen: leaving the page loses what is being typed, and closing or reloading the panel loses taken-back words.
