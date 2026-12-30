@@ -246,18 +246,20 @@ test('a stage may have any name', async () => {
   assert.deepEqual(rows, ['move addedAs constructor step T01 sand']);
 });
 
-test('a read that fails leaves the last answer in place, and after two minutes the panel says since when', async () => {
+test('the age of the last good read matters only after failure, never on pause, return or recovery', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 400_000 });
   type Shown = { type: unknown; props: { children?: unknown } };
   const work = workOf();
   let answer: object = { work, why: null };
   type Query = { queryFn: () => Promise<unknown> };
   let asked: Query | undefined;
   let request: object | undefined;
-  let [readAt, error] = [0, false];
+  let readAt = Date.now();
+  let error = false;
   const modules = {
     react: {
       useSyncExternalStore: (_: unknown, now: () => unknown) => now(),
-      useState: (value: unknown) => [typeof value === 'function' ? 500_000 : value, () => {}],
+      useState: (value: unknown) => [typeof value === 'function' ? Date.now() : value, () => {}],
       useEffect: () => {},
       useRef: (current: unknown) => ({ current }),
     },
@@ -297,14 +299,33 @@ test('a read that fails leaves the last answer in place, and after two minutes t
       | undefined;
     return screen && (screen.props.screen.old ?? 'fresh');
   };
-  [readAt, error] = [400_000, true];
   assert.equal(old(), 'fresh');
   assert.deepEqual(await asked?.queryFn(), answer);
   assert.deepEqual(request, { workspaceId: 'ws0', open: [], agents: 'as listed' });
+  t.mock.timers.tick(140_000);
+  const paused = old();
+  const reading = asked?.queryFn();
+  t.mock.timers.tick(14_000);
+  const resuming = old();
+  await reading;
+  readAt = Date.now();
   answer = { work: null, why: 'broken' };
-  await assert.rejects(async () => asked?.queryFn(), /broken/);
-  readAt = 379_000;
-  assert.equal(old(), work.at);
+  await assert.rejects(async () => asked?.queryFn());
+  error = true;
+  t.mock.timers.tick(120_000);
+  const early = old();
+  t.mock.timers.tick(1);
+  const failed = old();
+  answer = { work, why: null };
+  await asked?.queryFn();
+  readAt = Date.now();
+  error = false;
+  const recovered = old();
+  t.mock.timers.tick(140_000);
+  assert.deepEqual(
+    [paused, resuming, early, failed, recovered, old()],
+    ['fresh', 'fresh', 'fresh', work.at, 'fresh', 'fresh'],
+  );
 });
 
 test('only what got through stands on the page of a piece of work as taken away or put back', async () => {

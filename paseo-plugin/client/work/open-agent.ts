@@ -14,13 +14,17 @@ export const makerOf = (agent: PluginAgentSnapshot): Maker => ({
 });
 
 // The agent he has open. A file or another panel in front keeps the agent he had open before it.
-export function useOpenAgent(workspaceId: string): { id?: string; live?: Maker } {
-  const focused = useWorkspaceLayout(workspaceId, state =>
-    agentOf(state.tabs.find(tab => tab.id === state.focusedTabId) as Tab | undefined),
-  );
+export function useOpenAgent(workspaceId: string, compact: boolean) {
+  const layout = useWorkspaceLayout(workspaceId);
+  const tab = useWorkspaceLayout(workspaceId, state => state.tabs.find(one => one.id === state.focusedTabId));
+  const focused = agentOf(tab as Tab | undefined);
   const last = useRef<string>(undefined);
   if (focused) last.current = focused;
   const id = last.current;
   const live = useAgent(id ?? '', makerOf);
-  return { id, live: live ?? undefined };
+  // A remembered agent or the parent of a helper is useful for filtering, but is not the conversation in view.
+  const covered = compact || tab?.paneId === null;
+  const beside = !covered && tab?.panelId === 'paseo/agent' ? focused : undefined;
+  const reveal = covered ? () => layout.explorer.hide() : undefined;
+  return { id, live: live ?? undefined, beside, reveal };
 }

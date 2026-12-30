@@ -1,3 +1,4 @@
+import { ChatButton } from './who.tsx';
 import { LaterNote } from './later.tsx';
 import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
@@ -168,16 +169,13 @@ function Recorded({ question }: { question: Question }) {
 
 function Before({ question, given }: { question: Question; given: Given }) {
   const { say, work } = useScreen();
-  const { openAgent } = useAnswering();
   const { by } = question;
   const there = say('goTo', { name: calledOf(work, by, say) ?? say('anAgent') });
   return (
     <>
       <Status text={say(question.answer ? 'before' : 'beforeEnded')} loud>
         <Copy text={textIn(given)} />
-        {by && openAgent && (
-          <IconButton act="talk" testID="work-go-there" word={there} short={there} onPress={() => openAgent(by)} />
-        )}
+        <ChatButton by={by} testID="work-go-there" word={there} />
       </Status>
       <Recorded question={question} />
     </>

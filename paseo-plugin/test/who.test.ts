@@ -107,3 +107,109 @@ test('an output and an activity link to their own signers, but a question attach
   assert.deepEqual(opened, [agent, helper]);
   assert.ok(!signer(FileView({ about: { at: row.at }, place: { gone: true } })));
 });
+
+async function conversationPanel(chinese: boolean) {
+  const tabs = [
+    { id: 'chat', panelId: 'paseo/agent', paneId: 'main', params: { agentId: agent } },
+    { id: 'file', panelId: 'paseo/file', paneId: 'main', params: {} },
+    { id: 'child', panelId: 'paseo/subagent', paneId: 'main', params: { parentAgentId: agent } },
+    { id: 'over', panelId: 'paseo/agent', paneId: null, params: { agentId: agent } },
+  ];
+  const state = { tabs, focusedTabId: 'chat' };
+  const last = { current: undefined };
+  const actions: string[] = [];
+  const layout = { get: () => state, explorer: { hide: () => actions.push('hide') } };
+  const open = await compiled('open-agent.ts', {
+    react: { useRef: () => last },
+    './open-agent-tab.ts': await import('../client/work/open-agent-tab.ts'),
+    '@getpaseo/plugin/client': {
+      useWorkspaceLayout: (_: string, select?: (state: object) => unknown) => (select ? select(state) : layout),
+      useAgent: () => undefined,
+    },
+  });
+  const work = workOf({
+    people: { [agent]: { name: 'painter', seat: null }, [helper]: { name: 'joiner', seat: null } },
+  });
+  const words = await import('../client/work/words.ts');
+  const shared = {
+    'react/jsx-runtime': jsx,
+    './model.ts': model,
+    './acts.tsx': { icons: {} },
+  };
+  type Held = { screen: object; openAgent: (id: string) => void };
+  const { WorkPanel } = (await compiled('panel.tsx', {
+    ...shared,
+    react: { useRef: (current: unknown) => ({ current }), useState: (x: unknown) => [x, () => {}] },
+    'react-native': { View: 'View' },
+    '@getpaseo/plugin/client': { useTranslation: () => ({ locale: chinese ? 'zh-TW' : 'en' }) },
+    './words.ts': words,
+    './open-agent.ts': open,
+    './reading.ts': { useWork: () => ({ work, query: {}, ask: () => {} }), useFilterOff: () => [false] },
+    './practice-book.ts': { usePracticeBook: () => undefined },
+    './held.tsx': { Held: 'Held' },
+    './stopped.ts': { useStopped: () => [] },
+    './stack.tsx': { useStack: () => ({ stack: [], stepAside: () => actions.push('aside') }) },
+    './view.ts': { placeOf: () => ({ kind: 'all', missing: false }) },
+    './whose.ts': { whoseOf: () => undefined, lineOf: () => [] },
+  })) as { WorkPanel: (props: object) => { props: { children: { props: Held } } } };
+  let held: Held;
+  const modules = {
+    ...shared,
+    './answering.tsx': { useAnswering: () => held },
+    './parts.tsx': { useScreen: () => held.screen },
+  };
+  const who = await compiled('who.tsx', modules);
+  const { Who, ChatButton } = who as {
+    Who: (props: object) => Node;
+    ChatButton: (props: object) => { props: { children?: string; onPress?: () => void } };
+  };
+  const { StoppedRow } = (await compiled('stuck.tsx', {
+    ...modules,
+    './who.tsx': who,
+    './stands.tsx': { haltWord: { error: 'failed' } },
+  })) as {
+    StoppedRow: (props: object) => {
+      props: { onPress?: () => void; act?: unknown; under?: string[]; bits: unknown[] };
+    };
+  };
+  const show = (focusedTabId: string, compact = false) => {
+    state.focusedTabId = focusedTabId;
+    held = WorkPanel({
+      layout: { compact },
+      host: { id: 'here' },
+      theme: { colors: {} },
+      workspaceId: 'w',
+      navigation: { openAgent: ({ agentId }: { agentId: string }) => actions.push(agentId) },
+    }).props.children.props;
+    const stopped = StoppedRow({ row: { id: agent, why: 'error', since: work.at } }).props;
+    const button = ChatButton({ by: agent, word: 'Open', testID: 'chat' }).props;
+    return { who: Who({ by: agent }).props, other: Who({ by: helper }).props, stopped, button };
+  };
+  return { show, actions };
+}
+
+test('the visible conversation alone is plain text on both the signer and stopped row', async () => {
+  for (const chinese of [true, false]) {
+    const { show, actions } = await conversationPanel(chinese);
+    const { who, other, stopped, button } = show('chat');
+    const here = chinese ? '就在左邊這個對話' : 'This is the conversation on your left';
+    assert.equal(who.go, undefined);
+    assert.deepEqual([button.children, button.onPress], [here, undefined]);
+    assert.ok(who.after?.includes(here));
+    assert.ok(!stopped.onPress && !stopped.act);
+    assert.ok([...(stopped.under ?? []), ...stopped.bits].includes(here));
+    other.go?.press();
+    assert.deepEqual(actions, ['aside', helper]);
+    for (const tab of ['file', 'child'])
+      assert.ok(show(tab).who.go, 'a remembered filter is not the visible conversation');
+  }
+});
+
+test('a phone or covered conversation keeps the action and hides the Explorer', async () => {
+  const { show, actions } = await conversationPanel(false);
+  const phone = show('chat', true);
+  assert.ok(phone.button.onPress);
+  phone.who.go?.press();
+  show('over').stopped.onPress?.();
+  assert.deepEqual(actions, ['aside', agent, 'hide', 'aside', agent, 'hide']);
+});
