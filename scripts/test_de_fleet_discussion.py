@@ -19,6 +19,12 @@ def entry(name, minute, agent=PAINTER, **more):
             "parentId": None, "readAt": None, "done": None, "task": None, "origin": None, **more}
 
 
+def board(name, minute, agent=PAINTER, **more):
+    at = "2026-01-02T03:%02d:00.000Z" % minute
+    return {"id": name, "agent": agent, "asked": at, "sent": at, "settled": None, "said": "words of " + name, "answer": None, "state": "asking", "via": "board",
+            "about": "A card", "before": None, "error": None, "cards": ["a"], "board": "star", "opened": False, **more}
+
+
 class FleetDiscussion(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -41,6 +47,11 @@ class FleetDiscussion(unittest.TestCase):
     def keep(self, *rows, **more):
         self.file.write_text(json.dumps({"version": 2, "requests": rows, "notes": [], **more}))
 
+    def keep_board(self, name, *rows, **more):
+        folder = self.home / ".local/state/blueprint/questions"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / (name + ".json")).write_text(json.dumps({"version": 1, "map": "/a/map", "entries": rows, **more}))
+
     def read(self, root=None):
         done = subprocess.run([sys.executable, DE, "fleet", "discussion", "--json", "--root", root or self.root], capture_output=True, text=True, env=self.env)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -58,6 +69,22 @@ class FleetDiscussion(unittest.TestCase):
         self.assertEqual((read["entries"][1]["said"], read["entries"][1]["answer"]), ("words of one", "answer to one"))
         self.assertEqual(read["agents"], {PAINTER: {"name": "The painter", "closed": False}, CLOSED: {"name": "The roofer", "closed": True}})
         self.assertEqual((read["why"], read["unplaced"], read["older_dropped"]), (None, 1, False))
+
+    def test_what_he_asked_on_a_board_stands_among_the_rest(self):
+        self.keep(entry("one", 1), entry("three", 3))
+        self.keep_board("a", board("two", 2, state="answered", answer="# Whole\n\nanswer"), board("far", 5, OTHER))
+        self.keep_board("b", board("four", 4), board("bad", 5, asked="yesterday"))
+        self.keep_board("c", version=2)
+        read = self.read()
+        self.assertEqual([(row["id"], row["about"]) for row in read["entries"]], [("four", "A card"), ("three", None), ("two", "A card"), ("one", None)])
+        self.assertEqual((read["entries"][2]["answer"], len(read["failed"])), ("# Whole\n\nanswer", 2))
+
+    def test_the_board_is_read_without_the_other_record_which_is_then_named(self):
+        self.keep_board("a", board("one", 1))
+        read = self.read()
+        self.assertEqual(([row["id"] for row in read["entries"]], read["why"], len(read["failed"])), (["one"], None, 1))
+        self.keep_board("a", board("one", 1, OTHER))
+        self.refused()
 
     def test_an_entry_belongs_to_the_innermost_git_project_around_its_agent(self):
         def git(folder, *args):

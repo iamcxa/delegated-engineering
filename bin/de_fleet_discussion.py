@@ -1,8 +1,10 @@
-"""`de fleet discussion`: what he asked the agents of one project and what they answered, as the Follow-up plugin keeps it.
+"""`de fleet discussion`: what he asked the agents of one project and what they answered, as the Follow-up plugin keeps it,
+and as Blueprint keeps what he asked on its board.
 
 Follow-up's file is its own and promises no format, so this is the one place that knows it. One entry that cannot be used
 is left out and named. A file that is missing, of another version, or without one usable entry among those it holds is
-refused with the reason, and never read as "nothing was asked". It reads only."""
+refused with the reason, and never read as "nothing was asked". Only entries of the other record stand without it, and
+then the reason is among what failed. It reads only."""
 import json
 import os
 import sys
@@ -13,7 +15,9 @@ from de_fleet_boards import check, each, left_out, read_agents, when
 
 USAGE = "usage: de fleet discussion [--json] [--root <absolute repo path>]"
 FILE = Path("plugin-data/follow-up/context.json")
-VERSION = 2
+# One file for each map, written by product-map/lib/questions.mjs with our own names for the parts.
+BOARDS = Path(".local/state/blueprint/questions")
+VERSION, BOARD_VERSION = 2, 1
 STATES = ("asking", "answered", "chat", "failed", "withdrawn")
 # Follow-up keeps this many for each workspace and drops the oldest beyond it.
 KEPT = 200
@@ -23,11 +27,13 @@ KEPT = 200
 PARTS = {"id": "id", "agent": "askedOf", "workspace": "workspaceId", "asked": "askedAt", "sent": "deliveredAt", "settled": "settledAt", "by": "by", "said": "ask",
          "answer": "answer", "state": "state", "via": "via", "about": "card", "before": "parentId", "error": "error"}
 NEEDED = ("id", "askedAt", "by", "ask", "state", "via", "card")
+BOARD_PARTS = {name: name for name in PARTS if name not in ("workspace", "by")}
+BOARD_NEEDED = ("id", "agent", "asked", "said", "state", "via")
 
 
-def entry(row):
-    check(row, {str: PARTS.values()}, *NEEDED)
-    found = {ours: row[theirs] for ours, theirs in PARTS.items()}
+def entry(row, parts=PARTS, needed=NEEDED):
+    check(row, {str: parts.values()}, *needed)
+    found = {ours: row[theirs] for ours, theirs in parts.items()}
     if found["state"] not in STATES:
         raise ValueError("an unknown state")
     if any(found[name] is not None and when(found[name]).tzinfo is None for name in ("asked", "sent", "settled")):
@@ -35,18 +41,35 @@ def entry(row):
     return {**found, "about": found["about"] or None}
 
 
-def read_entries(path, failed):
+def board_entry(row):
+    # Only he asks there, and it knows no workspace.
+    return {**entry(row, BOARD_PARTS, BOARD_NEEDED), "workspace": None, "by": "developer"}
+
+
+def read_entries(path, failed, version=VERSION, rows="requests", make=entry):
     data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("version") != VERSION:
-        raise ValueError("the file is version %s, not %d" % (data.get("version") if isinstance(data, dict) else "unknown", VERSION))
-    if not isinstance(data.get("requests"), list):
+    if not isinstance(data, dict) or data.get("version") != version:
+        raise ValueError("the file is version %s, not %d" % (data.get("version") if isinstance(data, dict) else "unknown", version))
+    if not isinstance(data.get(rows), list):
         raise ValueError("the file has no list of entries")
     wrong = []
-    entries = each((("entry %d" % at, row) for at, row in enumerate(data["requests"], 1)), entry, wrong)
+    entries = each((("entry %d" % at, row) for at, row in enumerate(data[rows], 1)), make, wrong)
     failed += left_out(path, "entries", wrong)
     if wrong and not entries:
         raise ValueError("no entry can be used, " + wrong[0])
     return entries
+
+
+def read_boards(failed):
+    asked = []
+    for path in sorted((Path.home() / BOARDS).glob("*.json")):
+        wrong = []
+        try:
+            asked += read_entries(path, wrong, BOARD_VERSION, "entries", board_entry)
+        except Exception as error:
+            wrong = ["%s: %s" % (path, error)]
+        failed += wrong
+    return asked
 
 
 def holds(w, folders, place):
@@ -63,16 +86,25 @@ def collect(w, root, now):
     folders = w.registered_worktrees(str(root)) or [os.path.realpath(root)]
     failed = []
     data = {"root": folders[0], "at": now.isoformat(timespec="seconds"), "entries": None, "agents": {}, "unplaced": 0, "older_dropped": False, "why": None, "failed": failed}
+    kept, lost = [], None
     try:
         kept = read_entries(Path(os.environ.get("PASEO_HOME", "").strip() or Path.home() / ".paseo") / FILE, failed)
+    except Exception as error:  # whatever is wrong with the record, it was not read
+        lost = str(error)
+    kept += read_boards(failed)
+    try:
         # The archived ones too: most old answers came from those.
         agents = read_agents(w, ["-a"], failed) if kept else {}
         if kept and not agents:
             raise ValueError("paseo ls names no agent, so no entry can be placed")
-    except Exception as error:  # whatever is wrong with the record, it was not read
-        return {**data, "why": str(error)}
+    except Exception as error:
+        return {**data, "why": lost or str(error)}
     his = [row for row in kept if row["by"] == "developer"]
     mine = [row for row in his if row["agent"] in agents and holds(w, folders, agents[row["agent"]]["cwd"])]
+    if lost and not mine:
+        return {**data, "why": lost}
+    if lost:
+        failed.append("Follow-up's record cannot be read: " + lost)
     spaces = [row["workspace"] for row in kept]
     full = {space for space in spaces if space and spaces.count(space) >= KEPT}
     return {**data, "entries": sorted(mine, key=lambda row: when(row["asked"]), reverse=True), "unplaced": sum(row["agent"] not in agents for row in his),

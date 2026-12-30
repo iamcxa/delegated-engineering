@@ -9,6 +9,7 @@ import { homedir } from 'node:os'
 import { createInterface } from 'node:readline/promises'
 import { MAP_HEADER, mapHome, mapName, readProductMap, recordedRoomDirs, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
 import { applyChange, heldBy, ideaOf, keepAgreed, notKept, readChanged, readGoals, readIdea, seenBy, sinceTaken, today } from '../lib/goals.mjs'
+import { changeQuestions, questionsFile, readQuestions } from '../lib/questions.mjs'
 import { takeAway } from '../lib/take-away.mjs'
 import { addDependency, cardStatus, hierarchy, pageId, ProductMapError, placementId, removeDependency, requireCapacity, revisionOf, room, seenOf, schemaVersion, shapeId, star, validateProductMap } from '../lib/product-map.mjs'
 
@@ -133,6 +134,10 @@ const COMMANDS = {
   selected: {
     usage: 'selected [--picture FILE.png]',
     returns: 'What the person has open and selected in Blueprint, asked of the open page at this moment: what "this", 「這個」 or "here" means in a question asked in a chat. The view (whiteboard, whole map, focus, path, list, timeline), the board with the way to it from the top, and the selected cards (id, text, state and place as the page shows them; in_file: what only the map file says of them) and drawings (what they are, their text, what an arrow joins, which cards they lie over) in reading order; how long ago the page was last touched (null: not since it was opened), and how many pages are open. It answers for the one touched last; when two were touched within two minutes, or none of several was, it answers with pages, each as it stands: ask which one is meant. older says that the page and the map file differ in a text, a state or a place. reported says that the page did not answer now: what follows is what it last said by itself, and how long ago. Without --map it answers for the map of the running canvas. Changes nothing on the map. --picture also writes a picture of the selected things to a new file, or, when nothing is selected, of the board as far as it is in sight, where a drawing that is partly in sight is drawn whole; only the whiteboard gives one. selected then says what was selected when the picture was made. Needs the running service.',
+  },
+  answer: {
+    usage: 'answer --question ID [--file ANSWER.md] [--replace]',
+    returns: 'Writes your answer to a question the person asked on the whiteboard; the message that brought the question gives its ID. The answer is Markdown, from stdin or, with --file, from a file: the whole answer, that can be read without your conversation, asks for no decision and has no closing status block. It is kept beside the question on this computer, never in the map file, and de fleet discussion lists both. Returns the question and what was written. An ID that nobody asked is refused. So is a second answer: --replace puts it in the place of the first. Needs no running canvas.',
   },
   find: {
     usage: 'find --text TEXT',
@@ -1100,6 +1105,42 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     }
   }
 
+  async function answer() {
+    fields('answer', {}, ['question', 'file', 'replace'])
+    const id = flags.get('question'), from = flags.get('file'), short = (text) => (text.length > 120 ? `${text.slice(0, 120)}…` : text)
+    // What goes wrong with the record itself, by what the caller can do about it.
+    const reach = async (use) => {
+      try { return await use() } catch (error) {
+        if (['EPERM', 'EACCES', 'EROFS'].includes(error.code)) throw new Refusal(`This shell may not use ${dirname(questionsFile(mapFile))} (${error.code}: a sandbox, or the rights of that folder). Nothing was written. Run the command in next, with the same answer, outside the sandbox: ask for approval of that one command.`, again(), 1, { cause: error.code })
+        if (error.code === 'MAP_LOCKED') throw new Refusal('Another writer has held the list of questions for 10 seconds. Nothing was written; run this command again.', again())
+        if (error.code === 'NOT_QUESTIONS') throw new Refusal(`${error.message} Nothing was written.`, `${tool} answer --help`)
+        throw error
+      }
+    }
+    const find = (entries) => {
+      const found = entries.find((one) => one.id === id)
+      if (found) return found
+      const open = entries.filter(({ state }) => state === 'asking').map(({ id, asked, said }) => ({ id, asked, question: short(said) }))
+      throw new Refusal(`${id === undefined ? '--question ID is required: the message that brought the question gives it.' : `No question ${id} was asked on the board of this map.`} Nothing was written.`, `${tool} answer --help`, 1, { not_answered_yet: open })
+    }
+    // Before stdin is read: a wrong ID is told at once.
+    find(await reach(() => readQuestions(mapFile)))
+    let text = ''
+    if (from !== undefined) {
+      try { text = readFileSync(resolve(from), 'utf8') } catch (error) { throw new Refusal(`Cannot read the answer from ${from}: ${error.message}. Nothing was written.`, again()) }
+    } else if (!process.stdin.isTTY) for await (const part of process.stdin.setEncoding('utf8')) text += part
+    text = text.trim()
+    if (!text) throw new Refusal('The answer is empty: give it as Markdown on stdin, or with --file. Nothing was written.', cmd('answer', `${flag('question', id)} --file ANSWER.md`))
+    return reach(() => changeQuestions(mapFile, (entries) => {
+      const question = find(entries), before = question.answer
+      const said = { question: { id, asked: question.asked, about: question.about, said: question.said }, answer: { characters: text.length, begins: short(text) } }
+      if (before === text) return { code: 0, out: { written: false, unchanged: true, ...said, next: cmd('levels') } }
+      if (before !== null && flags.get('replace') !== true) throw new Refusal(`The question ${id} has an answer since ${question.settled}. Nothing was written. To put this one in its place, run the command in next with the same answer.`, `${again()} --replace`, 1, { answer_now: short(before) })
+      Object.assign(question, { answer: text, state: 'answered', settled: new Date().toISOString(), error: null, opened: false })
+      return { code: 0, out: { written: true, ...(before === null ? {} : { replaced: short(before) }), ...said, next: cmd('levels') } }
+    }))
+  }
+
   async function write(command) {
     const apply = flags.get('apply') === true
     const raw = flags.get('text')
@@ -1574,6 +1615,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       }
       return { code: 0, out: { created: mapFile, title, next: cmd('add', `--parent star ${flag('text', 'First outcome')} --key first-outcome`) } }
     }
+    if (command === 'answer' && existsSync(mapFile)) return await answer()
     try {
       map = load(mapFile)
     } catch (error) {

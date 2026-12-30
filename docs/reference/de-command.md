@@ -298,12 +298,12 @@ How steps are grouped, named, timed and judged is held by `scripts/test_de_fleet
 
 ### `de fleet discussion [--json] [--root <path>]`
 
-Reads what the Captain asked the agents of one project, from the Follow-up plugin's own file. It changes no record. `--root` and the exit codes are those of `de fleet progress`.
+Reads what the Captain asked the agents of one project, from the Follow-up plugin's own file and from the files in `~/.local/state/blueprint/questions/`, where Blueprint keeps what he asked on its board. It changes no record. `--root` and the exit codes are those of `de fleet progress`.
 
 The plain print has one line for each entry, the newest first: its time, its state, the agent and the first line of the question. `--json` prints one object:
 
 - `root` and `at`.
-- `entries`, each with its `agent`, the question (`said`), the `answer` and its `state`: `asking`, `answered`, `chat`, `failed` or `withdrawn`. When the record cannot be read, `entries` is `null`, `why` gives the reason, and `unplaced` and `older_dropped` mean nothing.
+- `entries`, each with its `agent`, the question (`said`), the `answer` and its `state`: `asking`, `answered`, `chat`, `failed` or `withdrawn`. One asked on a board has `via` `board`, and the names of its cards in `about`. When Follow-up's record cannot be read, the entries from the board are listed and `failed` gives the reason; without any in this project `entries` is `null`, `why` gives the reason, and `unplaced` and `older_dropped` mean nothing.
 - `agents`, those of the entries, with their `name` and whether they are `closed`.
 - `unplaced`, how many of the questions that could be read, in any project, went to an agent that could not be looked up.
 - `older_dropped`, `true` when a workspace of these entries holds as many as Follow-up keeps.
