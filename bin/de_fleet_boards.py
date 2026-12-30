@@ -172,6 +172,7 @@ def read_events(path):
 
 class Run:
     def __init__(self, event):
+        self.by = event.get("by")
         self.title, self.started, self.finished = event.get("title"), event["ts"], None
         self.tickets, self.stuck, self.activity, self.outputs, self.now, self.last = {}, {}, {}, {}, None, event["ts"]
         self.words = {}  # ticket ID -> the last thing an agent said of it: when, who and what
@@ -234,6 +235,7 @@ class Told:
     number was given back in this run."""
 
     def __init__(self):
+        self.answers = {}  # Keep the time of settlement even after a question number is reused.
         self.runs, self.questions, self.lost, self.closed, self.freed = [], {}, {}, {}, {}
 
     def lose(self, asked, why):
@@ -295,15 +297,7 @@ class Told:
                 run.tickets[about]["settled"].add(event["id"])
         elif things and event["id"] in things:
             known = things[event["id"]]
-            if kind == "ticket.update":
-                run.update_ticket(known, event, still_open)
-            elif kind == "activity.update":
-                things[event["id"]] = {**known, "text": event.get("text"), "by": event.get("by")}
-            elif kind == "question.answer":
-                known["answer"] = answer_in(event)
-            else:
-                known.update({key: event[key] for key in ("question", "background", "recommend") if key in event})
-                known["files"] = [*(known.get("files") or []), *(event.get("files") or [])]
+            self.update(run, kind, things, known, event, still_open)
         if elsewhere:
             return
         # Only now: a line that was refused above is no sign of life.
@@ -313,6 +307,18 @@ class Told:
             run.words[about] = event["ts"], event["by"], news
         if event.get("by"):
             run.signers[event["by"]] = run.signers.get(event["by"]) or bool(about)
+
+    def update(self, run, kind, things, known, event, still_open):
+        if kind == "ticket.update":
+            run.update_ticket(known, event, still_open)
+        elif kind == "activity.update":
+            things[event["id"]] = {**known, "text": event.get("text"), "by": event.get("by")}
+        elif kind == "question.answer":
+            known["answer"] = answer_in(event)
+            self.answers[event["id"], known["ts"]] = event["ts"]
+        else:
+            known.update({key: event[key] for key in ("question", "background", "recommend") if key in event})
+            known["files"] = [*(known.get("files") or []), *(event.get("files") or [])]
 
 
 def card_of(ticket, cards):

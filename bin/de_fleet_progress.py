@@ -12,6 +12,7 @@ from pathlib import Path
 
 from de_fleet_boards import board_file, each, read_agents, read_boards, when
 from de_fleet_says import read_says, tell
+from de_piece_record import snapshot
 from de_walk import read_walks
 
 USAGE = "usage: de fleet progress [--json] [--only <boards|work>] [--root <absolute repo path>]"
@@ -222,6 +223,24 @@ def people_of(agents, ids):
     return {key: row for key, row in told.items() if key in ids}, made
 
 
+def identify(boards, pieces):
+    """Join only the exact run. A ticket number by itself can belong to an earlier run."""
+    links = {}
+    for row in pieces:
+        link = row["link"]
+        if link and not row["legacy"] and boards["starts"].get(link["board"]) == link["run"]:
+            links[link["board"], link["ticket"]] = row["id"]
+    for purpose in boards["purposes"] + boards["tickets"]:
+        board = purpose["board"]
+        whole = links.get((board, None))
+        if whole:
+            purpose["piece_id"] = whole
+        for step in purpose.get("steps", [purpose]):
+            key = links.get((board, step["id"]), whole)
+            if key:
+                step["piece_id"] = key
+
+
 def collect(w, root, plugin_root, only, now):
     """`only`: "boards" skips the cards' history, which is most of the time a full read takes."""
     failed = []
@@ -255,6 +274,14 @@ def collect(w, root, plugin_root, only, now):
         loose.sort(key=lambda row: row["moved"] or "", reverse=True)
     data = {"root": str(root), "at": now.isoformat(timespec="seconds"), "outcomes": outcomes, "loose": loose, "boards": boards, "failed": failed,
             "sources": sources(root, folders, only)}
+    if boards is not None:
+        register, paths = snapshot(agents, now)
+        identify(boards, register["pieces"])
+        data["register"] = register
+        data["sources"] = list(dict.fromkeys(data["sources"] + paths))
+        # Local board failures already have a more specific report above.
+        local = [str(board_file(Path.home(), folder)) for folder in folders]
+        failed.extend(why for why in register["failed"] if not why.startswith(tuple(local)))
     tell(data, *read_says(root, failed), place_of)
     return data
 
