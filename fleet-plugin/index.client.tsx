@@ -135,7 +135,9 @@ export default function contribute(client: PluginClientContext) {
           const unverified = row.remote || !navigation || (compact && row.target.kind === 'progress');
           const filled = waits && index === 0 && !unverified;
           const label = actionLabel[row.target.kind];
-          return <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${label}，${row.workspace}`}
+          const questionTitle = waits ? row.title : null;
+          const headline = questionTitle ?? row.workspace;
+          return <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${label}，${headline}`}
             disabled={!navigation} onPress={() => open(row)}
             style={({ pressed }) => ({
               flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56,
@@ -145,10 +147,11 @@ export default function contribute(client: PluginClientContext) {
             })}>
             <Text style={[body, { color: accent, width: compact ? 12 : 48 }]}>{waits ? '●' : '▲'}</Text>
             <View style={{ minWidth: 0, flex: 1 }}>
-              <Text numberOfLines={1} style={[body, { fontWeight: '600' }]}>{row.workspace}</Text>
+              <Text numberOfLines={1} style={[body, { fontWeight: '600' }]}>{headline}</Text>
               <Text numberOfLines={compact ? 1 : 2} style={small}>
-                {[row.remote ? row.machine : null, stateLabel[row.target.kind], row.title, row.project,
-                  row.remote ? null : row.machine, elapsed(row.since)].filter(Boolean).join(' · ')}
+                {[row.remote ? row.machine : null, stateLabel[row.target.kind], waits ? null : row.title, row.project,
+                  questionTitle !== null ? row.workspace : null, row.remote ? null : row.machine,
+                  elapsed(row.since)].filter(Boolean).join(' · ')}
               </Text>
             </View>
             <View style={{ alignItems: 'center', maxWidth: 128 }}>
@@ -171,7 +174,7 @@ export default function contribute(client: PluginClientContext) {
         paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
         <Text accessibilityRole="header" style={heading}>Fleet</Text>
         <Pressable accessibilityRole="button" disabled={isFetching} onPress={() => void refetch()}>
-          <Text style={[small, { color: mutedOn(canvas), lineHeight: compact ? 44 : 32 }]}>{isFetching ? '讀取中…' : '重新讀取'}</Text>
+          <Text style={[small, { color: mutedOn(canvas), lineHeight: compact ? 44 : 32 }]}>{isFetching ? '讀取中…' : '↻ 重新讀取'}</Text>
         </Pressable>
       </View>
       <View style={{ flexDirection: compact ? 'column' : 'row', gap: 16 }}>
