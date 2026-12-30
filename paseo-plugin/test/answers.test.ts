@@ -395,12 +395,11 @@ test('words without an option leave an open question his, except while its agent
     assert.equal(reachOf(question(), kept(...given), there, atWork), reach, JSON.stringify(given));
 });
 
-test('an agent is taken to be at what he sent while it runs in a turn that may have got it, for ten minutes', async t => {
+test('a turn started just after the send can indicate reading for ten minutes', async t => {
   const since = Date.parse(at(5));
   t.mock.timers.enable({ apis: ['Date'], now: since });
   const turn = (startedAt: string | null) => ({ status: 'running', activeTurn: { turnId: 't', startedAt } });
   const rows: [string, object | null, boolean][] = [
-    ['steered into a turn under way', turn(at(1)), true],
     ['began with it', turn(new Date(since + settling).toISOString()), true],
     ['a later turn', turn(at(6)), false],
     ['no time known', turn(null), false],
@@ -411,7 +410,7 @@ test('an agent is taken to be at what he sent while it runs in a turn that may h
   ];
   for (const [name, state, working] of rows)
     assert.equal(await isAtWork(paseoWith(state).paseo, agent, since), working, name);
-  const long = paseoWith(turn(at(1))).paseo;
+  const long = paseoWith(turn(new Date(since + 1).toISOString())).paseo;
   t.mock.timers.setTime(Date.parse(at(15)));
   assert.equal(await isAtWork(long, agent, since), true);
   const slow = isAtWork(long, agent, since);
@@ -705,7 +704,7 @@ test('an answer recorded a moment ago closes the question, although the last rea
   assert.equal(await work.openQuestion(asks), undefined);
 });
 
-test('words queued behind a running turn are distinguished from a steer and from a new turn', async t => {
+test('a turn begun at or before the send only shows that the agent is at work, whatever the provider', async t => {
   const since = Date.parse(at(5));
   t.mock.timers.enable({ apis: ['Date'], now: since + settling });
   const read = (provider: string, began = at(1)) =>
@@ -723,8 +722,9 @@ test('words queued behind a running turn are distinguished from a steer and from
       await read('other'),
       await read('claude'),
       await read('codex'),
+      await read('codex', at(5)),
       await read('other', new Date(since + 1).toISOString()),
     ],
-    ['queued', true, true, true],
+    ['queued', 'queued', 'queued', 'queued', true],
   );
 });

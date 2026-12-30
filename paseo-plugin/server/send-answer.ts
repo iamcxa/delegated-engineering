@@ -48,15 +48,14 @@ export async function tell(agent: Agent, text: string, asker = false, stops = fa
 export const mayFollow = (boards: Parameters<typeof isAway>[0], question: Question, last: Given) =>
   last.choice === null || (!last.unsure && isAway(boards, question, last.to));
 
-// Whether an agent seems to be at what was sent to it at `since`: it runs, waits for no permission, and its turn did not
-// begin much later. That is a guess, so it holds for a while only.
+// A permission may have cleared since the send. The current turn alone cannot tell us whether the message joined it.
 export async function isAtWork(paseo: Paseo, id: string, since: number) {
   const agent = paseo.agents.ref(id);
   if (!(await agent.refresh()) || agent.archivedAt) return false;
   if (Date.now() > since + guessFor) return false;
   if (agent.status !== 'running' || agent.pendingPermissions?.length) return false;
   const began = Date.parse(agent.activeTurn?.startedAt ?? '');
-  if (began <= since && !maySteer(agent)) return 'queued' as const;
+  if (began <= since) return 'queued' as const;
   return began <= since + settling;
 }
 

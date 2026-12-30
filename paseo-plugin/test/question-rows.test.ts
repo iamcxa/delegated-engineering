@@ -9,7 +9,7 @@ import * as away from '../shared/away.ts';
 import * as view from '../client/work/view.ts';
 import type { Place } from '../client/work/view.ts';
 import * as whose from '../client/work/whose.ts';
-import { mayFollow } from '../server/send-answer.ts';
+import { isAtWork, mayFollow, tell, type Paseo } from '../server/send-answer.ts';
 import * as answers from '../shared/answer.ts';
 import type { Given } from '../shared/answer.ts';
 import { work, type Question } from '../shared/work.ts';
@@ -908,7 +908,50 @@ test('clearing the letter beside the box keeps his own words, with nothing to se
   assert.ok(!box(row, model.inOwnWords, '').beside);
 });
 
-test('the row says queued in both languages and claims reading only for a known joined turn', async () => {
+for (const provider of ['claude', 'codex']) {
+  test(`approving a permission during the same ${provider} turn never marks queued words as read`, async t => {
+    const shown = await rowsOf([row]);
+    const since = Date.parse(at(5));
+    t.mock.timers.enable({ apis: ['Date'], now: since });
+    const pendingPermissions = [{}];
+    const sent: unknown[] = [];
+    const ref = {
+      current: () => ({ provider }),
+      refresh: async () => true,
+      status: 'running',
+      activeTurn: { startedAt: at(1) },
+      pendingPermissions,
+      send: async (_text: string, options: unknown) => sent.push(options),
+    };
+    const paseo = { agents: { ref: () => ref } } as unknown as Paseo;
+    const given: Given = {
+      key: row.key,
+      asked: row.asked,
+      at: at(5),
+      due: since,
+      state: 'sent',
+      said: 'Why red?',
+      choice: null,
+      words: null,
+      to: null,
+    };
+    const status = async () => {
+      const activity = await isAtWork(paseo, agent, since);
+      const reach = reaches.reachOf(row, given, true, !!activity);
+      shown.become({ questions: [row] }, () => ({ given, activity, reach }));
+      return shown('WaitingRow', { question: row });
+    };
+    await tell(paseo.agents.ref(agent), given.said);
+    assert.deepEqual(sent, [{ activeTurnBehavior: 'queue' }]);
+    assert.ok(!(await status()).includes('agentReads'));
+    pendingPermissions.pop();
+    const approved = await status();
+    assert.ok(!approved.includes('agentReads'));
+    assert.ok(approved.includes('agentQueued'));
+  });
+}
+
+test('the row says the agent is at work in both languages for a turn already under way', async () => {
   const shown = await rowsOf([row]);
   const word = (activity: Stands['activity']) => {
     shown.become({ questions: [row] }, () => ({ reach: 'asking', activity }));
@@ -920,7 +963,7 @@ test('the row says queued in both languages and claims reading only for a known 
   assert.ok(!word('checking').includes('agentReads'));
   assert.deepEqual(
     [sayIn(true)('agentQueued'), sayIn(false)('agentQueued')],
-    ['送出了，代理忙完就會讀到', 'Sent, the agent reads it when it is free'],
+    ['送出了，代理還在忙', 'Sent, the agent is at work'],
   );
 });
 
