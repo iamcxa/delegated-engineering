@@ -108,17 +108,22 @@ export const inConversation = (whose: Pick<Exclude<Whose, { kind: 'none' }>, 'id
 // has a record. `live` is what Paseo says of the open agent now; the read may be older than the agent.
 export function whoseOf(work: Work, open: string, live?: Maker, stopped: Stopped[] = []): Whose {
   const { questions } = work.boards;
-  for (const { id, agent } of lineOf(work, open, live)) {
-    const own = ownOf(work, id, agent);
-    if (own) {
-      const workers = workersOf(work, open, stopped);
-      const mine = (row: Question) => inConversation({ id, workers }, row.by);
-      const waiting = questions.filter(row => row.waits && mine(row));
-      const others = questions.filter(row => row.waits && !mine(row));
-      return { kind: id === open ? 'own' : 'above', id, name: agent.name, workers, others, ...own, waiting };
-    }
-  }
-  return { kind: 'none' };
+  const workers = workersOf(work, open, stopped);
+  const line = lineOf(work, open, live);
+  const match = line.map(({ id, agent }) => ({ id, agent, own: ownOf(work, id, agent) })).find(row => row.own);
+  const { id, agent } = match ?? line[0];
+  const mine = (row: Question) => inConversation({ id, workers }, row.by);
+  const waiting = questions.filter(row => row.waits && mine(row));
+  if (!match && !waiting.length && !stopped.some(row => workers.has(row.id))) return { kind: 'none' };
+  return {
+    kind: id === open ? 'own' : 'above',
+    id,
+    name: agent.name,
+    workers,
+    others: questions.filter(row => row.waits && !mine(row)),
+    ...(match?.own ?? { units: [], over: [], steps: [], signed: false }),
+    waiting,
+  };
 }
 
 // A question as the last read that could tell of it had it, with what that read could not read.

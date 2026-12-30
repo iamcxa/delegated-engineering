@@ -316,6 +316,7 @@ function useWaitingBits(
   over: boolean,
   returned: boolean,
   drawer?: number,
+  local?: boolean,
 ): Bit[] {
   const { say, place, work } = useScreen();
   const time = ago(question.asked, work.at, say);
@@ -329,10 +330,25 @@ function useWaitingBits(
     ];
   const parent = question.ticket && stepAt(work, question.board, question.ticket);
   const piece = parent ? pieceTitle(parent.at.row) : question.ticket_title;
-  return [piece, place.kind === 'all' && question.by && asker, ...states, !over && say('waited', { time })];
+  return [
+    !local && piece,
+    isGone(work, question) ? say('askedGone') : place.kind === 'all' && question.by && asker,
+    ...states,
+    !over && say('waited', { time }),
+  ];
 }
-export function WaitingRow({ question, lead, drawer }: { question: Question; lead?: boolean; drawer?: number }) {
-  const { say } = useScreen();
+export function WaitingRow({
+  question,
+  lead,
+  drawer,
+  local,
+}: {
+  question: Question;
+  lead?: boolean;
+  drawer?: number;
+  local?: boolean;
+}) {
+  const { say, shut } = useScreen();
   const read = useReach()(question);
   const standing = standingOf(question, read);
   const states = useWaitBit()(question);
@@ -347,11 +363,12 @@ export function WaitingRow({ question, lead, drawer }: { question: Question; lea
     over,
     standing === 'open' && read.rest?.state === 'back',
     drawer,
+    local,
   );
   const going = useTaking().of(questionThing(question));
   if (going?.state === 'held') return <AwayCount last={going} id={question.id} out="away" />;
   if (standing === 'putOff' && read.rest) return <RestCount question={question} rest={read.rest} />;
-  if (counts) return <AnswerRow question={question} />;
+  if (counts) return <AnswerRow question={question} drawer={drawer} />;
   return (
     <QuestionRow
       question={question}
@@ -364,7 +381,7 @@ export function WaitingRow({ question, lead, drawer }: { question: Question; lea
         (standing === 'open' || standing === 'rests') && (
           <IconSign
             act="reply"
-            look={lead ? 'lead' : 'end'}
+            look={shut || lead ? 'lead' : 'end'}
             word={say('answerOne', { id: question.id })}
             short={say('answer')}
           />
@@ -383,7 +400,7 @@ export function AskBlock({ questions }: { questions: Question[] }) {
   return (
     <Section testID="work-ask" name={say('waiting')} count={questions.length}>
       {questions.map(question => (
-        <WaitingRow key={question.key} question={question} lead={question === lead} drawer={questions.length} />
+        <WaitingRow key={question.key} question={question} lead={question === lead} local drawer={questions.length} />
       ))}
     </Section>
   );
@@ -450,10 +467,13 @@ function useWaitingCount(rows: Question[]) {
 }
 
 export function WaitingCard({ height = 900 }: { height?: number } = {}) {
-  const { say, place, incomplete } = useScreen();
-  const { waits, resting, leaving, over, counted } = useRound();
+  const { say, place, incomplete, conversation } = useScreen();
+  const { waits: pending, resting, leaving, over, counted } = useRound();
   const lead = useLead();
-  const { agents } = useStuck();
+  const { agents: stops } = useStuck();
+  const missing = conversation && place.kind === 'all' && place.missing;
+  const waits = missing ? pending.filter(row => row.by === conversation) : pending;
+  const agents = missing ? [] : stops;
   const went = useWent(over, agents);
   const reach = useReach();
   const waiting = useWaitingCount(waits);
@@ -462,7 +482,7 @@ export function WaitingCard({ height = 900 }: { height?: number } = {}) {
   const arrived = useNew(arrivals);
   const fresh = new Set(waits.filter((_, i) => arrived.includes(arrivals[i])).map(q => q.key));
   const here = belongsTo(place);
-  const later = resting.filter(({ question }) => here(question));
+  const later = missing ? [] : resting.filter(({ question }) => here(question));
   const empty = say(incomplete ? 'waitingUnknown' : place.kind === 'mine' ? 'waitingNone' : 'waitingEmpty');
   const rows = useFolding(waits);
   const indexOf = (keys: Set<string>) => rows.findIndex(({ question }) => keys.has(question.key));
@@ -480,11 +500,15 @@ export function WaitingCard({ height = 900 }: { height?: number } = {}) {
       later={shut => later.length > 0 && <RestLine rows={later} shut={shut} />}
     >
       {[
-        ...agents.map((row, i) => <StoppedRow key={row.id} row={row} lead={!i} />),
+        ...agents.map((row, i) => <StoppedRow key={row.id} row={row} drawer={count} lead={!i} />),
         ...rows.map(({ question: row, out }) => (
           <Folds key={row.key} away={!!out || leaving.has(row.key)}>
             <Arrives fresh={fresh.has(row.key)}>
-              {out ? <RestCount {...out} /> : <WaitingRow question={row} lead={row === lead} drawer={waiting} />}
+              {out ? (
+                <RestCount {...out} />
+              ) : (
+                <WaitingRow question={row} lead={row === lead} drawer={counted.has(row.key) ? count + 1 : count} />
+              )}
             </Arrives>
           </Folds>
         )),
@@ -495,7 +519,8 @@ export function WaitingCard({ height = 900 }: { height?: number } = {}) {
 }
 
 export function LaterView() {
-  const { place, say } = useScreen();
+  const { place, say, incomplete } = useScreen();
+  const { failed, loading } = useAnswering().resting;
   const here = belongsTo(place);
   const rows = useRound().resting.filter(({ question }) => here(question));
   return (
@@ -503,14 +528,14 @@ export function LaterView() {
       {rows.map(({ question }) => (
         <WaitingRow key={question.key} question={question} />
       ))}
-      {!rows.length && <Empty text={say('asksNone')} />}
+      {!rows.length && <Empty text={say(failed || incomplete ? 'waitingUnknown' : loading ? 'loading' : 'asksNone')} />}
     </PopView>
   );
 }
 
 // All of them, in the same two groups and the same order.
 export function AsksView() {
-  const { place, say, work } = useScreen();
+  const { place, say, work, incomplete } = useScreen();
   const { waits, others, resting } = useRound();
   const lead = useLead();
   const words = useOthersWords();
@@ -520,10 +545,11 @@ export function AsksView() {
     questions.map(row => <WaitingRow key={row.key} question={row} lead={row === lead} />);
   const own = name ? say('askedByName', { name }) : say(place.kind === 'work' ? 'thisWork' : 'waiting');
   // The page has the name of the group as long as there is one group alone.
-  const waiting = useWaitingCount(waits);
+  const total = useWaitingCount(waits);
+  const waiting = incomplete && !total ? undefined : total;
   const single = place.kind === 'all';
   return (
-    <PopView title={single ? `${say('waiting')} ${waiting}` : say('waiting')} bits={[]}>
+    <PopView title={single && waiting !== undefined ? `${say('waiting')} ${waiting}` : say('waiting')} bits={[]}>
       {single ? (
         rows(waits)
       ) : (
@@ -531,7 +557,7 @@ export function AsksView() {
           {rows(waits)}
         </Section>
       )}
-      {!waits.length && <Empty text={words.none} />}
+      {!waits.length && <Empty text={incomplete ? say('waitingUnknown') : words.none} />}
       {others.length > 0 && (
         <Section name={words.head} count={others.length}>
           {rows(others)}

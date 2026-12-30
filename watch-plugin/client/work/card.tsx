@@ -1,3 +1,4 @@
+import { Icon } from '@getpaseo/plugin/client/ui';
 import { useRef, useState, type ReactNode } from 'react';
 import { ScrollView, Pressable, View, type ViewStyle } from 'react-native';
 import { CallingFrame, CallingCount } from './calling.tsx';
@@ -14,7 +15,7 @@ export function restAfter(rest: Rest, more: boolean, direction: number): Rest {
 type Pull = { clientY: number; pointerId: number; currentTarget: { setPointerCapture?: (id: number) => void } };
 function Handle({ count, rest, turn }: { count: number; rest: Rest; turn: (direction: number) => void }) {
   const { colors, phone, say } = useScreen();
-  const lift = rest === 'shut' ? (phone ? 24 : 14) : 0;
+  const lift = phone ? 30 : 18;
   const start = useRef<number | undefined>(undefined);
   const pulled = useRef(false);
   const events = {
@@ -31,7 +32,12 @@ function Handle({ count, rest, turn }: { count: number; rest: Rest; turn: (direc
         turn(Math.sign(dy));
       }
     },
+    onPointerCancel: () => {
+      start.current = undefined;
+      pulled.current = false;
+    },
     onKeyDown: (e: { key: string; preventDefault: () => void }) => {
+      pulled.current = false;
       if (['ArrowUp', 'ArrowDown'].includes(e.key)) {
         e.preventDefault();
         turn(e.key === 'ArrowUp' ? 1 : -1);
@@ -45,8 +51,8 @@ function Handle({ count, rest, turn }: { count: number; rest: Rest; turn: (direc
       accessibilityRole="button"
       accessibilityState={{ expanded: rest !== 'shut' }}
       accessibilityLabel={say(rest === 'shut' ? 'openDrawer' : 'closeDrawer', { count })}
-      onPress={() => {
-        if (!pulled.current) turn(0);
+      onPress={e => {
+        if (!pulled.current || ('detail' in e.nativeEvent && e.nativeEvent.detail === 0)) turn(0);
         pulled.current = false;
       }}
       style={
@@ -113,7 +119,7 @@ function drawerStyle(
   const third = Math.max(header + 55, Math.floor(height / 3));
   const limit = rest === 'full' ? height - 4 : third;
   const more = content + header > third;
-  const edge = content + header > limit ? (phone ? 44 : 32) : 0;
+  const edge = content + header > limit ? (phone ? 44 : 28) : 0;
   const turn = (d: number) => set(restAfter(rest, more, d));
   return {
     edge,
@@ -122,11 +128,18 @@ function drawerStyle(
     rest,
     turn,
     side: wide ? 28 : 20,
-    surface: isDark(colors.surface0) ? '#292f2d' : '#ffffff',
+    surface: isDark(colors.surface0) ? '#292f2d' : '#f1f1f4',
   };
 }
 function rowKey(child: ReactNode, i: number) {
-  return typeof child === 'object' && child && 'key' in child ? child.key : String(i);
+  return String(typeof child === 'object' && child && 'key' in child ? child.key : i);
+}
+export function rowEnds(keys: string[], heights: ReadonlyMap<string, number>) {
+  let end = 0;
+  return keys.map(key => {
+    end += heights.get(key) ?? 0;
+    return end;
+  });
 }
 export function nextRows(ends: number[], offset: number, visible: number, arrival: number) {
   const below = ends.findIndex(end => end > offset + visible + 1);
@@ -158,15 +171,23 @@ function Edge({
             height,
             paddingHorizontal: 12,
             borderRadius: height / 2,
+            borderWidth: 1,
+            borderColor: isDark(colors.surface0) ? '#5a605e' : '#c2c2c8',
             backgroundColor: colors.surface2,
             flexDirection: 'row',
             alignItems: 'center',
             gap: 6,
           }}
         >
-          {remaining > 0 && <Words as="note">{say('moreQuestions', { count: remaining })}</Words>}
+          <Icon name="ChevronDown" size={14} color={colors.foreground} />
+          {remaining > 0 && (
+            <Words as="note">
+              {say('moreQuestions', { count: remaining })}
+              {fresh > 0 && say('comma')}
+            </Words>
+          )}
           {fresh > 0 && (
-            <Words as="note" tone="his">
+            <Words as="note" bold>
               {say('freshWait', { count: fresh })}
             </Words>
           )}
@@ -175,23 +196,31 @@ function Edge({
     </View>
   );
 }
-function useDrawerRows(length: number, arrival: number, limit: number, header: number) {
+function useDrawerRows(keys: string[], arrival: number, limit: number, header: number) {
   const scroll = useRef<ScrollView>(null);
   const [offset, move] = useState(0);
-  const [ends, measureRow] = useState<number[]>([]);
+  const [heights, measureRow] = useState(new Map<string, number>());
   const [visible, resize] = useState(0);
-  const locate = (i: number, end: number) =>
+  const locate = (key: string, height: number) =>
     measureRow(old => {
-      if (old[i] === end) return old;
-      const next = old.slice(0, length);
-      next[i] = end;
-      return next;
+      if (old.get(key) === height) return old;
+      const next = new Map(old);
+      if (next.size > keys.length) for (const seen of next.keys()) if (!keys.includes(seen)) next.delete(seen);
+      return next.set(key, height);
     });
-  const rows = ends.slice(0, length);
+  const rows = rowEnds(keys, heights);
   const { hidden, remaining, top } = nextRows(rows, offset, visible, arrival);
   const reveal = () => scroll.current?.scrollTo({ y: top, animated: false });
   const openHeight = header + wholeRows(rows, limit - header);
   return { scroll, move, locate, remaining, hidden, reveal, resize, openHeight };
+}
+function frame(screen: ReturnType<typeof useScreen>, count: number, open: boolean, shut: boolean) {
+  const { colors, phone, covered } = screen;
+  let borderColor = isDark(colors.surface0) ? colors.border : '#c2c2c8';
+  if (count) borderColor = covered ? colors.border : his.fill;
+  if (open) return { borderColor, paddingTop: 14, paddingBottom: 6 };
+  if (shut) return { borderColor, paddingTop: phone ? 16 : 12, paddingBottom: phone ? 10 : 1 };
+  return { borderColor, paddingVertical: 12 };
 }
 export function Card({
   count,
@@ -213,19 +242,21 @@ export function Card({
   height: number;
 }) {
   const screen = useScreen();
-  const { colors, phone, say } = screen;
+  const { phone, say } = screen;
   const [choice, set] = useState<Rest>();
   const [content, measure] = useState(0);
   const { edge, limit, header, rest, turn, side, surface } = drawerStyle(screen, choice, set, content, height);
   const any = children.length > 0;
+  const keys = children.map(rowKey);
   const { scroll, move, locate, remaining, hidden, reveal, resize, openHeight } = useDrawerRows(
-    children.length,
+    keys,
     arrival,
     limit,
     header,
   );
   const shut = any && rest === 'shut';
   const open = any && !shut;
+  const gap = screen.wide || phone ? 10 : 6;
   return (
     <View
       testID="work-waits"
@@ -233,65 +264,66 @@ export function Card({
       accessibilityLabel={say('waiting')}
       style={{ maxHeight: shut ? limit : openHeight }}
     >
-      <Depth count={shut ? count : 0} />
-      <View
-        style={{
-          ...corners,
-          borderColor: count ? his.fill : colors.border,
-          borderWidth: 1,
-          borderBottomWidth: 0,
-          backgroundColor: surface,
-          boxShadow: '0 -5px 18px #0002',
-          paddingHorizontal: side,
-          flexShrink: 1,
-          paddingBottom: 6,
-          paddingTop: open ? 14 : 6,
-        }}
-      >
-        {any && <Handle count={count} rest={rest} turn={turn} />}
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: phone ? 44 : 32 }}>
-          <Title count={count} fresh={fresh > 0} shut={!any || shut} />
-          <View style={{ flex: 1 }}>
-            {shut ? (
-              <ScreenProvider value={{ ...screen, shut: true }}>{children[first]}</ScreenProvider>
-            ) : (
-              !any && (
-                <Words as="note" tone="muted">
-                  {empty}
-                </Words>
-              )
-            )}
-          </View>
-          {later(shut)}
-        </View>
-        {open && (
-          <ScrollView
-            testID="work-drawer-scroll"
-            ref={scroll}
-            scrollEventThrottle={80}
-            onScroll={e => move(e.nativeEvent.contentOffset.y)}
-            onLayout={e => resize(e.nativeEvent.layout.height)}
-            tabIndex={0}
-            style={{ flexGrow: 0, flexShrink: 1, marginHorizontal: -8 }}
-            contentContainerStyle={{ paddingHorizontal: 8 }}
-            onContentSizeChange={(_, h) => measure(h)}
+      <ScreenProvider value={{ ...screen, drawer: true }}>
+        <Depth count={shut ? count : 0} />
+        <View
+          style={{
+            ...corners,
+            ...frame(screen, count, open, shut),
+            borderWidth: 1,
+            borderBottomWidth: 0,
+            backgroundColor: surface,
+            boxShadow: '0 -8px 24px rgba(20,20,30,.14)',
+            paddingHorizontal: side,
+            flexShrink: 1,
+          }}
+        >
+          {any && <Handle count={count} rest={rest} turn={turn} />}
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap,
+              minHeight: phone ? 44 : 32,
+            }}
           >
-            {children.map((child, i) => (
-              <View
-                key={rowKey(child, i)}
-                onLayout={e => {
-                  const { y, height } = e.nativeEvent.layout;
-                  locate(i, y + height);
-                }}
-              >
-                {child}
-              </View>
-            ))}
-          </ScrollView>
-        )}
-        {open && <Edge remaining={remaining} fresh={hidden ? fresh : 0} reveal={reveal} height={edge} />}
-        {count > 0 && <CallingFrame />}
-      </View>
+            <Title count={count} fresh={fresh > 0} shut={!any || shut} />
+            <View style={{ flex: 1 }}>
+              {shut ? (
+                <ScreenProvider value={{ ...screen, shut: true }}>{children[first]}</ScreenProvider>
+              ) : (
+                !any && (
+                  <Words as="note" tone="muted">
+                    {empty}
+                  </Words>
+                )
+              )}
+            </View>
+            {later(shut)}
+          </View>
+          {open && (
+            <ScrollView
+              testID="work-drawer-scroll"
+              ref={scroll}
+              scrollEventThrottle={80}
+              onScroll={e => move(e.nativeEvent.contentOffset.y)}
+              onLayout={e => resize(e.nativeEvent.layout.height)}
+              tabIndex={0}
+              style={{ flexGrow: 0, flexShrink: 1, marginHorizontal: -8 }}
+              contentContainerStyle={{ paddingHorizontal: 8 }}
+              onContentSizeChange={(_, h) => measure(h)}
+            >
+              {children.map((child, i) => (
+                <View key={keys[i]} onLayout={e => locate(keys[i], e.nativeEvent.layout.height)}>
+                  {child}
+                </View>
+              ))}
+            </ScrollView>
+          )}
+          {open && <Edge remaining={remaining} fresh={hidden ? fresh : 0} reveal={reveal} height={edge} />}
+          {count > 0 && !screen.covered && <CallingFrame />}
+        </View>
+      </ScreenProvider>
     </View>
   );
 }

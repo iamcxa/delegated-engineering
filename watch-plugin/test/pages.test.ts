@@ -269,3 +269,46 @@ test('a discussion opened by its piece title leads to the original run', async (
   assert.equal(props.title, 'Old roof');
   assert.deepEqual(props.pop.talk.where, where);
 });
+
+test('prepending a stop keeps the measured question without another layout', async () => {
+  const { rowEnds, nextRows } = (await compiled('card.tsx', {})) as typeof import('../client/work/card.tsx');
+  const heights = new Map([['question', 48]]);
+  assert.deepEqual(rowEnds(['question'], heights), [48]);
+  heights.set('permission', 48);
+  const ends = rowEnds(['permission', 'question'], heights);
+  assert.deepEqual(ends, [48, 96]);
+  assert.equal(nextRows(ends, 0, 48, -1).remaining, 1);
+  assert.deepEqual(rowEnds(['question'], heights), [48]);
+});
+
+test('reverse tab from the sheet itself stays inside it', async () => {
+  const { sheetKeys } = (await compiled('popups.tsx', { react, 'react/jsx-runtime': jsx })) as {
+    sheetKeys: (e: object, close: () => void) => void;
+  };
+  let focused = -1;
+  let trapped = false;
+  const dialog = {
+    querySelectorAll: () =>
+      [0, 1, -1].map(tabIndex => ({
+        tabIndex,
+        offsetHeight: 24,
+        hasAttribute: () => false,
+        focus: () => {
+          focused = tabIndex;
+        },
+      })),
+  };
+  sheetKeys(
+    {
+      target: dialog,
+      currentTarget: dialog,
+      key: 'Tab',
+      shiftKey: true,
+      preventDefault: () => {
+        trapped = true;
+      },
+    },
+    () => assert.fail(),
+  );
+  assert.deepEqual([trapped, focused], [true, 1]);
+});

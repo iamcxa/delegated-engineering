@@ -4,15 +4,15 @@ import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { IconButton, IconSign } from './acts.tsx';
 import { useConversation } from './who.tsx';
-import { ago, calledOf, nameOf, pieceNumber } from './model.ts';
-import { Words, useScreen } from './parts.tsx';
+import { ago, calledOf, nameOf, pieceNumber, pieceTitle } from './model.ts';
+import { his, Words, useScreen } from './parts.tsx';
 import { usePieceAsk, usePresetHold } from './piece-ask.tsx';
 import { usePieces } from './pieces.ts';
 import { pieceAsPop } from './progress.tsx';
 import { Row } from './rows.tsx';
 import { useCalled } from './stands.tsx';
 import { watch, type Stopped } from './stopped.ts';
-import { blockedStep, byProgram, moverOf, reasonOf, whyOf, wordsOf, type Halt } from './halts.ts';
+import { blockedStep, byProgram, reasonOf, whyOf, wordsOf, type Halt } from './halts.ts';
 import type { Step } from '../../shared/work.ts';
 import type { Say } from './words.ts';
 import type { Piece } from './view.ts';
@@ -50,49 +50,59 @@ function parentLine({ parent }: Halt, say: Say) {
   return say(key, { name: parent.name || say('unnamed') });
 }
 
-function stoppedBits(row: Halt, name: string, now: string, say: Say) {
-  const { unit, step } = row;
-  return [
-    unit?.kind === 'purpose' && step && stepLine(step, say),
-    row.parent?.command,
-    moverOf(row, say),
-    unit ? name : say('notPlaced'),
-    parentLine(row, say),
-    say('blockedFor', { time: ago(row.since, now, say) }),
-  ];
-}
-
-export function StoppedRow({ row, lead, on }: { row: Halt; lead?: boolean; on?: boolean }) {
-  const { say, work, colors } = useScreen();
-  const { here, press } = useConversation(row.id);
+function useStop(row: Halt, on?: boolean) {
+  const { say, work, conversation } = useScreen();
+  const { here, press, reveal } = useConversation(row.id);
   const name = useStoppedName()(row);
-  const go = on ? undefined : press;
-  const { unit } = row;
-  const number = unit && (pieceNumber(unit.row) ?? say('whole'));
+  const allow = row.why === 'permission' && conversation === row.id;
+  const go = on ? undefined : allow ? reveal : press;
+  const piece = row.unit && pieceTitle(row.unit.row);
+  const title = on ? piece || name : whyOf(row, say);
+  const bits = [
+    piece || name,
+    say('waited', { time: ago(row.since, work.at, say) }),
+    !row.parent?.detail && row.parent?.command,
+    row.parent?.failed && parentLine(row, say),
+  ];
+  return { here, go, name, allow, bits, title };
+}
+export function StoppedRow({ row, lead, on, drawer }: { row: Halt; lead?: boolean; on?: boolean; drawer?: number }) {
+  const { say, colors, shut } = useScreen();
+  const { here, go, name, allow, bits, title } = useStop(row, on);
+  const piece = row.unit;
+  const permission = row.why === 'permission';
   return (
     <Row
       testID={`work-stopped-${row.id}`}
-      id={number}
-      title={unit ? nameOf(unit.row) : name}
+      drawer={drawer}
+      lead={
+        <View style={{ width: shut ? 28 : 50, height: 21, justifyContent: 'center' }}>
+          <Icon
+            name={permission ? 'Hand' : 'TriangleAlert'}
+            size={16}
+            color={permission ? his?.fill : colors.statusDanger}
+          />
+        </View>
+      }
+      title={title}
       quiet={on}
-      under={[!on && here]}
-      reason={!on && <Reason icon={row.why === 'permission' ? 'Hand' : 'TriangleAlert'} text={whyOf(row, say)} />}
-      bits={on ? [say('wentOn'), unit && name] : stoppedBits(row, name, work.at, say)}
+      under={[!on && !go && here]}
+      bits={on ? [say('wentOn'), row.unit && name] : bits}
       act={
         go && (
           <IconButton
             act="talk"
             testID={`work-chat-${row.id}`}
             onPress={go}
-            look={lead ? 'lead' : 'end'}
-            word={say('goTo', { name })}
-            short={say('goToShort')}
+            look={lead || shut ? 'lead' : 'end'}
+            word={allow ? say('goAllow') : say('goTo', { name })}
+            short={say(allow ? 'goAllow' : 'goToShort')}
           />
         )
       }
       beside={on && <Icon name="Check" size={16} color={colors.foregroundMuted} />}
-      pop={!on && unit ? { kind: 'work', id: unit.id } : undefined}
-      onPress={unit ? undefined : go}
+      pop={!on && piece ? { kind: 'work', id: piece.id } : undefined}
+      onPress={row.unit ? undefined : go}
     />
   );
 }

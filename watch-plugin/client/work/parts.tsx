@@ -61,6 +61,8 @@ export type Screen = {
   wide: boolean;
   width?: number;
   shut?: boolean;
+  covered?: boolean;
+  drawer?: boolean;
   timeline?: boolean;
   incomplete?: boolean;
   // Paseo's narrow layout: nothing hovers there, and a pop-up is a sheet.

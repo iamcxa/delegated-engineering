@@ -352,7 +352,7 @@ export function PopUp({
     </Modal>
   );
 }
-function sheetKeys(e: React.KeyboardEvent<HTMLElement>, close: () => void) {
+export function sheetKeys(e: React.KeyboardEvent<HTMLElement>, close: () => void) {
   if (e.key === 'Escape') {
     e.stopPropagation();
     e.preventDefault();
@@ -362,10 +362,10 @@ function sheetKeys(e: React.KeyboardEvent<HTMLElement>, close: () => void) {
   if (e.key !== 'Tab') return;
   const targets = Array.from(
     e.currentTarget.querySelectorAll<HTMLElement>('[tabindex="0"],textarea,input,button'),
-  ).filter(el => el.offsetHeight && !el.hasAttribute('disabled'));
+  ).filter(el => el.offsetHeight && el.tabIndex >= 0 && !el.hasAttribute('disabled'));
   const first = targets[0],
     last = targets.at(-1);
-  if (e.target === (e.shiftKey ? first : last)) {
+  if (!first || e.target === e.currentTarget || e.target === (e.shiftKey ? first : last)) {
     e.preventDefault();
     (e.shiftKey ? last : first)?.focus();
   }

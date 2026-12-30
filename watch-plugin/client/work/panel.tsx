@@ -8,7 +8,7 @@ import { IconButton } from './acts.tsx';
 import { MapLine } from './everyone.tsx';
 import { Held } from './held.tsx';
 import { HintSurface } from './hints.tsx';
-import { clock } from './model.ts';
+import { clock, timeOf, sameDay } from './model.ts';
 import { useOpenAgent } from './open-agent.ts';
 import { ScreenProvider, Press, Words, useScreen, type Screen } from './parts.tsx';
 import { Aside } from './popups.tsx';
@@ -33,7 +33,7 @@ function Retry({ retry }: { retry: () => void }) {
     <IconButton
       testID="work-retry"
       act="retry"
-      look="small"
+      look="end"
       word={say('againRead')}
       short={say('againRead')}
       onPress={retry}
@@ -45,7 +45,7 @@ function Notice({ retry, talks }: { retry?: () => void; talks?: Talks }) {
   const [more, set] = useState(false);
   const failed = [...work.failed, ...(talks?.why === null ? talks.failed : [])];
   const messages = [
-    retry && say('oldSince', { time: clock(work.at) }),
+    retry && say('oldSince', { time: !sameDay(work.at, new Date().toISOString()) ? clock(work.at) : timeOf(work.at) }),
     !work.boards.agents_read && say('agentsUnread'),
     failed.length > 0 && say('partly', { names: failed.join(', ') }),
     talks?.why && say('talksUnread'),
@@ -62,7 +62,8 @@ function Notice({ retry, talks }: { retry?: () => void; talks?: Talks }) {
         backgroundColor: colors.surface1,
       }}
     >
-      <Words style={{ flex: 1 }} tone="warning" as="small">
+      <Icon name="TriangleAlert" size={16} color={colors.statusWarning} />
+      <Words style={{ flex: 1 }} as="note">
         {more ? messages.join('\n') : messages[0]}
       </Words>
       {retry && <Retry retry={retry} />}
@@ -80,6 +81,7 @@ function Filter({ setOff }: { setOff: (v: boolean) => void }) {
   const whose = mine ? place.whose : place.kind === 'all' ? place.back : undefined;
   const name = whose && namedOf(work, whose, say).name;
   const only = say('onlyName', { name: name ?? '' });
+  if (place.kind === 'all' && place.missing) return null;
   if (!name && !mine) return <Words as="note">{say('seeAll')}</Words>;
   return (
     <IconButton
@@ -161,22 +163,15 @@ function Pages({
   children: ReactNode;
   retry?: () => void;
 }) {
-  const { place, say, wide, line, off } = useScreen();
+  const { place, say, wide, line, off, incomplete } = useScreen();
   const [height, set] = useState(800);
   const all = useCounts();
   const counts = alone ? all : [];
   const missing = place.kind === 'all' && place.missing;
   const talks = useTalks(20, !missing);
   const name = say('onlyClear');
-  if (missing)
-    return (
-      <View style={{ padding: 20, alignItems: 'flex-start' }}>
-        <Words>{say('agentEmpty')}</Words>
-        <IconButton testID="work-agents" act="all" word={name} short={name} onPress={() => setOff(true)} />
-      </View>
-    );
   return (
-    <>
+    <View style={{ flex: 1 }} onLayout={e => set(e.nativeEvent.layout.height)}>
       <Notice retry={retry} talks={talks} />
       <Header setOff={setOff}>{children}</Header>
       <Sight
@@ -184,7 +179,7 @@ function Pages({
         style={{ flex: 1 }}
         foot={out => <FootRows counts={counts} out={out} style={{ paddingHorizontal: 12 }} />}
       >
-        <View style={{ flex: 1 }} onLayout={e => set(e.nativeEvent.layout.height)}>
+        <View style={{ flex: 1 }}>
           <ScrollView
             key={line[0] + String(off)}
             testID="work-scroll"
@@ -198,14 +193,23 @@ function Pages({
               paddingBottom: 38,
             }}
           >
-            <ProgressPart />
-            <TimelinePart place={place} />
-            {place.kind === 'all' && <MapLine />}
+            {missing ? (
+              <View style={{ alignItems: 'flex-start' }}>
+                {!incomplete && <Words>{say('agentEmpty')}</Words>}
+                <IconButton testID="work-agents" act="all" word={name} short={name} onPress={() => setOff(true)} />
+              </View>
+            ) : (
+              <>
+                <ProgressPart />
+                <TimelinePart place={place} />
+                {place.kind === 'all' && <MapLine />}
+              </>
+            )}
           </ScrollView>
           <WaitingCard height={height} />
         </View>
       </Sight>
-    </>
+    </View>
   );
 }
 function usePlace(
@@ -249,7 +253,8 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
   const status = query.isError ? 'failed' : query.data ? 'noProject' : 'loading';
   const wide = width > 440;
   const told = {
-    old,
+    old: old ?? (query.isError ? work?.at : undefined),
+    covered: stack.length > 0,
     colors,
     say,
     chinese,
@@ -302,8 +307,8 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
         </Held>
       ) : (
         <ScreenProvider value={{ ...told, work: nothing, place: { kind: 'all', missing: false } }}>
-          <View style={{ padding: 24 }}>
-            <Words tone="muted">{say(status)}</Words>
+          <View style={{ padding: 24, alignItems: 'flex-start' }}>
+            <Words tone="soft">{say(status)}</Words>
             {query.isError && <Retry retry={() => void query.refetch()} />}
             {query.isError && (
               <Words as="small" tone="muted" style={{ marginTop: 6 }}>

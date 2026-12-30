@@ -310,7 +310,7 @@ test('all rows are reachable, conversations open for stops and reports open the 
   const first = cardRows();
   assert.deepEqual(
     first.map(r => r.id || r.text || r.title),
-    ['x', 'T3', 'T2', 'T1'],
+    [zh('permissionWhy'), zh('errorWhy'), 'T2', 'T1'],
   );
   assert.ok(first[2].bits?.includes(`reply ${first[2].pop?.id}`));
   first[0].onPress?.();
@@ -338,7 +338,7 @@ test('a program can mark work signed by an agent without speaking for it', async
   }
 });
 
-test('both kinds of whole work put the step in the small line', async () => {
+test('a permission names the piece below the request and a block names its step', async () => {
   const work = workOf({
     purposes: [
       purposeOf('Bread', [stepOf('working', { id: 'T1', title: 'Mix', by: 'a' })]),
@@ -352,12 +352,12 @@ test('both kinds of whole work put the step in the small line', async () => {
     assert.deepEqual(
       rows.map(row => [row.id, row.title]),
       [
-        [whole, 'Bread'],
+        [undefined, say('permissionWhy')],
         [whole, 'Cake'],
       ],
     );
     const step = say === zh ? '步驟' : 'Step';
-    assert.ok(rows[0].bits?.includes(`${step} T1 Mix`));
+    assert.ok(rows[0].bits?.includes('Bread'));
     assert.ok(rows[1].bits?.includes(`${step} T2 Bake`));
   }
 });
@@ -483,7 +483,7 @@ test('a permission and a separate recorded block on the same work both stand', a
   const { cardRows, blocks } = await rowFixture(twoSteps('b', 'stuck'), [stop('a')]);
   assert.equal(blocks.count, 2);
   assert.deepEqual(
-    cardRows().map(row => row.reason?.props.text),
+    cardRows().map(row => row.reason?.props.text ?? row.title),
     ['在等你允許它動手', '「No heat」'],
   );
 });
@@ -503,9 +503,9 @@ test('an escalated stop gives the request and both titles, never a seat', async 
     const parent = { name: 'Bakery', detail: 'Read the oven log', failed: true };
     const { cardRows } = await rowFixture(work, [{ ...stop('a'), name: 'Oven', parent }], say);
     const [row] = cardRows();
-    assert.match(row.title ?? '', /Oven/);
+    assert.ok(row.bits?.includes('Oven'));
     assert.match(row.bits?.join(' ') ?? '', /Bakery/);
-    assert.match(row.reason?.props.text ?? '', /Read the oven log/);
+    assert.match(row.title ?? '', /Read the oven log/);
     assert.match(row.bits?.join(' ') ?? '', say === zh ? /無法通知/ : /could not notify/i);
   }
 });
@@ -553,12 +553,12 @@ test('a worker asks in plain words with the command in the small line only as a 
       (
         await rowFixture(workOf({}), [{ ...stop('a'), name: 'Oven', parent: { ...parent, ...extra } }], say)
       ).cardRows()[0];
-    assert.equal((await row({ detail: 'Read the oven log' })).reason?.props.text, 'Read the oven log');
+    assert.equal((await row({ detail: 'Read the oven log' })).title, 'Read the oven log');
     const command = await row({ command: 'ls cakes' });
-    assert.equal(command.reason?.props.text, say === zh ? '想執行一個指令' : 'Wants to run a command');
+    assert.equal(command.title, say === zh ? '想執行一個指令' : 'Wants to run a command');
     assert.ok(command.bits?.includes('ls cakes'));
     assert.equal(
-      (await row({})).reason?.props.text,
+      (await row({})).title,
       say === zh ? 'Oven 要權限，沒有說要做什麼' : 'Oven wants permission but did not say what for',
     );
   }
@@ -743,9 +743,9 @@ test('an untitled worker uses its registered name on both the card and the page,
   const { calledOf } = await import('../client/work/model.ts');
   const work = workOf({ people: { a: { name: null, seat: 'bake' } } }, { names: { bake: 'Bakery' } });
   const { cardRows } = await rowFixture(work, [{ ...stop('a'), name: null }]);
-  assert.deepEqual([cardRows()[0].title, calledOf(work, 'a', zh)], ['Bakery', 'Bakery']);
+  assert.deepEqual([cardRows()[0].bits?.[0], calledOf(work, 'a', zh)], ['Bakery', 'Bakery']);
   delete work.names.bake;
-  assert.equal(cardRows()[0].title, zh('unnamed'));
+  assert.equal(cardRows()[0].bits?.[0], zh('unnamed'));
 });
 
 for (const [state, say, said] of [

@@ -188,7 +188,13 @@ async function conversationPanel(chinese: boolean) {
     held = { ...held, screen: { ...held.screen, popped, width: inline ? 580 : undefined } };
     const stopped = StoppedRow({ row: { id: agent, why: 'error', since: work.at } }).props;
     const button = ChatButton({ by: agent, word: 'Open', testID: 'chat' }).props;
-    return { who: Who({ by: agent }).props, other: Who({ by: helper }).props, stopped, button };
+    return {
+      asker: Who({ by: agent, as: 'askedByName' }).props,
+      who: Who({ by: agent }).props,
+      other: Who({ by: helper }).props,
+      stopped,
+      button,
+    };
   };
   return { show, actions };
 }
@@ -232,4 +238,13 @@ test('a sheet leaves the conversation visible and a window covering it can step 
   who.go.press();
   assert.deepEqual(actions, ['aside', agent]);
   assert.equal(show('chat').who.go, undefined);
+});
+
+test('the asker is beside the pane only with a visible chat, never under a pill, phone or file', async () => {
+  const { show } = await conversationPanel(false);
+  assert.equal(show('chat', false, true).asker.after, '\u00a0· This conversation');
+  for (const { asker } of [show('chat', false, true, false), show('chat', true, true), show('file', false, true)]) {
+    assert.equal(asker.after, '\u00a0· This chat');
+    assert.equal(asker.go, undefined);
+  }
 });

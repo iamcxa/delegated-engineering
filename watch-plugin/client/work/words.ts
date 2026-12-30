@@ -1,6 +1,9 @@
 import { defineTranslations } from '@getpaseo/plugin/client';
 
 const chinese = {
+  goAllow: '去按允許',
+  handling: '{{name}}在處理，還不用你',
+  thisChat: '就是這個對話',
   goalPrefix: '為了 {{goal}}',
   flowBuild: '製作',
   flowVerify: '檢查',
@@ -211,7 +214,7 @@ const chinese = {
   parentUncertain: '派工的代理「{{name}}」可能沒收到通知',
   parentFailed: '無法通知派工的代理「{{name}}」',
   stopDetail: '{{why}}：{{detail}}',
-  blockedFor: '卡了 {{time}}',
+  blockedFor: '卡住 {{time}}',
   hands: '沒有要你回答的問題，上面有 {{count}} 件要你動手',
   stuckIn: '{{count}} 步卡住，最久 {{time}}',
   thatIsStuck: '它卡住了',
@@ -221,7 +224,7 @@ const chinese = {
   pillOthers: '{{count}} 題是其他代理問的',
   pillOpen: '打開 {{id}} 來回答',
   pillSays: '{{says}}。按一下：{{does}}',
-  haltError: '出錯了',
+  haltError: '出錯停了',
   halted: '還有 {{count}} 件卡住',
   wentOn: '接著做了',
   openPiece: '打開工作 {{id}}',
@@ -233,7 +236,7 @@ const chinese = {
   ago: '{{time}}前',
   justNow: '剛剛',
   stageTook: '花了 {{time}}',
-  oldSince: '從 {{time}} 起讀不到新的紀錄，下面是那時的樣子',
+  oldSince: '讀不到新的紀錄，下面是 {{time}} 的',
   working: '進行中',
   queued: '在等別件',
   todo: '還沒開始',
@@ -622,6 +625,9 @@ const chinese = {
 };
 type Words = Record<keyof typeof chinese, string>;
 const english: Words = {
+  goAllow: 'Go to Allow',
+  handling: '{{name}} is handling it. No action needed',
+  thisChat: 'This chat',
   goalPrefix: 'For {{goal}}',
   flowBuild: 'Build',
   flowVerify: 'Check',
@@ -857,7 +863,7 @@ const english: Words = {
   ago: '{{time}} ago',
   justNow: 'just now',
   stageTook: 'took {{time}}',
-  oldSince: 'No new records since {{time}}; this is how it stood then',
+  oldSince: 'Cannot read new records. Showing {{time}}.',
   working: 'In progress',
   queued: 'Waits for another',
   todo: 'Not started',

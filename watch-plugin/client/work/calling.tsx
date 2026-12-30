@@ -65,13 +65,8 @@ export const jumps = moves.jumps;
 
 export function CallingCount({ count, fresh }: { count: number; fresh: boolean }) {
   const calm = useCalm();
-  if (!count) {
-    return (
-      <Words tone="muted" style={{ fontSize: 18, lineHeight: 28 }}>
-        0
-      </Words>
-    );
-  }
+  const { incomplete } = useScreen();
+  if (!count) return incomplete ? null : <Words bold>0</Words>;
   const pill = { minWidth: 24, height: 24, paddingHorizontal: 7, borderRadius: 12, alignItems: 'center' } as const;
   return (
     <View style={[{ ...pill, backgroundColor: his.fill }, fresh && !calm && moves.jumps]}>

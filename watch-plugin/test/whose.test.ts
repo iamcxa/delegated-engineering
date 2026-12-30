@@ -200,3 +200,24 @@ test('the open agent is read from the tab, also for a helper inside it, and not 
   assert.equal(tab('other/panel', { agentId: worker }), undefined);
   assert.equal(agentOf(undefined), undefined);
 });
+
+test('an unsigned parent still sees a worker question and a worker stop', () => {
+  const agents = { [worker]: maker({ parent: agent }) };
+  const asked = whoseOf(
+    workOf({ agents, questions: [wait('mine', { by: worker }), wait('other', { by: stranger })] }),
+    agent,
+  );
+  assert.ok(asked.kind === 'own');
+  assert.deepEqual(ids(asked.waiting), ['mine']);
+  const halted = whoseOf(workOf({}), agent, undefined, [
+    {
+      id: worker,
+      name: null,
+      since: at(1),
+      why: 'permission',
+      workspaceId: workspace,
+      parent: { id: agent, name: null, detail: '', failed: false },
+    },
+  ]);
+  assert.ok(halted.kind === 'own' && halted.workers?.has(worker));
+});

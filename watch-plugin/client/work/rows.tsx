@@ -43,16 +43,22 @@ export function Small({
 }
 
 // The number a thing is known by, in one column wherever such things stand. Something without one leaves its room.
-const column = { width: 40, flexShrink: 0, alignSelf: 'flex-start' } as const;
+const column = { width: 50, flexShrink: 0, alignSelf: 'flex-start' } as const;
 // `broad`: a word stands before it.
 export function Numeral({ id, tone = 'muted', broad }: { id: string; tone?: Tone; broad?: boolean }) {
-  const { shut } = useScreen();
+  const { shut, timeline } = useScreen();
   return (
     <Words
       as="note"
       bold
       tone={tone}
-      style={{ ...column, width: broad ? 66 : shut ? 28 : column.width, lineHeight: 21, fontVariant: ['tabular-nums'] }}
+      style={{
+        ...column,
+        width: broad ? 66 : shut ? 28 : timeline ? 28 : column.width,
+        alignSelf: shut ? 'center' : 'flex-start',
+        lineHeight: 21,
+        fontVariant: ['tabular-nums'],
+      }}
     >
       {id}
     </Words>
@@ -157,6 +163,7 @@ export function Row({
   const end = act || (press && !beside && <Goes does={does} to={to} />);
   // Words at the end take the room of the title in a narrow pane, so they stand under it there.
   const below = endBelow(screen, drawer) && Boolean(act ?? does);
+
   const body = (
     <>
       {lead ?? (id !== undefined && <Numeral id={id} tone={tone} broad={broad} />)}
@@ -179,7 +186,7 @@ export function Row({
         style={[
           rowStyle,
           timeline && timelineStyle(wide),
-          drawerStyle(drawer, phone),
+          drawerStyle(drawer, phone, shut),
           lit,
           !!beside && { flex: 1, minWidth: 0, marginRight: 0 },
         ]}
@@ -195,8 +202,13 @@ function Beside({ children }: { children: ReactNode }) {
   if (!children || !timeline) return children;
   return <View style={{ position: 'absolute', top: 23, right: -6 }}>{children}</View>;
 }
-const drawerStyle = (drawer: number | undefined, phone: boolean) =>
-  drawer !== undefined && { paddingVertical: 4, minHeight: phone ? 52 : 47 };
+const drawerStyle = (drawer: number | undefined, phone: boolean, shut?: boolean): ViewStyle | false =>
+  drawer !== undefined && {
+    paddingVertical: shut ? 0 : 4,
+    minHeight: shut ? (phone ? 48 : 40) : phone ? 52 : 47,
+    alignItems: shut ? 'center' : undefined,
+    gap: shut ? 6 : 10,
+  };
 function Ground({
   testID,
   press,
@@ -223,6 +235,14 @@ function Ground({
   );
 }
 // The small lines under the title of a row.
+export function MoreQuestions({ count = 0 }: { count?: number }) {
+  const { say } = useScreen();
+  return count > 1 ? (
+    <Words as="small" tone="muted" lines={1}>
+      {say('moreQuestions', { count: count - 1 })}
+    </Words>
+  ) : null;
+}
 function Lines({
   drawer,
   bits,
@@ -236,13 +256,8 @@ function Lines({
   sign?: ReactNode;
   under: (string | false | null | undefined)[];
 }) {
-  const { popped, timeline, shut, say } = useScreen();
-  if (shut && drawer !== undefined)
-    return drawer > 1 ? (
-      <Words as="small" tone="muted">
-        {say('moreQuestions', { count: drawer - 1 })}
-      </Words>
-    ) : null;
+  const { popped, timeline, shut } = useScreen();
+  if (shut && drawer !== undefined) return <MoreQuestions count={drawer} />;
   const lines = popped && timeline ? 2 : 1;
   return (
     <>

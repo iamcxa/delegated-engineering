@@ -3,7 +3,7 @@ import { Pressable, View, type ViewStyle } from 'react-native';
 import { Icon, copyText } from '@getpaseo/plugin/client/ui';
 import { Drain } from './drain.tsx';
 import { useHint, type Side } from './hints.tsx';
-import { Words, his, softGround, useScreen, type Tone } from './parts.tsx';
+import { Words, his, isDark, softGround, useScreen, type Tone } from './parts.tsx';
 import type { Word } from './words.ts';
 
 // Every action has one icon, wherever it stands.
@@ -78,13 +78,13 @@ const onPhone = {
 const isHis = (look: Look) => look === 'main' || look === 'lead';
 
 function useGround(look: Look, off?: boolean): ViewStyle {
-  const { colors, phone } = useScreen();
+  const { colors, phone, drawer } = useScreen();
   return {
     ...middle,
     ...(phone ? onPhone : wide)[look],
     ...(isHis(look) && { backgroundColor: off ? softGround(colors) : his.fill }),
     ...(look === 'row' && { backgroundColor: colors.surface0 }),
-    ...(look === 'end' && { backgroundColor: softGround(colors) }),
+    ...(look === 'end' && { backgroundColor: drawer && !isDark(colors.surface0) ? '#fff' : softGround(colors) }),
   };
 }
 
@@ -109,7 +109,7 @@ function Face(props: { act?: Act; look: Look; short: string; tone?: Tone; alone?
       {!alone && (
         <Words
           as={look === 'main' ? 'body' : 'note'}
-          tone={tone ?? 'soft'}
+          tone={tone ?? (look === 'end' ? 'plain' : 'soft')}
           bold={own || look === 'row' || look === 'end'}
           lines={1}
           style={{ flexShrink: 1, ...(own && (off ? { opacity: 0.5 } : { color, opacity: 1 })) }}
@@ -156,7 +156,7 @@ export function IconButton({
 }) {
   const { colors, phone } = useScreen();
   const [over, setOver] = useState(false);
-  const bare = alone && !phone;
+  const bare = alone;
   const told = phone || (!bare && word === short) ? undefined : word;
   const { ref: button, onHoverIn, onHoverOut, ...focus } = useHint({ word: told, side });
   const ground = useGround(look, off);
@@ -184,7 +184,7 @@ export function IconButton({
       }}
       {...focus}
       style={{
-        ...{ flexShrink: bare ? 0 : 1, opacity: off && !isHis(look) ? 0.4 : 1 },
+        ...{ flexShrink: bare ? 0 : 1, opacity: off && !isHis(look) ? 0.5 : 1 },
         ...ground,
         ...(bare && ({ width: ground.height, paddingHorizontal: 0 } as ViewStyle)),
         ...(until && { backgroundColor: colors.surface2, overflow: 'hidden' as const }),

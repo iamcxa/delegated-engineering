@@ -8,7 +8,7 @@ import { Folds } from './drain.tsx';
 import { useShow } from './frame.tsx';
 import { calledOf, recordIn } from './model.ts';
 import { Press, Words, useScreen } from './parts.tsx';
-import { Name, Numeral, Small, rowStyle, type Bit } from './rows.tsx';
+import { Name, Numeral, Small, MoreQuestions, rowStyle, type Bit } from './rows.tsx';
 import { useStand } from './sight.tsx';
 import { asItIs } from './whose.ts';
 
@@ -57,7 +57,7 @@ export function Counting({
   style?: ViewStyle;
   testID: string;
 }) {
-  const { say } = useScreen();
+  const { say, shut } = useScreen();
   const stand = useStand(name);
   const soon = { text: say('inSeconds', { count: holdFor / 1000 }), tone: 'plain' as const };
   const { until, over } = useEnd(counts ?? { left: 0 });
@@ -65,7 +65,7 @@ export function Counting({
   const button = running && (
     <IconButton
       act="undo"
-      look="row"
+      look={shut ? 'lead' : 'row'}
       side="left"
       testID={`${testID}-back`}
       word={back.word}
@@ -162,8 +162,18 @@ function useTold() {
 
 // The row of a question while something is to be said of the answer he gave: the same in every list, on the page of the
 // question (`alone`) and at the foot.
-export function AnswerRow({ question, alone, onPress }: { question: Question; alone?: boolean; onPress?: () => void }) {
-  const { popped, say, work } = useScreen();
+export function AnswerRow({
+  question,
+  alone,
+  onPress,
+  drawer,
+}: {
+  question: Question;
+  drawer?: number;
+  alone?: boolean;
+  onPress?: () => void;
+}) {
+  const { popped, say, work, shut } = useScreen();
   const { leftOf, takeBack } = useAnswering();
   const { given, ways } = useWayOf()(question);
   const told = useTold();
@@ -188,6 +198,9 @@ export function AnswerRow({ question, alone, onPress }: { question: Question; al
     go();
   };
   const back = { word: say('takeBackOne', { id }), press };
+  const subtitle = (soon: Bit) =>
+    shut ? <MoreQuestions count={drawer} /> : <Small bits={bits(soon)} lines={popped || over ? 2 : 1} />;
+  const lines = shut ? 1 : popped ? undefined : 3;
   return (
     <Counting
       testID={`work-count-${id}`}
@@ -201,14 +214,8 @@ export function AnswerRow({ question, alone, onPress }: { question: Question; al
             <Small as="note" bits={bits(soon)} />
           </View>
         ) : (
-          <NumberedLine
-            id={id}
-            title={title ?? text ?? id}
-            waits={over && !held}
-            lines={popped ? undefined : 3}
-            onPress={onPress ?? go}
-          >
-            <Small bits={bits(soon)} lines={popped || over ? 2 : 1} />
+          <NumberedLine id={id} title={title ?? text ?? id} waits={over && !held} lines={lines} onPress={onPress ?? go}>
+            {subtitle(soon)}
           </NumberedLine>
         )
       }

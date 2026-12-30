@@ -85,6 +85,8 @@ export function useResting(hostId: string, workspaceId: string) {
   };
   return {
     ...clock,
+    failed: query.isError,
+    loading: !data && !query.isError,
     here,
     lost,
     notice:

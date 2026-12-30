@@ -34,11 +34,10 @@ export function RestLine({ rows, shut }: { rows: Later[]; shut?: boolean }) {
       hover={colors.surface2}
       style={{
         flexDirection: 'row',
-        alignSelf: 'flex-start',
+        alignSelf: shut ? 'center' : 'flex-start',
         alignItems: 'center',
         gap: 6,
-
-        paddingHorizontal: 8,
+        paddingHorizontal: shut ? 0 : 8,
         borderRadius: 9,
         minHeight: phone ? 44 : 32,
       }}

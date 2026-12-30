@@ -103,8 +103,9 @@ function Absent({ by, gone }: { by: string | null; gone: string }) {
 export function useConversation(by?: string | null) {
   const { beside, width, popped, say } = useScreen();
   const { openAgent } = useAnswering();
-  if ((!popped || width !== undefined) && by && by === beside) return { here: say('chatBeside') };
-  return { press: by && openAgent ? () => openAgent(by) : undefined };
+  const reveal = by && openAgent ? () => openAgent(by) : undefined;
+  if ((!popped || width !== undefined) && by && by === beside) return { here: say('chatBeside'), reveal };
+  return { press: reveal, reveal };
 }
 
 type ChatAction = { by: string | null; word: string; testID: string; short?: string; side?: Side };
@@ -123,7 +124,7 @@ export function ChatButton({ by, ...action }: ChatAction) {
 const hole = '\u0000';
 // A press on the name opens the conversation when the agent is still there.
 export function Who({ by, gone, as, style }: { by: string | null; gone: string; as?: Word; style?: ViewStyle }) {
-  const { say, work, conversation } = useScreen();
+  const { say, work, conversation, phone } = useScreen();
   const { here, press } = useConversation(by);
   const found = whoOf(work, by);
   if (!by || !work.boards.agents[by]) return <Absent by={by} gone={gone} />;
@@ -133,8 +134,8 @@ export function Who({ by, gone, as, style }: { by: string | null; gone: string; 
   const kept = (text: string) => text.replace(/^ | $/g, '\u00a0');
   const words = { before: kept(before), name, after: kept(after) };
   // Let the whole attribution yield space to the longer sentence, including in English.
-  if (as === 'askedByName' && by === conversation)
-    return <Mild mark="agent" name={words.before + name + words.after} after={` · ${say('chatBeside')}`} />;
+  if (!here && by === conversation && (as === 'askedByName' || (as && phone)))
+    return <Mild mark="agent" name={words.before + name + words.after} after={`\u00a0· ${say('thisChat')}`} />;
   if (here) return <Mild mark="agent" name={words.before + name + words.after} after={`\u00a0· ${here}`} />;
   if (!press) return <Mild mark="agent" {...words} style={style} />;
   const go = {
@@ -146,14 +147,14 @@ export function Who({ by, gone, as, style }: { by: string | null; gone: string; 
 }
 
 export function Quiet({ children, wrap }: { children: ReactNode; wrap?: boolean }) {
-  const { phone, wide } = useScreen();
+  const { phone } = useScreen();
   return (
     <View
       testID="work-quiet"
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        flexWrap: (!wide || phone) && wrap ? 'wrap' : 'nowrap',
+        flexWrap: wrap ? 'wrap' : 'nowrap',
         gap: phone ? 6 : 8,
         marginTop: 8,
         marginLeft: -2,

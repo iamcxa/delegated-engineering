@@ -128,7 +128,7 @@ export function useStepStands() {
     const stop = halted?.get(step);
     if (stop)
       return {
-        state: loud(say('stuck'), 'danger'),
+        state: loud(say(haltWord[stop.why]), stop.why === 'permission' ? 'his' : 'danger'),
         who: called(stop.id),
         when: ago(stop.since, work.at, say),
         more: [whyOf(stop, say), stop.parent?.command],
@@ -192,6 +192,11 @@ export function usePieceStands() {
     state === 'needs' || state === 'asking'
       ? steps.find(row => row.needs && !isOver(row.state))
       : steps.find(row => (state === 'halted' ? isHalted(row, halted) : lead[state]?.includes(row.state)));
+  const stopped = (stop: Stopped | undefined, who: Stands['who']): Stands => ({
+    state: { text: say(stop ? haltWord[stop.why] : 'stuck'), tone: stop?.why === 'permission' ? 'his' : 'danger' },
+    who,
+    more: [],
+  });
   const standing = (piece: Piece): Stands => {
     const { state, steps, unit } = piece;
     const { board } = unit.row;
@@ -199,7 +204,11 @@ export function usePieceStands() {
     if (state === 'resting') return resting(steps, who) ?? { state: say('waiting'), who, more: [] };
     const there = signersOf(unit.row).signers.some(by => work.boards.agents[by]);
     const step = leadingStep(piece);
-    if (state === 'halted' && !step) return { state: { text: say('stuck'), tone: 'danger' }, who, more: [] };
+    if (state === 'halted' && !step)
+      return stopped(
+        agents.find(a => a.unit?.id === unit.id),
+        who,
+      );
     if (step) return stepStands(board, step);
     const { held, stuck } = movesOf(steps, asks);
     const asked = askedBy(steps, asks);
@@ -211,7 +220,7 @@ export function usePieceStands() {
     return {
       moving: (): Stands => ({
         ...{ state: say('working'), who },
-        more: [time && { text: say('stuckIn', { count: held, time }), tone: 'danger' as const }, waits, doing(piece)],
+        more: [time && { text: say('stuckIn', { count: held, time }), tone: 'danger' as const }, doing(piece)],
       }),
       his: (): Stands => ({ state: waits, who, when: since ? ago(since, work.at, say) : undefined, more: [] }),
       lost: (): Stands => ({
@@ -248,7 +257,7 @@ export function usePieceStands() {
 export function signOf(state: State | Step['state'], size = 12): ReactNode {
   const marks: Partial<Record<State | Step['state'], Step['state']>> = {
     ...{ moving: 'working', working: 'working', stuck: 'stuck', his: 'waiting', lost: 'waiting', waiting: 'waiting' },
-    ...{ needs: 'waiting', halted: 'stuck' },
+    ...{ needs: 'waiting', halted: 'waiting' },
   };
   const mark = marks[state];
   if (mark) return <Pulse state={mark} size={size} />;
