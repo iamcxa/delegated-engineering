@@ -179,7 +179,7 @@ def grouped(rows, files):
     return groups, copies
 
 def new_faults(old, new):
-    # see docs/adr/0029-refuse-new-code-faults.md
+    # see docs/adr/0030-refuse-new-code-faults.md
     for (rule, symbol), rows in sorted(new.items()):
         before = sorted(old.get((rule, symbol), ()), reverse=True)
         for limit in (4, 3, 2, 1):

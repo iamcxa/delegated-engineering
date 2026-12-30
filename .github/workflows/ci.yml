@@ -60,7 +60,7 @@ jobs:
           bin/de check code "$range_base..$HEAD_SHA"
   tests:
     name: Learning measure tests
-    # See docs/adr/0029-refuse-new-code-faults.md.
+    # See docs/adr/0030-refuse-new-code-faults.md.
     needs: [unit, code]
     if: always() && !cancelled()
     runs-on: ubuntu-latest
