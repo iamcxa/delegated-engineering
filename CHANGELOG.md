@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.18.0](https://github.com/iamcxa/delegated-engineering/compare/v0.17.0...v0.18.0) (2026-12-30)
+
+
+### Features
+
+* **design:** an icon stands with its word ([#421](https://github.com/iamcxa/delegated-engineering/issues/421)) ([5ba9a28](https://github.com/iamcxa/delegated-engineering/commit/5ba9a28904984d25ed4a96a30f23c86b7572156c))
+* **design:** an icon that a new reader misses shows its word ([#417](https://github.com/iamcxa/delegated-engineering/issues/417)) ([092dc68](https://github.com/iamcxa/delegated-engineering/commit/092dc68080bcc317e86f9ee7640233924214f5f1))
+* **fleet:** progress says who did a thing and what a step needs ([#432](https://github.com/iamcxa/delegated-engineering/issues/432)) ([a88e686](https://github.com/iamcxa/delegated-engineering/commit/a88e686749f046d794bfb209f3eb49472580685f))
+* install.sh installs for Claude Code, Codex, or both ([#423](https://github.com/iamcxa/delegated-engineering/issues/423)) ([406fa16](https://github.com/iamcxa/delegated-engineering/commit/406fa160e3817a6c85b302ef9ba4667fe66256a6))
+* **paseo-plugin:** pictures open large, actions are icons, and each block opens its step ([#419](https://github.com/iamcxa/delegated-engineering/issues/419)) ([8ceeb3c](https://github.com/iamcxa/delegated-engineering/commit/8ceeb3c7bfbfcb066f015f9af81e88e5772cbe6b))
+* **paseo-plugin:** the DE panel is called Bridge, with its course, equal headings and numbered talks ([#427](https://github.com/iamcxa/delegated-engineering/issues/427)) ([2f7bbbf](https://github.com/iamcxa/delegated-engineering/commit/2f7bbbf805bd1838b0ea0b713be1ed5fd261ca14))
+* **product-map:** add a goal or a bet on the whiteboard, and take a card away again ([#420](https://github.com/iamcxa/delegated-engineering/issues/420)) ([fd21671](https://github.com/iamcxa/delegated-engineering/commit/fd21671058189acfeff4e28a7c97ca34f6aea764))
+* **product-map:** an agent can ask what is selected on the open page ([#425](https://github.com/iamcxa/delegated-engineering/issues/425)) ([a0c40ba](https://github.com/iamcxa/delegated-engineering/commit/a0c40ba0ab3fc002e687c75c008ad5a1c319021d))
+* **product-map:** ask about a card on the board ([#429](https://github.com/iamcxa/delegated-engineering/issues/429)) ([419b0ec](https://github.com/iamcxa/delegated-engineering/commit/419b0ec34d60302b213e688129b7832853ee5e40))
+* **product-map:** blueprint walk finds the steps a plan forgot ([#422](https://github.com/iamcxa/delegated-engineering/issues/422)) ([8be1ed3](https://github.com/iamcxa/delegated-engineering/commit/8be1ed34fda7f0d3cd1c112c501e5f9a7df30f0e))
+
+
+### Bug Fixes
+
+* a question he writes back on stays among those that wait for him ([#424](https://github.com/iamcxa/delegated-engineering/issues/424)) ([f53254b](https://github.com/iamcxa/delegated-engineering/commit/f53254bc57d0e8e5d248aba5a2d28e0a00f2dcb7))
+* install.sh names a missing tool, retries Codex's clone timeout once, and says what to do next ([#426](https://github.com/iamcxa/delegated-engineering/issues/426)) ([92c7dc6](https://github.com/iamcxa/delegated-engineering/commit/92c7dc6297969d834c91d4e468546df536633dfa))
+* **paseo-plugin:** the panel is called Bridge in Chinese too ([#433](https://github.com/iamcxa/delegated-engineering/issues/433)) ([df122ec](https://github.com/iamcxa/delegated-engineering/commit/df122ec7f83412c2605630e5f6ecd7cd9b48707e))
+* **product-map:** blueprint names a sandbox that blocks the connection ([#430](https://github.com/iamcxa/delegated-engineering/issues/430)) ([f70bbba](https://github.com/iamcxa/delegated-engineering/commit/f70bbba8ec5053c2c60829784c3c36673eeadb2f))
+
 ## [0.17.0](https://github.com/iamcxa/delegated-engineering/compare/v0.16.0...v0.17.0) (2026-12-28)
 
 
