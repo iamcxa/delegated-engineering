@@ -11,7 +11,8 @@ export const talk = z.object({
   settled: text,
   said: z.string(),
   answer: text,
-  state: z.enum(['asking', 'answered', 'chat', 'failed', 'withdrawn']),
+  // `unsure`: asked, and nobody knows whether it arrived. The panel gives it; the command says `asking` with an `error`.
+  state: z.enum(['asking', 'answered', 'chat', 'failed', 'withdrawn', 'unsure']),
   via: z.string(),
   about: text,
   before: text,
