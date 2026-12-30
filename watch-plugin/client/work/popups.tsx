@@ -74,7 +74,7 @@ export function useNames() {
     return {
       head: say('stepNumber', { n: at.row.steps.indexOf(step) + 1, all: at.row.steps.length }),
       name: nameOf(step),
-      id: step.id,
+      id: `${say('step')} ${at.row.steps.indexOf(step) + 1}`,
     };
   };
   const outcomeNames = ({ number, outcome }: NonNullable<ReturnType<typeof found.outcome>>): Names => ({

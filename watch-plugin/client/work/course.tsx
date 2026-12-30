@@ -3,10 +3,11 @@ import { Pressable, View, type LayoutChangeEvent } from 'react-native';
 import type { Step } from '../../shared/work.ts';
 import { useHint } from './hints.tsx';
 import { useLive } from './live.ts';
+import { servedBy } from './served.ts';
 import { useSince } from './looks.ts';
 import { counted, nameOf, underWay } from './model.ts';
 import { useShownState } from './needing.tsx';
-import { Press, useScreen, useSight, type Pop } from './parts.tsx';
+import { Press, Words, useScreen, useSight, type Pop } from './parts.tsx';
 import { stepAsPop } from './purpose.tsx';
 import { leftAt, useLeft } from './stack.tsx';
 import { useStepStands } from './stands.tsx';
@@ -60,22 +61,48 @@ function useLookOf(board: string) {
 }
 
 // Where he last looked.
+export function Since({ count }: { count: number }) {
+  const { say, colors } = useScreen();
+  if (!count) return null;
+  return (
+    <View testID="work-since" style={{ flexDirection: 'row', gap: 5, alignItems: 'center' }}>
+      <View style={{ width: 2, height: 12, backgroundColor: colors.foreground }} />
+      <Words as="small">{say('stepsSince', { count })}</Words>
+    </View>
+  );
+}
 function Before() {
   const { colors } = useScreen();
-  const line = { position: 'absolute', left: -1, top: 2, bottom: 2, width: 2, borderRadius: 2, zIndex: 1 } as const;
+  const line = {
+    position: 'absolute',
+    left: -1,
+    top: '50%',
+    marginTop: -8,
+    height: 16,
+    width: 2,
+    borderRadius: 2,
+    zIndex: 1,
+  } as const;
   return (
     <View aria-hidden testID="work-looked" style={{ ...line, opacity: 0.8, backgroundColor: colors.foreground }} />
   );
 }
 // The end of the way; it lights when everything is done.
-function Goal({ there }: { there: boolean }) {
-  const { colors, popped } = useScreen();
-  if (!popped) return null;
+function Goal({ there, id }: { there: boolean; id: string }) {
+  const { colors, popped, say, work } = useScreen();
+  const purpose = popped && work.boards.purposes.find(r => r.id === id);
+  const outcome = purpose && servedBy(work, purpose).outcome;
+  const word = outcome ? say('endGoal', { name: nameOf(outcome) }) : undefined;
+  const { ref, onHoverIn, onHoverOut } = useHint({ word, side: 'above' });
+  if (!popped || !word) return null;
   const color = there ? colors.statusSuccess : colors.foregroundMuted;
   const size = { width: 18, height: 18, marginLeft: 5, borderRadius: 9, borderWidth: 1.5 } as const;
   return (
     <View
-      aria-hidden
+      role="img"
+      accessibilityLabel={word}
+      ref={ref}
+      {...{ onPointerEnter: onHoverIn, onPointerLeave: onHoverOut }}
       testID={there ? 'work-goal-reached' : 'work-goal'}
       style={{ ...size, borderColor: color, alignItems: 'center', justifyContent: 'center' }}
     >
@@ -97,7 +124,7 @@ export function useWay(board: string, id: string, steps: Step[]) {
     const look = lookOf(step);
     return { step, look, nth: index, fresh: fresh.indexOf(step.id) };
   });
-  return { rows, fresh: fresh.length, there: rows.length > 0 && rows.every(({ look }) => look === 'done') };
+  return { id, rows, fresh: fresh.length, there: rows.length > 0 && rows.every(({ look }) => look === 'done') };
 }
 const shareOf = ({ look }: Way['rows'][number], count: number) => (['done', 'none'].includes(look) ? 1 : growth(count));
 
@@ -123,14 +150,14 @@ function Block({
   onStop: () => void;
   onKey: (key: string) => boolean;
 }) {
-  const { open } = useScreen();
+  const { open, say } = useScreen();
   const { step, look, nth, fresh } = row;
   const said = useStepStands()(board, step).state || '';
   const pop: Pop = { ...stepAsPop(board, step), block: true };
   const see = useSight(useLeft() === leftAt(pop));
   const [over, setOver] = useState(false);
   const name = nameOf(step);
-  const word = `${name === step.id ? '' : `${step.id} `}${name} · ${typeof said === 'string' ? said : said.text}`;
+  const word = `${say('step')} ${nth + 1} ${name} · ${typeof said === 'string' ? said : said.text}`;
   const { ref, onHoverIn, onHoverOut, onFocus, onBlur } = useHint({ word, side: useSide() });
   return (
     <View ref={see} style={{ flexGrow: share, flexShrink: 1, flexBasis: 0, minWidth: 0 }}>
@@ -195,7 +222,7 @@ function Apart({ way: { rows }, board }: { way: Way; board: string }) {
   ));
 }
 
-function Drawn({ way: { rows, there } }: { way: Way }) {
+function Drawn({ way: { id, rows, there } }: { way: Way }) {
   return (
     <>
       {rows.map(row => (
@@ -210,7 +237,7 @@ function Drawn({ way: { rows, there } }: { way: Way }) {
           <Stretch look={row.look} nth={row.nth} />
         </View>
       ))}
-      <Goal there={there} />
+      <Goal id={id} there={there} />
     </>
   );
 }
@@ -284,7 +311,7 @@ export function Course({
       {apart ? (
         <>
           <Apart way={way} board={board} />
-          <Goal there={way.there} />
+          <Goal id={id} there={way.there} />
         </>
       ) : (
         <Together way={way} word={word} count={steps.length} id={id} onAll={onAll} />

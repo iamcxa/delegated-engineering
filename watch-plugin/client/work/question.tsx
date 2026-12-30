@@ -38,13 +38,19 @@ export function AskedRow({ question, among, step }: { question: Question; among?
   const asker = useAsker()(question);
   const { answer } = question;
   const said = answerText(question);
-  const letter = question.options.some(option => option.letter && option.letter === answer?.choice);
+  const letter = question.options.find(option => option.letter && option.letter === answer?.choice);
   const words = own ?? said?.words;
   return (
     <QuestionRow
       question={question}
       bits={[
-        ...(said ? [letter ? say('youChoseIt', { letter: answer?.choice ?? '' }) : say('youAnswered')] : waits),
+        ...(said
+          ? [
+              letter
+                ? say('youChoseIt', { letter: answer?.choice ?? '', label: letter.label ?? '' })
+                : say('youAnswered'),
+            ]
+          : waits),
         file && { text: say('attachedOpen'), tone: 'success' },
         said && missed && { text: say('otherNotSent'), tone: 'danger' },
         timeline && waiting && { text: say('waiting'), tone: 'his' },

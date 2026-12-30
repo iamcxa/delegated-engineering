@@ -58,8 +58,13 @@ export function useIds() {
 }
 // The number of a step of some work (`whole`) or of a piece of work, with the word for which it is: both count alike.
 export function useNumbered() {
-  const { say } = useScreen();
-  return (whole: boolean, id: string) => `${say(whole ? 'step' : 'piece')} ${id}`;
+  const { say, work } = useScreen();
+  return (whole: boolean, id: string, board: string) => {
+    if (!whole) return `${say('piece')} ${id}`;
+    const found = stepAt(work, board, id);
+    const n = found && 'steps' in found.at.row ? found.at.row.steps.indexOf(found.step) + 1 : undefined;
+    return n ? `${say('step')} ${n}` : say('step');
+  };
 }
 // What has to be done before a step can go on, by its number.
 export function useBehind() {
@@ -67,7 +72,8 @@ export function useBehind() {
   const numbered = useNumbered();
   return (board: string, { waits_for: name, waits_for_id: id }: Step) => {
     if (!name) return undefined;
-    return say('waitsFor', { name: id ? numbered(stepAt(work, board, id)?.at.whole ?? true, id) : name });
+    const found = stepAt(work, board, id);
+    return say('waitsFor', { name: found ? numbered(found.at.whole, found.step.id, board) : name });
   };
 }
 

@@ -21,7 +21,7 @@ const page = 20;
 export function useTalks(limit: number, wanted = true, find = ''): Talks | undefined {
   const { line, off, workspaceId } = useScreen();
   const read = useRpc(discussionRead);
-  return useQuery({
+  const query = useQuery({
     networkMode: 'always',
     queryKey: ['work-talks', workspaceId, line, off, limit, find],
     queryFn: () => read({ workspaceId, line, off, find, limit }),
@@ -32,7 +32,14 @@ export function useTalks(limit: number, wanted = true, find = ''): Talks | undef
         ? before
         : undefined,
     refetchInterval: 20_000,
-  }).data;
+  });
+  const readBack = query.data;
+  if (!query.isError) return readBack;
+  return {
+    why: query.error.message,
+    agents: readBack?.agents ?? {},
+    kept: readBack?.why === null ? readBack.rows : (readBack?.kept ?? []),
+  };
 }
 
 export function useTalker(agents: Talks['agents'] = {}) {

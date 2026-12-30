@@ -9,7 +9,7 @@ import { useReach } from './answering.tsx';
 import { askedIn, useAskedOf } from './asked.tsx';
 import { useFollowing } from './following.tsx';
 import { ActivityRow, OutputRow } from './lists.tsx';
-import { clock, dayTime, lasted, nameOf, pieceTitle, stageName, stepAt } from './model.ts';
+import { clock, dayTime, lasted, nameOf, everyUnit, calledOf, pieceTitle, stageName, stepAt } from './model.ts';
 import { Words, useScreen } from './parts.tsx';
 import { AskedRow, useSaidOf } from './question.tsx';
 import { Dot, Row, Small, rowStyle } from './rows.tsx';
@@ -17,7 +17,7 @@ import { useCalled, useNumbered } from './stands.tsx';
 import { pieceThing } from '../../shared/away.ts';
 import { useTaking } from './taking.tsx';
 import { TalkRow, useSaid, useTalks } from './talks.tsx';
-import { belongsTo, madeIn, movesIn, movesOfStep, type Move, type Place } from './view.ts';
+import { belongsTo, madeIn, moveFor, movesIn, movesOfStep, type Move, type Place } from './view.ts';
 import { useRound } from './waiting-list.tsx';
 
 // Whose timeline it is. `step`: that of one step alone, which stands in the piece of work of `place`.
@@ -61,11 +61,11 @@ function MoveRow({ move, own }: { move: Move; own: boolean }) {
         ? ({ kind: 'work', id: unit.id } as const)
         : ({ kind: 'step', board: unit.row.board, id: step.id } as const);
     const label = popped ? nameOf(step) : pieceTitle(unit.row);
-    const number = step.id;
+
     return (
       <Row
         testID="work-move"
-        id={number}
+        id=""
         title={came}
         bits={[label, ...time]}
         under={notes.slice(-1).map(note => note.text)}
@@ -75,9 +75,7 @@ function MoveRow({ move, own }: { move: Move; own: boolean }) {
   }
   return (
     <View testID="work-move" style={[rowStyle, { paddingRight: 80 }]}>
-      <Words as="small" tone="muted">
-        {step.id}
-      </Words>
+      <View style={{ width: 28 }} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Words bold>{came}</Words>
         <Small bits={[by !== step.by && called(by), ...time]} lines={2} />
@@ -106,7 +104,7 @@ function useStepLine({ place, step }: Of) {
       const row = found ? found.at.row : work.boards.purposes.find(p => p.board === board && p.own_board);
       if (row) return pieceTitle(row);
     }
-    return found ? `${numbered(found.at.whole, found.step.id)} ${nameOf(found.step)}` : undefined;
+    return found ? `${numbered(found.at.whole, found.step.id, board)} ${nameOf(found.step)}` : undefined;
   };
 }
 // A page of one step, or of a piece of work that has none, need not say of an entry which one it is about.
@@ -165,6 +163,9 @@ function usePageTalks(place: Place, limit: number, wanted: boolean, find: string
 
 // What he talked over: with the agents of the page, or, on the page of a piece of work or a step, from the questions of
 // that. `unread`: the record of it cannot be read, and only what the panel kept itself stands here.
+function isPartial(talks: ReturnType<typeof useTalks>) {
+  return !!talks && (talks.why !== null || !!talks.failed?.length);
+}
 function useTalked(
   { place, step }: Of,
   limit: number,
@@ -187,7 +188,7 @@ function useTalked(
   const threads = work.boards.questions
     .filter(row => has(row) && of(boxOf(row)).length > 0)
     .flatMap(row => saidOf(row) ?? []);
-  const unread = !!talks && talks.why !== null;
+  const unread = isPartial(talks);
   const rows = (!onPage ? threads : !talks ? [] : (talks.why === null ? talks.rows : talks.kept).map(said)).filter(
     t => talks?.why === null || matches(t.id, t.said, t.answer),
   );
@@ -223,6 +224,34 @@ function useDid({ place, step }: Of): Entry[] {
 }
 
 // What was made, what was noted, and each move of the steps.
+function useAdditions({ place, step }: Of): Entry[] {
+  const { work, say, popped } = useScreen();
+  if (step) return [];
+  const units = place.kind === 'work' ? [place.unit] : everyUnit(work).filter(unit => !unit.row.same_as);
+  const mine = place.kind === 'mine' ? new Set([...place.whose.units.map(u => u.id), ...place.whose.over]) : undefined;
+  return units
+    .filter(u => !mine || mine.has(u.id))
+    .map(unit => {
+      const { row, id } = unit;
+      const at = unit.kind === 'purpose' ? unit.row.started : unit.row.since;
+      const by = unit.kind === 'purpose' ? unit.row.by : unit.row.line[0]?.by;
+      const who = by && calledOf(work, by, say);
+      const source = by === 'person' ? say('youAdded') : who && say('addedBy', { name: who });
+      return {
+        kind: 'move',
+        at,
+        row: () => (
+          <Row
+            key={`added ${id}`}
+            id=""
+            title={say('workAdded')}
+            bits={[!popped && pieceTitle(row), source]}
+            pop={popped ? undefined : { kind: 'work', id }}
+          />
+        ),
+      };
+    });
+}
 function useMade(of: Of): Record<'outputs' | 'moves', Entry[]> {
   const { popped, work } = useScreen();
   const { place, step } = of;
@@ -232,20 +261,31 @@ function useMade(of: Of): Record<'outputs' | 'moves', Entry[]> {
   const moves = step && place.kind === 'work' ? movesOfStep(place.unit, step) : movesIn(work, place);
   const own = popped ? ownStep(of) : undefined;
   const did = useDid(of);
+  const added = useAdditions(of);
+  const covered = new Set([...outputs, ...activity].map(m => moveFor(moves, m)));
+
   return {
     outputs: outputs.filter(has).map(made => ({
       ...{ kind: 'output', at: made.row.at },
       row: () => (
-        <OutputRow key={`output ${made.board}#${made.row.id}`} {...made} step={line(made.board, made.row.ticket)} />
+        <OutputRow
+          move={moveFor(moves, made)}
+          key={`output ${made.board}#${made.row.id}`}
+          {...made}
+          step={line(made.board, made.row.ticket)}
+        />
       ),
     })),
     moves: [
       ...did,
+      ...added,
       ...activity.filter(has).map(
         (made): Entry => ({
           ...{ kind: 'move', at: made.row.at, step: stepAt(work, made.board, made.row.ticket)?.step },
           row: () => (
             <ActivityRow
+              move={moveFor(moves, made)}
+              owner={step?.by}
               key={`noted ${made.board}#${made.row.id}`}
               {...made}
               step={line(made.board, made.row.ticket)}
@@ -253,18 +293,20 @@ function useMade(of: Of): Record<'outputs' | 'moves', Entry[]> {
           ),
         }),
       ),
-      ...moves.map(
-        (move): Entry => ({
-          ...{ kind: 'move', step: move.step.updated === move.at ? move.step : undefined, at: move.at },
-          row: () => (
-            <MoveRow
-              key={`${move.unit.id} ${move.step.id} ${move.at} ${move.stage}`}
-              move={move}
-              own={move.step.id === own}
-            />
-          ),
-        }),
-      ),
+      ...moves
+        .filter(m => !m.first && !covered.has(m))
+        .map(
+          (move): Entry => ({
+            ...{ kind: 'move', step: move.step.updated === move.at ? move.step : undefined, at: move.at },
+            row: () => (
+              <MoveRow
+                key={`${move.unit.id} ${move.step.id} ${move.at} ${move.stage}`}
+                move={move}
+                own={move.step.id === own}
+              />
+            ),
+          }),
+        ),
     ],
   };
 }

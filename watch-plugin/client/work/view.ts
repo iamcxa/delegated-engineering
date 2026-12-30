@@ -301,6 +301,17 @@ export function movesIn(work: Work, place: Place): Move[] {
   );
 }
 
+export function moveFor(moves: Move[], made: Row<Activity | Deliverable>) {
+  const { ticket, at } = made.row;
+  if (!ticket) return;
+  return moves.find(
+    m =>
+      m.unit.id === made.of &&
+      m.unit.row.board === made.board &&
+      m.step.id === ticket &&
+      Date.parse(m.at) === Date.parse(at),
+  );
+}
 export const lines = ['doing', 'next', 'waiting', 'paused', 'today'] as const;
 export type Line = (typeof lines)[number];
 // A paused step depends on another step. It says nothing about a decision to pause the whole piece.

@@ -14,15 +14,17 @@ const stepIn = (work: Work, { board, ticket }: Question) => stepAt(work, board, 
 // The step something belongs to, and the way to it; an earlier run of the board may have held it.
 export function OfStep({ board, ticket, title }: { board: string; ticket?: string | null; title?: string | null }) {
   const { open, phone, say, work } = useScreen();
-  const step = stepAt(work, board, ticket)?.step;
+  const found = stepAt(work, board, ticket);
+  const step = found?.step;
   const room = { flexShrink: 9, minWidth: phone ? 64 : 104 };
   if (step) {
-    const name = `${step.id} ${nameOf(step)}`;
+    const number = 'steps' in found.at.row ? String(found.at.row.steps.indexOf(step) + 1) : step.id;
+    const name = `${number} ${nameOf(step)}`;
     const go = {
       ...{ testID: `work-of-step-${step.id}`, hint: say('openNamed', { name }) },
       press: () => open({ kind: 'step', board, id: step.id }),
     };
-    const before = `${phone ? '' : say('ofStep')}${step.id}\u00a0`;
+    const before = `${phone ? '' : say('ofStep')}${number}\u00a0`;
     return <Mild mark="step" before={before} name={nameOf(step)} go={go} style={room} />;
   }
   const earlier = title && !ticket ? `${title} · ${say('earlierRun')}` : title;
@@ -78,7 +80,7 @@ export function QuestionQuiet({
       {whole?.whole ? (
         <Mild
           mark="step"
-          before={`${say('ofWhole')} `}
+          before={`${say('ofWhole')}\u00a0`}
           name={pieceTitle(whole.row)}
           go={{
             testID: 'work-of-piece',

@@ -7,12 +7,13 @@ import { nameOfNeed } from '../../shared/need.ts';
 import { pieceThing } from '../../shared/away.ts';
 import { AwayCount } from './away.tsx';
 import { useTaking } from './taking.tsx';
-import { nameOf, pieceNumber } from './model.ts';
+import { nameOf, pieceNumber, stepLine, pieceTitle } from './model.ts';
 import { AskMe, NeedCount } from './need.tsx';
 import { useNeedIn, useNeeding } from './needing.tsx';
 import { Arrow, Press, Words, useScreen, type Pop } from './parts.tsx';
 import { usePieces } from './pieces.ts';
-import { Course, useWay } from './course.tsx';
+import { Course, useWay, Since } from './course.tsx';
+import { Stretch } from './track.tsx';
 import { useLive } from './live.ts';
 import { servedBy } from './served.ts';
 import { askedBy, lineOfPiece, lines, movesOf, type Line, type Piece } from './view.ts';
@@ -44,14 +45,15 @@ export function PieceRow({ piece, active, bet }: { piece: Piece; active?: boolea
   if (countdown) return countdown;
   if (going?.state === 'held') return <AwayCount last={going} id={id} out="away" />;
   if (told) return <NeedCount told={told} id={id} title={nameOf(unit.row)} by={inNeed?.step.by ?? null} pop={pop} />;
-  if (state === 'stuck' || (state === 'halted' && piece.steps.some(s => s.state === 'stuck')))
-    return <StuckPiece piece={piece} />;
+  if (state === 'stuck') return <StuckPiece piece={piece} />;
+  if (state === 'halted') return <Halted piece={piece} />;
   if (state === 'silent') return <QuietPiece piece={piece} missed={missed} />;
   if (active && state === 'moving') return <Moving piece={piece} extra={[missed, news]} />;
   return (
     <Row
       testID={`work-unit-${unit.id}`}
       id={id}
+      lead={active ? <PieceNumber unit={unit} /> : undefined}
       tone={['his', 'lost', 'needs'].includes(state) ? 'his' : 'muted'}
       title={nameOf(unit.row)}
       bits={[missed, news, ...asBits(stands), bet]}
@@ -62,19 +64,62 @@ export function PieceRow({ piece, active, bet }: { piece: Piece; active?: boolea
   );
 }
 
+function Halted({ piece }: { piece: Piece }) {
+  const { work, say } = useScreen();
+  const stop = useAsked().agents.find(a => a.unit?.id === piece.unit.id);
+  if (!stop) return null;
+  const permission = stop.why === 'permission';
+  const when = say('waited', { time: ago(stop.since, work.at, say) });
+  const label = stop.step && piece.unit.kind === 'purpose' && stepLine(piece.steps, stop.step, say);
+  return (
+    <Row
+      testID={`work-unit-${piece.unit.id}`}
+      lead={<PieceNumber unit={piece.unit} />}
+      title={nameOf(piece.unit.row)}
+      bits={[
+        { text: say(permission ? 'haltPermission' : 'haltError'), tone: permission ? 'his' : 'danger' },
+        when,
+        label,
+      ]}
+      sign={signOf(permission ? 'halted' : 'stuck')}
+      pop={pieceAsPop(piece)}
+    />
+  );
+}
+export function PieceNumber({ unit }: { unit: Piece['unit'] }) {
+  const { say } = useScreen();
+  const since = unit.row.started;
+  return (
+    <View style={{ width: 50 }}>
+      <Words as="note" tone="muted" bold>
+        {pieceNumber(unit.row) ?? say('whole')}
+      </Words>
+      {since && (
+        <Words as="small" tone="muted">
+          {say('startedOn', { date: clock(since).split(' ')[0] })}
+        </Words>
+      )}
+    </View>
+  );
+}
 function QuietPiece({ piece, missed }: { piece: Piece; missed: Bit }) {
   const { say } = useScreen();
   const { unit } = piece;
   const stands = usePieceStands()(piece);
   const news = useNews(unit.row.board, unit.id);
   const ask = usePieceAsk(piece);
+  const silent = piece.steps.find(s => s.state === 'silent');
   return (
     <Row
       testID={`work-unit-${unit.id}`}
-      id={pieceNumber(unit.row) ?? say('whole')}
+      lead={<PieceNumber unit={unit} />}
       tone="muted"
       title={nameOf(unit.row)}
-      bits={[ask.status || missed || news, stands.state, stands.who]}
+      bits={[
+        ask.status || missed || news,
+        stands.state,
+        unit.kind === 'purpose' && silent ? stepLine(piece.steps, silent, say) : stands.who,
+      ]}
       under={stands.more.map(bit => typeof bit === 'string' && bit)}
       sign={signOf(piece.state)}
       act={ask.act}
@@ -86,17 +131,8 @@ function QuietPiece({ piece, missed }: { piece: Piece; missed: Bit }) {
 function Moving({ piece, extra }: { piece: Piece; extra: Bit[] }) {
   const { unit } = piece;
   const { say, work, wide, phone, open, colors } = useScreen();
-  const { way, bits, steps, stuck, held } = useMoving(piece, extra);
-  const since = unit.row.started;
-  const delta = way.fresh > 0 && (
-    <Words
-      testID="work-since"
-      as="small"
-      style={{ borderLeftWidth: 2, borderColor: colors.foreground, paddingLeft: 5 }}
-    >
-      {say('stepsSince', { count: way.fresh })}
-    </Words>
-  );
+  const { way, bits, steps, stuck, held, live } = useMoving(piece, extra);
+  const delta = <Since count={way.fresh} />;
   return (
     <>
       <Press
@@ -105,19 +141,19 @@ function Moving({ piece, extra }: { piece: Piece; extra: Bit[] }) {
         hover={colors.surface2}
         style={{ flexDirection: 'row', gap: 10, minHeight: phone ? 44 : 38, alignItems: 'flex-start' }}
       >
-        <View style={{ width: 52 }}>
-          <Words as="note" tone="muted" bold>
-            {pieceNumber(unit.row) ?? say('whole')}
-          </Words>
-          {since && (
-            <Words as="small" tone="muted">
-              {say('startedOn', { date: clock(since).split(' ')[0] })}
-            </Words>
-          )}
-        </View>
+        <PieceNumber unit={unit} />
         <View style={{ flex: 1 }}>
           <Words bold>{nameOf(unit.row)}</Words>
-          <Small bits={bits} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            {!way.rows.length && (
+              <View style={{ width: 22 }}>
+                <Stretch look={steps.some(live) ? 'moving' : 'idle'} />
+              </View>
+            )}
+            <View style={{ flex: 1 }}>
+              <Small bits={bits} />
+            </View>
+          </View>
           {!wide && delta}
         </View>
         {wide && <View style={{ alignSelf: 'flex-end' }}>{delta}</View>}
@@ -170,17 +206,20 @@ function Reason({ piece }: { piece: Piece }) {
         marginVertical: phone ? -4 : -2,
       }}
     >
-      <Words as="small" tone="muted" lines={1} style={{ flexShrink: 2 }}>
+      <Words as="small" tone="muted" lines={1} style={{ flexShrink: 1 }}>
         {say('goalPrefix', { goal: nameOf(outcome) })}
       </Words>
       <Words as="small" tone="muted">
         ›
       </Words>
-      <Words as="small" tone="soft" lines={1} style={{ flexShrink: 1 }}>
+      <Words as="small" tone="soft" lines={1} style={{ flexShrink: 0, maxWidth: '60%' }}>
         {nameOf(bet)}
       </Words>
     </Press>
   );
+}
+function previewOf(reason: Bit, unchecked: string | false) {
+  return (typeof reason === 'object' ? reason?.text : reason) || unchecked;
 }
 function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<string | undefined> }) {
   const { say, phone, colors, wide } = useScreen();
@@ -191,14 +230,8 @@ function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<strin
   if (!first) return null;
   const reason = line === 'waiting' && stands(rows[0]).state;
   const unchecked = line === 'today' && goal(rows[0]).untried && say('untried');
-  const preview = [
-    pieceNumber(first.row),
-    nameOf(first.row),
-    typeof reason === 'object' ? reason?.text : reason,
-    unchecked,
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const preview = pieceTitle(first.row);
+  const note = previewOf(reason, unchecked);
   return (
     <View style={{ borderTopWidth: 1, borderColor: colors.border }}>
       <Press
@@ -210,19 +243,26 @@ function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<strin
           flexDirection: 'row',
           alignItems: 'center',
           minHeight: phone ? 48 : 36,
-          gap: 8,
+          gap: wide ? 12 : 8,
           paddingVertical: wide ? 0 : 6,
         }}
       >
-        <Words as="note" bold>
-          {say(lineNames[line])}
-        </Words>
-        <Words as="note" tone="muted">
-          {say('pieceCount', { count: rows.length })}
-        </Words>
-        <Words as="note" tone="soft" lines={wide ? 1 : 2} style={{ flex: 1, marginLeft: 10 }}>
-          {!open && preview}
-        </Words>
+        <View style={{ width: wide ? 104 : 96, flexDirection: 'row', gap: 6 }}>
+          <Words bold>{say(lineNames[line])}</Words>
+          <Words tone="muted">{say('pieceCount', { count: rows.length })}</Words>
+        </View>
+        <View style={{ flex: 1, flexDirection: wide ? 'row' : 'column', gap: wide ? 10 : 0 }}>
+          {!open && (
+            <Words tone="soft" lines={wide ? 1 : 2} style={{ flexShrink: 1 }}>
+              {preview}
+            </Words>
+          )}
+          {!open && !!note && (
+            <Words tone="muted" as={wide ? 'body' : 'small'} lines={1}>
+              {note}
+            </Words>
+          )}
+        </View>
         <Arrow to={open ? 'up' : 'down'} />
       </Press>
       {open &&
@@ -236,7 +276,7 @@ function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<strin
   );
 }
 function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
-  const { work, say, wide, colors } = useScreen();
+  const { work, say, wide, colors, incomplete } = useScreen();
   const goal = useGoal();
   const groups = new Map<Line, Piece[]>(lines.map(line => [line, []]));
   for (const piece of pieces) {
@@ -256,7 +296,7 @@ function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
           marginVertical: 4,
         }}
       >
-        <Words bold style={{ fontSize: 17, lineHeight: 24 }}>
+        <Words bold style={{ fontSize: 18, lineHeight: 28 }}>
           {agent ?? say('progress')}
         </Words>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
@@ -273,11 +313,11 @@ function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
           )}
         </View>
       </View>
-      {!active.length && <Empty text={say(pieces.length ? 'noneDoing' : 'emptyWork')} />}
+      {!active.length && !incomplete && <Empty text={say(pieces.length ? 'noneDoing' : 'emptyWork')} />}
       {active.map((piece, i) => {
         const prev = i ? goal(active[i - 1]).bet : undefined;
         return (
-          <View key={piece.unit.id}>
+          <View key={piece.unit.id} style={{ paddingBottom: i === active.length - 1 ? 8 : 0 }}>
             {(!prev || prev !== goal(piece).bet) && <Reason piece={piece} />}
             <PieceRow piece={piece} active />
             {piece.state !== 'moving' && piece.unit.kind === 'purpose' && <RestCourse piece={piece} />}
@@ -292,7 +332,12 @@ function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
 }
 function RestCourse({ piece: { unit, steps } }: { piece: Piece }) {
   const way = useWay(unit.row.board, unit.id, steps);
-  return way.rows.length ? <Course way={way} steps={steps} board={unit.row.board} id={unit.id} /> : null;
+  return way.rows.length ? (
+    <>
+      <Course way={way} steps={steps} board={unit.row.board} id={unit.id} />
+      <Since count={way.fresh} />
+    </>
+  ) : null;
 }
 export function ProgressPart() {
   const { place, work, say } = useScreen();
@@ -308,7 +353,7 @@ export function ProgressPart() {
   }
   return (
     <View testID="work-progress">
-      <Words bold style={{ fontSize: 17 }}>
+      <Words bold style={{ fontSize: 18, lineHeight: 28 }}>
         {say('progress')}
       </Words>
       {[...by].map(([id, rows]) => (
@@ -331,7 +376,15 @@ function useMoving(piece: Piece, extra: Bit[]) {
   const n = way.rows.findIndex(r => r.step === current) + 1;
   const ids = useIds()(askedBy(steps, asks));
   const live = useLive();
-  const number = n && current ? `${say('stepNumber', { n, all: way.rows.length })} ${nameOf(current)}` : undefined;
+  const number =
+    current && n
+      ? stepLine(
+          way.rows.map(r => r.step),
+          current,
+          say,
+          true,
+        )
+      : undefined;
   const at = current?.updated ?? lastOf(unit);
   const time = current && live(current) ? say('runningNow') : say('noMove', { time: ago(at, work.at, say) });
   const end = current?.eta;
@@ -341,10 +394,9 @@ function useMoving(piece: Piece, extra: Bit[]) {
     ...extra,
     number,
     time,
-    report,
-    eta && say('stepLeft', { time: eta }),
+    [report, eta && say('stepLeft', { time: eta })].filter(Boolean).join(say('comma')),
     ids && `${ids} ${say('waiting')}`,
     !n && current?.news,
   ];
-  return { way, bits, steps, stuck, held };
+  return { way, bits, steps, stuck, held, live };
 }

@@ -97,7 +97,7 @@ export function usePieceAsk(piece: Piece, lead = false) {
     return {
       act: (
         <IconButton
-          act="ask"
+          act="askMe"
           look={look}
           testID="work-ask-it"
           word={word}

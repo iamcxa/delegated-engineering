@@ -4,11 +4,11 @@ import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { IconButton, IconSign } from './acts.tsx';
 import { useConversation } from './who.tsx';
-import { ago, calledOf, nameOf, pieceNumber, pieceTitle } from './model.ts';
+import { ago, calledOf, nameOf, pieceNumber, pieceTitle, stepLine } from './model.ts';
 import { his, Words, useScreen } from './parts.tsx';
 import { usePieceAsk, usePresetHold } from './piece-ask.tsx';
 import { usePieces } from './pieces.ts';
-import { pieceAsPop } from './progress.tsx';
+import { pieceAsPop, PieceNumber } from './progress.tsx';
 import { Row } from './rows.tsx';
 import { useCalled } from './stands.tsx';
 import { watch, type Stopped } from './stopped.ts';
@@ -35,14 +35,12 @@ function Reason({ icon, text }: { icon: 'Hand' | 'TriangleAlert' | 'MessageSquar
       <View aria-hidden style={{ height: 20, justifyContent: 'center' }}>
         <Icon name={icon} size={14} color={colors.statusDanger} />
       </View>
-      <Words as="note" style={{ flex: 1, minWidth: 0 }}>
+      <Words as="note" tone="danger" style={{ flex: 1, minWidth: 0 }}>
         {text}
       </Words>
     </View>
   );
 }
-
-const stepLine = (step: Step, say: Say) => `${say('step')} ${step.id} ${nameOf(step)}`;
 
 function parentLine({ parent }: Halt, say: Say) {
   if (!parent) return;
@@ -107,18 +105,28 @@ export function StoppedRow({ row, lead, on, drawer }: { row: Halt; lead?: boolea
   );
 }
 
-function reasonIcon(step: Step) {
-  if (byProgram(step)) return 'TriangleAlert';
-  return wordsOf(step) ? 'MessageSquare' : 'CircleHelp';
+function canHandle(piece: Piece, step: Step, work: ReturnType<typeof useScreen>['work']) {
+  const id = step.mark?.by ?? step.by;
+  const held = piece.steps.flatMap(s => s.questions);
+  return (
+    id &&
+    work.boards.agents[id] &&
+    !work.failed.length &&
+    !work.boards.questions.some(q => held.includes(q.key) && q.waits)
+  );
 }
-
+function stepSource(step: Step, asked: unknown, say: Say) {
+  if (byProgram(step)) return say('program');
+  return !asked && !wordsOf(step) && say('noMoverKnown');
+}
 export function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
   const { say, work } = useScreen();
   const { kind, row } = piece.unit;
   const step = blockedStep(piece);
-  const icon = reasonIcon(step);
+
   const program = byProgram(step);
   const who = useCalled()(program ? null : (step.mark?.by ?? step.by));
+  const handling = canHandle(piece, step, work);
   const time = ago(step.state_since ?? step.updated, work.at, say);
   const title = nameOf(row);
   const reason = reasonOf(step, say);
@@ -130,14 +138,15 @@ export function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
     <Row
       testID={`work-stuck-${piece.unit.id}`}
       id={pieceNumber(row) ?? say('whole')}
+      lead={<PieceNumber unit={piece.unit} />}
       title={title}
-      reason={(!program || reason !== title) && <Reason icon={icon} text={reason} />}
+      reason={(!program || reason !== title) && <Reason icon="TriangleAlert" text={reason} />}
       bits={[
-        ask.status || news,
-        kind === 'purpose' && stepLine(step, say),
-        program ? say('program') : !ask.status && icon === 'CircleHelp' && say('noMoverKnown'),
-        who,
         say('blockedFor', { time }),
+        handling && who ? say('handling', { name: who }) : who,
+        kind === 'purpose' && stepLine(piece.steps, step, say),
+        stepSource(step, ask.status, say),
+        ask.status || news,
       ]}
       act={
         program ? (

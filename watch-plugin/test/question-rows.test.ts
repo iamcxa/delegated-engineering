@@ -275,7 +275,7 @@ test('an asked question says what he answered, who asked and when, and his own w
   const line = (state: string) => ['Q41', 'Which red?', state, ' · ', 'painter', ' · ', time];
   assert.deepEqual(shown('AskedRow', { question: asked }), [...line('youAnswered'), 'Dark']);
   const picked = { ...asked, answer: { ...answer, choice: 'A', words: null } };
-  assert.deepEqual(shown('AskedRow', { question: picked }), line('youChoseIt A'));
+  assert.deepEqual(shown('AskedRow', { question: picked }), line(`youChoseIt A ${picked.options[0].label}`));
 });
 
 test('the question it was talked about in before stands by its number too', async () => {

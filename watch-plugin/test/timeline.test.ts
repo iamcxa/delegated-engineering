@@ -68,8 +68,8 @@ test('a step says its state, who has it, since when and what it waits for, alway
     [stepOf('waiting', asks), ['youAnswered', 'painter', 'goesOn'], 'told'],
     [stepOf('waiting', asks), ['taking', 'painter'], 'taking'],
     [stepOf('waiting', asks), ['waitUntil today 13:00', 'painter', 'thenAsk Q1'], 'later'],
-    [stepOf('paused', ladder), ['stopped', 'painter', 'hours 2', 'waitsFor step T09', 'thatIsStuck']],
-    [stepOf('queued', { ...ladder, by: null }), ['todo', 'waitsFor step T09', 'thatIsStuck']],
+    [stepOf('paused', ladder), ['stopped', 'painter', 'hours 2', 'waitsFor the ladder', 'thatIsStuck']],
+    [stepOf('queued', { ...ladder, by: null }), ['todo', 'waitsFor the ladder', 'thatIsStuck']],
     [stepOf('todo', { by: 'nobody here' }), ['todo', 'moverGone']],
     [stepOf('todo', { by: unnamed }), ['todo', 'unnamed']],
   ];
@@ -80,7 +80,7 @@ test('a step says its state, who has it, since when and what it waits for, alway
   assert.deepEqual(await standsOf(needs, undefined, told), ['toldToAsk', 'painter', 'now']);
   // Quiet for long, but it is he who is waited for.
   const after = stepOf('queued', { ...ladder, waits_for_id: 'T04' });
-  assert.deepEqual(await standsOf(after, undefined, told, [needs]), ['todo', 'painter', 'waitsFor step T04']);
+  assert.deepEqual(await standsOf(after, undefined, told, [needs]), ['todo', 'painter', 'waitsFor step 2']);
 });
 
 test('a move lasted until the next one, and what never began lasted no time', () => {
@@ -189,7 +189,7 @@ test('the timeline holds what was asked, made, talked over and done, the newest 
   );
   assert.deepEqual(rows, [
     ...['output D1 shed', 'talk Why?', 'question Q1 shed', 'noted A1 shed', 'question Q2 shed'],
-    ...['move workChanged first side done', 'move workAdded'],
+    ...['move workAdded', 'move workChanged first side done'],
   ]);
   assert.equal((await timelineOf(work, { place: all })).unread, false);
   assert.deepEqual(
@@ -215,12 +215,12 @@ test('on the page of a step stands what belongs to it alone, and nothing there s
   const work = workOf({ purposes: [{ ...shed, steps: [sand, other] }], questions: [asked], people });
   const [unit] = model.everyUnit(work);
   const { counts, rows } = await timelineOf(work, { place: { kind: 'work', unit }, step: sand }, { popped: true });
-  assert.deepEqual(counts, { question: 1, output: 1, talk: 0, move: 3 });
-  assert.deepEqual(rows, ['output D1', 'question Q1', 'noted A1', 'own move', 'own move']);
+  assert.deepEqual(counts, { question: 1, output: 1, talk: 0, move: 2 });
+  assert.deepEqual(rows, ['output D1', 'question Q1', 'noted A1', 'own move']);
   const lone = workOf({ tickets: [loneOf('T07', 'working', { line, title: 'gate' })], people });
   const page = { kind: 'work', unit: model.everyUnit(lone)[0] } as const;
-  assert.deepEqual((await timelineOf(lone, { place: page }, { popped: true })).rows, ['own move', 'own move']);
-  assert.deepEqual((await timelineOf(lone, { place: page })).rows[0], 'move workChanged first side done');
+  assert.deepEqual((await timelineOf(lone, { place: page }, { popped: true })).rows, ['move workAdded', 'own move']);
+  assert.deepEqual((await timelineOf(lone, { place: page })).rows[1], 'move workChanged first side done');
 });
 
 test('what no record holds yet and what belongs to one step is searched like the rest', async () => {
@@ -253,7 +253,7 @@ test('unknown status tokens do not leak through a translation', async () => {
   assert.deepEqual(rows, ['move workAdded']);
 });
 
-test('the age of the last good read matters only after failure, never on pause, return or recovery', async t => {
+test('a failed refresh stops live marks immediately and recovery restores them', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: 400_000 });
   type Shown = { type: unknown; props: { children?: unknown } };
   const work = workOf();
@@ -331,7 +331,7 @@ test('the age of the last good read matters only after failure, never on pause, 
   t.mock.timers.tick(140_000);
   assert.deepEqual(
     [paused, resuming, early, failed, recovered, old()],
-    ['fresh', 'fresh', 'fresh', work.at, 'fresh', 'fresh'],
+    ['fresh', 'fresh', work.at, work.at, 'fresh', 'fresh'],
   );
 });
 
@@ -341,8 +341,8 @@ test('only what got through stands on the page of a piece of work as taken away 
   const told = async (act: string, state: string) =>
     (await timelineOf(work, { place }, { did: { act, state, at: at(1) } })).counts.move;
   for (const act of ['away', 'back']) {
-    for (const state of ['sent', 'gone', 'unsure']) assert.equal(await told(act, state), 1, `${act} ${state}`);
-    for (const state of ['held', 'failed', 'closed']) assert.equal(await told(act, state), 0, `${act} ${state}`);
+    for (const state of ['sent', 'gone', 'unsure']) assert.equal(await told(act, state), 2, `${act} ${state}`);
+    for (const state of ['held', 'failed', 'closed']) assert.equal(await told(act, state), 1, `${act} ${state}`);
   }
 });
 
@@ -448,4 +448,19 @@ test('the line follows recorded work and never turns an internal dependency into
   ] as const) {
     assert.deepEqual(view.lineOfPiece(work, { ...piece, state }), { line, reason: state });
   }
+});
+
+test('a note and duration belong only to a move of that step at that instant', () => {
+  const step = { ...sand, started: at(-180), line: [line[1], { ...line[0], at: at(20) }] };
+  const work = workOf({ purposes: [purposeOf('shed', [step])] });
+  const moves = view.movesIn(work, { kind: 'all', missing: false });
+  const item = { board: 'shed', of: 'shed', past: false, row: { ...made, at: at(-30), ticket: step.id } };
+  const match = view.moveFor(moves, item);
+  assert.deepEqual([match?.notes[0].text, match?.until], ['first side done', at(20)]);
+  for (const other of [
+    { ...item, board: 'other' },
+    { ...item, row: { ...item.row, ticket: 'other' } },
+    { ...item, row: { ...item.row, at: at(-29) } },
+  ])
+    assert.equal(view.moveFor(moves, other), undefined);
 });

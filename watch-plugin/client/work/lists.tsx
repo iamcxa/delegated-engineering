@@ -1,4 +1,6 @@
 import type { Activity, Deliverable } from '../../shared/work.ts';
+import { lasted } from './model.ts';
+import type { Move } from './view.ts';
 import { FileRow } from './files.tsx';
 import { PopView, besideOf } from './frame.tsx';
 import { EntryQuiet } from './grounds.tsx';
@@ -10,18 +12,41 @@ import { madeIn, type Row as Made } from './view.ts';
 const asPop = ({ row, board }: Made<Activity>): Pop => ({ kind: 'activity', id: `${board}#${row.id}` });
 
 // Something that was done. `step`: the one it was done for, where that is not the page it stands on.
-export function ActivityRow({ step, ...made }: Made<Activity> & { step?: string }) {
+function useDetails(move: Move | undefined, title: string) {
+  const { say } = useScreen();
+  const note = move?.notes.at(-1)?.text;
+  return {
+    time: move?.until && say('stageTook', { time: lasted(move.at, move.until, say) }),
+    under: note && note !== title ? [note] : [],
+  };
+}
+export function ActivityRow({
+  step,
+  move,
+  owner,
+  ...made
+}: Made<Activity> & { step?: string; move?: Move; owner?: string | null }) {
   const called = useCalled();
   const { by, id, text } = made.row;
+  const title = text ?? id;
+  const { time, under } = useDetails(move, title);
   return (
-    <Row testID={`work-activity-${id}`} id={id} title={text ?? id} bits={[step || called(by)]} pop={asPop(made)} />
+    <Row
+      testID={`work-activity-${id}`}
+      id={id}
+      title={title}
+      bits={[step || (owner !== by && called(by)), time]}
+      under={under}
+      pop={asPop(made)}
+    />
   );
 }
 
-export function OutputRow({ step, row, board }: Made<Deliverable> & { step?: string }) {
+export function OutputRow({ step, row, board, move }: Made<Deliverable> & { step?: string; move?: Move }) {
   const { say } = useScreen();
   const called = useCalled();
   const { at, by, id, path, ticket, title, url } = row;
+  const { time, under } = useDetails(move, title ?? path ?? url ?? id);
   return (
     <FileRow
       testID={`work-output-${id}`}
@@ -29,7 +54,8 @@ export function OutputRow({ step, row, board }: Made<Deliverable> & { step?: str
       id={id}
       name={title ?? path ?? url ?? id}
       about={{ board, ticket, at, id, by }}
-      bits={[say('handedIn'), step || called(by)]}
+      bits={[say('handedIn'), step || called(by), time]}
+      under={under}
     />
   );
 }

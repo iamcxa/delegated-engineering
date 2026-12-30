@@ -26,6 +26,7 @@ export function Small({
   tone?: Tone;
   as?: 'small' | 'note';
 }) {
+  const { wide } = useScreen();
   const said = bits.flatMap(bit => (bit ? [typeof bit === 'string' ? { text: bit, tone: plain } : bit] : []));
   if (!said.length) return null;
   return (
@@ -34,7 +35,7 @@ export function Small({
         <Words key={text} as={as} tone={plain}>
           {index > 0 && ' · '}
           <Words as={as} tone={tone}>
-            {text}
+            {wide ? text : text.replaceAll(' ', '\u00a0')}
           </Words>
         </Words>
       ))}
@@ -86,8 +87,16 @@ export function Name({ quiet, lines, children }: { quiet?: boolean; lines?: numb
 function endBelow(screen: ReturnType<typeof useScreen>, drawer?: number) {
   return !(screen.timeline || drawer !== undefined || screen.popped || screen.wide || screen.phone);
 }
-function timelineStyle(wide: boolean) {
-  return { minHeight: 54, paddingRight: wide ? 92 : 76 };
+function timelineStyle(wide: boolean, action: boolean) {
+  return { minHeight: 48, paddingVertical: 5, paddingRight: action ? 96 : wide ? 92 : 76 };
+}
+function goEnd(
+  press: unknown,
+  beside: ReactNode,
+  does: string | false | undefined,
+  to: 'right' | 'beside' | 'outside',
+) {
+  return !!press && !beside && <Goes does={does} to={to} />;
 }
 function End({ reason, children }: { reason: ReactNode; children: ReactNode }) {
   const { timeline } = useScreen();
@@ -160,10 +169,11 @@ export function Row({
   const left = useLeft();
   const see = useSight(left !== null && left === (pop ? keyOf(pop) : mark));
   const press = onPress ?? (pop && (() => open(pop)));
-  const end = act || (press && !beside && <Goes does={does} to={to} />);
+  const end = act || goEnd(press, beside, does, to);
   // Words at the end take the room of the title in a narrow pane, so they stand under it there.
   const below = endBelow(screen, drawer) && Boolean(act ?? does);
 
+  const action = Boolean(does || beside);
   const body = (
     <>
       {lead ?? (id !== undefined && <Numeral id={id} tone={tone} broad={broad} />)}
@@ -172,7 +182,7 @@ export function Row({
           {title}
         </Name>
         {reason}
-        <Lines drawer={drawer} bits={bits} sign={sign} under={under} full={!!reason} />
+        <Lines drawer={drawer} bits={bits} sign={sign} under={under} full={!!reason} extend={!action} />
         {below && <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>{end}</View>}
       </View>
       {!below && end && <End reason={reason}>{end}</End>}
@@ -185,7 +195,7 @@ export function Row({
         press={press}
         style={[
           rowStyle,
-          timeline && timelineStyle(wide),
+          timeline && timelineStyle(wide, action),
           drawerStyle(drawer, phone, shut),
           lit,
           !!beside && { flex: 1, minWidth: 0, marginRight: 0 },
@@ -249,8 +259,10 @@ function Lines({
   sign,
   under,
   full,
+  extend,
 }: {
   full: boolean;
+  extend?: boolean;
   drawer?: number;
   bits: Bit[];
   sign?: ReactNode;
@@ -270,7 +282,13 @@ function Lines({
       {under.map(
         text =>
           text && (
-            <Words key={text} as="small" tone="muted" lines={lines}>
+            <Words
+              key={text}
+              as="small"
+              tone={timeline ? 'soft' : 'muted'}
+              lines={lines}
+              style={timeline && extend ? { marginRight: -76 } : undefined}
+            >
               {text}
             </Words>
           ),

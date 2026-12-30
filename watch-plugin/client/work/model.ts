@@ -13,6 +13,11 @@ export function pieceTitle(row: Purpose | Lone) {
   return [pieceNumber(row), nameOf(row)].filter(Boolean).join(' ');
 }
 
+export function stepLine(steps: Step[], step: Step, say: Say, news = false) {
+  const n = steps.indexOf(step) + 1;
+  if (!n) return;
+  return `${say('stepNumber', { n, all: steps.length })} ${(news && step.news) || nameOf(step)}`;
+}
 export const counted = (steps: Step[]) => {
   const kept = steps.filter(step => step.state !== 'skipped');
   return { all: kept.length, done: kept.filter(step => step.state === 'done').length, kept };
@@ -57,6 +62,7 @@ export function ago(from: string, to: string, say: Say) {
 }
 // When something was, as he takes it in at once: how long ago, and the date from seven days on.
 export function whenOf(at: string, now: string, say: Say) {
+  if (Math.round((midnight(now) - midnight(at)) / 86400000) === 1) return say('yesterdayShort');
   if (daysBetween(at, now) >= 7) return clock(at);
   return minutesBetween(at, now) < 1 ? say('justNow') : say('ago', { time: ago(at, now, say) });
 }

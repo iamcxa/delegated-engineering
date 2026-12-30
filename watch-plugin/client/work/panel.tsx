@@ -91,7 +91,7 @@ function Filter({ setOff }: { setOff: (v: boolean) => void }) {
       word={mine ? say('onlyClear') : only}
       short={mine ? only : say('seeAll')}
       onPress={() => setOff(mine)}
-      style={{ borderRadius: 22, backgroundColor: colors.surface2, flexShrink: 1 }}
+      style={{ borderRadius: 22, maxWidth: '100%', backgroundColor: colors.surface2, flexShrink: 1 }}
     />
   );
 }
@@ -104,7 +104,7 @@ function Header({ setOff, children }: { setOff: (v: boolean) => void; children: 
       style={{ paddingHorizontal: wide ? 20 : 8, paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.border }}
     >
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <View style={{ flex: 1, alignItems: 'flex-start' }}>
+        <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start' }}>
           <Filter setOff={setOff} />
         </View>
         {practices && (
@@ -120,13 +120,13 @@ function Header({ setOff, children }: { setOff: (v: boolean) => void; children: 
               minHeight: phone ? 44 : 32,
             }}
           >
-            <Icon name="Bookmark" size={14} color={colors.foregroundMuted} />
+            <Icon name="Bookmark" size={16} color={colors.foreground} />
             <Words as="note" tone="soft">
               {say('tabPractices')}
             </Words>
             {!!fresh && (
               <Words as="small" tone="success">
-                {wide ? say('newPractices', { count: fresh }) : fresh}
+                {wide || phone ? say('newPractices', { count: fresh }) : fresh}
               </Words>
             )}
           </Press>

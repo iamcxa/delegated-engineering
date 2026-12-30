@@ -25,8 +25,8 @@ test('a quiet piece waits with the last event, on the page and in progress', () 
   const pieces = piecesOf(work, all, { asks: new Set() });
   const groups = groupedBy(work, pieces);
   assert.deepEqual([groups.waits[0]?.state, groups.stuck.length, inTurn([row])], ['silent', 0, [row]]);
-  assert.deepEqual(quietOf(row, work.at, zh), ['3 小時沒有消息', '最後：ground flour，今天 09:00']);
-  assert.deepEqual(quietOf(row, work.at, en), ['no news for 3 hours', 'Last: ground flour, today 09:00']);
+  assert.deepEqual(quietOf(row, work.at, zh), ['3 小時沒消息', '最後 今天 09:00：ground flour']);
+  assert.deepEqual(quietOf(row, work.at, en), ['no news for 3 hours', 'Last at today 09:00: ground flour']);
 });
 
 test('the ticket comes first, then a single signed piece under way, never a task or a guess', () => {
@@ -131,7 +131,7 @@ test('permission, error, silence and both reports have matching card and page se
     const rows = pieces.filter(piece => piece.unit.kind === 'lone').map(piece => JSON.stringify(stands(piece)));
     const expected =
       say === zh
-        ? ['在等你允許它動手', '代理出錯，停下來了', '「Late flour」', '代理說卡住，沒有寫原因', '3 小時沒有消息']
+        ? ['在等你允許它動手', '代理出錯，停下來了', '「Late flour」', '代理說卡住，沒有寫原因', '3 小時沒消息']
         : [
             'Waiting for your permission to proceed',
             'The agent stopped after an error',
@@ -356,9 +356,9 @@ test('a permission names the piece below the request and a block names its step'
         [whole, 'Cake'],
       ],
     );
-    const step = say === zh ? '步驟' : 'Step';
+    const step = say('stepNumber', { n: 1, all: 1 });
     assert.ok(rows[0].bits?.includes('Bread'));
-    assert.ok(rows[1].bits?.includes(`${step} T2 Bake`));
+    assert.ok(rows[1].bits?.includes(`${step} Bake`));
   }
 });
 
