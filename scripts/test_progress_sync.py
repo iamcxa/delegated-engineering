@@ -518,6 +518,57 @@ class Sync(unittest.TestCase):
         self.mirror(seeded={"entity_dirs": {"docs/dev": str(directory)}, "cards": cards})
         self.assertEqual(self.calls(), [])
 
+    def test_h_a_title_names_the_slug_beside_chinese_text(self):
+        self.layout("$inline", False)
+        (self.repo / "docs/dev/t.md").unlink()
+        self.write_hand_card("alpha", "T1", "first")
+        self.mirror(board=board_row("T1", "審查alpha的結果"))
+        self.assertEqual(self.ticket_updates(), ["T1"])
+
+    def test_k_a_working_ticket_that_waits_for_another_is_still_read(self):
+        self.layout("$inline", False)
+        self.write_hand_card("t", "T2", "first", "build")
+        self.mirror(board=board_row("T2", "Hand", "docs/dev/t.md", "Waiting for T1, build stage"))
+        self.assertEqual(self.ticket_updates(), ["T2"])
+
+    def test_title_does_not_match_the_same_slug_in_another_workflow(self):
+        self.layout("$inline", False)
+        (self.repo / "docs/dev/t.md").unlink()
+        plan = self.repo / "docs/plan"
+        plan.mkdir()
+        (plan / "README.md").write_text(PAGE.format(state="$inline").replace("entity-type: task", "entity-type: plan"))
+        card = plan / "foo.md"
+        card.write_text(CARD.format(title="A plan", estimate=30))
+        with mock.patch.dict(os.environ, {"PASEO_WORKSPACE_ID": "one"}):
+            self.mirror()
+        self.assertEqual(self.ticket_updates(), ["T1"])
+
+        self.log.write_text("")
+        task = self.repo / "docs/dev/foo.md"
+        task.write_text(CARD.format(title="A task", estimate=30))
+        with mock.patch.dict(os.environ, {"PASEO_WORKSPACE_ID": "two"}):
+            self.mirror()
+            self.assertEqual(self.ticket_updates(), ["T1"])
+            self.log.write_text("")
+            card.write_text(card.read_text().replace("status: scope", "status: build"))
+            _, added, update = self.mirror()
+            self.assertIsNone(added)
+            self.assertIsNone(update)
+
+            self.set_stage("foo", "build")
+            _, added, update = self.mirror()
+            self.assertIsNone(added)
+            self.assertEqual(self.ticket_updates(), ["T1"])
+            self.assertEqual(update.split(" --source ")[1], "docs/dev/foo.md")
+
+            self.write_hand_card("alpha", "T2", "first")
+            self.write_hand_card("beta", "T3", "first")
+            self.mirror(board="\n".join((
+                board_row("T2", "Review alpha"),
+                board_row("T3", "Review beta", "https://example.com/spec"),
+            )))
+            self.assertEqual(self.ticket_updates(), ["T1", "T2", "T3"])
+
     def benchmark(self):
         self.layout("$inline", False)
         for index in range(99):

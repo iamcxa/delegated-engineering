@@ -107,7 +107,8 @@ def board_tickets(shown):
     ticket = None
     for line in shown.splitlines():
         row = re.fullmatch(
-            r"  (T[0-9]+)  (?:Not started|Working(?:, .+? stage)?|Blocked|Done|Skipped|Waiting for T[0-9]+)  (.+)",
+            r"  (T[0-9]+)  (?:Not started|Blocked|Done|Skipped"
+            r"|(?:Working|Waiting for T[0-9]+)(?:, .+? stage)?)  (.+)",
             line,
         )
         if row:
@@ -168,7 +169,8 @@ def ticket_matches(root, workflow, slug, owner, entity_dirs, entry):
     title, source = entry
     previous = source_card(root, source)
     return (previous == (workflow, slug)
-            or re.search(rf"(?<![\w-]){re.escape(slug)}(?![\w-])", title)
+            or ((not previous or previous[1] != slug)
+                and re.search(rf"(?<![A-Za-z0-9_-]){re.escape(slug)}(?![A-Za-z0-9_-])", title))
             or (owner and previous and owner == source_owner(root, previous, entity_dirs)))
 
 
