@@ -41,12 +41,12 @@ function inside(editor: Editor, page: TLPageId, box: Box, of: TLShapeId) {
  })
 }
 
-function thingOf(editor: Editor, id: TLShapeId, deep = true): Thing {
+function thingOf(editor: Editor, id: TLShapeId, deep = true, most = 50): Thing {
  const shape = editor.getShape(id)!, meta = projectedNoteMeta(shape)
  if (meta) return { card: meta.card, board: meta.board }
  const thing = { drawing: shape.type === 'geo' ? (shape.props as { geo: string }).geo : shape.type, text: wordsOf(editor, shape) }
  if (!deep) return thing
- const list = (ids: TLShapeId[], deep: boolean) => ids.length ? ids.slice(0, 50).map(at => thingOf(editor, at, deep)) : undefined
+ const list = (ids: TLShapeId[], deep: boolean) => ids.length ? ids.slice(0, most).map(at => thingOf(editor, at, deep, most)) : undefined
  const holds = list(inOrder(editor, editor.getSortedChildIdsForParent(id)), true), page = editor.getAncestorPageId(id)!
  if (shape.type !== 'arrow') return { ...thing, holds, over: list(inside(editor, page, editor.getShapePageBounds(id)!, id), false) }
  // An arrow is tied only to things of its own column; what it points at in another is found where it ends.
@@ -59,7 +59,8 @@ function thingOf(editor: Editor, id: TLShapeId, deep = true): Thing {
  return { ...thing, from: end('start'), to: end('end') }
 }
 
-export const selectedThings = (editor: Editor) => inOrder(editor, editor.getSelectedShapeIds().filter(id => editor.getShape(id))).slice(0, 200).map(id => thingOf(editor, id))
+// `most`: how many at each place. What an agent is told is bounded.
+export const selectedThings = (editor: Editor, most?: number) => inOrder(editor, editor.getSelectedShapeIds().filter(id => editor.getShape(id))).slice(0, most ?? 200).map(id => thingOf(editor, id, true, most))
 
 // What the service asks of this page alone comes in beside the drawings.
 export const ASKED = 'blueprint-asked'

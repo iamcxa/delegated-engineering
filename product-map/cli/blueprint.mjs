@@ -527,9 +527,10 @@ const cardIdOf = (parent, key) => {
   return `card-${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
 }
 
-// Control and direction characters that JSON leaves as they are: they could hide or fake a line in a terminal.
-const HIDDEN = /[\u007f-\u009f\p{Cf}\u2028\u2029]/gu
-export const printed = (value, space) => JSON.stringify(value, null, space).replace(HIDDEN, (sign) => sign.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''))
+// Control and direction characters, without tab and new line: they could hide or fake a line in a terminal.
+const HIDDEN = /[\0-\x08\x0b-\x1f\u007f-\u009f\p{Cf}\u2028\u2029]/gu
+export const signsShown = (text) => text.replace(HIDDEN, (sign) => sign.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''))
+export const printed = (value, space) => signsShown(JSON.stringify(value, null, space))
 // Two pages touched this shortly after each other: neither is surely the one that is meant.
 const JUST_NOW = 120_000
 

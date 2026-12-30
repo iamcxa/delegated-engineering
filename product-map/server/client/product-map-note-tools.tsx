@@ -8,7 +8,7 @@ import { CardBox, CardFace, cardDoors } from './CardFace'
 import { spaceOf } from './cards'
 import { columnsOf } from './columns'
 import { levelsOf } from './levels'
-import { MapTypeIcon } from './ProductMapUI'
+import { MapIcon, MapTypeIcon } from './ProductMapUI'
 import { SharedParentsBadge } from './SharedParentsBadge'
 import type { TreeModel } from './TechTreeView'
 import { cardChips, type Chips } from '../../lib/tech-tree.mjs'
@@ -299,7 +299,7 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
   const searchMatch = query.trim() ? cardMatchesSearchQuery(this.editor, card.card, query) : true
   const chosen = levelsOf(this.editor).way.get().slice(1).includes(pageId(card.card) as never)
   const { chips } = treeDataSignal(this.editor).get()
-  const { faces, added, drafts } = columnsOf(this.editor), known = faces.get()
+  const { faces, added, drafts, marks } = columnsOf(this.editor), known = faces.get(), mark = marks.get()[card.card]
   const half = drafts.get()[card.card]?.trim()
   const face = known[card.card]
   const parts = [...storeGraph.children.get(card.card) ?? []].map(id => chips[id]?.status ?? 'not-started')
@@ -309,6 +309,7 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
    <SharedParentsBadge parents={parents} className="product-map-card-shared" stopPropagation />
    <CardFace card={card.card} doors={cardDoors(this.editor)} title={card.renderedText} face={face} offer={half ? chosen ? undefined : 'half' : added.get()?.card === card.card ? 'undo' : undefined} parts={parts.length ? partsWords(parts) : undefined} says={saysSignal(this.editor).get()[card.card]}
     workload={workload} locale={locale} />
+   {mark && <button type="button" className="ask-mark" data-says={mark.says} onPointerDown={event => event.stopPropagation()} onTouchEnd={event => event.stopPropagation()} onClick={() => cardDoors(this.editor).current?.asked(shape.id)}><MapIcon name="talk" />{t(`ask.mark.${mark.says}`, { n: mark.n }, locale)}</button>}
   </CardBox>
  }
 }

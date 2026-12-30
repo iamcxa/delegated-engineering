@@ -988,11 +988,70 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 .product-map-ask p { overflow-wrap: anywhere; }
 .product-map-ask .ask-quiet, .product-map-ask summary, .product-map-ask details p { color: var(--ia-muted); white-space: pre-wrap; }
 .product-map-ask code { display: block; margin-top: 6px; padding: 8px; background: var(--ia-surface); overflow-wrap: anywhere; user-select: all; }
-.product-map-ask form { gap: 10px; margin-top: 16px; }
-.product-map-ask form > button { justify-self: end; }
-.ask-held { position: relative; overflow: hidden; margin: 16px 0; padding: 10px 12px; border-radius: 8px; background: var(--ia-surface); max-width: 380px; }
+.product-map-ask form { position: sticky; bottom: -24px; gap: 8px; margin: 8px -24px -24px; padding: 12px 24px 20px; background: var(--ia-panel); border-top: 1px solid var(--ia-line); }
+.product-map-ask .map-textarea { min-height: 62px; }
+.ask-held { margin: 16px 0; padding: 10px 12px; border-radius: 8px; background: var(--ia-surface); max-width: 380px; }
 .ask-held p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; }
-.ask-held > div, .ask-other { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ask-hold, .ask-along, .ask-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ask-hold { font-size: 13px; color: var(--ia-muted); }
+.ask-back { position: relative; overflow: hidden; flex: none; }
+.ask-back::before { content: ""; position: absolute; inset: 0; background: color-mix(in oklab, var(--ia-ink) 16%, transparent); transform-origin: left; animation: toast-countdown 5s linear var(--gone, 0ms) both; }
+.ask-back > * { position: relative; }
+.product-map-ask .ask-list { border: 0; padding: 18px 0 4px; }
+.product-map-ask .ask-list h3 { margin: 0 0 4px; }
+.ask-talk + .ask-talk { border-top: 1px solid var(--ia-line); }
+.ask-row { display: grid; grid-template-columns: 1fr 16px; gap: 10px; width: 100%; padding: 10px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ask-row b, .ask-next > b { display: block; font: 600 14px/21px system-ui, -apple-system, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; }
+.product-map-ask small { display: block; font: 400 12px/18px system-ui, -apple-system, sans-serif; color: var(--ia-muted); }
+.ask-row strong { color: var(--ia-accent); font-weight: 600; }
+.ask-row .map-icon { margin-top: 3px; color: var(--ia-muted); }
+.ask-row[aria-expanded="true"] .map-icon { transform: rotate(180deg); }
+:is(.ask-row, .ask-mark, .ask-link):focus-visible { outline: 2px solid var(--ia-accent); outline-offset: 2px; border-radius: 6px; }
+.ask-thread { display: grid; gap: 12px; padding: 0 0 14px; }
+.ask-thread > * { min-width: 0; }
+.ask-next { border-top: 1px dashed var(--ia-line); padding-top: 12px; }
+.ask-next > :last-child { margin-top: 8px; }
+.ask-words { margin-top: 4px; font: 400 14px/22px system-ui, -apple-system, sans-serif; overflow-wrap: anywhere; }
+.ask-words :is(p, ul, ol, pre, table, blockquote) { margin: 0 0 10px; }
+.ask-words :is(ul, ol) { padding: 0 0 0 18px; }
+.ask-words ul { list-style: disc; }
+.ask-words ol { list-style: decimal; }
+.ask-words li { margin: 0 0 6px; }
+.ask-words :is(h1, h2, h3, h4, h5, h6) { margin: 0 0 6px; font: 600 14px/22px system-ui, -apple-system, sans-serif; color: inherit; }
+.ask-words a { color: var(--ia-accent); }
+.ask-words :is(pre, table) { display: block; overflow-x: auto; }
+.product-map-ask .ask-words code { display: inline; margin: 0; padding: 1px 4px; border-radius: 4px; }
+.ask-words pre code { white-space: pre; overflow-wrap: normal; }
+.ask-words :is(th, td) { padding: 4px 8px; border: 1px solid var(--ia-line); text-align: left; }
+.ask-words > :last-child { margin-bottom: 0; }
+.ask-stands { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.ask-stands li { display: grid; grid-template-columns: 16px 1fr; gap: 8px; }
+.ask-stands .map-icon { margin-top: 2px; }
+.ask-turn { width: 16px; height: 16px; margin: 2px 0 0; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--ia-line); border-top-color: var(--ia-ink); animation: ask-turn 1.4s linear infinite; }
+@keyframes ask-turn { to { transform: rotate(360deg); } }
+.ask-lost { display: grid; gap: 10px; justify-items: start; padding: 10px 12px; border-radius: 8px; background: var(--ia-surface); font-size: 13px; }
+.ask-lost p { margin: 0; }
+.ask-lost a { text-decoration: none; }
+.ask-link { display: inline-flex; align-items: center; gap: 6px; justify-self: start; padding: 0; border: 0; background: none; font-size: 13px; color: var(--ia-accent); text-decoration: none; cursor: pointer; }
+.ask-link:hover { text-decoration: underline; }
+.ask-along { align-items: flex-start; }
+.ask-along details { min-width: 0; }
+.ask-along .ask-link { flex: none; gap: 4px; font: 600 12px/16px system-ui, -apple-system, sans-serif; }
+.ask-foot { flex-wrap: wrap; gap: 12px; }
+.ask-foot small { flex: 1 1 90px; line-height: 16px; }
+.ask-foot button { flex: none; margin-left: auto; }
+.ask-mark { position: absolute; right: 8px; bottom: 4px; z-index: 3; display: inline-flex; align-items: center; gap: 4px; height: 19px; padding: 0 8px; border: 0; border-radius: 10px; background: none; color: inherit; font: 500 11.5px/19px system-ui, -apple-system, sans-serif; cursor: pointer; pointer-events: auto; }
+.ask-mark .map-icon { width: 12px; height: 12px; }
+.ask-mark[data-says="new"] { background: var(--ia-accent); color: var(--ia-accent-ink); font-weight: 600; }
+[data-look="taken"] > .ask-mark[data-says="new"] { background: var(--ia-panel); color: var(--ia-accent); }
+@media (max-width: 700px) {
+ .product-map-ask form { bottom: -16px; margin: 8px -16px -16px; padding: 12px 16px 16px; }
+ /* The board ends these cards beyond a phone's right edge. */
+ [data-space="pieces"] > .ask-mark { right: auto; left: 10px; }
+ [data-space="pieces"]:has(> .ask-mark) > .card-lines { padding-left: 118px; }
+}
+@media (prefers-reduced-motion: reduce) { .ask-turn { animation: none; } .ask-back::before { animation-timing-function: steps(5); } }
+.ask-other { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ask-other { margin-top: 16px; padding: 8px 10px; border: 1px dashed var(--ia-muted); border-radius: 8px; }
 .ask-other > button { flex: none; }
 .ask-other p { margin: 0; }
