@@ -4,12 +4,10 @@ import { View } from 'react-native';
 import type { Question } from '../../shared/work.ts';
 import { CopyButton } from './acts.tsx';
 import { PopView } from './frame.tsx';
-import { OfStep } from './grounds.tsx';
-import { clock } from './model.ts';
+import { EntryQuiet } from './grounds.tsx';
 import { Words, useLit, useScreen, type FileOf, type FilePlace, type Pop } from './parts.tsx';
 import { Row, type Bit } from './rows.tsx';
 import { Section } from './section.tsx';
-import { Mild, Quiet } from './who.tsx';
 import type { Word } from './words.ts';
 
 type Files = {
@@ -119,15 +117,7 @@ export function FileView({ name, about, place }: Extract<Pop, { kind: 'file' }>)
   const { open, path, too_big } = place;
   const trouble = troubleOf(place) ?? 'fileGone';
   return (
-    <PopView
-      title={name}
-      quiet={
-        <Quiet>
-          <OfStep {...about} />
-          <Mild mark="clock" after={clock(about.at)} style={{ flexShrink: 0 }} />
-        </Quiet>
-      }
-    >
+    <PopView title={name} quiet={<EntryQuiet {...about} as="handedInBy" />}>
       <Section name={say('fileWhere')}>
         <Words as="note" tone="soft">
           {say(too_big ? 'fileTooBigHow' : trouble)}

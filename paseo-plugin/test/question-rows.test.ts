@@ -54,6 +54,10 @@ async function rowsOf(
   let effects: (() => unknown)[] = [];
   let counting: string[] = [];
   let lost = false;
+  let picked = '';
+  let draft = '';
+  type Box = { label: string; beside?: { props: { short: string; onPress: () => void } }; send?: () => void };
+  let box: Box;
   // Where a press led: the questions beside this one, and what came after he sent.
   let beside: string[] = [];
   const went: (string | undefined)[] = [];
@@ -87,8 +91,11 @@ async function rowsOf(
       useOwnWords: () => nothing,
       useAnswering: () => ({
         resting: { now: Date.parse(at(60)) },
-        draftOf: () => '',
-        pickOf: () => '',
+        draftOf: () => draft,
+        pickOf: () => picked,
+        pick: (_: Question, choice: string) => {
+          picked = choice;
+        },
         lostOf: () => lost,
         ...{ of: (question: Question) => standsOf(question).given, here: work.boards.questions, held: [] },
         ...{ pressedOf: nothing, leftOf: () => 5000, give: nothing, takeBack: nothing },
@@ -164,7 +171,13 @@ async function rowsOf(
     ...{ ...rows, './waiting-list.tsx': waiting, './earlier.tsx': { Earlier: nothing } },
     ...{ './files-part.tsx': { FilesPart: nothing }, './options.tsx': { Options: nothing } },
     './grounds.tsx': { Asking: nothing, Background: nothing, Holds: nothing, QuestionQuiet: nothing },
-    './writing.tsx': { OwnBox: nothing, NotSaved: nothing },
+    './writing.tsx': {
+      OwnBox: (props: Box) => {
+        box = props;
+        return null;
+      },
+      NotSaved: nothing,
+    },
   });
   const { arrivalOf } = waiting as typeof import('../client/work/waiting-list.tsx');
   const bar = await compiled('popups.tsx', { ...rows, './waiting-list.tsx': waiting });
@@ -195,6 +208,12 @@ async function rowsOf(
   };
   return Object.assign(shown, {
     ...{ page, answered, become, arrivalOf },
+    box: (question: Question, choice = picked, words = draft) => {
+      picked = choice;
+      draft = words;
+      shown('WaitingView', { question });
+      return box;
+    },
     lose: (is: boolean) => {
       lost = is;
     },
@@ -845,4 +864,18 @@ test('a deadline cannot bring back a question that was taken away, answered or l
     t.mock.timers.setTime(until + 1);
     absent();
   }
+});
+
+test('clearing the letter beside the box keeps his own words, with nothing to send if it is empty', async () => {
+  const { box } = await rowsOf([row]);
+  for (const words of ['', 'Two coats']) {
+    const clear = box(row, 'A', words).beside;
+    assert.equal(clear?.props.short, 'unpick A');
+    clear.props.onPress();
+    const plain = box(row);
+    assert.ok(!plain.beside);
+    assert.equal(!!plain.send, !!words);
+    assert.equal(plain.label.trim(), words ? 'wordsOwn own' : 'wordsYours');
+  }
+  assert.ok(!box(row, model.inOwnWords, '').beside);
 });

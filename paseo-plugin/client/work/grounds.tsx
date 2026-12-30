@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { View } from 'react-native';
 import type { Question, Work } from '../../shared/work.ts';
-import { backgroundOf, nameOf, stepAt } from './model.ts';
+import { backgroundOf, clock, nameOf, stepAt } from './model.ts';
 import { Words, useScreen } from './parts.tsx';
 import { Section } from './section.tsx';
+import { withAddresses } from './addresses.tsx';
 import { useKept } from './stack.tsx';
 import { isGone } from './whose.ts';
 import { Mild, Quiet, Who } from './who.tsx';
@@ -26,6 +27,30 @@ export function OfStep({ board, ticket, title }: { board: string; ticket?: strin
   }
   const earlier = title && !ticket ? `${title} · ${say('earlierRun')}` : title;
   return <Mild mark="step" name={earlier || say('noStepNamed')} style={earlier ? room : undefined} />;
+}
+
+// The signer of a board entry, its step and time. A question attachment has no separate signer.
+export function EntryQuiet({
+  board,
+  ticket,
+  at,
+  by,
+  as,
+}: {
+  board: string;
+  ticket?: string | null;
+  at: string;
+  by?: string | null;
+  as: 'handedInBy' | 'notedBy';
+}) {
+  const { say } = useScreen();
+  return (
+    <Quiet>
+      {by !== undefined && <Who by={by} as={as} gone={say(by ? 'moverGone' : 'noSigner')} style={{ maxWidth: 262 }} />}
+      <OfStep board={board} ticket={ticket} />
+      <Mild mark="clock" after={clock(at)} style={{ flexShrink: 0 }} />
+    </Quiet>
+  );
 }
 
 // Who asked, the step it belongs to, and how long ago or when he answered (`when`).
@@ -62,10 +87,10 @@ export function Asking({ question }: { question: Question }) {
             tone="soft"
             style={{ ...code, padding: 6, paddingHorizontal: 8, marginVertical: 4 }}
           >
-            {part}
+            {withAddresses(part)}
           </Words>
         ) : (
-          part && <Words key={part}>{part}</Words>
+          part && <Words key={part}>{withAddresses(part)}</Words>
         ),
       )}
     </View>

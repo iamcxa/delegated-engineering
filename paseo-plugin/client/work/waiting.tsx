@@ -260,6 +260,7 @@ function Ask({
   const [asked, setAsked] = useState(0);
   const chosen = choiceOf(pickOf(question), draftOf(question));
   const { label, hint } = sayings(chosen, question.options.length > 0);
+  const unpick = chosen && chosen !== inOwnWords && say('unpick', { letter: chosen });
   const words = !!draftOf(question).trim();
   const { goes } = sending(chosen, words, question.options.length > 0);
   const choose = (choice: string) => {
@@ -282,6 +283,18 @@ function Ask({
           testID="work-own-words"
           label={say(label, { letter: chosen })}
           named
+          beside={
+            unpick && (
+              <IconButton
+                act="clear"
+                look="small"
+                testID="work-unpick"
+                word={unpick}
+                short={unpick}
+                onPress={() => choose('')}
+              />
+            )
+          }
           hint={say(hint)}
           focus={asked}
           goes={!!goes && words}

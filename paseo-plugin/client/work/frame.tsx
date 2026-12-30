@@ -6,6 +6,7 @@ import { Words, useScreen, type Pop } from './parts.tsx';
 import { Small, type Bit } from './rows.tsx';
 import { FootRows, useCounts } from './counts.tsx';
 import { Sight } from './sight.tsx';
+import { withAddresses } from './addresses.tsx';
 import { useKept } from './stack.tsx';
 import type { Word } from './words.ts';
 
@@ -66,7 +67,7 @@ export function PopView({
   const { colors, phone } = useScreen();
   const scroll = useRef<Scroll>(null);
   const top = useRef<View>(null);
-  const { scrolled, stood } = useContext(FrameContext);
+  const { scrolled, stood, at } = useContext(FrameContext);
   const [y] = useKept('y', 0);
   const counts = useCounts();
   const { act, beside } = foot ?? {};
@@ -108,7 +109,7 @@ export function PopView({
       <View style={{ flexDirection: 'row', gap: 8, zIndex: 1 }}>
         <View ref={top} tabIndex={-1} style={{ flex: 1, outlineWidth: 0 }}>
           <Words testID="work-pop-title" bold style={size}>
-            {title}
+            {at === 'question' ? withAddresses(title) : title}
           </Words>
         </View>
         {phone && tools && <View style={{ marginVertical: -8, marginRight: -6 }}>{tools}</View>}

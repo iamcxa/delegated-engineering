@@ -9,7 +9,7 @@ import type { Word } from './words.ts';
 // Every action has one icon, wherever it stands.
 export const icons = {
   all: 'FunnelX',
-  ask: 'MessageSquarePlus',
+  ask: 'CornerDownRight',
   askMe: 'MessageCircleQuestionMark',
   away: 'Archive',
   back: 'ChevronLeft',

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Outcome, Piece } from '../../shared/work.ts';
 import { PopView, besideOf } from './frame.tsx';
+import { SeeMap } from './map.tsx';
 import { clock, daysBetween, finished, nameOf, placed, stageName, stepsOf } from './model.ts';
 import { Mark, Words, useScreen, type Pop } from './parts.tsx';
 import { Fact, Group, Row } from './rows.tsx';
@@ -59,7 +60,7 @@ export function OutcomeView({ outcome }: { outcome: Outcome }) {
         say('piecesDone', { done, all: pieces.length }),
         still ? `${still}${say('noReason')}` : moved && say('lastMove', { time: clock(moved) }),
       ]}
-      foot={{ unit: 'unitOutcome', beside: besideOf(rows, at, outcomeAsPop) }}
+      foot={{ act: <SeeMap />, unit: 'unitOutcome', beside: besideOf(rows, at, outcomeAsPop) }}
     >
       <Fact label={say('reached')}>{say('reachedUnknown')}</Fact>
       {why && (

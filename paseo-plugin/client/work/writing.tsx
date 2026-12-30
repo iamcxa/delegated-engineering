@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { View, type NativeSyntheticEvent, type TextInputKeyPressEventData, type TextStyle } from 'react-native';
 import { TextInput } from '@getpaseo/plugin/client/ui';
 import type { Box } from './answering.tsx';
@@ -26,6 +26,7 @@ export function OwnBox({
   box: { value, onChange, onOpen, onSave, onLeave },
   label,
   named,
+  beside,
   hint,
   testID,
   focus,
@@ -37,6 +38,7 @@ export function OwnBox({
   label: string;
   // Its label stands above it.
   named?: boolean;
+  beside?: ReactNode;
   hint: string;
   testID: string;
   // He came here to write, or just now chose to: then it counts how often.
@@ -102,12 +104,13 @@ export function OwnBox({
   if (!named) return field;
   return (
     <View>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12, marginTop: 10 }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, marginTop: 10 }}>
         <Words testID={`${testID}-label`} as="small" tone="muted">
           {label}
         </Words>
+        {beside}
         {focused && !phone && (
-          <Words as="small" tone="muted">
+          <Words as="small" tone="muted" style={{ marginLeft: 'auto' }}>
             {say('enterSends')}
           </Words>
         )}

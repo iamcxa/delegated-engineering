@@ -58,3 +58,52 @@ test('who holds a step is told as gone only when no open agent is that one', asy
     ['painter', 'moverGone', 'agentsUnread', undefined],
   );
 });
+
+test('an output and an activity link to their own signers, but a question attachment has none', async () => {
+  const opened: string[] = [];
+  const work = workOf({
+    people: {
+      [agent]: { name: null, seat: 'painter' },
+      [helper]: { name: null, seat: 'joiner' },
+    },
+  });
+  const shared = {
+    react: { createContext: () => ({}) },
+    'react/jsx-runtime': jsx,
+    './model.ts': model,
+    './acts.tsx': { icons: {} },
+    './answering.tsx': { useAnswering: () => ({ openAgent: (id: string) => opened.push(id) }) },
+    './parts.tsx': { useScreen: () => ({ work, say: (key: string) => key }) },
+    './frame.tsx': { besideOf: () => undefined },
+  };
+  const who = await compiled('who.tsx', shared);
+  const grounds = await compiled('grounds.tsx', { ...shared, './who.tsx': who });
+  const modules = { ...shared, './grounds.tsx': grounds };
+  const row = { id: 'paint', by: agent, at: '2026-01-01T10:00:00Z', ticket: null };
+  const activity = { board: 'shed', row: { ...row, by: helper } };
+  const lists = await compiled('lists.tsx', {
+    ...modules,
+    './stands.tsx': { useCalled: () => () => '' },
+    './view.ts': { madeIn: () => ({ activity: [activity] }) },
+  });
+  type Signer = { type: (props: object) => Node; props: { as: string } };
+  type Page = (props: object) => {
+    props: { quiet: { type: (props: object) => { props: { children: Signer[] } }; props: object } };
+  };
+  const signer = (page: ReturnType<Page>) => {
+    const { quiet } = page.props;
+    return quiet.type(quiet.props).props.children[0];
+  };
+  const { OutputRow, ActivityView } = lists as {
+    OutputRow: (props: object) => { props: { about: object } };
+    ActivityView: Page;
+  };
+  const { FileView } = (await compiled('files.tsx', modules)) as { FileView: Page };
+  const { about } = OutputRow({ board: 'shed', row }).props;
+  const output = signer(FileView({ about, place: { gone: true } }));
+  const noted = signer(ActivityView({ id: 'shed#paint' }));
+  assert.deepEqual([output.props.as, noted.props.as], ['handedInBy', 'notedBy']);
+  for (const { type, props } of [output, noted]) type(props).props.go?.press();
+  assert.deepEqual(opened, [agent, helper]);
+  assert.ok(!signer(FileView({ about: { at: row.at }, place: { gone: true } })));
+});

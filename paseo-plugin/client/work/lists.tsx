@@ -1,13 +1,12 @@
 import type { Activity, Deliverable } from '../../shared/work.ts';
 import { FileRow } from './files.tsx';
 import { PopView, besideOf } from './frame.tsx';
-import { OfStep } from './grounds.tsx';
-import { clock, dayTime } from './model.ts';
+import { EntryQuiet } from './grounds.tsx';
+import { dayTime } from './model.ts';
 import { useScreen, type Pop } from './parts.tsx';
 import { Row } from './rows.tsx';
 import { useCalled } from './stands.tsx';
 import { madeIn, type Row as Made } from './view.ts';
-import { Mild, Quiet } from './who.tsx';
 
 const asPop = ({ row, board }: Made<Activity>): Pop => ({ kind: 'activity', id: `${board}#${row.id}` });
 
@@ -38,7 +37,7 @@ export function OutputRow({ step, row, board }: Made<Deliverable> & { step?: str
       place={row}
       id={id}
       name={title ?? path ?? url ?? id}
-      about={{ board, ticket, at, id }}
+      about={{ board, ticket, at, id, by }}
       bits={[say('handedIn'), called(by), dayTime(at, work.at, say)]}
       under={step ? [step] : []}
     />
@@ -58,12 +57,7 @@ export function ActivityView({ id }: { id: string }) {
   return (
     <PopView
       title={made.row.text ?? say('activity')}
-      quiet={
-        <Quiet>
-          <OfStep board={made.board} ticket={made.row.ticket} />
-          <Mild mark="clock" after={clock(made.row.at)} style={{ flexShrink: 0 }} />
-        </Quiet>
-      }
+      quiet={<EntryQuiet board={made.board} {...made.row} as="notedBy" />}
       foot={{ unit: 'unitActivity', beside: besideOf(shown, at, asPop) }}
     />
   );

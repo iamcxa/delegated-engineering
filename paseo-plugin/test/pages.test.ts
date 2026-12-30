@@ -159,11 +159,17 @@ test('in the discussion a talk says in one line what came of it and has the way 
       './taking.tsx': { useTaking: () => ({ of: () => undefined }) },
       '../../shared/away.ts': { talkThing: () => undefined },
       './talk.tsx': { useTalkBits: () => () => [] },
-    })) as { TalkRow: (props: object) => { props: { under: string[]; beside: { props: { onPress: () => void } } } } };
+    })) as {
+      TalkRow: (props: object) => {
+        props: { under: string[]; beside: { props: { act: string; onPress: () => void } } };
+      };
+    };
     return TalkRow({ full, talk: { ...talk, ...more } }).props;
   };
   const plain = await rowOf({}, []);
   assert.deepEqual(plain.under, ['It lasts longest.']);
+  const { icons } = (await compiled('acts.tsx', { 'react/jsx-runtime': jsx })) as { icons: Record<string, string> };
+  assert.equal(icons[plain.beside.props.act], 'CornerDownRight');
   plain.beside.props.onPress();
   assert.deepEqual(opened, [{ kind: 'talk', talk, write: true }]);
   assert.deepEqual((await rowOf({}, [{ said: 'And blue?', answer: null, state: 'sent' }])).under, ['newestRound']);
@@ -180,4 +186,44 @@ test('an entry of a run that is over is marked, because its number was given aga
     return madeIn(work, { kind: 'all', missing: false }).activity.map(row => row.past);
   };
   assert.deepEqual([past(null), past(at(9))], [[false], [true]]);
+});
+
+test('the goal page keeps the way to the map beside previous and next', async () => {
+  const outcome = { id: 'shed', title: 'A dry shed', bets: [], pieces: [] };
+  const { OutcomeView } = (await compiled('outcome.tsx', {
+    'react/jsx-runtime': jsx,
+    './parts.tsx': { useScreen: () => ({ work: { outcomes: [outcome] }, say: (key: string) => key }) },
+    './model.ts': model,
+    './frame.tsx': { besideOf: () => ({ after: 'garden' }) },
+    './map.tsx': { SeeMap: 'SeeMap' },
+  })) as { OutcomeView: (props: object) => { props: { foot: { act: { type: string }; beside: object } } } };
+  const { foot } = OutcomeView({ outcome }).props;
+  assert.equal(foot.act.type, 'SeeMap');
+  assert.deepEqual(foot.beside, { after: 'garden' });
+});
+
+test('only web addresses in the question open outside, leaving words and punctuation in place', async () => {
+  const opened: string[] = [];
+  type Link = { props: { accessibilityRole: string; children: string; onPress: () => void } };
+  const { withAddresses } = (await compiled('addresses.tsx', {
+    'react/jsx-runtime': jsx,
+    'react-native': { Text: 'Text' },
+    '@getpaseo/plugin/client': { openExternalUrl: (url: string) => opened.push(url) },
+  })) as { withAddresses: (text: string) => string | (string | Link)[] };
+  const plain =
+    'file:///tmp/demo data:text/plain,blue javascript:void(0) ftp://example.invalid //example.invalid http:// https:///x http://[bad';
+  assert.equal(withAddresses(plain), plain);
+  const first = 'https://example.invalid/paint_(red)?a=1&b=2#swatch';
+  const next = 'HTTP://[::1]:8080/';
+  const text = `看「${first}」，還是（${next}）？\nSee (${first}). ${plain}`;
+  const parts = withAddresses(text);
+  assert.ok(Array.isArray(parts));
+  const kept = parts.map(part => {
+    if (typeof part === 'string') return part;
+    assert.equal(part.props.accessibilityRole, 'link');
+    part.props.onPress();
+    return part.props.children;
+  });
+  assert.equal(kept.join(''), text);
+  assert.deepEqual(opened, [first, next, first]);
 });

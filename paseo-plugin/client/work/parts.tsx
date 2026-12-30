@@ -25,7 +25,7 @@ export type Pop =
   | { kind: 'file'; id: string; name: string; about: FileOf; place: FilePlace }
   | { kind: 'asks' | 'away' | 'talks' | 'map' | 'off' };
 // Where a file belongs, and its number as an output.
-export type FileOf = { board: string; ticket: string | null; at: string; id?: string };
+export type FileOf = { board: string; ticket: string | null; at: string; id?: string; by?: string | null };
 export type FilePlace = Pick<Deliverable, 'path' | 'url' | 'open' | 'gone' | 'too_big'>;
 export function keyOf(pop: Pop): string {
   if (pop.kind === 'question') return `question ${pop.question.key}`;
