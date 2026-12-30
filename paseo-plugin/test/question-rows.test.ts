@@ -29,7 +29,7 @@ const read = (node: unknown): string[] => {
 };
 
 const other = '2'.repeat(8);
-const people = { [agent]: { name: null, seat: 'painter' }, [other]: { name: null, seat: 'joiner' } };
+const people = { [agent]: { name: null, seat: 'paint' }, [other]: { name: null, seat: 'join' } };
 const row = question({ id: 'Q41', key: 'shed#Q41' });
 const twin = question({ id: 'Q41', key: 'roof#Q41', board: 'roof', by: other, title: 'Which nail?' });
 const nothing = () => null;
@@ -62,7 +62,8 @@ async function rowsOf(
   let beside: string[] = [];
   const went: (string | undefined)[] = [];
   const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
-  let work = workOf({ questions, people, ...there });
+  const names = { paint: 'painter', join: 'joiner' };
+  let work = workOf({ questions, people, ...there }, { names });
   let standsOf: StandsOf = () => stands;
   const shared = {
     react: {
@@ -204,7 +205,7 @@ async function rowsOf(
   };
   // What the next read brings, and how his answers stand then.
   const become = (boards: Parameters<typeof workOf>[0], next: StandsOf, failed: string[] = []) => {
-    work = workOf({ people, ...boards }, { failed });
+    work = workOf({ people, ...boards }, { failed, names });
     standsOf = next;
   };
   return Object.assign(shown, {

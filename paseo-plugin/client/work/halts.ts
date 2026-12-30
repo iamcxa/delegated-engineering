@@ -6,7 +6,10 @@ import { labelled, placedSteps } from './whose.ts';
 import type { Say } from './words.ts';
 
 export type Halt = Stopped & { unit?: Unit; step?: Step };
-export const whyOf = (row: Stopped, say: Say) => say(row.why === 'permission' ? 'permissionWhy' : 'errorWhy');
+export function whyOf(row: Stopped, say: Say) {
+  const why = say(row.why === 'permission' ? 'permissionWhy' : 'errorWhy');
+  return row.parent?.detail ? say('stopDetail', { why, detail: row.parent.detail }) : why;
+}
 export const moverOf = (row: Stopped, say: Say) => say(row.why === 'permission' ? 'permissionWho' : 'errorWho');
 
 // A ticket number is local to a run. Reuse the dispatcher's board and date checks, never a task label.

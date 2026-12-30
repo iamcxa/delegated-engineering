@@ -1,3 +1,4 @@
+import { agentWatch } from '../server/stopped.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
@@ -80,9 +81,6 @@ type Update = { kind: 'upsert'; agent: Agent } | { kind: 'remove'; agentId: stri
 
 test('an agent stands as stopped from when it asked or failed until it goes on, also over a missed change', async t => {
   t.mock.timers.enable({ apis: ['setInterval'] });
-  const { agentWatch } = (await compiled('stopped.ts', { react: {}, '@getpaseo/plugin/client': {} })) as {
-    agentWatch: () => typeof import('../client/work/stopped.ts').watch;
-  };
   const watch = agentWatch();
   const asks = { pendingPermissions: [{}] };
   let pages = [[agentOf('a', asks), agentOf('b')], [agentOf('c', { status: 'error' })]];
@@ -122,9 +120,6 @@ test('an agent stands as stopped from when it asked or failed until it goes on, 
 });
 
 test('what is heard of an agent while the list is read page by page stays, whatever a page says of it', async t => {
-  const { agentWatch } = (await compiled('stopped.ts', { react: {}, '@getpaseo/plugin/client': {} })) as {
-    agentWatch: () => typeof import('../client/work/stopped.ts').watch;
-  };
   const watch = agentWatch();
   let tell: (update: Update) => void = nothing;
   let second: () => void = nothing;
@@ -133,8 +128,8 @@ test('what is heard of an agent while the list is read page by page stays, whate
     pageInfo: { hasMore: !!nextCursor, nextCursor },
   });
   const asks = { pendingPermissions: [{}] };
-  const list = ({ page: next }: { page?: object }) =>
-    next
+  const list = ({ page: next }: { page?: { cursor?: string } }) =>
+    next?.cursor
       ? new Promise(resolve => {
           second = () => resolve(page([agentOf('c', asks), agentOf('d')], null));
         })
@@ -158,9 +153,6 @@ test('what is heard of an agent while the list is read page by page stays, whate
 });
 
 test('how the agents stand is another text when one comes, goes or gets other work, and not when one runs', async () => {
-  const { agentWatch } = (await compiled('stopped.ts', { react: {}, '@getpaseo/plugin/client': {} })) as {
-    agentWatch: () => typeof import('../client/work/stopped.ts').watch;
-  };
   const watch = agentWatch();
   let tell: (update: Update) => void = nothing;
   const entries = ['a', 'b'].map(id => ({ agent: agentOf(id, { labels: { ticket: 'T1' } }) }));

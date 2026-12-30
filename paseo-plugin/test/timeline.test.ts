@@ -27,7 +27,10 @@ async function standsOf(
   told = new Set<string>(),
   ahead: Step[] = [],
 ) {
-  const work = workOf({ purposes: [purposeOf('shed', [step, ...ahead])], questions: [question()], people });
+  const work = workOf(
+    { purposes: [purposeOf('shed', [step, ...ahead])], questions: [question()], people },
+    { names: { [agent]: 'painter' } },
+  );
   const { asBits, useStepStands: standsIn } = (await compiled('stands.tsx', {
     './halts.ts': await import('../client/work/halts.ts'),
     ...{ 'react/jsx-runtime': jsx, './model.ts': model, './view.ts': view },

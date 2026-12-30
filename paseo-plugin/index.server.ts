@@ -1,3 +1,4 @@
+import { watchStops } from './server/stopped.ts';
 import { Resting } from './server/resting.ts';
 import { restRead, restPut, restEnd } from './shared/resting.ts';
 import { skillCatalog } from './server/skill-catalog.ts';
@@ -123,6 +124,7 @@ export default function contribute(server: PluginServerContext) {
 }
 export function register(server: PluginServerContext, loadSkills: typeof skillCatalog) {
   const fixtureDirectory = process.env.WATCHER_PREVIEW_FIXTURES;
+  const stopWatching = watchStops(server);
   let membership: Membership | undefined;
   const flow = new FlowTool();
   const fleet = new FleetCommand(() => flow.tool(), fixtureDirectory);
@@ -527,6 +529,7 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
   });
   return () => {
     stopped = true;
+    stopWatching();
     try {
       keptAnswers?.stop();
     } finally {

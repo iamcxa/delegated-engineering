@@ -55,7 +55,7 @@ test('who holds a step is told as gone only when no open agent is that one', asy
   };
   assert.deepEqual(
     [await called(agent), await called(away), await called(away, false), await called(null)],
-    ['painter', 'moverGone', 'agentsUnread', undefined],
+    ['unnamed', 'moverGone', 'agentsUnread', undefined],
   );
 });
 

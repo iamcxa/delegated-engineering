@@ -4,7 +4,7 @@ import { Icon } from '@getpaseo/plugin/client/ui';
 import { IconSign } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
 import { Card } from './card.tsx';
-import { ago, asTitled, calledOf, nameOf } from './model.ts';
+import { ago, asTitled, nameOf } from './model.ts';
 import { AskMe } from './need.tsx';
 import { useNeedIn, useNeeding } from './needing.tsx';
 import { Words, useScreen } from './parts.tsx';
@@ -26,7 +26,10 @@ export function useStuck() {
 // An agent that cannot go on, as he knows it.
 export function useStoppedName() {
   const { say, work } = useScreen();
-  return ({ id, name }: Stopped) => calledOf(work, id, say) ?? (name ? asTitled(name, say) : say('unnamed'));
+  return ({ id, name }: Stopped) => {
+    const title = name || work.boards.agents[id]?.name || work.boards.people[id]?.name;
+    return title ? asTitled(title, say) : say('unnamed');
+  };
 }
 function Reason({ icon, text }: { icon: 'Hand' | 'TriangleAlert' | 'MessageSquare' | 'CircleHelp'; text: string }) {
   const { colors } = useScreen();
@@ -43,6 +46,10 @@ function Reason({ icon, text }: { icon: 'Hand' | 'TriangleAlert' | 'MessageSquar
 }
 
 const stepLine = (step: Step, say: Say) => `${say('step')} ${step.id} ${nameOf(step)}`;
+
+function parentLine({ parent }: Halt, say: Say) {
+  return parent && say(parent.failed ? 'parentFailed' : 'parentAgent', { name: parent.name || say('unnamed') });
+}
 
 export function StoppedRow({ row, lead, on }: { row: Halt; lead?: boolean; on?: boolean }) {
   const { say, work, colors } = useScreen();
@@ -65,6 +72,7 @@ export function StoppedRow({ row, lead, on }: { row: Halt; lead?: boolean; on?: 
               whole && step && stepLine(step, say),
               moverOf(row, say),
               unit ? name : say('notPlaced'),
+              parentLine(row, say),
               say('blockedFor', { time: ago(row.since, work.at, say) }),
             ]
       }

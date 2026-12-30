@@ -87,14 +87,14 @@ export const stagesOf = (work: Work, card: string | null) =>
 const agentOf = ({ boards }: Work, by: string | null) => (by ? (boards.people[by] ?? boards.agents[by]) : undefined);
 export function whoOf(work: Work, by: string | null, owner?: string | null) {
   const agent = agentOf(work, by);
-  const seat = agent?.seat ?? owner ?? undefined;
-  return (by && work.names[by]) || (seat && (work.names[seat] ?? seat)) || agent?.name || undefined;
+  if (!by) return owner ? (work.names[owner] ?? owner) : undefined;
+  return work.names[by] || (agent?.seat && work.names[agent.seat]) || agent?.name || undefined;
 }
 
 // Whether an agent has no name but the title of its conversation, which may be the first words he wrote there.
 export const isTitled = (work: Work, by: string | null) => {
   const agent = agentOf(work, by);
-  return !!by && !work.names[by] && !agent?.seat && !!agent?.name;
+  return !!by && !work.names[by] && !!agent?.name && !(agent.seat && work.names[agent.seat]);
 };
 export const asTitled = (title: string, say: Say) =>
   say('titled', { name: title.length > 16 ? `${title.slice(0, 16)}…` : title });

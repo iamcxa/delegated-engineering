@@ -410,3 +410,16 @@ test('a signed activity after a stop also shows that a replacement took over', a
   assert.ok(work);
   assert.equal(stopsOf(work, [stop(agent, 'error')]).agents[0].unit, undefined);
 });
+
+test('an escalated stop gives the request and both titles, never a seat', async () => {
+  const work = workOf({ people: { a: { seat: 'build', name: 'Oven' } } });
+  for (const say of [zh, en]) {
+    const parent = { name: 'Bakery', detail: 'Read the oven log', failed: true };
+    const { read } = await rowFixture(work, [{ ...stop('a'), name: 'Oven', parent }], say);
+    const [row] = read();
+    assert.match(row.title ?? '', /Oven/);
+    assert.match(row.bits?.join(' ') ?? '', /Bakery/);
+    assert.match(row.reason?.props.text ?? '', /Read the oven log/);
+    assert.match(row.bits?.join(' ') ?? '', say === zh ? /無法通知/ : /could not notify/i);
+  }
+});
