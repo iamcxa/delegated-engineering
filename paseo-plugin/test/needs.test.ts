@@ -18,15 +18,19 @@ const needs = { what: 'pick a red', since: at(1) };
 const need = { key: `shared:${workspace}#T07`, since: at(1) };
 const target = { key: need.key, asked: need.since, project: '/project' };
 const said = askMeText('T07', false, 'en');
+const other = agent.replaceAll('1', '2');
+const person = { name: null, seat: null, workspaceId: workspace };
+const everyone = { [agent]: person, [other]: person };
 
 // A store with an agent that keeps what it gets. `there`: the agent is open; `by`: who has the step now, if it still
-// needs him.
+// needs him; `people`: the open agents as the board's read has them.
 async function storeAt(t: TestContext) {
   const folder = await mkdtemp(join(tmpdir(), 'demo-needs-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse(at(5)) });
-  const now: { there: boolean; workspaceId: string; still?: { by: string | null }; meanwhile?: object } = {
-    ...{ there: true, workspaceId: workspace, still: { by: agent } },
+  type Now = { there: boolean; workspaceId: string; still?: { by: string | null }; people: typeof everyone | object };
+  const now: Now & { meanwhile?: object } = {
+    ...{ there: true, workspaceId: workspace, still: { by: agent }, people: everyone },
   };
   const got: string[] = [];
   const paseo = {
@@ -42,11 +46,11 @@ async function storeAt(t: TestContext) {
     },
   } as unknown as Paseo;
   const path = join(folder, 'pane', 'told.json');
-  const open = () =>
-    new Tellings(
-      path,
-      sendTelling(paseo, async () => now.still),
-    );
+  const fresh = async () => {
+    const step = now.still && loneOf('T07', 'todo', { needs, board: `shared:${workspace}`, ...now.still });
+    return workOf({ tickets: step ? [step] : [], people: { ...now.people } });
+  };
+  const open = () => new Tellings(path, sendTelling(paseo, fresh));
   const later = async () => {
     t.mock.timers.tick(holdFor + 1);
     for (let turn = 0; turn < 20; turn++) await Promise.resolve();
@@ -85,8 +89,16 @@ test('he can take it back for five seconds; then the sentence goes out once, als
 test('nothing goes out when the step moved on or its agent is gone, and then he can press again', async t => {
   const { got, later, now, open } = await storeAt(t);
   const store = open();
-  for (const change of [{ still: undefined }, { there: false }, { workspaceId: 'another' }]) {
-    Object.assign(now, { there: true, workspaceId: workspace, still: { by: agent } }, change);
+  const elsewhere = { [agent]: { ...person, workspaceId: 'another' } };
+  for (const change of [
+    { still: undefined },
+    { there: false },
+    { workspaceId: 'another' },
+    { meanwhile: { people: elsewhere } },
+    { meanwhile: { people: { [other]: person } } },
+  ]) {
+    const first = { there: true, workspaceId: workspace, still: { by: agent }, people: everyone, meanwhile: undefined };
+    Object.assign(now, first, change);
     assert.equal((await store.give(target, { said, to: agent })).refused, false);
     await later();
     assert.deepEqual([(await store.all()).rows.at(-1)?.state, got], ['gone', []]);
@@ -96,7 +108,6 @@ test('nothing goes out when the step moved on or its agent is gone, and then he 
 test('a step that another agent has got by then is not asked about, and he may press again for that one', async t => {
   const { got, later, now, open } = await storeAt(t);
   const store = open();
-  const other = agent.replaceAll('1', '2');
   for (const change of [{ still: { by: other } }, { still: { by: null } }, { meanwhile: { still: { by: other } } }]) {
     Object.assign(now, { still: { by: agent }, meanwhile: undefined }, change);
     assert.equal((await store.give(target, { said, to: agent })).refused, false);

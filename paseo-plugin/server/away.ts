@@ -15,9 +15,9 @@ import {
 import type { Talk } from '../shared/discussion.ts';
 import { workspaceOf } from '../shared/need.ts';
 import { isOver, signersOf } from '../shared/signers.ts';
-import type { Question, Work } from '../shared/work.ts';
+import { receiptOf, type Question, type Work } from '../shared/work.ts';
 import { Kept } from './answers.ts';
-import { oneLine, reached, tell, type Paseo } from './send-answer.ts';
+import { hasLeft, oneLine, reached, tell, type Paseo } from './send-answer.ts';
 
 const target = taken.extend({ asked: z.string() });
 type Target = z.infer<typeof target>;
@@ -131,7 +131,9 @@ function seenIn(work: Work, what: Target, act: Row['said']) {
   if (!away && isAnswered(work, what)) end = { state: 'gone', note: 'answered' };
   const stops = away && what.kind === 'piece' && !!now.agent && stopsFor(work, what.key, now.agent);
   const note = away && isUnheld(work, what) ? ('unheld' as const) : undefined;
-  return { end, now, stops, note, workspace: workspaceIn(work, what) };
+  const workspace = workspaceIn(work, what);
+  const left = !!now.agent && hasLeft(work.boards, now.agent, workspace);
+  return { end, now, stops, note, workspace, left };
 }
 type Seen = ReturnType<typeof seenIn>;
 // Tells the agent, after the seconds in which he can take it back. Nobody has to hear of a talk. The boards are read once
@@ -150,7 +152,7 @@ export const sendAway =
       const last = await look();
       const moved = !!last.end || last.now.agent !== now.agent || last.workspace !== workspace;
       if (moved && more > 0) return go(last, more - 1);
-      if (moved || !agent) return { state: 'gone' };
+      if (moved || !agent || last.left) return { state: 'gone' };
       await tell(agent, awayText({ target: last.now, act, begun }), false, last.stops);
       return { state: 'sent', note: last.note };
     };
@@ -161,7 +163,7 @@ const workspaceIn = ({ boards }: Work, { kind, key }: Taken) =>
 const isAnswered = ({ boards }: Work, { kind, key, asked }: Taken & Thing) => {
   if (kind !== 'question') return false;
   const found = boards.questions.find(row => row.key === key && row.asked === asked);
-  return !!(found ? found.answer : boards.answered[key]);
+  return !!(found ? found.answer : receiptOf(boards, { key, asked }));
 };
 const isUnheld = ({ boards }: Work, { kind, key }: Taken) => {
   const row = kind === 'piece' && boards.purposes.find(({ id }) => id === key);

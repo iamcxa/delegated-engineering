@@ -4,7 +4,7 @@ import { given, idIn } from '../shared/answer.ts';
 import { needOf, needsIn, workspaceOf, type AllTold, type Need } from '../shared/need.ts';
 import type { Work } from '../shared/work.ts';
 import { Kept, type Deliver } from './answers.ts';
-import { reached, tell, type Paseo } from './send-answer.ts';
+import { hasLeft, reached, tell, type Paseo } from './send-answer.ts';
 
 // `asked`: since when that is needed. `project`: the main folder of the project whose board says so.
 const target = z.object({ key: z.string(), asked: z.string(), project: z.string() });
@@ -43,14 +43,16 @@ export class Tellings extends Kept<Target, z.infer<typeof row>> {
 // Sends the sentence to the agent that had the step when he pressed (`to`), and only while the board still says that it
 // needs him. `closed`: another agent has the step now, and he decides anew whether that one is to ask.
 export const sendTelling =
-  (paseo: Paseo, stillOf: (target: Target) => Promise<{ by: string | null } | undefined>): Deliver<Target> =>
-  async (target, { said, to }) => {
-    const agent = await reached(paseo, to, workspaceOf(target.key));
-    // As the last thing before it goes out: the step may have moved on while the agent was looked up.
-    const found = await stillOf(target);
+  (paseo: Paseo, fresh: (project: string) => Promise<Work>): Deliver<Target> =>
+  async ({ key, asked, project }, { said, to }) => {
+    const workspace = workspaceOf(key);
+    const agent = await reached(paseo, to, workspace);
+    // As the last thing before it goes out: the step or the agent may have moved on while that one was looked up.
+    const work = await fresh(project);
+    const found = stepInNeed(work, { key, since: asked });
     if (!found) return 'gone';
-    if (found.by !== to) return 'closed';
-    if (!agent) return 'gone';
+    if (found.step.by !== to) return 'closed';
+    if (!agent || !to || hasLeft(work.boards, to, workspace)) return 'gone';
     await tell(agent, said);
     return 'sent';
   };
