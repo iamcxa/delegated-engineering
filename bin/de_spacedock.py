@@ -3,5 +3,5 @@ import os
 import shutil
 
 
-def binary():
+def binary() -> str:
     return os.environ.get("SPACEDOCK_BIN") or shutil.which("spacedock") or "spacedock"

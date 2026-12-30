@@ -5,6 +5,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from typing import Literal, Optional, TypedDict, cast
 
 WORKFLOWS = ("plan", "dev", "review", "council", "learn")
 SETTINGS = ".delegated-engineering.yaml"
@@ -12,7 +13,21 @@ BACKUP = ".delegated-engineering-backup"
 HEADER = "# Written by `de pages write`. `state` and `extensions` are yours to edit; `version` and `pages` are not.\n"
 
 
-def front_matter(text, name):
+Cost = Literal["standard", "low"]
+
+
+class _SettingsValues(TypedDict):
+    version: Optional[str]
+    state: Optional[str]
+    extensions: dict[str, str]
+    pages: dict[str, str]
+
+
+class ProjectSettings(_SettingsValues, total=False):
+    cost: Cost
+
+
+def front_matter(text: str, name: str) -> tuple[list[str], list[str]]:
     lines = text.split("\n")
     if lines[0] != "---" or "---" not in lines[1:]:
         raise ValueError(f"{name}: no front matter")
@@ -20,7 +35,7 @@ def front_matter(text, name):
     return lines[1:end], lines[end:]
 
 
-def value_of(lines, key, name):
+def value_of(lines: list[str], key: str, name: str) -> Optional[str]:
     for index, line in enumerate(lines):
         if line.startswith(key + ":"):
             value = line[len(key) + 1:].strip()
@@ -30,7 +45,8 @@ def value_of(lines, key, name):
     return None
 
 
-def generate(template, state, extensions, version, name="template"):
+def generate(template: str, state: Optional[str], extensions: Optional[str],
+             version: Optional[str], name: str = "template") -> str:
     front, rest = front_matter(template, name)
     at = next((i for i, line in enumerate(front) if line.startswith("state:")), None)
     if at is None:
@@ -40,23 +56,23 @@ def generate(template, state, extensions, version, name="template"):
     return "\n".join(["---", *front, *rest])
 
 
-def without_stamp(text):
+def without_stamp(text: str) -> str:
     return re.sub(r"(?m)^generated-from: .*\n", "", text, count=1)
 
 
-def first_difference(page, written):
-    page, written = without_stamp(page).split("\n"), without_stamp(written).split("\n")
-    at = next((i for i, (a, b) in enumerate(zip(page, written)) if a != b), min(len(page), len(written)))
-    has, would = (f"`{lines[at]}`" if at < len(lines) else "nothing" for lines in (page, written))
+def first_difference(page: str, written: str) -> str:
+    page_lines, written_lines = without_stamp(page).split("\n"), without_stamp(written).split("\n")
+    at = next((i for i, (a, b) in enumerate(zip(page_lines, written_lines)) if a != b), min(len(page_lines), len(written_lines)))
+    has, would = (f"`{lines[at]}`" if at < len(lines) else "nothing" for lines in (page_lines, written_lines))
     return f"first difference at line {at + 1}: the page has {has}, this release writes {would}"
 
 
-def digest(text):
+def digest(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def read_settings(path, *, require_state=True):
-    settings = {"version": None, "state": None, "extensions": {}, "pages": {}}
+def read_settings(path: Path, *, require_state: bool = True) -> ProjectSettings:
+    settings: ProjectSettings = {"version": None, "state": None, "extensions": {}, "pages": {}}
     section = None
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
@@ -67,13 +83,13 @@ def read_settings(path, *, require_state=True):
         if indent == "" and key == "cost":
             if value not in ("standard", "low") or key in settings:
                 raise ValueError(f"{SETTINGS} line {number}: expected one cost: standard or low")
-            settings[key], section = value, None
+            settings["cost"], section = cast(Cost, value), None
         elif indent == "" and key in ("version", "state") and value:
-            settings[key], section = value, None
+            settings[cast(Literal["version", "state"], key)], section = value, None
         elif indent == "" and key in ("extensions", "pages") and value in (None, "{}"):
-            section = key
+            section = cast(Literal["extensions", "pages"], key)
         elif indent and section and key in WORKFLOWS and value:
-            settings[section][key] = value
+            settings[section][cast(str, key)] = value
         else:
             raise ValueError(f"{SETTINGS} line {number}: not a setting: {line.strip()}")
     if require_state and not settings["state"]:
@@ -81,14 +97,14 @@ def read_settings(path, *, require_state=True):
     return settings
 
 
-def project_cost(project):
+def project_cost(project: Path) -> Cost:
     path = project / SETTINGS
     if not path.exists():
         return "standard"
     return read_settings(path, require_state=False).get("cost", "standard")
 
 
-def settings_from(pages):
+def settings_from(pages: dict[str, Optional[str]]) -> ProjectSettings:
     states, extensions = {}, {}
     for workflow, text in pages.items():
         name = f"docs/{workflow}/README.md"
@@ -105,7 +121,8 @@ def settings_from(pages):
     return {"version": None, "state": states[WORKFLOWS[0]], "extensions": extensions, "pages": {}}
 
 
-def settings_text(version, state, extensions, pages, cost=None):
+def settings_text(version: str, state: Optional[str], extensions: dict[str, str],
+                  pages: dict[str, str], cost: Optional[Cost] = None) -> str:
     lines = [f"version: {version}", f"state: {state}", "extensions:" if extensions else "extensions: {}"]
     if cost is not None:
         lines.insert(2, f"cost: {cost}")
@@ -114,18 +131,18 @@ def settings_text(version, state, extensions, pages, cost=None):
     return HEADER + "\n".join(lines) + "\n"
 
 
-def pages_write(plugin_root, args):
+def pages_write(plugin_root: Path, args: list[str]) -> int:
     rest = [arg for arg in args if arg != "--force"]
     if len(rest) != 1 or rest[0].startswith("-"):
         raise ValueError("usage: de pages write <project>")
     project = Path(rest[0]).resolve()
-    version = json.loads((plugin_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+    version: str = json.loads((plugin_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
     paths = {workflow: project / "docs" / workflow / "README.md" for workflow in WORKFLOWS}
     settings_path = project / SETTINGS
     for path in (settings_path, *paths.values()):
         if not path.resolve().is_relative_to(project):
             raise ValueError(f"{path.relative_to(project)}: links outside the project")
-    current = {workflow: path.read_text(encoding="utf-8") if path.exists() else None
+    current: dict[str, Optional[str]] = {workflow: path.read_text(encoding="utf-8") if path.exists() else None
                for workflow, path in paths.items()}
     settings = read_settings(settings_path) if settings_path.exists() else settings_from(current)
 
