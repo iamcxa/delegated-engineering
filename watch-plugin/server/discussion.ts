@@ -1,5 +1,5 @@
 import { discussion, type Discussion, type Talk, type Talks } from '../shared/discussion.ts';
-import { run } from './flow.ts';
+import { run } from './de.ts';
 
 type Tool = () => Promise<{ de: string } | { why: string }>;
 type Read = { ok: true; data: Discussion } | { ok: false; why: string };

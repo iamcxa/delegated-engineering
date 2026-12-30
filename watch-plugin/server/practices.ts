@@ -3,13 +3,13 @@ import { z } from 'zod';
 import { given, idIn } from '../shared/answer.ts';
 import { practices, type PracticeRequest, type PracticeResult } from '../shared/practices.ts';
 import { Kept } from './answers.ts';
-import { run, type FlowTool } from './flow.ts';
+import { run, type DeTool } from './de.ts';
 
 const target = z.object({ key: z.string(), asked: z.string(), rev: z.number() });
 type Target = z.infer<typeof target>;
 const change = given.extend({ target });
 type Command = (args: string[], input?: string) => Promise<{ exit: number; stdout: string }>;
-export function practiceCommand(flow: FlowTool, root: string): Command {
+export function practiceCommand(flow: DeTool, root: string): Command {
   return async (args, input) => {
     const tool = await flow.tool();
     if (!('de' in tool)) throw new Error('DE unavailable');

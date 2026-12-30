@@ -10,7 +10,6 @@ import * as jsxRuntime from 'react/jsx-runtime';
 import ts from 'typescript';
 import * as messages from '../client/messages.ts';
 import * as scope from '../client/scope.ts';
-import * as workWords from '../client/work/words.ts';
 import { legacyScope } from './legacy-scope.ts';
 import { PluginTranslationRuntime } from '@getpaseo/plugin/client/host';
 import { recent } from '../shared/recent.ts';
@@ -333,7 +332,7 @@ test('the panel opens on Stopped cards, then Schedules and Council, with no Acti
   }
 });
 
-test('the workspace panels are the watcher, with its bilingual title, the DE panel and the workflow editor', async () => {
+test('the workspace panels are the watcher, with its bilingual title, and the workflow editor', async () => {
   const filename = fileURLToPath(new URL('../index.client.tsx', import.meta.url));
   const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
     fileName: filename,
@@ -348,10 +347,6 @@ test('the workspace panels are the watcher, with its bilingual title, the DE pan
       './client/messages': messages,
       './client/panel': { WatcherPanel: () => null },
       './client/flow.tsx': { FlowPanel: () => null },
-      './client/work/panel.tsx': { WorkPanel: () => null },
-      './client/work/words.ts': workWords,
-      './client/work/pill.tsx': { addPill: () => () => removed++ },
-      './client/work/stopped.ts': { watch: { start: () => () => removed++ } },
     };
     const module = {} as { default: (client: object) => () => void };
     compileFunction(outputText, ['exports', 'require', 'navigator'], { filename })(
@@ -381,7 +376,7 @@ test('the workspace panels are the watcher, with its bilingual title, the DE pan
         workspaces: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }), subscribe: () => () => {} },
       },
     });
-    assert.deepEqual([...titles.keys()], ['activity', 'work', 'flow']);
+    assert.deepEqual([...titles.keys()], ['activity', 'flow']);
     for (const locale of ['en', 'zh-Hant'] as const) {
       const runtime = new PluginTranslationRuntime({ getLocale: () => locale, subscribe: () => () => {} });
       assert.equal(runtime.resolve(titles.get('activity')!), say(locale, 'title'));
@@ -389,7 +384,7 @@ test('the workspace panels are the watcher, with its bilingual title, the DE pan
       runtime.dispose();
     }
     stop();
-    assert.equal(removed, 6);
+    assert.equal(removed, 3);
   }
 });
 

@@ -3,10 +3,6 @@ import type { PluginText } from '@getpaseo/plugin/client';
 import { messages } from './client/messages';
 import { WatcherPanel } from './client/panel';
 import { FlowPanel } from './client/flow.tsx';
-import { WorkPanel } from './client/work/panel.tsx';
-import { addPill } from './client/work/pill.tsx';
-import { watch } from './client/work/stopped.ts';
-import { sayIn, words } from './client/work/words.ts';
 
 export default function contribute(client: PluginClientContext) {
   const panelId = 'activity';
@@ -19,16 +15,6 @@ export default function contribute(client: PluginClientContext) {
     locations: ['explorer'],
     Component: WatcherPanel,
   });
-  const removeWork = client.addWorkspacePanel({
-    id: 'work',
-    title: zh ? sayIn(true)('panelName') : words.message('panelName'),
-    icon: 'CircleAlert',
-    context: 'workspace',
-    locations: ['explorer'],
-    Component: WorkPanel,
-  });
-  const stopWatching = watch.start(client);
-  const removePill = addPill(client, sayIn(zh)('waiting'));
   const flowPanelId = 'flow';
   const removeFlow = client.addWorkspacePanel({
     id: flowPanelId,
@@ -80,16 +66,7 @@ export default function contribute(client: PluginClientContext) {
     }
     for (const workspaceId of active) {
       if (buttons.has(workspaceId)) continue;
-      buttons.set(workspaceId, [
-        headerButton(workspaceId, 'watcher', messages.message('open'), 'Activity', panelId),
-        headerButton(
-          workspaceId,
-          'work',
-          zh ? sayIn(true)('openWork') : words.message('openWork'),
-          'CircleAlert',
-          'work',
-        ),
-      ]);
+      buttons.set(workspaceId, [headerButton(workspaceId, 'watcher', messages.message('open'), 'Activity', panelId)]);
     }
   }
 
@@ -102,9 +79,6 @@ export default function contribute(client: PluginClientContext) {
     unsubscribe();
     for (const button of [...buttons.values()].flat()) button.remove();
     removePanel();
-    removeWork();
-    removePill();
-    stopWatching();
     removeFlowCommand();
     removeFlow();
   };

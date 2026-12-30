@@ -3,7 +3,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import type { AnswerTarget, Said } from '../shared/answer.ts';
 import { hasReader, work, type Question, type Work } from '../shared/work.ts';
 import type { Answer } from './answers.ts';
-import { run } from './flow.ts';
+import { run } from './de.ts';
 type Tool = () => Promise<{ de: string } | { why: string }>;
 type Part = 'boards' | 'work';
 type Read = { ok: true; data: Work } | { ok: false; why: string };

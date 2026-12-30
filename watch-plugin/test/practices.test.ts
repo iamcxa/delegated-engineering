@@ -11,7 +11,7 @@ import { sayIn } from '../client/work/words.ts';
 import { loneOf, purposeOf, stepOf, workOf } from './work-harness.ts';
 import * as practice from '../shared/practices.ts';
 import { compiled } from './compiled.ts';
-import { FlowTool } from '../server/flow.ts';
+import { DeTool } from '../server/de.ts';
 import { Practices } from '../server/practices.ts';
 import { holdFor } from '../shared/answer.ts';
 import { agentText, projectPractices, titleOfPractice, type PracticeRequest } from '../shared/practices.ts';
@@ -65,7 +65,7 @@ test('real practice RPC and command share a temporary project, reject a stale pr
   const dir = join(roots[0], '.git', 'de-practice');
   await mkdir(dir);
   await writeFile(join(dir, 'lines.md'), 'Label trays.\n');
-  t.mock.method(FlowTool.prototype, 'tool', async () => ({ de }));
+  t.mock.method(DeTool.prototype, 'tool', async () => ({ de }));
   const rpc = endpoint(roots);
   const call = (request: PracticeRequest, workspaceId = 'ws0') => rpc(projectPractices, { workspaceId, request });
   assert.equal((await call(read, 'ws1')).rows.length, 0);
