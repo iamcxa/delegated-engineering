@@ -834,7 +834,7 @@ test('a resting question leaves the count, the pill and both turns, stays in its
 test('a deadline cannot bring back a question that was taken away, answered or lost its board', async t => {
   const { restOf } = await import('../shared/resting.ts');
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse(at(60)) });
-  const answer = { choice: 'A', words: null, at: at(62), by: agent };
+  const answer = { choice: 'A', words: null, since: row.asked, at: at(62), by: agent };
   const damaged = [`${row.folder}, ${row.workspace}, ${row.id}: line 4: no usable options`];
   for (const reason of ['away', 'board gone', 'answered', 'put back after answer']) {
     const until = Date.now() + 3600000;
