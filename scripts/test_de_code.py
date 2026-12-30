@@ -148,16 +148,17 @@ class CodeChecks(unittest.TestCase):
         self.assertEqual(self.de("code", "install").returncode, 0)
         self.assertTrue((self.repo / ".github/workflows/code-checks.yml").is_file())
 
-    def test_shellcheck_settings_cannot_read_outside_the_snapshot(self):
-        self.write(".code-checks.json", settings("shellcheck"))
+    def test_shellcheck_honors_the_projects_source_setting(self):
+        self.write(".code-checks.json", settings("shellcheck", "jscpd"))
         self.write(".shellcheckrc", "external-sources=true\n")
-        self.write("lib.sh", "fixture_value=1\n")
+        self.write("lib.sh", "#!/bin/sh\nlib_a=1\nlib_b=2\n")
+        self.write("a.sh", '#!/bin/sh\n. ./lib.sh\necho "$lib_a"\n')
         base = self.commit()
-        self.write("a.sh", f'#!/bin/sh\n. "{self.repo / "lib.sh"}"\necho "$fixture_value"\n')
-        head = self.commit()
-        result = self.de("check", "code", f"{base}..{head}")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("SC1091", {line.split()[1] for line in result.stdout.splitlines() if line.startswith("a.sh:")})
+        self.write("a.sh", '#!/bin/sh\n. ./lib.sh\necho "$lib_a"\necho "$lib_b"\n')
+        changed = self.commit()
+        self.check(0, base, changed)
+        self.write("entry.sh", '#!/bin/sh\n. ./lib.sh\nprintf "%s\\n" "$lib_b"\n')
+        self.check(0, changed, self.commit())
 
     def test_jscpd_settings_cannot_change_reporting_or_exit(self):
         self.write(".code-checks.json", settings("jscpd"))

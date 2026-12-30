@@ -162,8 +162,6 @@ def diagnostics(root, files, settings, configs, changed):
     for name, data in ({p: data for p, data in files.items() if kind(p, data)} | configs).items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        if name == ".shellcheckrc":
-            data = b"external-sources=false\n" + data
         if name == ".jscpd.json" and "jscpd" in settings["tools"]:
             options = json.loads(data)
             if not isinstance(options, dict):
