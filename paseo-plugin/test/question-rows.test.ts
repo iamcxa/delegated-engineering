@@ -616,6 +616,26 @@ test('a question he saw open stays for as long as its board cannot be read, and 
   }
 });
 
+test('a question whose board is gone leaves, also while another place cannot be read', async () => {
+  const [one, two] = ['shed', 'roof'].map(board =>
+    question({ id: board === 'shed' ? 'Q1' : 'Q2', key: `${board}#Q`, board, folder: `/${board}` }),
+  );
+  const kept = async (failed: string[]) => {
+    const shown = await rowsOf([]);
+    const page = () => [numberIn(shown.page(), 'waiting'), ...idsIn(shown('AsksView')).sort()];
+    shown.become({ questions: [one, two], runs: { shed: at(0), roof: at(0) } }, () => ({ reach: 'open' }));
+    assert.deepEqual(page(), [2, 'Q1', 'Q2']);
+    shown.become({ questions: [two], runs: { roof: at(0) } }, () => ({ reach: 'open' }), failed);
+    return page();
+  };
+  const cut = '1 lines left out, line 3: JSONDecodeError';
+  assert.deepEqual(await kept([`Progress, /roof: ${cut}`]), [1, 'Q2']);
+  assert.deepEqual(await kept([`/roof, ${workspace}, Q9: line 3: no usable \`options\``]), [1, 'Q2']);
+  assert.deepEqual(await kept([`/shed, another: KeyError: 'run'`]), [1, 'Q2'], 'another board of its folder');
+  for (const why of [`Progress, /shed: ${cut}`, `/shed, ${workspace}: KeyError: 'run'`])
+    assert.deepEqual(await kept([why]), [2, 'Q1', 'Q2'], why);
+});
+
 test('a damaged line keeps the question it asked, and one too broken to name it only while it is new and nothing settled it', async () => {
   const [one, two] = ['Q1', 'Q2'].map((id, minute) =>
     question({ id, key: `shed#${id}`, board: 'shed', asked: at(minute + 10) }),
@@ -662,6 +682,30 @@ test('the strip of an answer that went wrong says beside it what the record hold
   assert.deepEqual(said(over), ['unsureRow', 'youSaid Light red']);
   const line = shown('WaitingRow', { question: over }).filter(text => /^(unsure|youSaid)/.test(text));
   assert.deepEqual(line, ['unsureRow', 'youSaid Light red']);
+});
+
+test('a row that stays says the answer the record holds, also when the line that asked it is damaged', async () => {
+  const answer = { choice: 'B', words: 'the matt one', by: agent, at: at(2) };
+  for (const [given, told] of [
+    [answer, 'youSaid Light red'],
+    [null, 'answeredNever'],
+  ] as const) {
+    const [one] = recordsOf(['open']).questions;
+    const shown = await rowsOf([]);
+    shown.become({ questions: [one] }, () => ({ reach: 'held' }));
+    shown.count('Q1');
+    shown.page();
+    const failed = [`Progress, ${one.folder}: 1 lines left out, line 3: ValueError`];
+    shown.become(
+      { closed: [one.key], answered: given ? { [one.key]: given } : {} },
+      () => ({ reach: 'failed' }),
+      failed,
+    );
+    shown.count();
+    const page = shown.page();
+    const said = page.filter(text => /^(missed|youSaid|answered)/.test(text));
+    assert.deepEqual([page.includes('Q1'), said], [true, ['missedRow', told]]);
+  }
 });
 
 test('no way leads to a question that the board closed while its row still stands there', async t => {

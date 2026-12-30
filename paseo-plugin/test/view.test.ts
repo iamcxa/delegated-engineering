@@ -333,4 +333,16 @@ test('a piece of work is held by who is at the step it is at, and by nobody wher
   assert.deepEqual(of(...past, by('todo', stranger, 3), by('queued', worker, 4, needs))[0], worker);
   assert.deepEqual(of(...past), [undefined, [agent]]);
   assert.deepEqual(of(), [undefined, []]);
+  const alone = (state: Step['state']) => {
+    const { holds, signers } = signersOf(loneOf('T1', state, { by: agent }));
+    return [holds, signers];
+  };
+  assert.deepEqual(
+    [alone('working'), alone('todo')],
+    [
+      [agent, [agent]],
+      [agent, [agent]],
+    ],
+  );
+  for (const state of ['done', 'skipped', 'unfinished'] as const) assert.deepEqual(alone(state), [undefined, [agent]]);
 });
