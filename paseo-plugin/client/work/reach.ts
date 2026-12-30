@@ -1,3 +1,4 @@
+// see docs/adr/0034-the-de-panel-asks-him-again-later.md
 import type { Rest } from '../../shared/resting.ts';
 import { sameWords, type Given } from '../../shared/answer.ts';
 import { isAway, type Question, type Step, type Work } from '../../shared/work.ts';
