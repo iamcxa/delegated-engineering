@@ -121,17 +121,18 @@ test('up to four files stand open; of more a beginning stands there, and picture
   );
 });
 
-test('a seat label never replaces the conversation title or a registered name', () => {
+test('the conversation title comes before a registered name or a seat', () => {
   const say = (word: string, args: object = {}) => [word, ...Object.values(args)].join(' ');
   const title = 'Please paint the shed as dark as you can';
   const called = (seat: string | null, names = {}) =>
     model.calledOf({ ...workOf({ people: { [agent]: { name: title, seat } } }), names }, agent, say);
+  const work = workOf({ people: { [agent]: { name: null, seat: 'painter' } } });
+  assert.equal(model.calledOf(work, agent, say), undefined);
+  work.names[agent] = 'The painter';
+  assert.equal(model.calledOf(work, agent, say), 'The painter');
   const titled = 'titled Please paint the…';
   assert.deepEqual([called(null), called('painter')], [titled, titled]);
-  assert.deepEqual(
-    [called(null, { [agent]: 'The painter' }), called('painter', { painter: 'Ari' })],
-    ['The painter', 'Ari'],
-  );
+  assert.deepEqual([called(null, { [agent]: 'The painter' }), called('painter', { painter: 'Ari' })], [titled, titled]);
 });
 
 test('the talks and their filter name an agent as a question does', async () => {

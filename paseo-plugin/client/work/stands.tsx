@@ -131,7 +131,7 @@ export function useStepStands() {
         state: loud(say('stuck'), 'danger'),
         who: called(stop.id),
         when: ago(stop.since, work.at, say),
-        more: [whyOf(stop, say)],
+        more: [whyOf(stop, say), stop.parent?.command],
       };
     const waiting = (): Stands => {
       const taken = next(step);
@@ -236,8 +236,8 @@ export function usePieceStands() {
     // Other steps can still be moving while one or more agents need the conversation.
     for (const agent of agents) {
       if (agent.unit?.id !== piece.unit.id) continue;
-      const why = whyOf(agent, say);
-      if (!result.more.includes(why)) result.more.push(why);
+      const details = [whyOf(agent, say), agent.parent?.command];
+      result.more.push(...details.filter(detail => detail && !result.more.includes(detail)));
     }
     return result;
   };

@@ -1,3 +1,4 @@
+import { PiecePrompt } from './piece-ask.tsx';
 import { useWorkBox } from './work-box.tsx';
 import { View } from 'react-native';
 import type { Purpose } from '../../shared/work.ts';
@@ -70,15 +71,29 @@ function usePieceAway() {
   };
 }
 
-function useWorkFoot(row: Unit['row'], away: ReturnType<typeof useAwayFoot>, box: React.ReactNode) {
-  const ask = useWorkBox(row);
+function useWorkFoot(
+  row: Unit['row'],
+  away: ReturnType<typeof useAwayFoot>,
+  box: React.ReactNode,
+  write?: true | string,
+) {
+  const step = typeof write === 'string' && 'steps' in row ? row.steps.find(s => s.id === write) : undefined;
+  const ask = useWorkBox(row, step, undefined, write ? true : undefined);
   if (away) return { act: away.act, above: null };
   return box ? { act: null, above: box } : ask;
 }
 
 // Everything about one piece of work, from any page: where it stands, what waits for him, why it is done, its steps and
 // what happened. `steps`: he wants to see all of these.
-export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?: boolean }) {
+export function WorkView({
+  whole,
+  steps: opened = false,
+  write,
+}: {
+  whole: Unit;
+  steps?: boolean;
+  write?: true | string;
+}) {
   const { id } = whole;
   const { open, place, say, show, work } = useScreen();
   const asked = useAsked();
@@ -100,7 +115,7 @@ export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?
     first: usePieceAway()(piece, waits.length),
   });
   const away = useAwayFoot(thing);
-  const foot = useWorkFoot(row, away, box);
+  const foot = useWorkFoot(row, away, box, write);
   const goThere = () => {
     open(null);
     show?.(id);
@@ -160,6 +175,7 @@ export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?
               onPress={() => openAgent(stop.id)}
             />
           ))}
+        {!away && !stops.length && (state === 'silent' || state === 'stuck') && <PiecePrompt piece={piece} />}
         {inNeed && !away && <NeedPart inNeed={inNeed} />}
       </NowPart>
       <AskBlock questions={waits} />

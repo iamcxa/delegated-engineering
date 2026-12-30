@@ -84,18 +84,15 @@ export const stageName = (stage: string, chinese: boolean) => stages[stage]?.[ch
 export const stagesOf = (work: Work, card: string | null) =>
   [...work.outcomes.flatMap(row => row.pieces), ...work.loose].find(row => row.key === card)?.stages ?? [];
 
-const agentOf = ({ boards }: Work, by: string | null) => (by ? (boards.people[by] ?? boards.agents[by]) : undefined);
+const titleOf = ({ boards }: Work, by: string | null) =>
+  by ? boards.agents[by]?.name || boards.people[by]?.name : undefined;
 export function whoOf(work: Work, by: string | null, owner?: string | null) {
-  const agent = agentOf(work, by);
   if (!by) return owner ? (work.names[owner] ?? owner) : undefined;
-  return work.names[by] || (agent?.seat && work.names[agent.seat]) || agent?.name || undefined;
+  return titleOf(work, by) || work.names[by] || undefined;
 }
 
-// Whether an agent has no name but the title of its conversation, which may be the first words he wrote there.
-export const isTitled = (work: Work, by: string | null) => {
-  const agent = agentOf(work, by);
-  return !!by && !work.names[by] && !!agent?.name && !(agent.seat && work.names[agent.seat]);
-};
+// The title may be the first words of the conversation. A seat can pass to another agent.
+export const isTitled = (work: Work, by: string | null) => !!titleOf(work, by);
 export const asTitled = (title: string, say: Say) =>
   say('titled', { name: title.length > 16 ? `${title.slice(0, 16)}…` : title });
 // An agent as a line of words calls it.

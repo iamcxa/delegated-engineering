@@ -1,3 +1,5 @@
+import { usePieceAsk } from './piece-ask.tsx';
+import { useWorkAsk } from './work-box.tsx';
 import { useNews } from './following.tsx';
 import { useState } from 'react';
 import { View } from 'react-native';
@@ -11,7 +13,7 @@ import { useNeedIn, useNeeding } from './needing.tsx';
 import { Press, Words, useScreen, type Pop, type Tone } from './parts.tsx';
 import { usePieces } from './pieces.ts';
 import { CoursePart } from './purpose.tsx';
-import { Empty, Row } from './rows.tsx';
+import { Empty, Row, type Bit } from './rows.tsx';
 import { Section } from './section.tsx';
 import { asBits, signOf, usePieceStands } from './stands.tsx';
 import { StoppedRow } from './stuck.tsx';
@@ -25,6 +27,7 @@ export function PieceRow({ piece }: { piece: Piece }) {
   const stands = usePieceStands()(piece);
   const { unit, state } = piece;
   const news = useNews(unit.row.board, unit.id);
+  const missed = useWorkAsk(unit.row).failed && { text: say('missedRow'), tone: 'danger' as const };
   const whole = unit.kind === 'purpose';
   const id = whole ? say('whole') : unit.row.id;
   const pop = pieceAsPop(piece);
@@ -34,17 +37,39 @@ export function PieceRow({ piece }: { piece: Piece }) {
   const going = useTaking().of(pieceThing(unit.id));
   if (going?.state === 'held') return <AwayCount last={going} id={id} out="away" />;
   if (told) return <NeedCount told={told} id={id} title={nameOf(unit.row)} by={inNeed?.step.by ?? null} pop={pop} />;
+  if (state === 'silent') return <QuietPiece piece={piece} missed={missed} />;
   return (
     <Row
       testID={`work-unit-${unit.id}`}
       id={id}
       tone={['his', 'lost', 'needs'].includes(state) ? 'his' : 'muted'}
       title={nameOf(unit.row)}
-      bits={[news, ...(state === 'silent' ? [stands.state, stands.who] : asBits(stands))]}
-      under={state === 'silent' ? stands.more.map(bit => typeof bit === 'string' && bit) : undefined}
+      bits={[missed, news, ...asBits(stands)]}
       sign={signOf(state)}
       act={state === 'needs' && inNeed && !inNeed.away && mayTell(inNeed.need) && <AskMe row inNeed={inNeed} />}
       pop={pop}
+    />
+  );
+}
+
+function QuietPiece({ piece, missed }: { piece: Piece; missed: Bit }) {
+  const { say } = useScreen();
+  const { unit } = piece;
+  const stands = usePieceStands()(piece);
+  const news = useNews(unit.row.board, unit.id);
+  const ask = usePieceAsk(piece);
+  if (ask.count) return ask.count;
+  return (
+    <Row
+      testID={`work-unit-${unit.id}`}
+      id={unit.kind === 'purpose' ? say('whole') : unit.row.id}
+      tone="muted"
+      title={nameOf(unit.row)}
+      bits={[missed || ask.status || news, stands.state, stands.who]}
+      under={stands.more.map(bit => typeof bit === 'string' && bit)}
+      sign={signOf(piece.state)}
+      act={ask.act}
+      pop={pieceAsPop(piece)}
     />
   );
 }

@@ -8,7 +8,13 @@ const stopped = z.object({
   why: z.enum(['permission', 'error']),
   since: z.string(),
   parent: z
-    .object({ name: z.string().nullable(), failed: z.boolean(), uncertain: z.boolean().optional(), detail: z.string() })
+    .object({
+      name: z.string().nullable(),
+      failed: z.boolean(),
+      uncertain: z.boolean().optional(),
+      detail: z.string(),
+      command: z.string().optional(),
+    })
     .optional(),
 });
 export type Stopped = z.infer<typeof stopped>;

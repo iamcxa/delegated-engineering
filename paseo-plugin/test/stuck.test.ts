@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { dayTime } from '../client/work/model.ts';
+import type { Round } from '../shared/work-talks.ts';
 import { sayIn } from '../client/work/words.ts';
 import type { Stopped } from '../client/work/stopped.ts';
 import { type Place, groupedBy, inTurn, piecesOf } from '../client/work/view.ts';
@@ -159,7 +161,19 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
   let open = false;
   const visits: string[] = [];
   const nothing = () => null;
-  const { StuckCard, StuckRows } = (await compiled('stuck.tsx', {
+  const sent: string[] = [];
+  const undone: string[] = [];
+  const pages: unknown[] = [];
+  const rounds: Round[] = [];
+  const ask = {
+    failed: false,
+    get last() {
+      return rounds.at(-1);
+    },
+    send: (said: string) => sent.push(said),
+  };
+  const tied = { rows: rounds, undo: (key: string) => undone.push(key), left: () => 4000 };
+  const modules = {
     react: {
       useEffect: nothing,
       useLayoutEffect: nothing,
@@ -179,36 +193,89 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
     '@getpaseo/plugin/client/ui': { Icon: 'Icon' },
     './model.ts': await import('../client/work/model.ts'),
     './halts.ts': await import('../client/work/halts.ts'),
-    './parts.tsx': { useScreen: () => ({ colors: {}, work, say, stopped, line: [], place: all }) },
+    './parts.tsx': {
+      useScreen: () => ({
+        colors: {},
+        work,
+        say,
+        stopped,
+        line: [],
+        place: all,
+        open: (pop: unknown) => pages.push(pop),
+      }),
+    },
+    './work-box.tsx': { useWorkAsk: () => ask },
+    './words.ts': { sayIn },
+    './counting.tsx': { Counting: 'Counting', NumberedLine: 'Numbered' },
+    '../../shared/work-talks.ts': await import('../shared/work-talks.ts'),
+    '../../shared/away.ts': { pieceThing: nothing },
+    './needing.tsx': { useNeedIn: () => nothing, useNeeding: () => ({ held: [] }) },
+    './taking.tsx': { useTaking: () => ({ of: nothing }) },
     './waiting-list.tsx': { useRound: () => ({}) },
     './pieces.ts': { usePieces: () => ({ ...groups, blocks }) },
     './who.tsx': { useConversation: (id: string) => ({ press: () => visits.push(id) }) },
-    './following.tsx': { useNews: (_board: string, id: string) => `reply ${id}` },
+    './following.tsx': { useFollowing: () => ({ tied }), useNews: (_board: string, id: string) => `reply ${id}` },
     './stands.tsx': {
       useCalled: () => (id: string) => id,
+      usePieceStands: () => () => ({ state: 'silent', more: ['last'] }),
+      asBits: () => [],
+      signOf: nothing,
     },
+    './acts.tsx': { IconButton: 'Button', IconSign: 'Sign' },
     './rows.tsx': { Row: 'Row', AllLine: 'More' },
     './progress.tsx': { pieceAsPop: ({ unit }: { unit: { id: string } }) => ({ id: unit.id }) },
-  })) as typeof import('../client/work/stuck.tsx');
+  };
+  const entry = { ...modules, './piece-ask.tsx': await compiled('piece-ask.tsx', modules) };
+  const { StuckCard, StuckRows } = (await compiled('stuck.tsx', entry)) as typeof import('../client/work/stuck.tsx');
+  const { PieceRow } = (await compiled('progress.tsx', entry)) as typeof import('../client/work/progress.tsx');
   type Row = {
     title?: string;
     bits?: unknown[];
     reason?: { props: { text: string } };
+    act?: { type: string; props: { onPress: () => void; short: string; act: string } };
     beside?: { props: { name: string } };
     id?: string;
     pop?: { id: string };
     onPress?: () => void;
     text?: string;
     children?: unknown;
+    counts?: { left: number };
+    back?: { press: () => void };
   };
   const rows = (value: unknown): Row[] => {
     if (Array.isArray(value)) return value.flatMap(rows);
     const { type, props } = (value ?? {}) as { type?: string | ((props: Row) => unknown); props: Row };
+    if (type === 'Button') return [{ act: value as Row['act'] }];
     if (typeof type === 'function') return rows(type(props));
-    return type === 'Row' || type === 'More' ? [props] : props ? rows(props.children) : [];
+    return type === 'Row' || type === 'Counting' || type === 'More' ? [props] : props ? rows(props.children) : [];
   };
   const read = () => rows(StuckCard());
-  return { read, visits, blocks, rows, StuckRows };
+  const progress = () => rows(PieceRow({ piece: groups.open[0] }))[0];
+  const page = async (write?: true | string) => {
+    const focus: unknown[][] = [];
+    const { WorkView } = (await compiled('work-view.tsx', {
+      ...entry,
+      './work-box.tsx': {
+        useWorkBox: (...args: unknown[]) => {
+          focus.push(args);
+          return {};
+        },
+      },
+      '../../shared/away.ts': await import('../shared/away.ts'),
+      './view.ts': await import('../client/work/view.ts'),
+      './answering.tsx': { useAnswering: () => ({}) },
+      './waiting-list.tsx': { useAsked: () => ({ ...asked, asks: new Set(), rowsOf: () => [] }) },
+      './stack.tsx': { useKept: () => [false, nothing] },
+      './frame.tsx': { besideOf: nothing },
+      './stuck.tsx': { useStoppedName: () => nothing },
+      './away.tsx': { useAwayFoot: nothing, useAwayTool: () => ({}) },
+      './step.tsx': { reportOf: nothing },
+      './page-parts.tsx': { useFlow: () => nothing },
+    })) as typeof import('../client/work/work-view.tsx');
+    const view = WorkView({ whole: groups.open[0].unit, write });
+    return { focus, buttons: rows(view).map(button => button.act?.props.short) };
+  };
+  return { read, visits, blocks, rows, StuckRows, progress, pages, ask, sent, rounds, undone, page };
 }
 
 test('three rows fold in place, conversations open for stops and reports open the piece', async () => {
@@ -231,7 +298,9 @@ test('three rows fold in place, conversations open for stops and reports open th
   );
   assert.ok(first[2].bits?.includes(`reply ${first[2].pop?.id}`));
   first[0].onPress?.();
-  first[1].onPress?.();
+  assert.equal(first[1].pop?.id, 'shared#T3');
+  assert.equal(first[1].onPress, undefined);
+  first[1].act?.props.onPress();
   assert.deepEqual(visits, ['x', 'c']);
   first[3].onPress?.();
   assert.deepEqual(
@@ -432,4 +501,142 @@ test('a send that threw may still have reached the parent', async () => {
     const { read } = await rowFixture(workOf({}), [{ ...stop('a'), name: 'Oven', parent }], say);
     assert.match(read()[0].bits?.join(' ') ?? '', say === zh ? /可能沒收到通知/ : /may not have received the notice/i);
   }
+});
+
+test('only the chat button on a mapped permission or error opens the conversation', async () => {
+  const work = workOf({ tickets: [loneOf('T2', 'working', { by: 'a' })] });
+  for (const why of ['permission', 'error'] as const) {
+    const { read, visits } = await rowFixture(work, [stop('a', why)]);
+    const [row] = read();
+    assert.deepEqual([row.pop?.id, row.onPress, row.act?.props.act], ['shared#T2', undefined, 'talk']);
+    row.act?.props.onPress();
+    assert.deepEqual(visits, ['a']);
+  }
+});
+
+test('a worker asks in plain words with the command in the small line only as a fallback', async () => {
+  for (const say of [zh, en]) {
+    const parent = { name: 'Bakery', failed: false, detail: '' };
+    const row = async (extra: object) =>
+      (await rowFixture(workOf({}), [{ ...stop('a'), name: 'Oven', parent: { ...parent, ...extra } }], say)).read()[0];
+    assert.equal((await row({ detail: 'Read the oven log' })).reason?.props.text, 'Read the oven log');
+    const command = await row({ command: 'ls cakes' });
+    assert.equal(command.reason?.props.text, say === zh ? '想執行一個指令' : 'Wants to run a command');
+    assert.ok(command.bits?.includes('ls cakes'));
+    assert.equal(
+      (await row({})).reason?.props.text,
+      say === zh ? 'Oven 要權限，沒有說要做什麼' : 'Oven wants permission but did not say what for',
+    );
+  }
+});
+
+test('ask it focuses the box on the piece, while a program has nobody to ask', async () => {
+  for (const say of [zh, en]) {
+    const work = workOf({ tickets: [loneOf('T3', 'stuck', { note: 'Out of flour' })] });
+    const { read, pages, sent } = await rowFixture(work, [], say);
+    const [row] = read();
+    assert.equal(row.act?.props.short, say === zh ? '問它' : 'Ask it');
+    row.act?.props.onPress();
+    assert.deepEqual(pages, [{ kind: 'work', id: 'shared#T3', write: true }]);
+    assert.deepEqual(sent, []);
+    const program = await rowFixture(workOf({ tickets: [alarm] }), [], say);
+    assert.equal(program.read()[0].act?.props.act, 'open');
+  }
+});
+
+test('progress flags an unsettled failed send on ordinary work too', async () => {
+  const { progress, ask } = await rowFixture(workOf({ tickets: [loneOf('T8', 'working')] }), []);
+  ask.failed = true;
+  assert.match(JSON.stringify(progress().bits), /沒送到，你寫的還在/);
+  ask.failed = false;
+  assert.doesNotMatch(JSON.stringify(progress().bits), /沒送到/);
+});
+
+for (const [state, say, button, said] of [
+  ['silent', zh, '問進度', '工作 T8 現在做到哪裡？還在做嗎？'],
+  ['silent', en, 'Ask for progress', 'How far along is work T8? Are you still working on it?'],
+  ['stuck', zh, '請它說明', '工作 T8 卡在哪裡？要誰做什麼，才能繼續？'],
+  ['stuck', en, 'Ask why', 'Where is work T8 stuck? Who needs to do what so it can continue?'],
+] as const) {
+  test(`the ${state} button ${button} sends once through the box, counts down, retries a failure and follows its own reply`, async () => {
+    const quiet = state === 'silent';
+
+    const work = workOf({ tickets: [loneOf('T8', state, { state_since: at(0) })], starts: { shared: at(0) } });
+    const fixture = await rowFixture(work, [], say);
+    const { ask, rounds, sent, undone } = fixture;
+    const row = () => (quiet ? fixture.progress() : fixture.read()[0]);
+    assert.equal(row().act?.props.short, button);
+    row().act?.props.onPress();
+    assert.deepEqual(sent, [said]);
+    const round: Round = {
+      said,
+      state: 'held',
+      where: { board: 'shared', run: at(0), piece: 'shared#T8', step: null },
+      agent,
+      at: at(20),
+      press: 'ticket',
+      due: 5000,
+      number: 1,
+      talk: 'thread',
+    };
+    rounds.push(round);
+    assert.equal(row().counts?.left, 4000);
+    row().back?.press();
+    assert.deepEqual(undone, ['ticket']);
+    rounds.pop();
+    assert.equal(row().act?.props.short, button);
+    rounds.push(round);
+    round.state = 'failed';
+    ask.failed = true;
+    assert.match(JSON.stringify(row().bits), say === zh ? /沒送到/ : /did not arrive/);
+    assert.equal(row().act?.props.short, button);
+    ask.failed = false;
+    round.state = 'sent';
+    assert.ok(!row().act);
+    assert.match(JSON.stringify(row().bits), say === zh ? /問它了，還沒回/ : /Asked, no reply yet/);
+    rounds.push({ ...round, said: 'When?', reply: { at: at(30), answer: 'Soon' } });
+    assert.ok(!row().act);
+    assert.doesNotMatch(JSON.stringify(row().bits), say === zh ? /它回答了/ : /It replied/);
+    round.reply = { at: at(40), answer: 'Almost' };
+    const bits = JSON.stringify(row().bits);
+    assert.match(bits, say === zh ? /它回答了/ : /It replied/);
+    assert.ok(bits.includes(dayTime(at(40), work.at, say)));
+    assert.ok(!row().act);
+    assert.equal(work.boards.tickets[0].state, state);
+    work.boards.tickets[0].state_since = at(45);
+    assert.equal(row().act?.props.short, button);
+  });
+}
+
+test('the focused box on the whole work addresses the blocked step when two agents signed it', async () => {
+  const purpose = purposeOf('Bake', [
+    stepOf('stuck', { id: 'T8', note: 'Flour ran out' }),
+    stepOf('stuck', { id: 'T9', by: 'b', note: 'Sugar ran out' }),
+  ]);
+  const { page, read, pages } = await rowFixture(workOf({ purposes: [purpose] }), []);
+  read()[0].act?.props.onPress();
+  assert.deepEqual(pages, [{ kind: 'work', id: 'Bake', write: 'T8' }]);
+  const { focus } = await page('T8');
+  assert.deepEqual(focus, [[purpose, purpose.steps[0], undefined, true]]);
+  assert.deepEqual((await page()).focus, [[purpose, undefined, undefined, undefined]]);
+});
+
+test('the piece also offers the preset until the timeline owns its undo and reply', async () => {
+  const work = workOf({ tickets: [loneOf('T8', 'silent')], starts: { shared: at(0) } });
+  const { page, rounds } = await rowFixture(work, []);
+  assert.deepEqual((await page()).buttons, ['問進度']);
+  rounds.push({
+    where: { board: 'shared', piece: 'shared#T8', run: at(0), step: null },
+    said: '工作 T8 現在做到哪裡？還在做嗎？',
+    state: 'held',
+    press: 'held',
+    at: at(55),
+    number: 1,
+    talk: 't',
+    agent,
+    due: 5000,
+  });
+  assert.deepEqual((await page()).buttons, []);
+  rounds[0].state = 'sent';
+  assert.deepEqual((await page()).buttons, []);
 });

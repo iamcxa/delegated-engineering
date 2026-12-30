@@ -17,8 +17,8 @@ export type Pop =
   | { kind: 'question'; question: Question; among?: AskedOf }
   // `block`: he pressed its block, not its row.
   | { kind: 'step'; board: string; id: string; block?: boolean }
-  // `steps`: he wants all its steps.
-  | { kind: 'work'; id: string; steps?: boolean }
+  // `steps`: he wants all its steps. `write`: focus the box for the piece (true) or the step he came from.
+  | { kind: 'work'; id: string; steps?: boolean; write?: true | string }
   | { kind: 'practice'; id: string }
   | { kind: 'outcome' | 'activity'; id: string }
   // `write`: he came to go on with it.

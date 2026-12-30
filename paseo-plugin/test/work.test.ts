@@ -417,12 +417,12 @@ test('only a web address of an output becomes a link', () => {
   );
 });
 
-test('who holds a step is the seat in his words, then the seat, then the name of the agent', () => {
+test('a step names its agent by title even when the seat has a name', () => {
   const people = { [agent]: { name: 'painter agent', seat: 'paint-fo' }, other: { name: 'helper', seat: null } };
   const work = workOf({ people }, { names: { 'paint-fo': 'The painter' } });
   assert.deepEqual(
     [whoOf(work, agent), whoOf(work, 'other'), whoOf(work, 'gone'), whoOf(work, null, 'roof-fo')],
-    ['The painter', 'helper', undefined, 'roof-fo'],
+    ['painter agent', 'helper', undefined, 'roof-fo'],
   );
 });
 

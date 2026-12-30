@@ -2,13 +2,14 @@ import { useNews } from './following.tsx';
 import { useLayoutEffect, useEffect, useRef, useState, type RefObject } from 'react';
 import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
-import { IconSign } from './acts.tsx';
+import { IconButton, IconSign } from './acts.tsx';
 import { useConversation } from './who.tsx';
 import { Card } from './card.tsx';
 import { ago, asTitled, nameOf } from './model.ts';
 import { AskMe } from './need.tsx';
 import { useNeedIn, useNeeding } from './needing.tsx';
 import { Words, useScreen } from './parts.tsx';
+import { usePieceAsk } from './piece-ask.tsx';
 import { usePieces } from './pieces.ts';
 import { pieceAsPop } from './progress.tsx';
 import { AllLine, Row } from './rows.tsx';
@@ -29,7 +30,7 @@ export function useStoppedName() {
   const { say, work } = useScreen();
   return ({ id, name }: Stopped) => {
     const title = name || work.boards.agents[id]?.name || work.boards.people[id]?.name;
-    return title ? asTitled(title, say) : say('unnamed');
+    return title ? asTitled(title, say) : work.names[id] || say('unnamed');
   };
 }
 function Reason({ icon, text }: { icon: 'Hand' | 'TriangleAlert' | 'MessageSquare' | 'CircleHelp'; text: string }) {
@@ -54,12 +55,24 @@ function parentLine({ parent }: Halt, say: Say) {
   return say(key, { name: parent.name || say('unnamed') });
 }
 
+function stoppedBits(row: Halt, name: string, now: string, say: Say) {
+  const { unit, step } = row;
+  return [
+    unit?.kind === 'purpose' && step && stepLine(step, say),
+    row.parent?.command,
+    moverOf(row, say),
+    unit ? name : say('notPlaced'),
+    parentLine(row, say),
+    say('blockedFor', { time: ago(row.since, now, say) }),
+  ];
+}
+
 export function StoppedRow({ row, lead, on }: { row: Halt; lead?: boolean; on?: boolean }) {
   const { say, work, colors } = useScreen();
   const { here, press } = useConversation(row.id);
   const name = useStoppedName()(row);
   const go = on ? undefined : press;
-  const { unit, step } = row;
+  const { unit } = row;
   const whole = unit?.kind === 'purpose';
   return (
     <Row
@@ -69,60 +82,68 @@ export function StoppedRow({ row, lead, on }: { row: Halt; lead?: boolean; on?: 
       quiet={on}
       under={[!on && here]}
       reason={!on && <Reason icon={row.why === 'permission' ? 'Hand' : 'TriangleAlert'} text={whyOf(row, say)} />}
-      bits={
-        on
-          ? [say('wentOn'), unit && name]
-          : [
-              whole && step && stepLine(step, say),
-              moverOf(row, say),
-              unit ? name : say('notPlaced'),
-              parentLine(row, say),
-              say('blockedFor', { time: ago(row.since, work.at, say) }),
-            ]
-      }
+      bits={on ? [say('wentOn'), unit && name] : stoppedBits(row, name, work.at, say)}
       act={
-        go && <IconSign act="talk" look={lead ? 'lead' : 'end'} word={say('goTo', { name })} short={say('goToShort')} />
+        go && (
+          <IconButton
+            act="talk"
+            testID={`work-chat-${row.id}`}
+            onPress={go}
+            look={lead ? 'lead' : 'end'}
+            word={say('goTo', { name })}
+            short={say('goToShort')}
+          />
+        )
       }
       beside={on && <Icon name="Check" size={16} color={colors.foregroundMuted} />}
-      onPress={go}
+      pop={!on && unit ? { kind: 'work', id: unit.id } : undefined}
+      onPress={unit ? undefined : go}
     />
   );
+}
+
+function reasonIcon(step: Step) {
+  if (byProgram(step)) return 'TriangleAlert';
+  return wordsOf(step) ? 'MessageSquare' : 'CircleHelp';
 }
 
 function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
   const { say, work } = useScreen();
   const { kind, row } = piece.unit;
   const step = blockedStep(piece);
-  const words = wordsOf(step);
+  const icon = reasonIcon(step);
   const program = byProgram(step);
   const who = useCalled()(program ? null : (step.mark?.by ?? step.by));
   const time = ago(step.state_since ?? step.updated, work.at, say);
   const title = nameOf(row);
   const reason = reasonOf(step, say);
+  const news = useNews(row.board, piece.unit.id);
+  const ask = usePieceAsk(piece, lead);
+  if (ask.count) return ask.count;
   return (
     <Row
       testID={`work-stuck-${piece.unit.id}`}
       id={kind === 'lone' ? row.id : say('whole')}
       title={title}
-      reason={
-        (!program || reason !== title) && (
-          <Reason icon={program ? 'TriangleAlert' : words ? 'MessageSquare' : 'CircleHelp'} text={reason} />
-        )
-      }
+      reason={(!program || reason !== title) && <Reason icon={icon} text={reason} />}
       bits={[
-        useNews(row.board, piece.unit.id),
+        ask.status || news,
         kind === 'purpose' && stepLine(step, say),
-        program ? say('program') : !words && say('noMoverKnown'),
+        program ? say('program') : !ask.status && icon === 'CircleHelp' && say('noMoverKnown'),
         who,
         say('blockedFor', { time }),
       ]}
       act={
-        <IconSign
-          act="open"
-          look={lead ? 'lead' : 'end'}
-          word={say('openNamed', { name: title })}
-          short={say('openShort')}
-        />
+        program ? (
+          <IconSign
+            act="open"
+            look={lead ? 'lead' : 'end'}
+            word={say('openNamed', { name: title })}
+            short={say('openShort')}
+          />
+        ) : (
+          ask.act
+        )
       }
       pop={pieceAsPop(piece)}
     />

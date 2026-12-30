@@ -7,7 +7,7 @@ export type Seen = Pick<
   'id' | 'workspaceId' | 'title' | 'status' | 'updatedAt' | 'archivedAt' | 'pendingPermissions' | 'labels' | 'lastError'
 >;
 export type TurnStatus = 'running' | 'idle' | 'error' | 'canceled';
-type Stop = Stopped & { key: string; detail: string };
+type Stop = Stopped & { key: string; detail: string; description?: string; command?: string };
 type Notice = {
   parent: string;
   deadline: number;
@@ -42,8 +42,11 @@ function stops(agent: Seen, previous: Map<string, string>): Stop[] {
   if (pendingPermissions.length)
     return pendingPermissions.map(request => {
       const key = permissionKey(id, request.id);
-      const detail = request.description || request.title || request.name || '';
-      return { ...base, key, detail, why: 'permission', since: previous.get(key) ?? updatedAt };
+      const description = request.description?.trim() ?? '';
+      const raw = request.detail?.type === 'shell' ? request.detail.command : request.input?.command;
+      const command = !description && typeof raw === 'string' ? raw.trim() : undefined;
+      const detail = description || command || request.title || request.name || '';
+      return { ...base, key, detail, description, command, why: 'permission', since: previous.get(key) ?? updatedAt };
     });
   if (status !== 'error') return [];
   const key = `error/${id}`;
@@ -162,7 +165,11 @@ export class ParentStops {
     const row = group[0];
     const since = Date.parse(row.since);
     const deadline = since + 13 * minute;
-    const info = { name: parent?.title ?? null, detail: short(row.detail) };
+    const info = {
+      name: parent?.title ?? null,
+      detail: short(row.description ?? row.detail),
+      ...(row.command && { command: short(row.command) }),
+    };
     // An incomplete list cannot establish a failed attempt. Leave the notice due.
     if (!ready && !parent) return this.waiting(deadline) ? undefined : { ...info, failed: false };
     const previous = group.map(stop => this.notices.get(stop.key)).find(Boolean);

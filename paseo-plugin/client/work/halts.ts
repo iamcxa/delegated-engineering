@@ -7,6 +7,10 @@ import type { Say } from './words.ts';
 
 export type Halt = Stopped & { unit?: Unit; step?: Step };
 export function whyOf(row: Stopped, say: Say) {
+  if (row.why === 'permission' && row.parent) {
+    if (row.parent.detail) return row.parent.detail;
+    return row.parent.command ? say('runCommand') : say('unexplained', { name: row.name || say('unnamed') });
+  }
   const why = say(row.why === 'permission' ? 'permissionWhy' : 'errorWhy');
   return row.parent?.detail ? say('stopDetail', { why, detail: row.parent.detail }) : why;
 }

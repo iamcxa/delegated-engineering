@@ -272,12 +272,12 @@ test('a time is told as how long ago until it is seven days old', () => {
   assert.deepEqual([told(7 * day - 1), told(7 * day)], ['ago days 6', clock(at(0))]);
 });
 
-test('use the conversation title instead of a raw seat when nobody wrote a name', () => {
+test('one conversation keeps its title when the seat or agent has an alias', () => {
   const people = { [agent]: { name: 'Painter FO: paints', seat: 'paint-fo' } };
   const named = (names: Work['names']) => whoOf(workOf({ people }, { names }), agent);
   assert.equal(named({}), 'Painter FO: paints');
-  assert.equal(named({ 'paint-fo': 'painter' }), 'painter');
-  assert.equal(named({ 'paint-fo': 'painter', [agent]: 'first painter' }), 'first painter');
+  assert.equal(named({ 'paint-fo': 'painter' }), 'Painter FO: paints');
+  assert.equal(named({ 'paint-fo': 'painter', [agent]: 'first painter' }), 'Painter FO: paints');
 });
 
 test('work with several steps under way says what is stuck, what waits for him, the newest move and how many more', () => {

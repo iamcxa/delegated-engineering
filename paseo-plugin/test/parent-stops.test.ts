@@ -567,3 +567,30 @@ test('a long retry before the first notice starts over even if the error update 
   assert.equal(h.sent.length, 1);
   assert.ok(h.sent[0].message.includes(at(31)));
 });
+
+test('worker permissions prefer a description, then a shell command, never a generic tool title', async t => {
+  const requests = [
+    { description: 'Read the menu', input: { command: 'ls menu' } },
+    { description: ' ', detail: { type: 'shell', command: 'ls pies' } },
+    { input: { command: 'ls cakes' } },
+    {},
+  ];
+  const h = await host(
+    t,
+    requests.map((request, i) => ({
+      ...child,
+      id: String(i),
+      pendingPermissions: [{ id: 'r', name: 'shell', title: 'Permission', ...request }],
+    })),
+  );
+  await h.connect();
+  assert.deepEqual(
+    h.rows().map(({ parent }) => [parent?.detail, parent?.command]),
+    [
+      ['Read the menu', undefined],
+      ['', 'ls pies'],
+      ['', 'ls cakes'],
+      ['', undefined],
+    ],
+  );
+});
