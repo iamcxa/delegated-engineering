@@ -25,14 +25,17 @@ async function storeAt(t: TestContext) {
   const folder = await mkdtemp(join(tmpdir(), 'demo-needs-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse(at(5)) });
-  const now: { there: boolean; workspaceId: string; still?: { by: string | null } } = {
+  const now: { there: boolean; workspaceId: string; still?: { by: string | null }; meanwhile?: object } = {
     ...{ there: true, workspaceId: workspace, still: { by: agent } },
   };
   const got: string[] = [];
   const paseo = {
     agents: {
       ref: (id: string) => ({
-        refresh: async () => now.there,
+        refresh: async () => {
+          Object.assign(now, now.meanwhile);
+          return now.there;
+        },
         workspaceId: now.workspaceId,
         send: async (text: string) => void got.push(`${id === agent ? 'its agent' : id}: ${text}`),
       }),
@@ -54,19 +57,27 @@ async function storeAt(t: TestContext) {
 test('he can take it back for five seconds; then the sentence goes out once, also when he presses again after a restart', async t => {
   const { got, later, open, path } = await storeAt(t);
   const store = open();
-  await store.give(target, { said });
+  await store.give(target, { said, to: agent });
   const [held] = (await store.all()).rows;
   assert.deepEqual([held.state, held.key, held.since], ['held', need.key, need.since]);
   await store.takeBack(held.id);
   await later();
   assert.deepEqual([(await store.all()).rows, got], [[], []]);
-  await store.give(target, { said });
-  assert.equal((await store.give(target, { said })).refused, true, 'a second press while the first is on its way');
+  await store.give(target, { said, to: agent });
+  assert.equal(
+    (await store.give(target, { said, to: agent })).refused,
+    true,
+    'a second press while the first is on its way',
+  );
   await later();
   assert.deepEqual(got, [`its agent: ${said}`]);
   const again = open();
-  assert.equal((await again.give(target, { said })).refused, true);
-  assert.equal((await again.give({ ...target, asked: at(9) }, { said })).refused, false, 'a new need is another one');
+  assert.equal((await again.give(target, { said, to: agent })).refused, true);
+  assert.equal(
+    (await again.give({ ...target, asked: at(9) }, { said, to: agent })).refused,
+    false,
+    'a new need is another one',
+  );
   const [kept] = JSON.parse(await readFile(path, 'utf8')).given;
   assert.deepEqual(kept.target, target, 'which need it was, and not what is needed');
 });
@@ -74,12 +85,28 @@ test('he can take it back for five seconds; then the sentence goes out once, als
 test('nothing goes out when the step moved on or its agent is gone, and then he can press again', async t => {
   const { got, later, now, open } = await storeAt(t);
   const store = open();
-  for (const change of [{ still: undefined }, { still: { by: null } }, { there: false }, { workspaceId: 'another' }]) {
+  for (const change of [{ still: undefined }, { there: false }, { workspaceId: 'another' }]) {
     Object.assign(now, { there: true, workspaceId: workspace, still: { by: agent } }, change);
-    assert.equal((await store.give(target, { said })).refused, false);
+    assert.equal((await store.give(target, { said, to: agent })).refused, false);
     await later();
     assert.deepEqual([(await store.all()).rows.at(-1)?.state, got], ['gone', []]);
   }
+});
+
+test('a step that another agent has got by then is not asked about, and he may press again for that one', async t => {
+  const { got, later, now, open } = await storeAt(t);
+  const store = open();
+  const other = agent.replaceAll('1', '2');
+  for (const change of [{ still: { by: other } }, { still: { by: null } }, { meanwhile: { still: { by: other } } }]) {
+    Object.assign(now, { still: { by: agent }, meanwhile: undefined }, change);
+    assert.equal((await store.give(target, { said, to: agent })).refused, false);
+    await later();
+    assert.deepEqual([(await store.all()).rows.at(-1)?.state, got], ['closed', []]);
+  }
+  now.meanwhile = undefined;
+  await store.give(target, { said, to: other });
+  await later();
+  assert.deepEqual(got, [`${other}: ${said}`]);
 });
 
 test('work that needs him stands first, until its agent is told to ask; then it waits for that', () => {
@@ -148,6 +175,7 @@ test('the page says when nobody received it, and offers it again only when it su
   assert.deepEqual(await partOf('held'), ['counts down']);
   assert.deepEqual(await partOf('sent'), ['toldAt']);
   assert.deepEqual(await partOf('gone', true), ['askMeGone', 'askMeAway']);
+  assert.deepEqual(await partOf('closed'), ['askMeMoved', 'willSend', 'button']);
   assert.deepEqual(await partOf('failed'), ['askMeLost', 'willSend', 'button']);
   assert.deepEqual(await partOf('unsure'), ['unsure']);
 });

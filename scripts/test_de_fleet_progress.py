@@ -575,6 +575,16 @@ class FleetProgress(unittest.TestCase):
         for later, over in ((said, ["Q1"]), (event("question.remove", 40, id="Q1"), ["Q1"]), (asks, []), (again, [])):
             self.assertEqual(read(start, step, broken, later)[:2], ([], over), later["type"])
         self.assertEqual(read(start, step, asks, said, broken)[:2], ([], []), "it is still there")
+        # What settled it says whether he answered, and what.
+        removed, never = event("question.remove", 30, id="Q1"), event("question.answer", 40, id="Q1", choice="B", words="the matt one", by=AGENT)
+        told = {"at": ago(40), "choice": "B", "words": "the matt one", "by": AGENT}
+        for lines, answered in (((broken, never), [told]), ((cut, never), [told]), ((broken, never, removed), [told]), ((asks, never, removed), [told]),
+                                ((broken, removed), []), ((asks, removed), []), ((broken, never, again, asks), [])):
+            read(start, step, *lines)
+            self.assertEqual(list(self.boards()["answered"].values()), answered, lines)
+        # The number of an earlier question, asked anew by the damaged line: the answer is not that one's.
+        read(event("run.start", 95), event("question.ask", 94, id="Q1", question="Which blue?"), start, step, broken, never)
+        self.assertEqual((self.boards()["questions"], list(self.boards()["answered"].values())), ([], [told]))
         self.assertEqual(read(start, step, asks, event("question.remove", 50, id="Q1"), broken)[1], [], "asked anew since")
         # Nobody can say which one a cut line was, but what came after it can settle it.
         self.assertEqual([read(start, step, cut)[:2], read(start, step, cut, said)[:2]], [([], []), ([], ["Q1"])])

@@ -183,8 +183,13 @@ function useAwaited(): Last[] {
   const { work } = useScreen();
   const { back } = useTaking();
   const { questions } = work.boards;
-  return back.filter(({ kind, key, asked, agent, at }) => {
-    if (kind !== 'question' || questions.some(row => row.key === key && row.asked === asked && row.waits)) return false;
+  return back.filter(({ kind, key, asked, agent, at, note }) => {
+    if (
+      kind !== 'question' ||
+      note === 'answered' ||
+      questions.some(row => row.key === key && row.asked === asked && row.waits)
+    )
+      return false;
     return !questions.some(row => row.by === agent && Date.parse(row.asked) > Date.parse(at));
   });
 }
@@ -229,12 +234,13 @@ function AwayRow({ last }: { last: Last }) {
       broad
       title={last.title}
       bits={[
-        lostOf(last) && { text: say('askMeLost'), tone: 'danger' },
+        (lostOf(last) || last.state === 'failed') && { text: say('askMeLost'), tone: 'danger' },
         say('tookAway'),
         calledOf(work, last.agent, say),
         dayTime(last.at, work.at, say),
         with_ > 0 && say('withQuestions', { count: with_ }),
         last.state === 'gone' && say('nobodyTold'),
+        last.note === 'unheld' && say('nobodyStopped'),
         unsure,
       ]}
       act={<PutBack end thing={last} named={named} />}

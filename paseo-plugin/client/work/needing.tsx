@@ -44,7 +44,7 @@ export function useNeeding() {
 }
 
 const wentOut: Told['state'][] = ['sending', 'sent'];
-const nobodyGot: Told['state'][] = ['gone', 'failed'];
+const nobodyGot: Told['state'][] = ['gone', 'closed', 'failed'];
 export function NeedingProvider({
   hostId,
   workspaceId,

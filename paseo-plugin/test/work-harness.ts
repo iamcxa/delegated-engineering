@@ -87,7 +87,7 @@ export const workOf = (boards: Partial<Work['boards']> = {}, more: Partial<Work>
   ...more,
   boards: {
     ...{ purposes: [], tickets: [], questions: [], people: {}, agents_read: true, seats: {} },
-    ...{ runs: {}, closed: [], ...boards },
+    ...{ runs: {}, closed: [], answered: {}, ...boards },
     // As the reader gives it: whom a row names is one of the open agents.
     agents: { ...Object.fromEntries(Object.entries(boards.people ?? {}).map(open)), ...boards.agents },
   },

@@ -99,7 +99,7 @@ async function timelineOf(
     ...{ 'react/jsx-runtime': jsx, 'react-native': { View: 'View' }, './model.ts': model, './view.ts': view },
     './parts.tsx': { Words: 'Words', useScreen: () => screen },
     './rows.tsx': {
-      Row: ({ title, under }: { title: string; under: string[] }) => ['move', title, ...under].join(' '),
+      Row: ({ title, under = [] }: { title: string; under?: string[] }) => ['move', title, ...under].join(' '),
       Dot: nothing,
       Small: nothing,
     },
@@ -124,7 +124,13 @@ async function timelineOf(
     },
     './talks.tsx': { TalkRow: named('talk'), useTalks: () => talks, useSaid: () => (row: object) => row },
     './waiting-list.tsx': { useAsked: () => ({ asks: new Set() }), useRound: () => ({ sent }) },
-  })) as { useEntries: (of: Of, limit: number, find: string) => { counts: object; unread: boolean; entries: Entry[] } };
+  })) as {
+    useEntries: (
+      of: Of,
+      limit: number,
+      find: string,
+    ) => { counts: Record<string, number | undefined>; unread: boolean; entries: Entry[] };
+  };
   const { counts, entries, unread } = entriesOf(of, 20, find);
   const rowOf = ({ row }: Entry) => {
     const { type, props } = row() as { type: (props: object) => unknown; props: object };
@@ -288,4 +294,15 @@ test('a read that fails leaves the last answer in place, and after two minutes t
   await assert.rejects(async () => asked?.queryFn(), /broken/);
   readAt = 379_000;
   assert.equal(old(), work.at);
+});
+
+test('only what got through stands on the page of a piece of work as taken away or put back', async () => {
+  const work = workOf({ purposes: [purposeOf('shed', [])] });
+  const place = { kind: 'work' as const, unit: model.everyUnit(work)[0] };
+  const told = async (act: string, state: string) =>
+    (await timelineOf(work, { place }, { did: { act, state, at: at(1) } })).counts.move;
+  for (const act of ['away', 'back']) {
+    for (const state of ['sent', 'gone', 'unsure']) assert.equal(await told(act, state), 1, `${act} ${state}`);
+    for (const state of ['held', 'failed', 'closed']) assert.equal(await told(act, state), 0, `${act} ${state}`);
+  }
 });
