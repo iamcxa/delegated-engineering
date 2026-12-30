@@ -36,7 +36,13 @@ export function locate(work: Work, where: Location) {
 
 const workspace = z.object({ workspaceId: z.string() });
 const press = z.string().regex(/^[a-f0-9]{32}$/);
-const aim = workspace.extend({ where: location, agent: z.string(), talk: z.string().nullable(), language: languages });
+const aim = workspace.extend({
+  where: location,
+  agent: z.string(),
+  talk: z.string().nullable(),
+  language: languages,
+  timeZone: z.string().optional(),
+});
 const preview = z.object({ press, along: z.string() });
 export type Aim = z.infer<typeof aim>;
 export type Preview = z.infer<typeof preview>;

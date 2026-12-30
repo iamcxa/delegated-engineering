@@ -279,8 +279,24 @@ test('an ask preview describes a silent ticket as having no news in either langu
   ticket.state = 'silent';
   const zh = await store.preview(work, project, { ...aim, language: 'zh' }, de);
   const en = await store.preview(work, project, aim, de);
-  assert.deepEqual(
-    [zh.along.split('\n')[1], en.along.split('\n')[1]],
-    [`${ticket.id} · 沒有消息`, `${ticket.id} · no news`],
-  );
+  assert.deepEqual([zh.along.split('\n')[1], en.along.split('\n')[1]], ['現在 · 沒有消息', 'Now · no news']);
+});
+
+test('the preview and prompt share readable stage names and the local timeline', async t => {
+  const { work, aim, ticket, store, sent, later } = fixture(t);
+  ticket.stage = 'build';
+  ticket.line = [
+    { at: at(20), by: agent, stage: 'not_started', notes: [] },
+    { at: at(35), by: agent, stage: 'verify', notes: [] },
+  ];
+  const to = { ...aim, language: 'zh' as const, timeZone: 'Asia/Tokyo' };
+  const preview = await store.preview(work, project, to, de);
+  const { along, press } = preview;
+  assert.match(along, /工作 T7 · Oven\n現在 · 卡住.*開發\n負責 · Baker/);
+  assert.match(along, /時間軸 今天 12:35.*驗證[\s\S]*時間軸 今天 12:20.*未開始/);
+  assert.doesNotMatch(along, /not_started|verify|build|T03:/);
+  await store.ask(work, project, { ...to, ...preview, said: 'Warm?' }, de);
+  t.after(() => rmSync(dropFor(press), { force: true, recursive: true }));
+  await later();
+  assert.deepEqual(sent, [`Warm?\n\n${along}`]);
 });
