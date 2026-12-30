@@ -327,6 +327,7 @@ COMMANDS = frozenset("""
 
 def cli_options(args: list[str]) -> tuple[Optional[str], dict[str, str], list[str]]:
     command = None
+    plugin_subcommand = None
     flags = {}
     configs = []
     tail = iter(range(len(args)))
@@ -347,8 +348,16 @@ def cli_options(args: list[str]) -> tuple[Optional[str], dict[str, str], list[st
             if following and not following.startswith("-") and following not in COMMANDS:
                 next(tail)
         elif name in VALUE_FLAGS:
+            # These options belong to the command in 0.45.1, so its parser
+            # can still interpret the next token as a global option.
+            if ((name == "--state" and command == "wait") or
+                    (name == "--capabilities" and command in ("plugin", "plugins")
+                     and plugin_subcommand in ("add", "install"))):
+                continue
             if not separator and index + 1 < len(args):
                 value = args[next(tail)]
+            if name == "--args" and "--user-data-dir" in value:
+                raise ValueError("use a temporary browser profile")
             # A trailing "-p" in a text operand has no provider value.
             if value or command is None or index + 1 < len(args):
                 flags[name] = value
@@ -362,6 +371,9 @@ def cli_options(args: list[str]) -> tuple[Optional[str], dict[str, str], list[st
                 raise ValueError("use a locally launched browser without an existing profile or connection")
         elif not arg.startswith("-") and command is None:
             command = arg
+        elif (not arg.startswith("-") and command in ("plugin", "plugins")
+              and plugin_subcommand is None):
+            plugin_subcommand = arg
         elif command is None:
             raise ValueError("unrecognised browser option")
     return command, flags, configs
@@ -380,6 +392,8 @@ def browser_settings(args: list[str]) -> tuple[str, str, Optional[bool]]:
             config = json.loads(path.read_text())
             if not isinstance(config, dict):
                 raise ValueError("invalid browser configuration")
+            if "--user-data-dir" in str(config.get("args", "")):
+                raise ValueError("use a temporary browser profile")
             if (any(config.get(key) for key in ("cdp", "provider", "profile"))
                     or not is_off(config.get("autoConnect"))):
                 raise ValueError("use a locally launched browser without an existing profile or connection")
@@ -394,8 +408,7 @@ def browser_settings(args: list[str]) -> tuple[str, str, Optional[bool]]:
                    ("CDP", "PROVIDER", "PROFILE"))
             or any(settings.get(key) for key in ("cdp", "provider", "profile"))):
         raise ValueError("use a locally launched browser without an existing profile or connection")
-    browser_args = flags.get("--args") or os.environ.get("AGENT_BROWSER_ARGS") or settings.get("args", "")
-    if "--user-data-dir" in str(browser_args):
+    if "--user-data-dir" in os.environ.get("AGENT_BROWSER_ARGS", ""):
         raise ValueError("use a temporary browser profile")
     session = (flags.get("--session") or os.environ.get("AGENT_BROWSER_SESSION")
                or settings.get("session") or "default")

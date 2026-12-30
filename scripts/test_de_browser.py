@@ -406,6 +406,8 @@ class BrowserTests(unittest.TestCase):
                      ("--unrecognised", "true", "connect", "9222"),
                      ("open", "--profile", "--json"),
                      ("open", "--", "--cdp", "9222"),
+                     ("wait", "--state", "--cdp", "9222"),
+                     ("plugin", "add", "--capabilities", "--cdp", "9222"),
                      ("open", "--auto-connect", "true", "--auto-connect", "false"),
                      ("batch", "connect 9222"), ("--restore", "batch", "connect 9222"),
                      ("--headers", "x", "connect", "9222"), ("--restore", "named", "--json", "connect", "9222"),
@@ -441,6 +443,16 @@ class BrowserTests(unittest.TestCase):
         second.write_text('{}')
         with self.assertRaises(ValueError):
             de_browser.browser_settings(["--config", str(first), "--config", str(second), "open"])
+        first.write_text('{"args":"--user-data-dir=/existing"}')
+        second.write_text('{"args":"--incognito"}')
+        with self.assertRaises(ValueError):
+            de_browser.browser_settings(["--config", str(first), "--config", str(second), "open"])
+        with patch.dict(os.environ, {"AGENT_BROWSER_ARGS": "--user-data-dir=/existing"}):
+            with self.assertRaises(ValueError):
+                de_browser.browser_settings(["--args", "--incognito", "open"])
+        with self.assertRaises(ValueError):
+            de_browser.browser_settings(["--args", "--user-data-dir=/existing",
+                                         "--args", "--incognito", "open"])
 
     def test_unreadable_starting_process_is_rechecked(self):
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
