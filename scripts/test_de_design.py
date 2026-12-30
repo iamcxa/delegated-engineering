@@ -436,6 +436,41 @@ class DesignLookTests(Folder):
             with self.assertRaises(ProcessLookupError):
                 os.kill(chrome, 0)
 
+    def test_sigkill_of_look_stops_a_browser_waiting_for_its_picture(self):
+        sys.path.insert(0, str(ROOT / 'bin'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'bin'))
+        from de_browser import Processes
+
+        reader = Processes()
+        (self.root / 'story.md').write_text(steps_story(1))
+        self.log.write_text('')
+        pids = Path(f'{self.log}.pids')
+        owner = subprocess.Popen(
+            [sys.executable, str(ROOT / 'bin/de'), 'design', 'look', str(self.page)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={**self.env, 'STAND_MODE': 'hang'})
+        owner_start = reader.start(owner.pid)
+        chromes = {}
+        deadline = time.monotonic() + 10
+        try:
+            while not pids.exists() or len(pids.read_text().splitlines()) < 3:
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.025)
+            chromes = {pid: reader.start(pid) for pid in map(int, pids.read_text().splitlines())}
+            self.assertTrue(all(chromes.values()))
+            self.assertEqual(reader.start(owner.pid), owner_start)
+            owner.kill()
+            self.assertEqual(owner.wait(5), -signal.SIGKILL)
+            while any(reader.start(pid) == start for pid, start in chromes.items()):
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.025)
+        finally:
+            if reader.start(owner.pid) == owner_start:
+                owner.kill()
+                owner.wait(5)
+            for pid, start in chromes.items():
+                if start is not None and reader.start(pid) == start:
+                    os.kill(pid, signal.SIGKILL)
+
     def test_the_signal_handling_from_before_is_put_back(self):
         def mine(number, frame):
             pass

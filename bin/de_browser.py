@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import select
 import shutil
 import signal
 import stat
@@ -19,12 +20,13 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 
 # See docs/adr/0040-test-browser-idle-close.md.
 IDLE_MINUTES = 10
 MARK = "DE_BROWSER_OWNER"
+RUN_MARK = "DE_BROWSER_RUN_OWNER"
 SOCKET_DIR = "AGENT_BROWSER_SOCKET_DIR"
 IDLE_TIMEOUT = "AGENT_BROWSER_IDLE_TIMEOUT_MS"
 SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
@@ -114,8 +116,8 @@ class Processes:
             return [int(entry.name) for entry in entries
                     if entry.name.isdecimal() and owned_entry(entry, uid)]
 
-    def marked(self, pid: int, token: str) -> bool:
-        expected = os.fsencode(f"{MARK}={token}")
+    def marked(self, pid: int, token: str, variable: str = MARK) -> bool:
+        expected = os.fsencode(f"{variable}={token}")
         if self.mac:
             size = self.sysctl((1, 49, pid), self.buffer)  # KERN_PROCARGS2
             argc = c.c_int.from_buffer(self.buffer).value
@@ -127,17 +129,17 @@ class Processes:
             return expected in fields[argc:]
         return expected in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
 
-    def matches(self, key: Identity, token: str) -> bool:
+    def matches(self, key: Identity, token: str, variable: str = MARK) -> bool:
         pid, started = key
-        return self.start(pid) == started and self.marked(pid, token) and self.start(pid) == started
+        return self.start(pid) == started and self.marked(pid, token, variable) and self.start(pid) == started
 
-    def find(self, token: str, since: int = 0) -> tuple[list[Identity], list[int]]:
+    def find(self, token: str, since: int = 0, variable: str = MARK) -> tuple[list[Identity], list[int]]:
         owned = []
         unknown = []
         for pid in self.pids():
             try:
                 started = self.start(pid)
-                if started is not None and started >= since and self.matches((pid, started), token):
+                if started is not None and started >= since and self.matches((pid, started), token, variable):
                     owned.append((pid, started))
             except OSError:
                 # Exiting processes can disappear while their environment is read.
@@ -169,28 +171,39 @@ def owned_entry(entry: Any, uid: int) -> bool:
 Identity = tuple[int, int]
 
 
-def signal_marked(process: Processes, key: Identity, token: str, sig: signal.Signals) -> None:
+def signal_marked(process: Processes, key: Identity, token: str, sig: signal.Signals,
+                  variable: str = MARK) -> None:
     try:
-        if process.matches(key, token):
+        if process.matches(key, token, variable):
             os.kill(key[0], sig)
     except (ProcessLookupError, FileNotFoundError):
         pass
 
 
-def stop_marked(processes: Processes, token: str, since: int = 0) -> tuple[list[Identity], list[int]]:
+def stop_marked(processes: Processes, token: str, since: int = 0,
+                variable: str = MARK) -> tuple[list[Identity], list[int]]:
     unknown: set[int] = set()
+    seen: set[Identity] = set()
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        targets, unreadable = processes.find(token, since)
+        targets, unreadable = processes.find(token, since, variable)
         unknown.update(unreadable)
         if not targets:
-            return [], sorted(unknown)
+            break
+        seen.update(targets)
         for key in targets:
             try:
-                signal_marked(processes, key, token, sig)
+                signal_marked(processes, key, token, sig, variable)
             except OSError:
                 unknown.add(key[0])
         time.sleep(0.2)
-    targets, unreadable = processes.find(token, since)
+    targets, unreadable = processes.find(token, since, variable)
+    for key in seen:
+        if key[0] in unreadable:
+            try:
+                if processes.start(key[0]) == key[1]:
+                    targets.append(key)
+            except OSError:
+                targets.append(key)
     return targets, sorted(unknown.union(unreadable))
 
 
@@ -206,6 +219,7 @@ class Record:
     guard: Optional[Identity] = None
     closed: bool = False
     uncertain: bool = False
+    socket: str = "s"
 
 
 def identity(value: Any) -> Optional[Identity]:
@@ -226,14 +240,17 @@ def read_record(folder: Path) -> Optional[Record]:
             or data["version"] != 1 or data.get("kind") != "browser"):
         raise ValueError("unknown browser record format")
     token = data["token"]
+    socket = data.get("socket", "s")
     if (not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{32}", token)
             or type(data["idle_ms"]) is not int or data["idle_ms"] < 0
             or type(data["deadline"]) not in (float, int) or not math.isfinite(data["deadline"])
             or type(data["created"]) is not int or data["created"] <= 0
+            or not isinstance(socket, str) or not re.fullmatch(r"s[0-9a-f]{0,6}", socket)
             or type(data["closed"]) is not bool or type(data["uncertain"]) is not bool):
         raise ValueError("invalid browser record")
     return Record(token, data["idle_ms"], data["deadline"], data["created"], identity(data["daemon"]),
-                  identity(data["browser"]), identity(data["client"]), identity(data["guard"]), data["closed"], data["uncertain"])
+                  identity(data["browser"]), identity(data["client"]), identity(data["guard"]),
+                  data["closed"], data["uncertain"], socket)
 
 
 def write_record(folder: Path, record: Record) -> None:
@@ -267,18 +284,64 @@ def caller() -> str:
     return str(Path(checkout.stdout.strip()).resolve()) if checkout.returncode == 0 else str(Path.cwd())
 
 
-def options(args: list[str], name: str) -> Optional[str]:
-    for index in range(len(args) - 1, -1, -1):
+# Agent-browser permits global flags around the command. Value options also
+# keep an option-looking value or a word such as "connect" out of the command slot.
+VALUE_FLAGS = frozenset("""
+    --session --namespace --config --cdp --provider -p --profile --args
+    --executable-path --extension --init-script --enable --user-agent --proxy
+    --proxy-bypass --ca-cert --device --screenshot-dir --screenshot-quality
+    --screenshot-format --input-mode --cdp-headers --capabilities --color-scheme
+    --download-path --max-output --max-sessions --allowed-domains --capture
+    --action-policy --confirm-actions --idle-timeout --engine --model --headers
+    --restore-save --restore-check-url --restore-check-text --restore-check-fn
+    --session-name --state --port --allowed-origins --depth -d --selector -s
+""".split())
+BOOL_FLAGS = frozenset(("--headed", "--auto-connect", "--hide-scrollbars", "--smooth-scrolling"))
+BLOCKED_FLAGS = frozenset(("--cdp", "--provider", "-p", "--profile"))
+# The optional restore name cannot consume a command.
+COMMANDS = frozenset("""
+    open goto navigate read click dblclick type fill press keydown keyup keyboard hover
+    focus check uncheck select drag upload download scroll scrollintoview tap wait
+    screenshot pdf snapshot eval connect close back forward reload pushstate get is find
+    mouse set network cookies storage tab diff trace profiler record console errors
+    highlight inspect clipboard stream frame state flow react vitals dialog auth webmcp
+    session plugin skills install upgrade doctor profiles dashboard chat help
+""".split())
+
+
+def cli_options(args: list[str]) -> tuple[Optional[str], dict[str, str]]:
+    command = None
+    flags = {}
+    tail = iter(range(len(args)))
+    for index in tail:
         arg = args[index]
-        if arg.startswith(f"{name}="):
-            return arg.partition("=")[2]
-        if arg == name:
-            return args[index + 1] if index + 1 < len(args) else ""
-    return None
+        name, separator, value = arg.partition("=")
+        following = args[index + 1] if index + 1 < len(args) else ""
+        if name == "--restore" and not separator:
+            if following and not following.startswith("-") and following not in COMMANDS:
+                next(tail)
+        elif name in VALUE_FLAGS:
+            if not separator and following and (not following.startswith("-") or name == "--args"):
+                value = args[next(tail)]
+            # A trailing "-p" in a text operand has no provider value.
+            if value or command is None:
+                flags[name] = value
+        elif name in BOOL_FLAGS:
+            if not separator and following in ("true", "false"):
+                value = args[next(tail)]
+            flags[name] = value if separator or value else "true"
+        elif name == "--no-auto-connect":
+            flags["--auto-connect"] = "false"
+        elif not arg.startswith("-") and command is None:
+            command = arg
+    return command, flags
 
 
-def browser_settings(args: list[str]) -> tuple[str, str, bool]:
-    explicit = options(args, "--config") or os.environ.get("AGENT_BROWSER_CONFIG")
+def browser_settings(args: list[str]) -> tuple[str, str, Optional[bool]]:
+    command, flags = cli_options(args)
+    if "--idle-timeout" in flags:
+        raise ValueError("set the managed idle limit with de browser --idle")
+    explicit = flags.get("--config") or os.environ.get("AGENT_BROWSER_CONFIG")
     paths = [Path(explicit)] if explicit else [Path.home() / ".agent-browser/config.json",
                                                Path.cwd() / "agent-browser.json"]
     settings: dict[str, Any] = {}
@@ -288,35 +351,41 @@ def browser_settings(args: list[str]) -> tuple[str, str, bool]:
         except FileNotFoundError:
             if explicit:
                 raise
-    if (any(options(args, flag) is not None for flag in
-            ("--cdp", "--auto-connect", "--provider", "-p", "--profile"))
-            or "connect" in args
+    if (BLOCKED_FLAGS.intersection(flags) or flags.get("--auto-connect", "false") != "false"
+            or enabled(os.environ.get("AGENT_BROWSER_AUTO_CONNECT", ""))
+            or settings.get("autoConnect") is True or command == "connect"
             or any(os.environ.get(f"AGENT_BROWSER_{key}") for key in
-                   ("CDP", "AUTO_CONNECT", "PROVIDER", "PROFILE"))
-            or any(settings.get(key) for key in ("cdp", "autoConnect", "provider", "profile"))):
+                   ("CDP", "PROVIDER", "PROFILE"))
+            or any(settings.get(key) for key in ("cdp", "provider", "profile"))):
         raise ValueError("use a locally launched browser without an existing profile or connection")
-    browser_args = options(args, "--args") or os.environ.get("AGENT_BROWSER_ARGS") or settings.get("args", "")
+    browser_args = flags.get("--args") or os.environ.get("AGENT_BROWSER_ARGS") or settings.get("args", "")
     if "--user-data-dir" in str(browser_args):
         raise ValueError("use a temporary browser profile")
-    session = (options(args, "--session") or os.environ.get("AGENT_BROWSER_SESSION")
+    session = (flags.get("--session") or os.environ.get("AGENT_BROWSER_SESSION")
                or settings.get("session") or "default")
-    namespace = (options(args, "--namespace") or os.environ.get("AGENT_BROWSER_NAMESPACE")
+    namespace = (flags.get("--namespace") or os.environ.get("AGENT_BROWSER_NAMESPACE")
                  or settings.get("namespace") or "")
     for name in (session, namespace):
         if not isinstance(name, str) or (name and not re.fullmatch(r"[A-Za-z0-9_-]+", name)):
             raise ValueError("invalid browser session or namespace")
-    headed = options(args, "--headed")
-    if headed is None:
-        headed = os.environ.get("AGENT_BROWSER_HEADED", str(settings.get("headed", False)))
-    return session, namespace, headed.lower() not in ("false", "0")
+    headed = flags.get("--headed", os.environ.get("AGENT_BROWSER_HEADED"))
+    if headed is None and "headed" in settings:
+        headed = "true" if settings["headed"] is True else "false"
+    return session, namespace, enabled(headed) if headed is not None else None
+
+
+def enabled(value: str) -> bool:
+    return value in ("1", "true")
 
 
 def child_environment(folder: Path, token: str, idle_ms: int) -> dict[str, str]:
     return {**os.environ, MARK: token, SOCKET_DIR: str(folder), IDLE_TIMEOUT: str(idle_ms)}
 
 
-def read_daemon(folder: Path, process: Processes, token: str) -> Optional[Identity]:
-    for path in (folder / "s").glob("*.pid"):
+def read_daemon(folder: Path, process: Processes, record: Record) -> Optional[Identity]:
+    socket = folder / record.socket
+    paths = [*socket.glob("*.pid"), *socket.glob("namespaces/*/run/*.pid")]
+    for path in paths:
         try:
             pid = int(path.read_text().strip())
         except FileNotFoundError:
@@ -324,7 +393,7 @@ def read_daemon(folder: Path, process: Processes, token: str) -> Optional[Identi
         if pid <= 1:
             continue
         started = process.start(pid)
-        if started is not None and process.matches((pid, started), token):
+        if started is not None and process.matches((pid, started), record.token):
             return pid, started
     return None
 
@@ -351,15 +420,20 @@ def record_browser(process: Processes, record: Record) -> None:
 
 
 def finish_session(folder: Path, record: Record, process: Processes) -> None:
-    if record.browser is not None and status(process, record.browser):
-        signal_marked(process, record.browser, record.token, signal.SIGTERM)
-        time.sleep(0.2)
+    unreadable = set()
+    if record.browser is not None:
+        try:
+            signal_marked(process, record.browser, record.token, signal.SIGTERM)
+        except OSError:
+            unreadable.add(record.browser[0])
     remaining, unknown = stop_marked(process, record.token, record.created)
-    record.uncertain = bool(remaining or unknown)
-    record.closed = not remaining
+    unreadable.update(unknown)
+    known = (record.daemon, record.browser, record.client)
+    record.uncertain = bool(remaining or unreadable)
+    record.closed = not remaining and not any(key and key[0] in unreadable for key in known)
     if not record.uncertain:
         try:
-            shutil.rmtree(folder / "s")
+            shutil.rmtree(folder / record.socket)
         except FileNotFoundError:
             pass
     write_record(folder, record)
@@ -392,7 +466,7 @@ def check_session(folder: Path, record: Record, process: Processes) -> bool:
         finish_session(folder, record, process)
         return True
     if record.daemon is None:
-        record.daemon = read_daemon(folder, process, record.token)
+        record.daemon = read_daemon(folder, process, record)
         record_browser(process, record)
         write_record(folder, record)
     if (not status(process, record.daemon)
@@ -415,7 +489,7 @@ def exit_status(code: int) -> int:
     return 128 - code if code < 0 else code
 
 
-def wait_child(child: subprocess.Popen[Any]) -> int:
+def wait_child(child: subprocess.Popen[Any], cleanup: Optional[Callable[[], None]] = None) -> int:
     previous = {sig: signal.signal(sig, interrupted) for sig in SIGNALS}
     try:
         return exit_status(child.wait())
@@ -430,8 +504,14 @@ def wait_child(child: subprocess.Popen[Any]) -> int:
             child.wait()
         return 128 + error.signum
     finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
+        try:
+            if cleanup is not None:
+                for sig in SIGNALS:
+                    signal.signal(sig, signal.SIG_IGN)
+                cleanup()
+        finally:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
 
 
 def process_start(process: Processes) -> int:
@@ -448,16 +528,65 @@ def run_wrapped(args: list[str]) -> int:
     started = process_start(process)
     token = secrets.token_hex(16)
     folder = Path(tempfile.mkdtemp(prefix="run-", dir=runtime_directory()))
-    try:
-        env = child_environment(folder, token, 0)
-        env["DE_BROWSER_RUN_DIR"] = str(folder)
-        return wait_child(subprocess.Popen(args[1:], env=env))
-    finally:
-        remaining, unknown = stop_marked(process, token, started)
+    env = {**os.environ, MARK: token, RUN_MARK: token, SOCKET_DIR: str(folder)}
+
+    def cleanup() -> None:
+        remaining, unknown = stop_marked(process, token, started, RUN_MARK)
         if remaining or unknown:
             notice(f"cannot tell whether all wrapped browser processes ended in {folder}; left them alone")
         if not remaining and not unknown:
             shutil.rmtree(folder)
+
+    try:
+        child = subprocess.Popen(args[1:], env=env)
+    except OSError:
+        shutil.rmtree(folder)
+        raise
+    return wait_child(child, cleanup)
+
+
+def session_record(folder: Path, process: Processes, requested: Optional[bool],
+                   minutes: float, notes: list[str]) -> Record:
+    record = read_record(folder)
+    if record is not None:
+        ambiguous = record.uncertain
+        if status(process, record.client) or record.uncertain or (
+                not record.closed and record.daemon is not None and not status(process, record.daemon)):
+            finish_session(folder, record, process)
+        if record.uncertain and not record.closed:
+            raise ValueError(f"cannot tell which processes remained in {folder}; left them alone")
+        if not record.closed and requested is not None and requested != (record.idle_ms == 0):
+            finish_session(folder, record, process)
+            if not record.closed:
+                raise ValueError(f"cannot tell whether the previous browser ended in {folder}")
+        if not record.closed:
+            return record
+        notes.append("The previous browser session ended.")
+        if ambiguous or record.uncertain:
+            notes.append(f"Could not tell about unreadable processes in {folder}. Left them alone.")
+    idle_ms = 0 if requested else max(1, round(minutes * 60_000))
+    socket = f"s{secrets.token_hex(3)}" if (folder / "s").exists() else "s"
+    private_directory(folder / socket)
+    record = Record(secrets.token_hex(16), idle_ms, time.monotonic() + idle_ms / 1000,
+                    process_start(process), socket=socket)
+    write_record(folder, record)
+    return record
+
+
+def start_guard(folder: Path, record: Record, process: Processes) -> None:
+    if status(process, record.guard):
+        return
+    guard = subprocess.Popen(
+        [sys.executable, str(Path(__file__).resolve()), str(folder), record.token],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env={key: value for key, value in os.environ.items() if key not in (MARK, RUN_MARK)},
+        start_new_session=True,
+    )
+    started = process.start(guard.pid)
+    if started is None:
+        raise OSError("browser cleanup could not start")
+    record.guard = (guard.pid, started)
+    write_record(folder, record)
 
 
 def direct(args: list[str], minutes: float) -> int:
@@ -475,52 +604,21 @@ def direct(args: list[str], minutes: float) -> int:
             notice(" ".join(notes))
         return exit_status(subprocess.call([tool, *args]))
     session, namespace, headed = browser_settings(args)
-    run_folder = os.environ.get("DE_BROWSER_RUN_DIR")
-    if run_folder and os.environ.get(MARK) and run_folder == os.environ.get(SOCKET_DIR):
-        notes.append("Windowed browser has no idle limit." if headed
-                     else "Browser closes when the wrapped command ends.")
-        notice(" ".join(notes))
-        return wait_child(subprocess.Popen([tool, *args], env={**os.environ, IDLE_TIMEOUT: "0"}))
     process = Processes()
-    key = hashlib.sha256(json.dumps((caller(), namespace, session)).encode()).hexdigest()[:16]
+    owner = os.environ.get(RUN_MARK) or caller()
+    key = hashlib.sha256(json.dumps((owner, namespace, session)).encode()).hexdigest()[:16]
     folder = runtime_directory() / key
     private_directory(folder)
     with (folder / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        record = read_record(folder)
-        if record is not None and record.uncertain:
-            raise ValueError(f"cannot tell which processes remained in {folder}; left them alone")
-        if record is not None and status(process, record.client):
-            raise ValueError("the previous browser command is still running")
-        if record is not None and not record.closed:
-            if record.daemon is not None and not status(process, record.daemon):
-                finish_session(folder, record, process)
-        if record is not None and record.uncertain:
-            raise ValueError(f"cannot tell which processes remained in {folder}; left them alone")
-        if record is None or record.closed:
-            if record is not None:
-                notes.append("The previous browser session ended.")
-            private_directory(folder / "s")
-            idle_ms = 0 if headed else max(1, round(minutes * 60_000))
-            record = Record(secrets.token_hex(16), idle_ms, time.monotonic() + idle_ms / 1000,
-                            process_start(process))
-            write_record(folder, record)
-        if not status(process, record.guard):
-            guard = subprocess.Popen(
-                [sys.executable, str(Path(__file__).resolve()), str(folder), record.token],
-                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-            started = process.start(guard.pid)
-            if started is None:
-                raise OSError("browser cleanup could not start")
-            record.guard = (guard.pid, started)
-            write_record(folder, record)
+        record = session_record(folder, process, headed, minutes, notes)
+        start_guard(folder, record, process)
         notes.append(f"Headless browser closes after {record.idle_ms / 60_000:g} idle minutes."
                      if record.idle_ms else "Windowed browser has no idle limit.")
         notice(" ".join(notes))
-        env = child_environment(folder / "s", record.token, record.idle_ms)
-        env["TMPDIR"] = str(folder / "s")
+        env = child_environment(folder / record.socket, record.token, record.idle_ms)
+        env["TMPDIR"] = str(folder / record.socket)
+        env["AGENT_BROWSER_HEADED"] = "1" if record.idle_ms == 0 else "0"
         child = subprocess.Popen([tool, *args], env=env)
         started = process.start(child.pid)
         record.client = (child.pid, started) if started is not None else None
@@ -529,8 +627,12 @@ def direct(args: list[str], minutes: float) -> int:
         record.client = None
         # Give the browser's own shutdown a chance to remove its sockets and profile.
         record.deadline = time.monotonic() + record.idle_ms / 1000 + 0.5
-        record.daemon = read_daemon(folder, process, record.token) or record.daemon
-        record_browser(process, record)
+        try:
+            record.daemon = read_daemon(folder, process, record) or record.daemon
+            record_browser(process, record)
+        except OSError:
+            # The client already completed. The guard can retry ownership discovery.
+            pass
         write_record(folder, record)
         return result_code
 
@@ -553,8 +655,27 @@ def command(_plugin_root: Path, args: list[str]) -> int:
         return 1
 
 
+def watch_design(args: list[str]) -> int:
+    """Own a screenshot browser until it exits or its caller closes the pipe."""
+    process = Processes()
+    started = process_start(process)
+    token = secrets.token_hex(16)
+    child = subprocess.Popen(args, env={**os.environ, MARK: token}, stdin=subprocess.DEVNULL,
+                             start_new_session=True)
+    try:
+        while child.poll() is None and not select.select([sys.stdin], [], [], 0.05)[0]:
+            pass
+    finally:
+        remaining, unknown = stop_marked(process, token, started)
+        if remaining or unknown:
+            notice("cannot tell whether every screenshot process ended. Left unreadable processes alone.")
+    return exit_status(child.poll() or 0)
+
+
 if __name__ == "__main__":
     try:
+        if sys.argv[1:2] == ["--watch-design"]:
+            sys.exit(watch_design(sys.argv[2:]))
         sys.exit(guard_session(Path(sys.argv[1]), sys.argv[2]))
     except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
         notice(f"cannot tell: {error}")

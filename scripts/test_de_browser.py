@@ -1,4 +1,6 @@
 """Exercise the browser entry point with isolated, disposable processes."""
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -12,7 +14,7 @@ from unittest.mock import patch
 
 BIN = Path(__file__).resolve().parents[1] / "bin"
 sys.path.insert(0, str(BIN))
-from de_browser import MARK, Processes, stop_marked
+from de_browser import MARK, Processes, finish_session, read_record, session_record, stop_marked
 
 # The stand-in daemon has its own idle timeout and launches a detached browser
 # substitute. Neither knows about the wrapper's record or cleanup procedure.
@@ -36,14 +38,24 @@ if sys.argv[1:] == ["--version"]:
 if sys.argv[1] == "browser":
     time.sleep(60)
     sys.exit(0)
-root = Path(os.environ["AGENT_BROWSER_SOCKET_DIR"])
-pid_file, socket = root / "default.pid", root / "default.sock"
+def option(flag):
+    return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else None
+
+socket_root = Path(os.environ["AGENT_BROWSER_SOCKET_DIR"])
+if sys.argv[1] != "daemon":
+    namespace = option("--namespace") or os.environ.get("AGENT_BROWSER_NAMESPACE")
+    session = option("--session") or os.environ.get("AGENT_BROWSER_SESSION") or "default"
+    root = socket_root / "namespaces" / namespace / "run" if namespace else socket_root
+    root.mkdir(parents=True, exist_ok=True)
+else:
+    root, session = Path(sys.argv[2]), sys.argv[3]
+pid_file, socket = root / f"{session}.pid", root / f"{session}.sock"
 activity = root / "activity"
 if sys.argv[1] == "daemon":
     browser = spawn("browser")
     pid_file.write_text(str(os.getpid()))
     socket.touch()
-    limit = int(os.environ["AGENT_BROWSER_IDLE_TIMEOUT_MS"]) / 1000
+    limit = int(os.environ.get("AGENT_BROWSER_IDLE_TIMEOUT_MS", "3600000")) / 1000
     try:
         while not (root / "close").exists():
             if limit and time.time() - activity.stat().st_mtime >= limit:
@@ -60,14 +72,16 @@ if sys.argv[-1] == "close":
 else:
     activity.touch()
     if not pid_file.exists():
-        spawn("daemon")
+        spawn("daemon", str(root), session)
         while not socket.exists():
             time.sleep(.02)
     if sys.argv[-1] == "busy":
         while not (root / "release").exists():
             activity.touch()
             time.sleep(.02)
-print(json.dumps({"pid": int(pid_file.read_text())} if pid_file.exists() else {"closed": True}))
+print(json.dumps({"pid": int(pid_file.read_text()), "args": sys.argv[1:],
+                  "headed": os.getenv("AGENT_BROWSER_HEADED"), "idle": os.getenv("AGENT_BROWSER_IDLE_TIMEOUT_MS")}
+                 if pid_file.exists() else {"closed": True}))
 if sys.argv[-1] == "failure":
     sys.exit(17)
 """
@@ -265,6 +279,152 @@ class BrowserTests(unittest.TestCase):
                     self.assertIsNone(self.process.start(int(file.read_text())))
                 finally:
                     self.stop_child(runner)
+
+    def test_managed_browser_in_a_killed_run_still_has_its_idle_limit(self):
+        opened = self.root / "opened"
+        script = (
+            "import pathlib, subprocess, sys, time\n"
+            "subprocess.run([sys.executable, sys.argv[1], 'browser', '--idle', '.03', 'open'], check=True)\n"
+            "pathlib.Path(sys.argv[2]).write_text(str(__import__('os').getpid()))\n"
+            "time.sleep(30)\n"
+        )
+        wrapper = self.start("run", "--", sys.executable, "-c", script, str(BIN / "de"), str(opened))
+        try:
+            self.wait_until(opened.exists)
+            record, = self.records()
+            self.assertEqual(record["idle_ms"], 1800)
+            daemon = record["daemon"]
+            self.assertEqual(self.process.start(daemon[0]), daemon[1])
+            script_pid = int(opened.read_text())
+            self.assertEqual(self.process.info(script_pid)[1], wrapper.pid)
+            script_start = self.process.start(script_pid)
+            self.signal_identity((wrapper.pid, self.process.start(wrapper.pid)), signal.SIGKILL)
+            self.assertEqual(wrapper.wait(4), -signal.SIGKILL)
+            self.signal_identity((script_pid, script_start), signal.SIGKILL)
+            self.wait_until(lambda: self.daemon_gone(record), timeout=8)
+        finally:
+            self.stop_child(wrapper)
+
+    @contextmanager
+    def headed_record(self):
+        self.open_session("--headed")
+        folder = self.paths()[0].parent
+        with (folder / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            yield folder, read_record(folder)
+
+    def ambient_unreadable(self):
+        find = self.process.find
+        return patch.object(self.process, "find", side_effect=lambda *args: (find(*args)[0], [os.getpid()]))
+
+    def test_one_unreadable_scan_does_not_lock_the_caller_out(self):
+        with self.headed_record() as (folder, record), self.ambient_unreadable():
+            finish_session(folder, record, self.process)
+        self.assertTrue(self.records()[0]["uncertain"])
+        self.assertFalse(self.process.find(record.token)[0])
+        result = self.run_de("open")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(json.loads(result.stdout)["pid"], record.daemon[0])
+
+    def test_unreadable_browser_is_left_untouched_and_retry_can_recover(self):
+        with self.headed_record() as (folder, record):
+            pid, started = record.browser
+            marked = self.process.marked
+
+            def unreadable(candidate, *args):
+                if candidate == pid:
+                    raise PermissionError
+                return marked(candidate, *args)
+
+            with patch.object(self.process, "marked", side_effect=unreadable):
+                finish_session(folder, record, self.process)
+            self.assertEqual(self.process.start(pid), started)
+            self.assertFalse(record.closed)
+            self.assertTrue(record.uncertain)
+        self.assertEqual(self.run_de("open").returncode, 0)
+        self.assertNotEqual(self.process.start(pid), started)
+
+    def test_ambient_unreadable_process_does_not_reuse_its_ambiguous_socket_folder(self):
+        with self.headed_record() as (folder, old), self.ambient_unreadable():
+            finish_session(folder, old, self.process)
+            latest = session_record(folder, self.process, False, .02, [])
+            self.assertNotEqual(old.socket, latest.socket)
+            self.assertTrue((folder / old.socket).exists())
+
+    def test_namespace_and_session_are_read_from_real_sidecar_layout(self):
+        for index, (flags, env) in enumerate((
+                (("--namespace", "n1", "--session", "x"), {}),
+                ((), {"AGENT_BROWSER_NAMESPACE": "n1", "AGENT_BROWSER_SESSION": "x"}),
+        )):
+            with self.subTest(flags=flags):
+                caller = f"namespace-{index}"
+                first = self.open_session(*flags, caller=caller, **env)
+                second = self.open_session(*flags, caller=caller, **env)
+                self.assertEqual(json.loads(first.stdout)["pid"], json.loads(second.stdout)["pid"])
+                pid = json.loads(second.stdout)["pid"]
+                record, = [record for record in self.records() if (record["daemon"] or [None])[0] == pid]
+                self.assertFalse(record["closed"])
+
+    def test_headless_values_keep_the_limit(self):
+        config = self.home / ".agent-browser/config.json"
+        config.parent.mkdir()
+        for index, (contents, env, flags) in enumerate((
+                ('{"headed": null}', {}, ()),
+                ('{}', {"AGENT_BROWSER_HEADED": "no"}, ()),
+                ('{}', {"AGENT_BROWSER_HEADED": ""}, ()),
+                ('{"headed": true}', {}, ("--headed", "false")),
+        )):
+            with self.subTest(contents=contents, env=env, flags=flags):
+                config.write_text(contents)
+                result = self.open_session(*flags, caller=f"headless-{index}", **env)
+                output = json.loads(result.stdout)
+                self.assertEqual(output["headed"], "0")
+                self.assertGreater(int(output["idle"]), 0)
+
+    def test_window_mode_change_restarts_the_session_in_both_directions(self):
+        first = json.loads(self.open_session().stdout)
+        window = json.loads(self.open_session("--headed").stdout)
+        reused = json.loads(self.open_session().stdout)
+        headless = json.loads(self.open_session("--headed", "false").stdout)
+        self.assertNotEqual(first["pid"], window["pid"])
+        self.assertEqual(window["pid"], reused["pid"])
+        self.assertEqual(window["idle"], "0")
+        self.assertNotEqual(window["pid"], headless["pid"])
+        self.assertGreater(int(headless["idle"]), 0)
+
+    def test_ordinary_text_is_forwarded_and_connection_requests_are_refused(self):
+        for args in (("fill", "@e1", "connect"), ("type", "@e1", "-p"),
+                     ("--headers", "connect", "fill", "@e1", "--profile")):
+            with self.subTest(args=args):
+                result = self.run_de("--idle", ".02", *args)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["args"], list(args))
+        for args in (("connect", "9222"), ("--cdp", "9222", "open"),
+                     ("--headers", "x", "connect", "9222"), ("--restore", "named", "--json", "connect", "9222"),
+                     ("open", "--profile", "/existing"), ("--provider", "somewhere", "open")):
+            with self.subTest(args=args):
+                result = self.run_de(*args, caller="never-starts")
+                self.assertEqual(result.returncode, 1)
+                self.assertFalse(result.stdout)
+
+    def test_signals_during_wrapped_cleanup_do_not_interrupt_it(self):
+        script = (
+            "import os, signal, sys\n"
+            "import de_browser\n"
+            "stop = de_browser.stop_marked\n"
+            "def interrupt(*args):\n"
+            "    os.kill(os.getpid(), signal.SIGTERM)\n"
+            "    os.kill(os.getpid(), signal.SIGINT)\n"
+            "    return stop(*args)\n"
+            "de_browser.stop_marked = interrupt\n"
+            "sys.exit(de_browser.run_wrapped(sys.argv[1:]))\n"
+        )
+        file = self.root / "child"
+        result = subprocess.run([sys.executable, "-B", "-c", script, "--", sys.executable, "-c",
+                                 WRAPPED, str(file), "normal"], env={**self.env, "PYTHONPATH": str(BIN)},
+                                capture_output=True, text=True, timeout=12)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIsNone(self.process.start(int(file.read_text())))
 
     @unittest.skipUnless(sys.platform == "linux", "Linux /proc environment")
     def test_linux_environ_uses_exact_mark_and_reports_permission_denied(self):

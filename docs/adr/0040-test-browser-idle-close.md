@@ -23,8 +23,8 @@ Headless browsers from completed tests stayed open and consumed resources. A too
 **Protects:**
 - `bin/de_browser.py` — the default idle limit for managed headless sessions
 
-Apply the limit to headless test sessions started through DE. Tell the caller on stderr and keep a windowed session exempt from the idle limit. The limit belongs to the managed session, so it leaves the host and user settings alone.
+Apply the limit to headless sessions opened with `de browser`, including when that command runs inside `de browser run`. Tell the caller on stderr and keep a windowed session exempt from the idle limit. The limit belongs to the managed session, so it leaves the host and user settings alone.
 
 ## Consequences
 
-A caller can begin a new session after the old one closes. A test wrapped as a whole command retains its browser while the command runs and gets cleanup on exit. Cleanup depends on identifying processes by ownership. Leave an unreadable process alone.
+A caller can begin a new session after the old one closes. A wrapped test can keep running and gets cleanup on exit. A managed browser inside it still closes after the idle limit between browser commands. Cleanup depends on identifying processes by ownership. Leave an unreadable process alone.
