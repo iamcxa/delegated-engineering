@@ -395,12 +395,15 @@ class BrowserTests(unittest.TestCase):
 
     def test_ordinary_text_is_forwarded_and_connection_requests_are_refused(self):
         for args in (("fill", "@e1", "connect"), ("type", "@e1", "-p"),
+                     ("fill", "@e1", "--profile=example"),
                      ("--headers", "connect", "fill", "@e1", "--profile")):
             with self.subTest(args=args):
                 result = self.run_de("--idle", ".02", *args)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout)["args"], list(args))
         for args in (("connect", "9222"), ("--cdp", "9222", "open"),
+                     ("--unrecognised", "true", "connect", "9222"),
+                     ("open", "--auto-connect", "true", "--auto-connect", "false"),
                      ("batch", "connect 9222"), ("--restore", "batch", "connect 9222"),
                      ("--headers", "x", "connect", "9222"), ("--restore", "named", "--json", "connect", "9222"),
                      ("open", "--profile", "/existing"), ("--provider", "somewhere", "open")):
@@ -418,7 +421,7 @@ class BrowserTests(unittest.TestCase):
 
     def test_connection_settings_cannot_be_hidden(self):
         for name in ("CDP", "PROVIDER", "PROFILE", "AUTO_CONNECT"):
-            for value in ("1", "true", "yes", "on", "TRUE"):
+            for value in ("1", "true", "yes", "on", "TRUE", "off", " false "):
                 with self.subTest(name=name, value=value):
                     with patch.dict(os.environ, {"AGENT_BROWSER_" + name: value}):
                         with self.assertRaises(ValueError):

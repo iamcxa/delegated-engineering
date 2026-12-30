@@ -338,6 +338,10 @@ def cli_options(args: list[str]) -> tuple[Optional[str], dict[str, str], list[st
             break
         name, separator, value = arg.partition("=")
         following = args[index + 1] if index + 1 < len(args) else ""
+        if separator and name not in ("--restore", "--cdp-headers", "--capabilities", "--observe"):
+            if command is None:
+                raise ValueError("unrecognised browser option")
+            continue
         if name == "--restore" and not separator:
             if following and not following.startswith("-") and following not in COMMANDS:
                 next(tail)
