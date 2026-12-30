@@ -22,6 +22,8 @@ export function talksOf(questions: Question[]): Talk[] {
 }
 // Those about all of these cards.
 export const talksAt = (talks: Talk[], cards: string[]) => talks.filter(({ all }) => all.some(one => { const at = cardsWith(one); return cards.every(card => at.includes(card)) }))
+// What he sees counted: each question, also one that goes on from another.
+export const countOf = (talks: Talk[]) => talks.reduce((n, { all }) => n + all.length, 0)
 export const isNew = (talk: Talk) => talk.all.some(({ answer, opened }) => answer !== null && !opened)
 // The one he comes back to: a new answer first, then where he asked last.
 export const firstOpen = (talks: Talk[]) => talks.find(isNew) ?? [...talks].sort((a, b) => lastOf(b).asked.localeCompare(lastOf(a).asked))[0]
@@ -32,16 +34,16 @@ export function marksOf(talks: Talk[], open?: string): Record<string, Mark> {
  const cards = new Set(talks.flatMap(({ all }) => all.flatMap(cardsWith)))
  return Object.fromEntries([...cards].map(card => {
   const here = talksAt(talks, [card])
-  return [card, { says: here.some(talk => talk.id !== open && isNew(talk)) ? 'new' : here.some(talk => lastOf(talk).answer === null) ? 'none' : 'had', n: here.length }]
+  return [card, { says: here.some(talk => talk.id !== open && isNew(talk)) ? 'new' : here.some(talk => lastOf(talk).answer === null) ? 'none' : 'had', n: countOf(here) }]
  }))
 }
 
-// What became of a question without an answer. Paseo gives a waiting message to an agent as soon as its turn ends, so one that rests has had it. It does not say what an agent works on: after a while that is hardly this question.
+// What became of a question without an answer. Paseo gives a waiting message to an agent as soon as its turn ends, so one that rests has had it. It does not say what an agent works on: after a while that is hardly this question. Nothing is said while the message may still be on its way.
 const ON_ITS_WAY = 10_000, LONG = 30 * 60_000
 export type Agent = { name: string; busy: boolean; link?: string }
-export function stands({ sent }: Question, agent: Agent | undefined, now = Date.now()): 'unsure' | 'unseen' | 'works' | 'waits' | 'stopped' {
+export function stands({ sent }: Question, agent: Agent | undefined, now = Date.now()): 'unsure' | 'unseen' | 'works' | 'waits' | 'stopped' | undefined {
  if (!sent) return 'unsure'
  if (!agent) return 'unseen'
  const since = now - Date.parse(sent)
- return agent.busy ? since > LONG ? 'waits' : 'works' : since < ON_ITS_WAY ? 'works' : 'stopped'
+ return agent.busy ? since > LONG ? 'waits' : 'works' : since < ON_ITS_WAY ? undefined : 'stopped'
 }

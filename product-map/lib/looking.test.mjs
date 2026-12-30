@@ -35,6 +35,13 @@ test('what is selected is told in reading order, and a drawing with the cards it
   assert.ok(new Blob([JSON.stringify(many)]).size < 256 * 1024 && many.selected.length > 100)
   assert.equal(many.selected.length + many.left_out, 900)
 
+  // An agent is told of so many at most; what a question is about is counted whole.
+  const crowd = Array.from({ length: 210 }, (_, at) => `shape:crowd${at}`)
+  editor.createShapes(crowd.map((id, at) => ({ id, type: 'geo', x: 5000 + at * 200, y: 5000 })))
+  editor.select(...crowd)
+  assert.deepEqual([selectedThings(editor).length, selectedThings(editor, Infinity).length], [200, 210])
+  editor.deleteShapes(crowd)
+
   editor.setCurrentPage(pageId('lamp'))
   const to = levelsOf(editor).levels(), away = to[1].x - to[2].x, at = editor.getShapePageBounds(bell).center
   editor.createShape({ id: 'shape:arrow', type: 'arrow', x: 0, y: 0, props: { start: { x: 900, y: 900 }, end: { x: at.x + away, y: at.y } } })

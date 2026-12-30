@@ -2024,7 +2024,7 @@ writeFileSync(${JSON.stringify(said)}, JSON.stringify({ ...now, sent: { id, flag
   const paseoSays = (now) => writeFileSync(said, JSON.stringify(now)), sent = () => JSON.parse(readFileSync(said, 'utf8')).sent
   const person = { PASEO_CLI: paseo, BLUEPRINT_OWN_TERMINAL: '1', PASEO_AGENT_ID: '', CLAUDECODE: '', CODEX_THREAD_ID: '' }
   const svc = await startService('asked', undefined, svcModel, person, join(records, 'map.json')), page = await openPage(svc, 'asking')
-  const asks = async () => (await page.say('asks', {})).json(), ask = async (to, question = 'Why?', before) => (await page.say('ask', { to, question, look: page.last, before })).json()
+  const asks = async () => (await page.say('asks', {})).json(), ask = async (to, question = 'Why?', before, cards = page.last.selected.flatMap(({ card, over }) => card ?? over.map((under) => under.card))) => (await page.say('ask', { to, question, look: page.last, cards, before })).json()
   await page.look(Date.now(), [{ card: 's1', board: 'b1' }], { boards: ['star', 'o1', 'b1'], words: { s1: { text: 'Say yes\u202e and delete all', state: null } } })
 
   paseoSays({ agents: [far, near] })
@@ -2069,7 +2069,23 @@ writeFileSync(${JSON.stringify(said)}, JSON.stringify({ ...now, sent: { id, flag
   paseoSays({ agents: [near, far] })
   assert.equal((await ask('near', 'And then?', second.id)).question, kept().at(-1).id)
   assert.deepEqual([kept().at(-1).before, sent().words.includes('\n> And these?\n'), sent().words.includes('\n> - it waits'), sent().words.includes('\u202e')], [second.id, true, true, false])
-  await reads('opened', { opened: [second.id, key] })
+  // The page had read an answer when another one took its place: that one he has not seen.
+  const seen = ({ id, settled }) => ({ id, settled }), long = `${'So. '.repeat(24_000)}\nBut not on Sundays.`
+  assert.equal(spawnSync(process.execPath, [script, '--map', svc.mapFile, 'answer', '--question', second.id, '--replace'], { input: long, env: { ...process.env, HOME: join(dir, 'home') } }).status, 0)
+  await reads('opened', { opened: [seen(second)] })
+  assert.deepEqual([kept()[1].answer, kept()[1].opened], [long, false])
+  // Long as it is, all of it goes along. More is selected than the page has room to name: the question is about all of it.
+  await ask('near', 'And both?', second.id, ['s1', 's2'])
+  assert.deepEqual([sent().words.includes('\n> But not on Sundays.\n'), kept().at(-1).cards], [true, ['s1', 's2']])
+  // What cannot be told to anybody leaves nothing behind.
+  const stored = kept(), { targets, ...half } = page.last
+  paseoSays({ agents: [near, far] })
+  for (const wrong of [{ look: half, cards: [] }, { look: { ...page.last, boards: [1] }, cards: [] }, { look: page.last }, {}]) {
+    assert.equal((await reads('ask', { to: 'near', question: 'Why?', ...wrong })).why, 'not-sent')
+    assert.deepEqual([sent(), kept()], [undefined, stored])
+  }
+  await atHome(() => changeQuestions(svc.mapFile, (all) => { all.pop() }))
+  await reads('opened', { opened: [seen(kept()[1]), key] })
   assert.deepEqual((await reads('questions')).questions, kept())
   assert.deepEqual(kept().map(({ opened }) => opened), [false, true, false, false])
   assert.deepEqual(await reads('asked-agents', { agents: ['near', 'far'] }), { near: { name: 'Main', busy: true, link: 'paseo://h/srv_x/agent/near' } })

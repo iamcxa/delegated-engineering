@@ -1540,11 +1540,11 @@ export function ProductMapBoard({ editor, switching, loadError, reload, map, bin
    const shape = editor.getShape(id), card = projectedNoteMeta(shape)?.card
    return !shape ? [] : card ? [{ name: names(card), kind: kindOf(card), says: <CardSays says={says[card]} locale={userLocale} /> }] : [{ name: wordsOf(editor, shape) || mt('ask.wordless'), kind: '' }]
   })
-  const cards = [...new Set(selectedThings(editor).flatMap(cardsOf))]
+  const cards = [...new Set(selectedThings(editor, Infinity).flatMap(cardsOf))]
   const n = rows.length, boards = path.map(cardOfPage).filter(id => id !== star).map(names), kinds = new Set(rows.map(({ kind }) => kind)), kind = kinds.size === 1 ? rows[0].kind : undefined
   const what = !n ? mt('ask.screen') : kind === '' ? mt('ask.drawing') : n > 1 ? mt('ask.several', { n, kind: kind ?? '' }) : mt('ask.one', { kind: kind! })
   return {
-   board: path.at(-1)!, key: chosen.join(), cards: cards.length ? cards : [cardOfPage(path.at(-1)!)], what, rows,
+   board: path.at(-1)!, key: chosen.join(), cards: cards.length ? cards : [cardOfPage(path.at(-1)!)], chosen: cards, what, rows,
    kind: !n ? mt('type.boardFallback') : kind || mt(kind === '' ? 'ask.yourDrawing' : 'ask.yourPick'), name: n === 1 ? rows[0].name : n ? what : boards.at(-1) ?? what,
    where: boards.join(' › '),
   }

@@ -4,12 +4,12 @@ import DOMPurify from 'dompurify'
 import { post } from './looking'
 import { htmlOf } from './markdown'
 import { MapButton, MapIcon, MapPanel, MapPanelHeader, MapTextArea, useMapLocale, useMapT } from './ProductMapUI'
-import { firstOpen, isNew, lastOf, marksOf, stands, talksAt, talksOf, type Agent, type Talk } from './talks'
+import { countOf, firstOpen, isNew, lastOf, marksOf, stands, talksAt, talksOf, type Agent, type Talk } from './talks'
 import type { LabelKey } from '../../lib/product-map-labels.mjs'
 import type { Question } from '../../lib/questions.mjs'
 
-// What a question is about: what is selected (`key`, empty for the whole screen) on which board. `cards`: where its questions stand, the card of the open board when nothing is selected.
-export type About = { board: string; key: string; cards: string[]; what: string; kind: string; name: string; where: string; rows: { name: string; says?: ReactNode }[] }
+// What a question is about: what is selected (`key`, empty for the whole screen) on which board. `cards`: where its questions stand, the card of the open board when nothing is selected. `chosen`: all the cards selected, however many of them the look has room for.
+export type About = { board: string; key: string; cards: string[]; chosen: string[]; what: string; kind: string; name: string; where: string; rows: { name: string; says?: ReactNode }[] }
 // With what the page said of itself then, as `selected` tells it, and the map it had loaded.
 type Then = About & { look: unknown; map?: string }
 // Who gets it, or why nobody does.
@@ -71,12 +71,12 @@ export function useAsking(about: () => About, look: () => unknown, map?: string)
  const pick = (id?: string) => change(draft => ({ ...draft, talk: { at: at(here.cards), id } }))
  // It stays open when a new answer comes to another one.
  useEffect(() => { if (open && !picked && current) pick(current.id) })
- const fresh = open && current ? current.all.flatMap(({ id, answer, opened }) => answer !== null && !opened ? [id] : []) : []
+ const fresh = open && current ? current.all.flatMap(({ id, settled, answer, opened }) => answer !== null && !opened ? [{ id, settled }] : []) : []
  useEffect(() => {
   if (!fresh.length) return
-  setQuestions(all => all.map(one => fresh.includes(one.id) ? { ...one, opened: true } : one))
+  setQuestions(all => all.map(one => fresh.some(({ id, settled }) => id === one.id && settled === one.settled) ? { ...one, opened: true } : one))
   void post('opened', { opened: fresh }, { map }).catch(() => {})
- }, [fresh.join()])
+ }, [JSON.stringify(fresh)])
  const marks = useMemo(() => marksOf(talks, open ? current?.id : undefined), [talks, open, current?.id])
 
  const asked = open && current ? [...new Set(current.all.flatMap(({ id, agent }) => id === HELD ? [] : [agent]))] : [], waits = Boolean(current && lastOf(current).answer === null)
@@ -115,7 +115,7 @@ export function useAsking(about: () => About, look: () => unknown, map?: string)
   setSending(asked)
   let answer: Whom & { question?: string }
   try {
-   const response = await post('ask', { to: asked.to, question: asked.words, look: asked.about.look, before: asked.before }, { map: asked.about.map })
+   const response = await post('ask', { to: asked.to, question: asked.words, look: asked.about.look, cards: asked.about.chosen, before: asked.before }, { map: asked.about.map })
    // An answer of 500 and more says nothing about what happened before it.
    answer = response.ok ? await response.json() : { why: response.status === 409 ? 'other-map' : response.status < 500 ? 'not-sent' : 'unsure' }
   } catch { answer = { why: 'unsure' } }
@@ -152,7 +152,7 @@ export function useAsking(about: () => About, look: () => unknown, map?: string)
    window.clearTimeout(timer)
    waiting.current = undefined
    setHeld(undefined)
-   void post('ask', { to, question: words, look: about.look, before }, { map: about.map, keepalive: true }).catch(() => {})
+   void post('ask', { to, question: words, look: about.look, cards: about.chosen, before }, { map: about.map, keepalive: true }).catch(() => {})
   }
   window.addEventListener('pagehide', leave)
   return () => { window.removeEventListener('pagehide', leave); leave() }
@@ -267,7 +267,7 @@ export function AskPanel({ asking, about, onClose }: { asking: Asking; about: Ab
    : <ul className="ask-rows">{subject.rows.slice(0, 5).map((row, at) => <li key={at}><span>{row.name}</span>{row.says}</li>)}{subject.rows.length > 5 && <li>{mt('ask.more', { n: subject.rows.length - 5 })}</li>}</ul>}
   {whom?.name && !current && !held && <p data-testid="product-map.ask-whom">{mt('ask.whom', { name: whom.name })}</p>}
   {lost && <p role="alert">{why(lost)}</p>}
-  {listed.length > 0 && <section className="ask-list"><h3>{mt('ask.count', { n: listed.length })}</h3>{listed.map(talk => <AskedTalk key={talk.id} talk={talk} asking={asking} />)}</section>}
+  {listed.length > 0 && <section className="ask-list"><h3>{mt('ask.count', { n: countOf(listed) })}</h3>{listed.map(talk => <AskedTalk key={talk.id} talk={talk} asking={asking} />)}</section>}
   {held && !inList && <HeldQuestion asking={asking} />}
   {failed && <p role="alert" data-testid="product-map.ask-failed">{failure(failed)}</p>}
   {aside.map((one, at) => <div key={at} className="ask-other" data-testid="product-map.ask-aside">

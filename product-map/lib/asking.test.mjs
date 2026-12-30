@@ -15,8 +15,8 @@ const { act, createElement } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { renderToStaticMarkup } = await import('react-dom/server')
 
-const first = { board: 'one', key: 'a', cards: ['a'], what: 'this', kind: 'Slice', name: 'A', where: '', rows: [{ name: 'A' }] }
-const other = { ...first, key: 'b', cards: ['b'], name: 'B', rows: [{ name: 'B' }] }
+const first = { board: 'one', key: 'a', cards: ['a'], chosen: ['a', 'more'], what: 'this', kind: 'Slice', name: 'A', where: '', rows: [{ name: 'A' }] }
+const other = { ...first, key: 'b', cards: ['b'], chosen: ['b'], name: 'B', rows: [{ name: 'B' }] }
 let leave = () => {}
 afterEach(() => { leave(); mock.timers.reset() })
 
@@ -29,7 +29,7 @@ async function openBox() {
     if (url.endsWith('/asks')) return Response.json({ id: 'main', name: 'Main' })
     if (url.endsWith('/questions')) return Response.json({ questions: box.kept })
     if (url.endsWith('/asked-agents')) return Response.json({})
-    if (url.endsWith('/opened')) { box.opened.push(...JSON.parse(body).opened); return Response.json({}) }
+    if (url.endsWith('/opened')) { for (const { id, settled } of JSON.parse(body).opened) box.opened.push(settled === box.kept.find((one) => one.id === id).settled ? id : `another answer to ${id}`); return Response.json({}) }
     box.sent.push({ ...JSON.parse(body), map: headers['x-blueprint-map'], keepalive })
     return await box.answers.shift() ?? Response.json({ id: 'main', name: 'Main' })
   }
@@ -61,6 +61,7 @@ test('a second question can be written but not sent while the first can be taken
   await box.act(() => box.now.send())
   await box.pass(5000)
   assert.deepEqual(box.questions(), [['first', 'A'], ['second', 'A']])
+  assert.deepEqual(box.sent[0].cards, first.chosen)
 })
 
 test('words that come back stand apart from a draft about something else, and go out only about their own', async () => {
@@ -225,6 +226,10 @@ test('a card says that a new answer came until the person has it open, and an an
 
 test('a question goes on from the one that is open, and another one starts anew', async () => {
   const box = await openBox()
+  // Each question counts, also one that goes on from another.
+  box.kept = [asked('one', 2), asked('two', 3, { before: 'one' })]
+  await box.pass(5000)
+  assert.deepEqual([box.now.listed.length, box.now.marks.a.n, box.drawn().match(/<h3>\D*(\d+)/)[1]], [1, 2, '2'])
   box.kept = [answered('old', 1), answered('one', 2), asked('two', 3, { before: 'one' })]
   await box.pass(5000)
   assert.deepEqual([box.now.listed.map(({ all }) => all.map(({ id }) => id)), box.now.current.id], [[['one', 'two'], ['old']], 'one'])
@@ -280,7 +285,7 @@ test('a mark opens the questions of its card, and words about another card wait 
 })
 
 for (const [says, more, busy, minutes] of [
-  ['stopped', {}, false, 5], ['works', {}, true, 5], ['works', {}, false, 0], ['unseen', {}, undefined, 5],
+  ['stopped', {}, false, 5], ['works', {}, true, 5], [undefined, {}, false, 0], ['unseen', {}, undefined, 5],
   // What an agent does an hour later is hardly this question.
   ['waits', {}, true, 60], ['stopped', {}, false, 60],
   ['unsure', { sent: null, error: 'x' }, true, 5],
