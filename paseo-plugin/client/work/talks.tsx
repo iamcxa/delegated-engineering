@@ -23,6 +23,7 @@ export function useTalks(limit: number, wanted = true): Talks | undefined {
   const { line, off, workspaceId } = useScreen();
   const read = useRpc(discussionRead);
   return useQuery({
+    networkMode: 'always',
     queryKey: ['work-talks', workspaceId, line, off, limit],
     queryFn: () => read({ workspaceId, line, off, find: '', limit }),
     enabled: wanted,

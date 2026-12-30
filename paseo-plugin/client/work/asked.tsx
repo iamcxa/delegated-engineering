@@ -11,6 +11,7 @@ export function useAskedOf({ of, by, find = '', limit }: AskedOf & { limit: numb
   const { workspaceId, work } = useScreen();
   const read = useRpc(askedRead);
   return useQuery({
+    networkMode: 'always',
     queryKey: ['work-asked', workspaceId, of, by, find, limit, work.at],
     queryFn: () => read({ workspaceId, of: of ?? null, by: by ?? null, find, limit }),
     placeholderData: keepPreviousData,

@@ -12,6 +12,7 @@ export function Earlier({ question }: { question: Question }) {
   const read = useRpc(askedRead);
   const id = question.earlier?.split('#').at(-1);
   const found = useQuery({
+    networkMode: 'always',
     queryKey: ['work-earlier', workspaceId, question.earlier],
     queryFn: () => read({ workspaceId, of: null, by: null, find: id ?? '', limit: 1000 }),
     enabled: !!id,

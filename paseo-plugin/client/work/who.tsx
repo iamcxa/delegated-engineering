@@ -101,9 +101,9 @@ function Absent({ by, gone }: { by: string | null; gone: string }) {
 
 // Every way to an agent uses the same test, including rows whose whole ground is normally a button.
 export function useConversation(by?: string | null) {
-  const { beside, say } = useScreen();
+  const { beside, popped, say } = useScreen();
   const { openAgent } = useAnswering();
-  if (by && by === beside) return { here: say('chatBeside') };
+  if (!popped && by && by === beside) return { here: say('chatBeside') };
   return { press: by && openAgent ? () => openAgent(by) : undefined };
 }
 

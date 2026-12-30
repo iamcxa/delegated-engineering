@@ -1,3 +1,4 @@
+import { onlineManager, QueryClient, QueryObserver, type QueryObserverOptions } from '@tanstack/react-query';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
@@ -337,4 +338,68 @@ test('only what got through stands on the page of a piece of work as taken away 
     for (const state of ['sent', 'gone', 'unsure']) assert.equal(await told(act, state), 1, `${act} ${state}`);
     for (const state of ['held', 'failed', 'closed']) assert.equal(await told(act, state), 0, `${act} ${state}`);
   }
+});
+
+// Use the installed observer to decide whether a host call can run. A paused refetch never settles while offline.
+test('the offline flag still lets Bridge read the local host and report a failed refresh after two minutes', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 400_000 });
+  const client = new QueryClient();
+  const online = onlineManager.isOnline();
+  let observer: QueryObserver | undefined;
+  t.after(() => {
+    observer?.destroy();
+    client.clear();
+    onlineManager.setOnline(online);
+  });
+  const work = workOf();
+  let reads = 0;
+  let fails = false;
+  let wakes = 0;
+  const { useWork } = (await compiled('reading.ts', {
+    react: {
+      useRef: () => ({ current: {} }),
+      useState: () => [0, () => wakes++],
+      useEffect: (effect: () => void) => effect(),
+    },
+    './stopped.ts': { watch: { stand: nothing } },
+    '@getpaseo/plugin/client': {
+      useRpc: () => async () => {
+        reads++;
+        return fails ? { work: null, why: 'unavailable' } : { work, why: null };
+      },
+    },
+    '@tanstack/react-query': {
+      useQuery: (options: QueryObserverOptions) => {
+        if (!observer) {
+          observer = new QueryObserver(client, options);
+          observer.subscribe(nothing);
+        }
+        return observer.getCurrentResult();
+      },
+    },
+  })) as typeof import('../client/work/reading.ts');
+  const show = () => useWork('local', 'work');
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  onlineManager.setOnline(true);
+  show();
+  await settle();
+  assert.equal(show().work, work);
+  onlineManager.setOnline(false);
+  fails = true;
+  void show().query.refetch();
+  await settle();
+  const failed = show();
+  assert.deepEqual([reads, failed.query.fetchStatus, failed.query.isError], [2, 'idle', true]);
+  assert.equal(failed.work, work);
+  t.mock.timers.tick(120_000);
+  assert.equal(failed.old, undefined);
+  assert.equal(wakes, 0);
+  t.mock.timers.tick(1);
+  assert.equal(wakes, 1);
+  assert.equal(show().old, work.at);
+  fails = false;
+  void failed.query.refetch();
+  await settle();
+  const local = show();
+  assert.deepEqual([reads, local.query.isError, local.old], [3, false, undefined]);
 });

@@ -66,6 +66,7 @@ export function TakingProvider({
   const [read, call] = [useRpc(awayRead), useRpc(awayDo)];
   const [lookCall, backCall] = [useRpc(awayLook), useRpc(awayTakeBack)];
   const query = useQuery({
+    networkMode: 'always',
     queryKey,
     queryFn: () => timed(() => read({ workspaceId })),
     refetchInterval: ({ state }) => nextLook(state.data),

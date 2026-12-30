@@ -58,6 +58,7 @@ export function FollowingProvider({
   const backCall = useRpc(followBack);
   const draftCall = useRpc(followDraft);
   const query = useQuery({
+    networkMode: 'always',
     queryKey,
     queryFn: () => read({ workspaceId }),
     // One on its way changes by itself.

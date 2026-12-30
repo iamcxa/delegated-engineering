@@ -53,7 +53,7 @@ export function useResting(hostId: string, workspaceId: string) {
   const client = useQueryClient();
   const queryKey = ['work-rest', hostId];
   const ask = () => timed(() => read({}));
-  const query = useQuery({ queryKey, queryFn: ask, retry: false, refetchInterval: 5000 });
+  const query = useQuery({ networkMode: 'always', queryKey, queryFn: ask, retry: false, refetchInterval: 5000 });
   const data = query.isError ? undefined : query.data;
   const clock = clockOf(data);
   const { lost, hide, record } = useFailure(hostId, clock);

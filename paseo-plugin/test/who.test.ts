@@ -172,7 +172,7 @@ async function conversationPanel(chinese: boolean) {
       props: { onPress?: () => void; act?: unknown; under?: string[]; bits: unknown[] };
     };
   };
-  const show = (focusedTabId: string, compact = false) => {
+  const show = (focusedTabId: string, compact = false, popped = false) => {
     state.focusedTabId = focusedTabId;
     held = WorkPanel({
       layout: { compact },
@@ -181,6 +181,7 @@ async function conversationPanel(chinese: boolean) {
       workspaceId: 'w',
       navigation: { openAgent: ({ agentId }: { agentId: string }) => actions.push(agentId) },
     }).props.children.props;
+    held = { ...held, screen: { ...held.screen, popped } };
     const stopped = StoppedRow({ row: { id: agent, why: 'error', since: work.at } }).props;
     const button = ChatButton({ by: agent, word: 'Open', testID: 'chat' }).props;
     return { who: Who({ by: agent }).props, other: Who({ by: helper }).props, stopped, button };
@@ -212,4 +213,13 @@ test('a phone or covered conversation keeps the action and hides the Explorer', 
   phone.who.go?.press();
   show('over').stopped.onPress?.();
   assert.deepEqual(actions, ['aside', agent, 'hide', 'aside', agent, 'hide']);
+});
+
+test('a desktop pop-up still steps aside for the conversation underneath it', async () => {
+  const { show, actions } = await conversationPanel(false);
+  const { who, stopped, button } = show('chat', false, true);
+  assert.ok(who.go && stopped.onPress && button.onPress);
+  who.go.press();
+  assert.deepEqual(actions, ['aside', agent]);
+  assert.equal(show('chat').who.go, undefined);
 });

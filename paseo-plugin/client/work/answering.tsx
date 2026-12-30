@@ -225,6 +225,7 @@ function useAtWork(hostId: string, given: Given[], leftOf: (due: number) => numb
     return () => clearTimeout(timer);
   }, [next, ended]);
   const query = useQuery({
+    networkMode: 'always',
     queryKey: ['work-at-work', hostId, rows],
     queryFn: async () => {
       const { at } = await look({ sent: rows.map(({ agent, since }) => ({ agent, since })) });
@@ -270,6 +271,7 @@ export function AnsweringProvider({
       () => {},
     );
   const query = useQuery({
+    networkMode: 'always',
     queryKey,
     queryFn: ask,
     // While an answer is on its way its state changes by itself.

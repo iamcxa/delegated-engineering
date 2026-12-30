@@ -17,6 +17,7 @@ export function useWork(hostId: string, workspaceId: string, rests = false) {
   const mine = useRef({}).current;
   useEffect(() => () => void wanted.delete(mine), [mine]);
   const query = useQuery({
+    networkMode: 'always',
     queryKey: ['work', hostId, workspaceId],
     queryFn: async () => {
       const open = [...wanted.values()].flatMap(row => (row.workspaceId === workspaceId ? row.open : []));

@@ -59,6 +59,7 @@ export function NeedingProvider({
   const queryKey = ['work-needs', hostId];
   const [read, tellCall, lookCall, backCall] = [useRpc(needRead), useRpc(needTell), useRpc(needLook), useRpc(needBack)];
   const query = useQuery({
+    networkMode: 'always',
     queryKey,
     queryFn: () => timed(() => read({})),
     refetchInterval: ({ state }) => lookAgain(state.data?.rows),
