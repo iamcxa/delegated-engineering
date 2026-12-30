@@ -5,6 +5,7 @@ Follow-up's file is its own and promises no format, so this is the one place tha
 is left out and named. A file that is missing, of another version, or without one usable entry among those it holds is
 refused with the reason, and never read as "nothing was asked". Only entries of the other record stand without it, and
 then the reason is among what failed. It reads only."""
+import hashlib
 import json
 import os
 import sys
@@ -21,6 +22,8 @@ VERSION, BOARD_VERSION = 2, 1
 STATES = ("asking", "answered", "chat", "failed", "withdrawn")
 # Follow-up keeps this many for each workspace and drops the oldest beyond it.
 KEPT = 200
+# The Bridge panel takes 16 MiB of print at most, and refuses all of it beyond that. The rest is for what stands around the entries.
+ROOM = 12 * 1024 * 1024
 
 
 # Its name for each part of an entry; all have to be there, and those of NEEDED may not be empty.
@@ -46,8 +49,7 @@ def board_entry(row):
     return {**entry(row, BOARD_PARTS, BOARD_NEEDED), "workspace": None, "by": "developer"}
 
 
-def read_entries(path, failed, version=VERSION, rows="requests", make=entry):
-    data = json.loads(path.read_text(encoding="utf-8"))
+def read_entries(data, path, failed, version=VERSION, rows="requests", make=entry):
     if not isinstance(data, dict) or data.get("version") != version:
         raise ValueError("the file is version %s, not %d" % (data.get("version") if isinstance(data, dict) else "unknown", version))
     if not isinstance(data.get(rows), list):
@@ -60,16 +62,61 @@ def read_entries(path, failed, version=VERSION, rows="requests", make=entry):
     return entries
 
 
-def read_boards(failed):
-    asked = []
-    for path in sorted((Path.home() / BOARDS).glob("*.json")):
+def read_board(w, folders, path, failed):
+    """Its questions; none when the map lies in another project, or when the file is not kept for the map it names, as a copy is."""
+    # A link could show here what is kept somewhere else.
+    with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as file:
+        data = json.load(file)
+    place = data.get("map") if isinstance(data, dict) else None
+    if not isinstance(place, str):
+        raise ValueError("the file names no map")
+    if path.stem != hashlib.sha256(place.encode()).hexdigest()[:16] or not surrounds(w, folders, os.path.dirname(place)):
+        return []
+    return read_entries(data, path, failed, BOARD_VERSION, "entries", board_entry)
+
+
+def read_boards(w, folders, failed):
+    """What was asked on the boards of this project: that goes by where the map lies, not by who was asked."""
+    asked, folder = [], Path.home() / BOARDS
+    if folder.is_symlink():
+        failed.append("%s is a symbolic link, and is not read" % folder)
+        return asked
+    for path in sorted(folder.glob("*.json")):
         wrong = []
         try:
-            asked += read_entries(path, wrong, BOARD_VERSION, "entries", board_entry)
+            asked += [{**row, "file": str(path)} for row in read_board(w, folders, path, wrong)]
         except Exception as error:
             wrong = ["%s: %s" % (path, error)]
         failed += wrong
     return asked
+
+
+def surrounds(w, folders, place):
+    """Whether `place` lies in a checkout of this project, also when a repository of its own lies between, as the records of a project often do."""
+    while place:
+        if place in folders or os.path.exists(os.path.join(place, ".git")) and (w.registered_worktrees(place) or [None])[0] == folders[0]:
+            return True
+        place = os.path.dirname(place) if place != os.path.dirname(place) else None
+    return False
+
+
+def within_room(rows, failed):
+    """The rows, the newest first, without what of the boards is too much for one print. Follow-up bounds its own."""
+    size = lambda row: len(json.dumps(row)) + 2
+    whole = [{name: part for name, part in row.items() if name != "file"} for row in rows]
+    short = [{**new, "answer": "This answer is left out here, because the list has grown too long. It is whole in %s, at `%s`." % (row["file"], row["id"])}
+             if "file" in row and row["answer"] is not None else new for row, new in zip(rows, whole)]
+    room, kept, cut, gone = ROOM - sum(map(size, short)), [], 0, 0
+    for at in reversed(range(len(rows))):
+        if room < 0 and "file" in rows[at]:
+            room, gone, short[at] = room + size(short[at]), gone + 1, None
+    for full, less in zip(whole, short):
+        if less is not None:
+            fits = size(full) - size(less) <= room
+            room, cut = room - (size(full) - size(less) if fits else 0), cut + (not fits)
+            kept.append(full if fits else less)
+    failed += ["the list has grown too long: %d answers and %d questions from boards are left out" % (cut, gone)] if cut or gone else []
+    return kept
 
 
 def holds(w, folders, place):
@@ -87,36 +134,38 @@ def collect(w, root, now):
     failed = []
     data = {"root": folders[0], "at": now.isoformat(timespec="seconds"), "entries": None, "agents": {}, "unplaced": 0, "older_dropped": False, "why": None, "failed": failed}
     kept, lost = [], None
+    boards = read_boards(w, folders, failed)
     try:
-        kept = read_entries(Path(os.environ.get("PASEO_HOME", "").strip() or Path.home() / ".paseo") / FILE, failed)
+        path = Path(os.environ.get("PASEO_HOME", "").strip() or Path.home() / ".paseo") / FILE
+        kept = read_entries(json.loads(path.read_text(encoding="utf-8")), path, failed)
     except Exception as error:  # whatever is wrong with the record, it was not read
-        lost = str(error)
-    kept += read_boards(failed)
+        lost = "Follow-up's record cannot be read: %s" % error
     try:
         # The archived ones too: most old answers came from those.
-        agents = read_agents(w, ["-a"], failed) if kept else {}
+        agents = read_agents(w, ["-a"], failed) if kept or boards else {}
         if kept and not agents:
             raise ValueError("paseo ls names no agent, so no entry can be placed")
     except Exception as error:
-        return {**data, "why": lost or str(error)}
+        agents, lost = {}, lost or str(error)
     his = [row for row in kept if row["by"] == "developer"]
-    mine = [row for row in his if row["agent"] in agents and holds(w, folders, agents[row["agent"]]["cwd"])]
+    mine = boards + [row for row in his if row["agent"] in agents and holds(w, folders, agents[row["agent"]]["cwd"])]
     if lost and not mine:
         return {**data, "why": lost}
     if lost:
-        failed.append("Follow-up's record cannot be read: " + lost)
+        failed.append(lost)
     spaces = [row["workspace"] for row in kept]
     full = {space for space in spaces if space and spaces.count(space) >= KEPT}
-    return {**data, "entries": sorted(mine, key=lambda row: when(row["asked"]), reverse=True), "unplaced": sum(row["agent"] not in agents for row in his),
-            "agents": {row["agent"]: {"name": agents[row["agent"]].get("name"), "closed": bool(agents[row["agent"]].get("archivedAt"))} for row in mine},
+    mine = within_room(sorted(mine, key=lambda row: when(row["asked"]), reverse=True), failed)
+    return {**data, "entries": mine, "unplaced": sum(row["agent"] not in agents for row in his),
+            "agents": {row["agent"]: {"name": agents[row["agent"]].get("name"), "closed": bool(agents[row["agent"]].get("archivedAt"))} for row in mine if row["agent"] in agents},
             "older_dropped": any(row["workspace"] in full for row in mine)}
 
 
 def render(data):
     if data["entries"] is None:
-        return "Follow-up's record cannot be read: " + data["why"]
+        return data["why"]
     lines = ["%s at %s: %d asked" % (Path(data["root"]).name, data["at"], len(data["entries"]))]
-    lines += ["%s  %-9s %s: %s" % (row["asked"][:16], row["state"], data["agents"][row["agent"]]["name"] or row["agent"], (row["said"].splitlines() or [""])[0]) for row in data["entries"]]
+    lines += ["%s  %-9s %s: %s" % (row["asked"][:16], row["state"], data["agents"].get(row["agent"], {}).get("name") or row["agent"], (row["said"].splitlines() or [""])[0]) for row in data["entries"]]
     if data["unplaced"]:
         lines.append("asked of an agent Paseo no longer knows: %d" % data["unplaced"])
     return "\n".join(lines + ["FAILED " + why for why in data.get("failed", ())])

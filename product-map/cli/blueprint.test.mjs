@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
 import { createServer as createTcpServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -1937,7 +1937,8 @@ test('an answer goes to the question it names, once, and none is lost when sever
   const mapFile = join(dir, 'answered.json'), written = join(dir, 'answer.md')
   copyFileSync(file, mapFile)
   const ids = Array.from({ length: 6 }, (_, at) => `board-${at}`)
-  await atHome(() => changeQuestions(mapFile, (all) => { all.push(...ids.map((id) => ({ id, said: `Why ${id}?`, answer: null, state: 'asking', opened: true, error: 'x' }))) }))
+  const asked = { agent: 'near', asked: new Date().toISOString(), sent: null, settled: null, answer: null, state: 'asking', via: 'board', about: null, before: null, cards: [], board: 'star' }
+  await atHome(() => changeQuestions(mapFile, (all) => { all.push(...ids.map((id) => ({ ...asked, id, said: `Why ${id}?`, opened: true, error: 'x' }))) }))
   const env = { ...process.env, HOME: join(dir, 'home') }
   const answer = (input, ...args) => parsed(spawnSync(process.execPath, [script, '--map', mapFile, 'answer', ...args], { encoding: 'utf8', input, env }))
   const kept = (id) => atHome(() => readQuestions(mapFile)).find((one) => one.id === id)
@@ -1953,21 +1954,40 @@ test('an answer goes to the question it names, once, and none is lost when sever
     child.on('close', done)
     child.stdin.end(`to-${id}\n`)
   })))
-  assert.deepEqual(ids.map((id) => [kept(id).answer, kept(id).state, kept(id).opened, Boolean(kept(id).error)]), ids.map((id) => [`to-${id}`, 'answered', false, false]))
+  assert.deepEqual(ids.map((id) => [kept(id).answer, kept(id).state, kept(id).opened, Boolean(kept(id).error)]), ids.map((id) => [`to-${id}\n`, 'answered', false, false]))
 
   const second = answer('Another', '--question', ids[0])
-  assert.deepEqual([second.code, kept(ids[0]).answer], [1, `to-${ids[0]}`])
-  assert.equal(answer(`to-${ids[0]}`, '--question', ids[0]).out.unchanged, true)
-  writeFileSync(written, 'Another\n')
+  assert.deepEqual([second.code, kept(ids[0]).answer], [1, `to-${ids[0]}\n`])
+  assert.equal(answer(`to-${ids[0]}\n`, '--question', ids[0]).out.unchanged, true)
+  // Its first line is code by its indentation.
+  writeFileSync(written, '    Another\n    one\n')
   const replaced = answer('', '--question', ids[0], '--file', written, '--replace')
-  assert.deepEqual([replaced.out.replaced, replaced.out.question.said, kept(ids[0]).answer], [`to-${ids[0]}`, `Why ${ids[0]}?`, 'Another'])
+  assert.deepEqual([replaced.out.replaced, replaced.out.question.said, kept(ids[0]).answer], [`to-${ids[0]}\n`, `Why ${ids[0]}?`, '    Another\n    one\n'])
+  assert.equal(answer('x'.repeat(100_001), '--question', ids[1], '--replace').code, 1)
 
   const folder = join(atHome(() => questionsFile(mapFile)), '..')
   chmodSync(folder, 0o500)
   try {
     const blocked = answer('Third', '--question', ids[1], '--replace')
-    assert.deepEqual([blocked.code, blocked.out.cause, kept(ids[1]).answer], [1, 'EACCES', `to-${ids[1]}`])
+    assert.deepEqual([blocked.code, blocked.out.cause, kept(ids[1]).answer], [1, 'EACCES', `to-${ids[1]}\n`])
   } finally { chmodSync(folder, 0o700) }
+
+  // A file that cannot be used is named and stays as it is, also when the question itself is whole.
+  const store = atHome(() => questionsFile(mapFile)), whole = JSON.parse(readFileSync(store, 'utf8')), [entry] = whole.entries, link = join(dir, 'elsewhere', 'kept.json')
+  const refuses = () => { const { code, out } = answer('Third', '--question', ids[1], '--replace'); return code === 1 && out.error.includes(store) }
+  for (const damaged of [{ entries: [...whole.entries, null] }, { entries: [{ ...entry, cards: undefined }, ...whole.entries] }, { entries: [...whole.entries, { ...entry, asked: 'yesterday' }] }, { map: `${whole.map}x` }]) {
+    const text = JSON.stringify({ ...whole, ...damaged })
+    writeFileSync(store, text)
+    assert.deepEqual([refuses(), readFileSync(store, 'utf8')], [true, text])
+  }
+  mkdirSync(join(link, '..'))
+  writeFileSync(link, JSON.stringify(whole))
+  rmSync(store)
+  symlinkSync(link, store)
+  assert.deepEqual([refuses(), JSON.parse(readFileSync(link, 'utf8')), lstatSync(store).isSymbolicLink()], [true, whole, true])
+  // Not even a lock is laid where the link leads: it could not be, there.
+  chmodSync(join(link, '..'), 0o500)
+  try { await assert.rejects(atHome(() => changeQuestions(mapFile, () => {})), { code: 'NOT_QUESTIONS' }) } finally { chmodSync(join(link, '..'), 0o700) }
 })
 
 test('a question from the board goes to the one main first officer of the map with what the page showed, and none goes from a service the person did not start in their own terminal', async () => {
@@ -1983,9 +2003,10 @@ if (command === 'send' && now.fails) { console.log(JSON.stringify({ error: { cod
 if (command === 'ls') console.log(JSON.stringify(now.agents.filter(({ background }) => all || !background)))
 if (command === 'daemon') console.log('{"serverId":"srv_x"}')
 if (command !== 'send') process.exit()
+const stands = now.store && JSON.parse(readFileSync(now.store, 'utf8')).entries.at(-1)
 const words = readFileSync(0, 'utf8'), answer = words.split('\\n').find((line) => line.startsWith('blueprint ') && line.includes(' answer '))
 if (now.answers) spawnSync('bash', ['-c', 'blueprint() { "$NODE" "$SCRIPT" "$@"; }\\n' + answer], { input: now.answers, env: { ...process.env, NODE: process.execPath, SCRIPT: ${JSON.stringify(script)} } })
-writeFileSync(${JSON.stringify(said)}, JSON.stringify({ ...now, sent: { id, flags, words } }))
+writeFileSync(${JSON.stringify(said)}, JSON.stringify({ ...now, sent: { id, flags, words, stands } }))
 `, { mode: 0o755 })
   // The records of a project are a repository of their own inside each of its checkouts.
   const git = (folder, ...args) => assert.equal(spawnSync('git', ['-C', folder, '-c', 'user.name=x', '-c', 'user.email=x@example.com', ...args]).status, 0)
@@ -2020,13 +2041,16 @@ writeFileSync(${JSON.stringify(said)}, JSON.stringify({ ...now, sent: { id, flag
   assert.equal(statSync(atHome(() => questionsFile(svc.mapFile))).mode & 0o777, 0o600)
 
   // The answer is there before Paseo has said that it took the question. What a drawing lies over is what it is about; without anything selected it is the open board.
-  paseoSays({ agents: [near], answers: '**Yes**\n\n- it waits\n' })
+  paseoSays({ agents: [near], store: atHome(() => questionsFile(svc.mapFile)), answers: '**Yes**\n\n- it waits\n' })
   await page.look(Date.now(), [{ drawing: 'ellipse', text: '', over: [{ card: 's1', board: 'b1' }, { card: 's2', board: 'b1' }] }], { boards: ['star', 'o1', 'b1'] })
   await ask('near', 'And these?')
   await page.look(Date.now(), [], { boards: ['star', 'o1', 'b1'] })
   await ask('near', 'And here?')
   assert.deepEqual(kept().slice(1).map(({ said, answer, state, sent, cards, about }) => [said, answer, state, Boolean(sent), cards, about]), [
-    ['And these?', '**Yes**\n\n- it waits', 'answered', true, ['s1', 's2'], 'Slice first · Slice second'], ['And here?', '**Yes**\n\n- it waits', 'answered', true, [], 'Bet A']])
+    ['And these?', '**Yes**\n\n- it waits\n', 'answered', true, ['s1', 's2'], 'Slice first · Slice second'], ['And here?', '**Yes**\n\n- it waits\n', 'answered', true, [], 'Bet A']])
+  // What stands there when the service is stopped before Paseo has said anything.
+  const { stands } = sent()
+  assert.deepEqual([stands.said, stands.sent, Boolean(stands.error), kept().at(-1).error], ['And here?', null, true, null])
   // The side panel lists the same ones.
   const tools = join(dir, 'asked-tools')
   mkdirSync(tools)
@@ -2047,10 +2071,12 @@ writeFileSync(${JSON.stringify(said)}, JSON.stringify({ ...now, sent: { id, flag
   assert.deepEqual(kept().slice(3).map(({ said, sent, error }) => [said, sent, Boolean(error)]), [['SEND_FAILED', null, true]])
   // What cannot be stored is not sent, and a file of another kind stays as it is.
   const store = atHome(() => questionsFile(svc.mapFile)), whole = readFileSync(store)
-  writeFileSync(store, '{"version":9}')
   paseoSays({ agents: [near] })
-  assert.equal((await ask('near')).command, store)
-  assert.deepEqual([sent(), readFileSync(store, 'utf8')], [undefined, '{"version":9}'])
+  for (const text of ['{"version":9}', JSON.stringify({ ...JSON.parse(whole), entries: [null] })]) {
+    writeFileSync(store, text)
+    assert.equal((await ask('near')).command, store)
+    assert.deepEqual([sent(), readFileSync(store, 'utf8')], [undefined, text])
+  }
   writeFileSync(store, whole)
   // Another map, or a page that does not say which it has loaded.
   paseoSays({ agents: [near] })

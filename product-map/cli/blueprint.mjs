@@ -137,7 +137,7 @@ const COMMANDS = {
   },
   answer: {
     usage: 'answer --question ID [--file ANSWER.md] [--replace]',
-    returns: 'Writes your answer to a question the person asked on the whiteboard; the message that brought the question gives its ID. The answer is Markdown, from stdin or, with --file, from a file: the whole answer, that can be read without your conversation, asks for no decision and has no closing status block. It is kept beside the question on this computer, never in the map file, and de fleet discussion lists both. Returns the question and what was written. An ID that nobody asked is refused. So is a second answer: --replace puts it in the place of the first. Needs no running canvas.',
+    returns: 'Writes your answer to a question the person asked on the whiteboard; the message that brought the question gives its ID. The answer is Markdown, from stdin or, with --file, from a file: the whole answer, that can be read without your conversation, asks for no decision and has no closing status block, in at most 100,000 characters. It is kept beside the question on this computer, never in the map file, and de fleet discussion lists both. Returns the question and what was written. An ID that nobody asked is refused. So is a second answer: --replace puts it in the place of the first. Needs no running canvas.',
   },
   find: {
     usage: 'find --text TEXT',
@@ -1105,6 +1105,8 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     }
   }
 
+  // What reads every answer at once, the board and the side panel, has to be able to.
+  const LONGEST_ANSWER = 100_000
   async function answer() {
     fields('answer', {}, ['question', 'file', 'replace'])
     const id = flags.get('question'), from = flags.get('file'), short = (text) => (text.length > 120 ? `${text.slice(0, 120)}…` : text)
@@ -1129,8 +1131,8 @@ export async function run(argv, { script = process.argv[1] } = {}) {
     if (from !== undefined) {
       try { text = readFileSync(resolve(from), 'utf8') } catch (error) { throw new Refusal(`Cannot read the answer from ${from}: ${error.message}. Nothing was written.`, again()) }
     } else if (!process.stdin.isTTY) for await (const part of process.stdin.setEncoding('utf8')) text += part
-    text = text.trim()
-    if (!text) throw new Refusal('The answer is empty: give it as Markdown on stdin, or with --file. Nothing was written.', cmd('answer', `${flag('question', id)} --file ANSWER.md`))
+    if (!text.trim()) throw new Refusal('The answer is empty: give it as Markdown on stdin, or with --file. Nothing was written.', cmd('answer', `${flag('question', id)} --file ANSWER.md`))
+    if (text.length > LONGEST_ANSWER) throw new Refusal(`The answer has ${text.length} characters, and one answer may have ${LONGEST_ANSWER}. Nothing was written. Give a shorter one, which says where the whole stands.`, cmd('answer', `${flag('question', id)} --file ANSWER.md`))
     return reach(() => changeQuestions(mapFile, (entries) => {
       const question = find(entries), before = question.answer
       const said = { question: { id, asked: question.asked, about: question.about, said: question.said }, answer: { characters: text.length, begins: short(text) } }

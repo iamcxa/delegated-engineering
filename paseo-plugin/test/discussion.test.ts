@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import * as jsx from 'react/jsx-runtime';
+import * as talking from '../client/work/talking.ts';
 import { talksOf, type Asked } from '../server/discussion.ts';
 import { discussion, discussionRead } from '../shared/discussion.ts';
+import { compiled } from './compiled.ts';
 import { endpoint, fleetTools, setEnv } from './fleet-harness.ts';
 import { at, damaged, projectWithBoard } from './work-harness.ts';
 
@@ -51,6 +54,32 @@ test('the search reads his words and the answer; what is left and the first day 
   const short = talksOf(data, asking([], { limit: 1 }), none);
   assert.ok(short.why === null);
   assert.deepEqual([short.found, ids(short)], [2, ['b']]);
+});
+
+test('a question that nobody saw arrive says so, and one that arrived says that it has no answer yet', async () => {
+  const waits = { state: 'asking', settled: null, answer: null, via: 'board' };
+  const read = talksOf(
+    recorded([
+      talk('unsure', 'lead', { ...waits, asked: at(3), sent: null, error: 'x' }),
+      talk('arrived', 'lead', { ...waits, asked: at(2) }),
+      talk('answered', 'lead', { asked: at(1), sent: null }),
+    ]),
+    asking([]),
+    none,
+  );
+  assert.ok(read.why === null);
+  const { TalkState } = (await compiled('talk.tsx', {
+    'react/jsx-runtime': jsx,
+    './talking.ts': talking,
+    './following.tsx': { useFollowing: () => ({ of: () => [] }) },
+    './parts.tsx': { Words: 'Words', useScreen: () => ({ say: (word: string) => word }) },
+  })) as { TalkState: (props: { talk: object }) => { props: { children: string } } };
+  const [unsure, arrived, answered] = read.rows;
+  assert.deepEqual(
+    [unsure, arrived].map(row => TalkState({ talk: row }).props.children),
+    ['unsureRow', 'talkAsking'],
+  );
+  assert.equal(answered.state, 'answered');
 });
 
 // A made-up project whose Follow-up record is `file`; null leaves it out.

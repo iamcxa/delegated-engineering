@@ -303,9 +303,9 @@ Reads what the Captain asked the agents of one project, from the Follow-up plugi
 The plain print has one line for each entry, the newest first: its time, its state, the agent and the first line of the question. `--json` prints one object:
 
 - `root` and `at`.
-- `entries`, each with its `agent`, the question (`said`), the `answer` and its `state`: `asking`, `answered`, `chat`, `failed` or `withdrawn`. One asked on a board has `via` `board`, and the names of its cards in `about`. When Follow-up's record cannot be read, the entries from the board are listed and `failed` gives the reason; without any in this project `entries` is `null`, `why` gives the reason, and `unplaced` and `older_dropped` mean nothing.
-- `agents`, those of the entries, with their `name` and whether they are `closed`.
-- `unplaced`, how many of the questions that could be read, in any project, went to an agent that could not be looked up.
+- `entries`, each with its `agent`, the question (`said`), the `answer` and its `state`: `asking`, `answered`, `chat`, `failed` or `withdrawn`. One asked on a board has `via` `board`, and in `about` the names of up to five of its cards, or of the open board. It belongs to the project its map lies in, whoever was asked. While nobody knows whether it went out, it is `asking` without `sent` and with an `error`. When the entries are too much for one print, older answers from boards are left out: the `answer` says so, and `failed` counts them. When Follow-up's record cannot be read, the entries from the board are listed and `failed` gives the reason; without any in this project `entries` is `null`, `why` gives the reason, and `unplaced` and `older_dropped` mean nothing.
+- `agents`, those of the entries, with their `name` and whether they are `closed`; one that Paseo no longer knows is not among them.
+- `unplaced`, how many of the questions in Follow-up's record, of any project, went to an agent that could not be looked up.
 - `older_dropped`, `true` when a workspace of these entries holds as many as Follow-up keeps.
 - `failed`, as above.
 

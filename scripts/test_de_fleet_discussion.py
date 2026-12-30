@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import shutil
@@ -47,10 +48,15 @@ class FleetDiscussion(unittest.TestCase):
     def keep(self, *rows, **more):
         self.file.write_text(json.dumps({"version": 2, "requests": rows, "notes": [], **more}))
 
-    def keep_board(self, name, *rows, **more):
-        folder = self.home / ".local/state/blueprint/questions"
+    def keep_board(self, name, *rows, place=None, **more):
+        folder, kept_for = self.home / ".local/state/blueprint/questions", str((place or self.root) / (name + ".json"))
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / (name + ".json")).write_text(json.dumps({"version": 1, "map": "/a/map", "entries": rows, **more}))
+        file = folder / (hashlib.sha256(kept_for.encode()).hexdigest()[:16] + ".json")
+        file.write_text(json.dumps({"version": 1, "map": kept_for, "entries": rows, **more}))
+        return file
+
+    def git(self, folder, *args):
+        subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
 
     def read(self, root=None):
         done = subprocess.run([sys.executable, DE, "fleet", "discussion", "--json", "--root", root or self.root], capture_output=True, text=True, env=self.env)
@@ -72,7 +78,8 @@ class FleetDiscussion(unittest.TestCase):
 
     def test_what_he_asked_on_a_board_stands_among_the_rest(self):
         self.keep(entry("one", 1), entry("three", 3))
-        self.keep_board("a", board("two", 2, state="answered", answer="# Whole\n\nanswer"), board("far", 5, OTHER))
+        self.keep_board("a", board("two", 2, state="answered", answer="# Whole\n\nanswer"))
+        self.keep_board("a", board("far", 5), place=self.home / "bakery")
         self.keep_board("b", board("four", 4), board("bad", 5, asked="yesterday"))
         self.keep_board("c", version=2)
         read = self.read()
@@ -83,19 +90,73 @@ class FleetDiscussion(unittest.TestCase):
         self.keep_board("a", board("one", 1))
         read = self.read()
         self.assertEqual(([row["id"] for row in read["entries"]], read["why"], len(read["failed"])), (["one"], None, 1))
-        self.keep_board("a", board("one", 1, OTHER))
+        self.keep_board("a")
         self.refused()
 
-    def test_an_entry_belongs_to_the_innermost_git_project_around_its_agent(self):
-        def git(folder, *args):
-            subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args], check=True, capture_output=True)
+    def test_a_board_question_belongs_to_the_project_of_its_map_whoever_was_asked(self):
+        records, away = self.root / "docs/records", self.home / "away"
+        records.mkdir(parents=True)
+        self.git(records, "init", "-q")
+        self.git(self.root, "commit", "-q", "--allow-empty", "-m", "start")
+        self.git(self.root, "worktree", "add", "-q", "--detach", away)
+        (away / "records").mkdir()
+        self.git(away / "records", "init", "-q")
+        self.keep()
+        self.keep_board("a", board("elsewhere", 1, OTHER), board("gone", 2, "nobody knows"))
+        self.keep_board("a", board("in the records", 3), place=records)
+        self.keep_board("a", board("in a checkout", 4), place=away / "records")
+        bakery = self.home / "bakery"
+        bakery.mkdir()
+        self.git(bakery, "init", "-q")
+        self.keep_board("a", board("not ours", 5), board("bad", 6, asked="yesterday"), place=bakery)
+        read = self.read()
+        self.assertEqual([row["id"] for row in read["entries"]], ["in a checkout", "in the records", "gone", "elsewhere"])
+        self.assertEqual((set(read["agents"]), read["unplaced"], read["failed"]), ({PAINTER, OTHER}, 0, []))
+        self.assertEqual([row["id"] for row in self.read(bakery)["entries"]], ["not ours"])
+        self.agents()
+        self.assertEqual((len(self.read()["entries"]), self.read()["agents"]), (4, {}))
+        plain = subprocess.run([sys.executable, DE, "fleet", "discussion", "--root", self.root], capture_output=True, text=True, env=self.env)
+        self.assertEqual(plain.returncode, 0, plain.stderr)
 
+    def test_a_copy_and_a_link_beside_the_files_are_not_read(self):
+        self.keep(entry("one", 1))
+        file = self.keep_board("a", board("two", 2))
+        shutil.copy(file, file.with_name("before-upgrade.json"))
+        shutil.copy(file, file.with_name("0" * 16 + ".json"))
+        self.assertEqual(([row["id"] for row in self.read()["entries"]], self.read()["failed"]), (["two", "one"], []))
+        away = self.home / "backup.json"
+        file.rename(away)
+        file.symlink_to(away)
+        self.assertEqual(([row["id"] for row in self.read()["entries"]], len(self.read()["failed"])), (["one"], 1))
+        file.unlink()
+        away.rename(file)
+        file.parent.rename(self.home / "backup")
+        file.parent.symlink_to(self.home / "backup")
+        self.assertEqual(([row["id"] for row in self.read()["entries"]], len(self.read()["failed"])), (["one"], 1))
+
+    def test_a_large_store_leaves_out_its_older_answers_and_no_other_talk(self):
+        self.keep(entry("one", 1))
+        long, limit = "\u66f8" * 100_000, 16 * 1024 * 1024
+        file = self.keep_board("a", *[board("long %d" % at, 2 + at, state="answered", answer=long) for at in range(40)])
+        read = self.read()
+        self.assertEqual([row["id"] for row in read["entries"]], ["long %d" % at for at in reversed(range(40))] + ["one"])
+        whole = [row["answer"] == long for row in read["entries"][:-1]]
+        self.assertEqual((whole, read["entries"][-1]["answer"], len(read["failed"])), (sorted(whole, reverse=True), "answer to one", 1))
+        self.assertTrue(whole[0] and not whole[-1] and str(file) in read["entries"][-2]["answer"])
+        self.assertLess(len(json.dumps(read)), limit)
+        self.keep_board("a", *[board("long %d" % at, at % 60, said=long) for at in range(40)])
+        read = self.read()
+        self.assertIn("one", [row["id"] for row in read["entries"]])
+        self.assertLess(len(json.dumps(read)), limit)
+        self.assertEqual(len(read["failed"]), 1)
+
+    def test_an_entry_belongs_to_the_innermost_git_project_around_its_agent(self):
         shop, away, gone = self.root / "shop", self.root / "shop/away", self.home / "gone"
         shop.mkdir()
-        git(shop, "init", "-q")
-        git(self.root, "commit", "-q", "--allow-empty", "-m", "start")
+        self.git(shop, "init", "-q")
+        self.git(self.root, "commit", "-q", "--allow-empty", "-m", "start")
         for tree in (away, gone):
-            git(self.root, "worktree", "add", "-q", "--detach", tree)
+            self.git(self.root, "worktree", "add", "-q", "--detach", tree)
         shutil.rmtree(gone)
         places = {"at home": self.root, "shop": shop / "till", "away": away, "gone": gone / "roof", "no folder": None}
         self.agents(*[{"id": name, "name": name, "cwd": str(place) if place else None} for name, place in places.items()])
