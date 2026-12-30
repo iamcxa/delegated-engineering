@@ -1,3 +1,4 @@
+import { sayIn } from '../client/work/words.ts';
 import { onlineManager, QueryClient, QueryObserver, type QueryObserverOptions } from '@tanstack/react-query';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -457,6 +458,10 @@ test('a note and duration belong only to a move of that step at that instant', (
   const item = { board: 'shed', of: 'shed', past: false, row: { ...made, at: at(-30), ticket: step.id } };
   const match = view.moveFor(moves, item);
   assert.deepEqual([match?.notes[0].text, match?.until], ['first side done', at(20)]);
+  const finish = { ...moves[1], step: { ...step, started: at(-30), ended: at(20) } };
+  const say = sayIn(true);
+  assert.equal(view.moveTime(finish, say), '花了 50 分鐘');
+  assert.equal(view.moveTime({ ...finish, at: at(19) }, say), undefined);
   for (const other of [
     { ...item, board: 'other' },
     { ...item, row: { ...item.row, ticket: 'other' } },

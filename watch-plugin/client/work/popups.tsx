@@ -479,7 +479,7 @@ function Sheet({
           <Words bold lines={1} style={{ flex: 1, flexShrink: 1, minWidth: 0 }}>
             {title}
           </Words>
-          {tools && <View style={{ width: wide && tools === 'question' ? 266 : phone ? 66 : 52 }} />}
+          {tools && <View style={{ width: wide && tools === 'question' ? 266 : 72 }} />}
           <IconButton
             testID="work-close"
             act="close"

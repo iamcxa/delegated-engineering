@@ -17,7 +17,7 @@ import { useCalled, useNumbered } from './stands.tsx';
 import { pieceThing } from '../../shared/away.ts';
 import { useTaking } from './taking.tsx';
 import { TalkRow, useSaid, useTalks } from './talks.tsx';
-import { belongsTo, madeIn, moveFor, movesIn, movesOfStep, type Move, type Place } from './view.ts';
+import { belongsTo, madeIn, moveFor, moveTime, movesIn, movesOfStep, type Move, type Place } from './view.ts';
 import { useRound } from './waiting-list.tsx';
 
 // Whose timeline it is. `step`: that of one step alone, which stands in the piece of work of `place`.
@@ -50,9 +50,9 @@ function MoveRow({ move, own }: { move: Move; own: boolean }) {
   const { say, work, popped } = useScreen();
   const came = useCame()(move);
   const called = useCalled();
-  const { at, by, first, notes, step, unit, until } = move;
+  const { at, by, first, notes, step, unit } = move;
   const time = [
-    until && say('stageTook', { time: lasted(at, until, say) }),
+    moveTime(move, say),
     first && !!step.estimate && say('estimated', { estimate: lasted(at, plus(at, step.estimate), say) }),
   ];
   if (!own) {

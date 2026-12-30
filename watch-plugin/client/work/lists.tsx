@@ -1,6 +1,5 @@
 import type { Activity, Deliverable } from '../../shared/work.ts';
-import { lasted } from './model.ts';
-import type { Move } from './view.ts';
+import { moveTime, type Move } from './view.ts';
 import { FileRow } from './files.tsx';
 import { PopView, besideOf } from './frame.tsx';
 import { EntryQuiet } from './grounds.tsx';
@@ -16,7 +15,7 @@ function useDetails(move: Move | undefined, title: string) {
   const { say } = useScreen();
   const note = move?.notes.at(-1)?.text;
   return {
-    time: move?.until && say('stageTook', { time: lasted(move.at, move.until, say) }),
+    time: move && moveTime(move, say),
     under: note && note !== title ? [note] : [],
   };
 }

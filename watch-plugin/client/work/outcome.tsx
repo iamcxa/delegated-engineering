@@ -15,12 +15,12 @@ import { Why } from './purpose.tsx';
 // Where a piece of work is, in a few words, with its pull request.
 export function usePieceState() {
   const { say, chinese, work } = useScreen();
-  return ({ stage: at, state, moved, pr }: Piece) => {
+  return ({ stage: at, state, moved, pr }: Piece, showStage = true) => {
     const stage = at ? stageName(at, chinese) : '';
     const said = {
       done: () => say('done'),
       untried: () => say('untried'),
-      moving: () => (stage ? say('stageNow', { stage }) : say('working')),
+      moving: () => (showStage && stage ? say('stageNow', { stage }) : say('working')),
       stopped: () => say('stoppedAt', { stage, count: moved ? daysBetween(moved, work.at) : 0 }),
       todo: () => say('todo'),
     }[state]();
@@ -28,17 +28,19 @@ export function usePieceState() {
   };
 }
 
-// One piece of work under a bet. Its row opens its steps when a record ties them to it, and says so when none does.
 function pieceTo(way: NonNullable<ReturnType<typeof stepsOf>>): Pop {
   if (way.step) return { kind: 'step', board: way.purpose.board, id: way.step };
   return { kind: 'work', id: way.lone ? `${way.purpose.board}#${way.purpose.id}` : way.purpose.id };
 }
-function PieceLine({ piece }: { piece: Piece }) {
+function useLinked() {
+  const { open, today } = usePieces({ kind: 'all', missing: false });
+  return new Map([...open, ...today].map(p => [p.unit.row, p]));
+}
+function PieceLine({ piece, links }: { piece: Piece; links: ReturnType<typeof useLinked> }) {
   const { say, work } = useScreen();
   const fallback = usePieceState();
   const way = stepsOf(work, piece.key);
-  const { open, today } = usePieces({ kind: 'all', missing: false });
-  const linked = [...open, ...today].find(p => p.unit.row === way?.purpose);
+  const linked = way && links.get(way.purpose);
   const line = linked && lineOfPiece(work, linked)?.line;
   const row = way?.purpose;
   const current = linked && underWay(linked.steps)[0];
@@ -47,7 +49,7 @@ function PieceLine({ piece }: { piece: Piece }) {
       ? stepLine(linked.steps, current, say)
       : row && calledOf(work, signersOf(row).holds ?? null, say);
   const pop = way && pieceTo(way);
-  const state = line ? say(line === 'today' ? 'done' : lineNames[line]) : fallback(piece)[0];
+  const state = line ? say(line === 'today' ? 'done' : lineNames[line]) : fallback(piece, false)[0];
   return (
     <Row
       testID={`work-piece-${piece.key}`}
@@ -67,7 +69,9 @@ export function OutcomeView({ outcome }: { outcome: Outcome }) {
   const at = rows.findIndex(row => row.id === outcome.id);
   const why = outcome.why ?? bets.find(bet => bet.why)?.why;
   const under = new Set(bets.flatMap(bet => bet.pieces.map(piece => piece.key)));
-  const lines = (list: Piece[]): ReactNode => list.map(piece => <PieceLine key={piece.key} piece={piece} />);
+  const links = useLinked();
+  const lines = (list: Piece[]): ReactNode =>
+    list.map(piece => <PieceLine key={piece.key} piece={piece} links={links} />);
   const direct = pieces.filter(piece => !under.has(piece.key));
   return (
     <PopView

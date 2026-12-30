@@ -6,7 +6,7 @@ import { useLeft } from './stack.tsx';
 
 export const rowStyle = {
   flexDirection: 'row',
-  gap: 10,
+  gap: 12,
   marginHorizontal: -8,
   paddingHorizontal: 8,
   paddingVertical: 8,
@@ -217,7 +217,7 @@ const drawerStyle = (drawer: number | undefined, phone: boolean, shut?: boolean)
     paddingVertical: shut ? 0 : 4,
     minHeight: shut ? (phone ? 48 : 40) : phone ? 52 : 47,
     alignItems: shut ? 'center' : undefined,
-    gap: shut ? 6 : 10,
+    gap: shut ? 6 : 11,
   };
 function Ground({
   testID,
@@ -282,15 +282,11 @@ function Lines({
       {under.map(
         text =>
           text && (
-            <Words
-              key={text}
-              as="small"
-              tone={timeline ? 'soft' : 'muted'}
-              lines={lines}
-              style={timeline && extend ? { marginRight: -76 } : undefined}
-            >
-              {text}
-            </Words>
+            <View key={text} style={timeline && extend ? { marginRight: -68 } : undefined}>
+              <Words as="small" tone={timeline ? 'soft' : 'muted'} lines={lines}>
+                {text}
+              </Words>
+            </View>
           ),
       )}
     </>

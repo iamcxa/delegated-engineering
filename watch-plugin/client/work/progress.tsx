@@ -139,7 +139,7 @@ function Moving({ piece, extra }: { piece: Piece; extra: Bit[] }) {
         testID={`work-unit-${unit.id}`}
         onPress={() => open(pieceAsPop(piece))}
         hover={colors.surface2}
-        style={{ flexDirection: 'row', gap: 10, minHeight: phone ? 44 : 38, alignItems: 'flex-start' }}
+        style={{ flexDirection: 'row', gap: 12, minHeight: phone ? 44 : 38, alignItems: 'flex-start' }}
       >
         <PieceNumber unit={unit} />
         <View style={{ flex: 1 }}>

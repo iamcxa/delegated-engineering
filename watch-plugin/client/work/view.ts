@@ -5,6 +5,7 @@ import {
   everyUnit,
   isOver,
   lastOf,
+  lasted,
   leftAlone,
   nameOf,
   pieceNumber,
@@ -306,6 +307,12 @@ export function movesIn(work: Work, place: Place): Move[] {
       .filter(({ id }) => has(unit, id))
       .flatMap(step => movesOfStep(unit, step)),
   );
+}
+
+export function moveTime({ step, at, until }: Move, say: Say) {
+  if (step.started && step.ended && Date.parse(at) === Date.parse(step.ended))
+    return say('stageTook', { time: lasted(step.started, step.ended, say) });
+  return until && say('stageTook', { time: lasted(at, until, say) });
 }
 
 export function moveFor(moves: Move[], made: Row<Activity | Deliverable>) {
