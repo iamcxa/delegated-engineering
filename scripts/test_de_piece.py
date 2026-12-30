@@ -74,7 +74,7 @@ class Pieces(unittest.TestCase):
     def event(self, kind, workspace="lake", path=None, by=LEAD, **values):
         path = path or self.board
         path.parent.mkdir(parents=True, exist_ok=True)
-        record = dict(type=kind, ws=workspace, ts=datetime.now().astimezone().isoformat(), by=by, **values)
+        record = dict(type=kind, ws=workspace, ts=values.pop("ts", datetime.now().astimezone().isoformat()), by=by, **values)
         with path.open("a") as stream:
             print(json.dumps(record), file=stream)
 
@@ -408,7 +408,6 @@ class Pieces(unittest.TestCase):
         other = board_file(self.home, self.home / "other")
         other.parent.mkdir(parents=True)
         other.write_text("broken\n")
-        (other.parent.parent / "unreadable" / "progress.jsonl").mkdir(parents=True)
         self.ask(answer=True)
         self.event("ticket.add", "shore", id="T01")
         self.event("ticket.add", "pond", id="T02")
@@ -430,11 +429,11 @@ class Pieces(unittest.TestCase):
             with self.subTest(args=args), redirect_stderr(io.StringIO()) as stderr:
                 view = self.call(*args, person=args[0] in ("first", "request") and len(args) == 2)
                 self.assertFalse(view["failed"])
-                self.assertEqual(len(view["warnings"]), 2)
+                self.assertEqual(len(view["warnings"]), 1)
                 self.assertIn("Warning", stderr.getvalue())
         result = self.fleet()
         self.assertFalse(result["failed"])
-        self.assertEqual(len(result["register"]["warnings"]), 2)
+        self.assertEqual(len(result["register"]["warnings"]), 1)
         self.assertEqual(self.board.read_bytes(), original)
 
     def test_link_after_start_and_relink(self):
@@ -626,3 +625,169 @@ class Pieces(unittest.TestCase):
             self.assertTrue(self.call("list")["warnings"])
             self.assertFalse(self.call("start", "P1")["warnings"])
             self.assertTrue(self.call("done", "P1")["warnings"])
+
+    def old_run(self, ws="lake", by=LEAD):
+        old = (datetime.now().astimezone() - timedelta(hours=25)).isoformat()
+        self.event("run.start", ws, by=by, ts=old, title=ws)
+        self.event("ticket.add", ws, by=by, ts=old, id="T01", status="working")
+
+    def test_quiet_legacy_load(self):
+        self.old_run()
+        self.old_run("seaside")
+        self.add("one", "two", "three")
+        self.call("start", "P1")
+        self.call("start", "P2")
+        self.call("start", "P3", "--swap", "P1")
+        self.assertTrue(self.rows()[self.key]["quiet"])
+        self.assertEqual(self.fleet()["register"], self.call("list"))
+        self.refused("link", "P1", self.key)
+        self.refused("add", "extra", "--link", self.key)
+        self.call("done", "P2")
+        self.call("link", "P1", self.key)
+        self.assertFalse(self.rows()["P1"].get("quiet"))
+        self.add("four")
+        self.refused("start", "P4")
+        self.event("activity.add", "seaside", id="note", text="news")
+        self.assertFalse(self.rows()[self.key.split(":")[0] + ":seaside"].get("quiet"))
+        later = collect(Host, self.home, BIN.parent, "boards", datetime.now().astimezone() + timedelta(days=2))
+        for row in later["register"]["pieces"]:
+            self.assertEqual(bool(row.get("quiet")), row["legacy"])
+
+    def test_quiet_receiver_load(self):
+        self.busy()
+        for ws in ("bay", "river"):
+            self.old_run(ws, OTHER)
+        self.call("hand", "all", OTHER)
+        self.old_run("marsh", LEAF)
+        self.old_run("canal", LEAF)
+        roster = Host.tool_json([])
+        roster[1]["archivedAt"] = FUTURE
+        roster[2]["labels"]["paseo.parent-agent-id"] = OTHER
+        with patch.object(Host, "tool_json", return_value=roster):
+            self.call("request", "P1", who=OTHER, person=True)
+            self.call("take", "P1", who=CHILD)
+            self.assertEqual(self.rows()["P1"]["owner"], CHILD)
+
+    def test_unreadable_board_blocks_increases_only(self):
+        self.busy()
+        self.ask(answer=True)
+        self.event("ticket.add", id="T01")
+        broken = self.board.parent.parent / "broken" / "progress.jsonl"
+        broken.mkdir(parents=True)
+        with redirect_stderr(io.StringIO()):
+            self.add("five")
+            self.call("link", "P1", self.key)
+            self.call("hand", "P5", OTHER)
+            self.refused("hand", "P1", OTHER)
+            self.refused("hand", "all", OTHER)
+            self.refused("start", "P3", "--allow", NUMBER)
+            self.refused("start", "P3", "--swap", "P1")
+            self.call("pause", "P2", FUTURE, NUMBER)
+            self.call("wait", "P1", FUTURE)
+            for args, pane in ((["start", "P3"], False), (["first", "P3"], True)):
+                message = self.refused(*args, person=pane)
+                self.assertIn(str(broken), message)
+                self.assertIn("retry", message)
+            self.call("done", "P1")
+            self.assertTrue(self.call("list")["warnings"])
+
+    def test_unreadable_folder_and_take(self):
+        self.add("sail")
+        self.call("start", "P1")
+        self.call("hand", "P1", CHILD)
+        agents = Host.tool_json([])
+        agents[2]["archivedAt"] = FUTURE
+        root = self.board.parent.parent
+        with patch.object(Host, "tool_json", return_value=agents), redirect_stderr(io.StringIO()):
+            self.call("request", "P1", who=CHILD, person=True)
+            with patch.object(Path, "iterdir", side_effect=PermissionError("denied")):
+                self.assertIn(str(root), self.refused("take", "P1"))
+                self.add("rope")
+                self.refused("start", "P2")
+            self.call("take", "P1")
+
+    def test_run_ends_release_question_wait(self):
+        self.busy()
+        self.ask()
+        self.call("wait", "P1", NUMBER)
+        self.event("run.start")
+        self.ask()
+        self.call("wait", "P2", NUMBER)
+        self.event("run.finish")
+        original = location().read_bytes()
+        self.assertEqual(self.group("next")[:2], ["P2", "P1"])
+        self.assertEqual([self.rows()[key]["released"]["reason"] for key in ("P1", "P2")],
+                         ["run_replaced", "run_finished"])
+        self.assertEqual(original, location().read_bytes())
+        self.call("start", "P1")
+
+    def test_limit_suggests_existing_link(self):
+        self.add("mill", "shed")
+        self.call("start", "P1")
+        self.event("run.start", title="mill")
+        error = self.refused("start", "P2")
+        self.assertIn("link", error)
+        self.assertNotIn("--link", error)
+        self.assertIn(self.key, error)
+
+    def test_closed_parent_advice(self):
+        agents = Host.tool_json([])
+        agents[0]["archivedAt"] = FUTURE
+        with patch.object(Host, "tool_json", return_value=agents):
+            self.assertIn("closed", self.refused("add", "pole", who=CHILD))
+        self.add("raft")
+        with patch.object(Host, "tool_json", return_value=agents):
+            error = self.refused("add", "pole", who=LEAF)
+            self.assertIn("request", error)
+            self.assertIn("take", error)
+        with patch.object(Host, "tool_json", return_value=agents[1:]):
+            self.call("request", "P1", person=True)
+            error = self.refused("take", "P1", who=OTHER)
+            self.assertIn("Paseo", error)
+            self.assertIn("descendant", error)
+
+    def test_help_explains_child_and_warnings(self):
+        self.assertIn("warnings", de_piece.HELP)
+        self.assertIn("before adding", de_piece.HELP)
+
+    def test_piece_token_boundaries(self):
+        self.busy()
+        original = location().read_bytes()
+        for token in ("P3-4", "P3.1", "P3/P4", "P2/P3", "P2-P3", "P2.P3"):
+            with self.subTest(token=token):
+                location().write_bytes(original)
+                self.event("question.ask", id=NUMBER, title=token)
+                self.event("question.answer", id=NUMBER, choice="A")
+                self.refused("start", "P3", "--allow", NUMBER)
+        for token in ("P3.", "P3,", "P3. Next"):
+            location().write_bytes(original)
+            self.event("question.ask", id=NUMBER, title=token)
+            self.event("question.answer", id=NUMBER, choice="A")
+            self.call("start", "P3", "--allow", NUMBER)
+
+    def test_owner_failure_is_one_line(self):
+        reason = json.dumps({"error": {"message": "Daemon unavailable.\nCheck daemon.", "code": "offline"}}, indent=2)
+        error = subprocess.CalledProcessError(1, [], stderr=reason.encode())
+        with patch.object(Host, "tool_json", side_effect=error):
+            message = self.call("add", "boat", code=2)["error"]
+        self.assertIn("unavailable", message)
+        self.assertNotIn("{", message)
+        self.assertNotIn("daemon.", message)
+        self.assertEqual(len(message.splitlines()), 1)
+
+    def test_question_at_answer_time(self):
+        self.busy()
+        original = location().read_bytes()
+        for action in (["start", "P3", "--allow"], ["first", "P3"], ["pause", "P3", FUTURE]):
+            with self.subTest(action=action):
+                location().write_bytes(original)
+                self.event("question.ask", id=NUMBER, question="other")
+                self.event("question.answer", id=NUMBER, choice="A")
+                self.event("question.update", id=NUMBER, question="P3")
+                self.refused(*action, NUMBER)
+        location().write_bytes(original)
+        self.event("question.ask", id=NUMBER, question="other")
+        self.event("question.update", id=NUMBER, question="P3")
+        self.event("question.answer", id=NUMBER, choice="A")
+        self.event("question.update", id=NUMBER, question="other")
+        self.call("first", "P3", NUMBER)

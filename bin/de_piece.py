@@ -7,7 +7,7 @@ import sys
 from datetime import date, datetime
 
 from de_fleet_boards import read_agents
-from de_piece_progress import Progress, related
+from de_piece_progress import Progress, counts, related
 from de_piece_record import RECOVERY, Record, append, location, locked, snapshot
 
 HELP = """Usage: de piece VERB ... [--json]
@@ -27,14 +27,18 @@ Run in your Paseo session with PASEO_AGENT_ID set to your own full agent ID.
   hand P3 AGENT                    transfer to an open agent (use all instead of P3 for the seat)
   take P3                          recover a closed owner's piece after a Watch request
   done P3                          finish the piece
-Use a P id from list. POSITION counts from one in that owner's place. Old boards can hold
-places too. Link them using the board or board#ticket in list --all. Linking active work
-or handing it over keeps it running. For a closed owner, ask the person to request a transfer
+Use a P id from list. POSITION counts from one in that owner's place. If another agent
+started you, receive a piece by hand-over before adding work of your own.
+Old runs count until quiet for 24 hours. Registered pieces count while running at any age.
+Progress lines that cannot be read are skipped with warnings. A whole unreadable board
+blocks starts and increases in load. Link using the board or board#ticket in list --all.
+Linking or handing over active work keeps it running.
+For a closed owner, ask the person to request a transfer
 in Watch. Only an open ancestor or descendant of that owner may then take the piece.
 Replace Qn with the number. If repeated, use BOARD#Qn from boards.questions[].key in
 de fleet progress --json. For --allow, first and pause, ask a separate question each time.
 The owner, its ancestor or its descendant must name the P id as a whole word in the title,
-question or options. A No is not detected. The agent must read the answer and proceed only
+question or options when answered. A No is not detected. The agent must read the answer and proceed only
 on consent. The number stays visible. Example: May I start P3 as a third piece?
 New pieces never start automatically. A cleared wait or pause goes to
 the head of next. Workers and background jobs count under the owner and never free a place.
@@ -48,6 +52,22 @@ class Paseo:
         return json.loads(data.stdout)
 
 
+def failure_reason(error):
+    text = error.stderr or error.stdout or ""
+    if isinstance(text, bytes):
+        text = text.decode(errors="replace")
+    fallback = f"exit {error.returncode}"
+    try:
+        value = json.loads(text)
+    except ValueError:
+        value = text
+    while isinstance(value, dict):
+        value = value.get("message") or value.get("error") or value.get("reason") or value.get("code")
+    if not isinstance(value, str) or value.lstrip().startswith(("{", "[")):
+        return fallback
+    return re.split(r"[.!?](?:\s+|$)", " ".join(value.split()), maxsplit=1)[0] or fallback
+
+
 def people(errors):
     try:
         agents = read_agents(Paseo, ["--background", "-a"], errors)
@@ -55,8 +75,7 @@ def people(errors):
             errors[:] = ["Some agents were unreadable. Check paseo ls -g --background -a --json before retrying."]
         return agents
     except subprocess.CalledProcessError as error:
-        message = error.stderr or error.stdout or ""
-        reason = (message.decode(errors="replace") if isinstance(message, bytes) else message).strip() or f"exit {error.returncode}"
+        reason = failure_reason(error)
     except subprocess.TimeoutExpired:
         reason = "Paseo did not respond in 15 seconds"
     except OSError as error:
@@ -91,7 +110,10 @@ def room(running, key):
     if len(running) > 2:
         message += " No new start while over the limit. Get below two before starting another."
     if any(r["legacy"] for r in running):
-        message += ' Close old work in Progress or bring it in with de piece add "Title" --link BOARD[#TICKET] from de piece list --all.'
+        message += (" If a listed run belongs to an existing piece, use de piece link ID BOARD[#TICKET] "
+                    "with its P id and the run from de piece list --all. Close finished runs in Progress.")
+        if not normal:
+            message += ' For separate old work use de piece add "Title" --link BOARD[#TICKET].'
     return message
 
 
@@ -101,29 +123,43 @@ class Decision:
         self.owner, self.person = owner, person
         self.rows = record.project(progress, now)
         self.mine = [r for r in self.rows if r["owner"] == owner]
-        self.running = [r for r in self.mine if r["place"] == "doing"]
+        self.running = [r for r in self.mine if counts(r)]
 
     def check_owner(self):
         if self.owner in self.record.owners:
             return
-        parent = self.agents[self.owner]["labels"].get("paseo.parent-agent-id")
+        direct = parent = self.agents[self.owner]["labels"].get("paseo.parent-agent-id")
         seen = {self.owner}
         while parent:
             held = [r for r in self.rows if r["owner"] == parent and r["place"] != "done"]
             if held:
                 row = held[0]
+                if self.closed(parent):
+                    raise ValueError(self.recovery(parent, row["id"]))
                 raise ValueError(f"Work under {parent} on {row['id']} ({row['title']}). Ask that owner to run de piece hand "
                                  f"{row['id']} {self.owner} for independent ownership. Link old work first if needed.")
-            require(parent not in seen and parent in self.agents, "Cannot trace the owner. Check parent labels in Paseo.")
+            require(parent in self.agents, f"Paseo no longer lists {parent}. Ask the person to restore the missing parent record.")
+            require(parent not in seen, "Cannot trace the owner. Check parent labels in Paseo.")
             seen.add(parent)
             parent = self.agents[parent]["labels"].get("paseo.parent-agent-id")
-        require(len(seen) == 1, "Ask your parent to add a piece and run de piece hand ID " + self.owner + " first.")
+        if direct and self.closed(direct):
+            raise ValueError(f"Your parent {direct} is closed with no unfinished piece to take. "
+                             f"Ask an open owner to run de piece hand ID {self.owner}.")
+        require(not direct, "Ask your parent to add a piece and run de piece hand ID " + self.owner + " first.")
+
+    def recovery(self, owner, key):
+        if owner not in self.agents:
+            return (f"Paseo no longer lists {owner}, so its parents cannot be verified. Ask the person to request "
+                    f"a transfer in Watch and have a known descendant run de piece take {key}. "
+                    "If none is available, restore the owner record in Paseo before retrying.")
+        return (f"The owner {owner} is closed. Ask the person to request a transfer in Watch, "
+                f"then an open ancestor or descendant can run de piece take {key}.")
 
     def owned(self, key):
         row = self.record.rows.get(key)
         require(row, "Use a registered P id from de piece list. Bring old work in with add --link first.")
         if row["owner"] != self.owner and self.closed(row["owner"]):
-            raise ValueError(f"The owner is closed. Ask for a Watch hand-over request, then an open ancestor or descendant can run de piece take {key}.")
+            raise ValueError(self.recovery(row["owner"], key))
         require(row["owner"] == self.owner, f"Only {row['owner']} can change {key}. Ask that owner to run de piece hand {key} {self.owner}.")
         require(row["place"] != "done", f"{key} is done. Use de piece list to choose an unfinished piece.")
         return row
@@ -140,8 +176,7 @@ class Decision:
             board = self.progress.boards.get(previous["board"])
             require(board and (board.runs[-1].started != previous["run"] or board.runs[-1].finished),
                     f"{key} already links a current run. Finish that run before changing the link.")
-        count = len(self.running) - int(row["place"] == "doing")
-        target, active = self.progress.link(name, self.record.rows.values(), self.owner, count)
+        target, active = self.progress.link(name, self.record.rows.values(), self.owner, len(self.running), counts(row))
         require(not active or row["place"] in ("doing", "next"), "Wait for the piece to return to next before linking running work.")
         return dict(link=target, place="doing" if active else row["place"])
 
@@ -160,6 +195,8 @@ class Decision:
             raise AlreadyRunning(f"{key} already runs under {self.owner}. No start is needed.")
         require(row["place"] == "next", f"{key} must be next. Check de piece list for its place and any wait.")
         run = self.running
+        if not first or len(run) < 2:
+            self.progress.check_load()
         if first and len(run) == 2:
             swap = run[-1]["id"]
         if len(run) > 2 or len(run) == 2 and not (allow or swap):
@@ -200,8 +237,8 @@ class Decision:
         row = self.record.rows.get(key)
         require(row and row["place"] != "done", "Choose one unfinished registered P id.")
         require(self.closed(row["owner"]), "The owner is open. Ask that owner to use de piece hand.")
-        require(row["requested"], "The person must request a hand-over in Watch first.")
-        require(related(row["owner"], self.owner, self.agents), "Only an open ancestor or descendant of the closed owner can take this piece.")
+        if not row["requested"] or not related(row["owner"], self.owner, self.agents):
+            raise ValueError(self.recovery(row["owner"], key))
         return self.transfer([row], self.owner)
 
     def hand(self, key, to):
@@ -213,8 +250,10 @@ class Decision:
     def transfer(self, rows, to):
         ids = [r["id"] for r in rows]
         current = self.record.rows.values()
-        running = sum(r["place"] == "doing" and (r["id"] in ids or r["owner"] == to) for r in current)
-        running += sum(r["place"] == "doing" and r["owner"] == to for r, _ in self.progress.unlinked(current, to))
+        running = sum(counts(r) and (r["id"] in ids or r["owner"] == to) for r in current)
+        running += sum(counts(r) and r["owner"] == to for r, _ in self.progress.unlinked(current, to))
+        if running > sum(counts(r) and r["owner"] == to for r in self.rows):
+            self.progress.check_load()
         require(running <= 2, f"{to} would exceed two. Transfer fewer running pieces or choose another owner.")
         for row in self.record.rows.values():
             target = (row["wait"] or {}).get("piece")
@@ -240,7 +279,7 @@ class Decision:
             return self.with_target(verb, *rest)
         if len(rest) == 1:
             return self.single(verb, rest[0])
-        raise ValueError(f"Invalid arguments for {verb}: {args[1:]}")
+        raise ValueError(f"Invalid arguments for {verb}: {' '.join(rest)}")
 
     def with_option(self, verb, key, option, value):
         if (verb, option) == ("add", "--link"):
@@ -312,6 +351,8 @@ def describe(row):
     target = row["wait"] or {}
     parts = [target.get(k) for k in ("question", "piece", "day")]
     parts += [row["until"], row["agreed"], row["allowed"], "hand-over requested" if row["requested"] else None]
+    if row.get("quiet"):
+        parts.append("quiet, not counted")
     if row["released"]:
         parts.extend([row["released"]["question"], row["released"]["reason"]])
     detail = " ".join(item for item in parts if item)
@@ -349,8 +390,8 @@ def execute(args, owner, person, as_json):
         raise OSError(record.errors[0])
     with locked(True) as stream:
         record.read(stream)
-        progress = Progress(agents, record.owners)
         now = datetime.now().astimezone()
+        progress = Progress(agents, record.owners, now)
         warn(progress.warnings)
         if record.errors:
             raise OSError(record.errors[0])

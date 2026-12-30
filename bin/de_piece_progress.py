@@ -1,5 +1,6 @@
 """Read-only adapter for Progress. Only board, run, ticket and question identities cross into the register."""
 import re
+from datetime import timedelta
 from pathlib import Path
 
 from de_fleet_boards import FINISHED, STATE, read_events, when
@@ -55,7 +56,11 @@ def legacy_owner(signer, agents, owners):
     return None
 
 
-def legacy(board, told):
+def counts(row):
+    return row["place"] == "doing" and not row.get("quiet")
+
+
+def legacy(board, told, now):
     run = told.runs[-1]
     parts = groups(run)
     for tickets in parts:
@@ -68,12 +73,16 @@ def legacy(board, told):
         place, question = standing(run, tickets, told.questions.values())
         wait = {"question": board + "#" + question["id"], "asked": question["ts"]} if question else None
         link = dict(board=board, run=run.started, ticket=ticket)
-        yield dict(id=board + ("#" + ticket if ticket else ""), title=title, link=link,
-                   place=place, at=run.finished or run.last, wait=wait), {t["id"] for t in tickets}, signers
+        row = dict(id=board + ("#" + ticket if ticket else ""), title=title, link=link,
+                   place=place, at=run.finished or run.last, wait=wait)
+        if place == "doing" and now - run.moved >= timedelta(hours=24):
+            row["quiet"] = True
+        yield row, {t["id"] for t in tickets}, signers
 
 
 class Progress:
-    def __init__(self, agents, owners):
+    def __init__(self, agents, owners, now):
+        self.now, self.unreadable = now, []
         self.old, self.boards, self.warnings = [], {}, []
         self.agents, self.owners = agents, owners
         root = Path.home() / STATE
@@ -83,14 +92,23 @@ class Progress:
         except FileNotFoundError:
             return
         except OSError as error:
-            self.warnings.append(str(error))
+            self.failed_read(root, error)
             return
         for folder in folders:
             try:
                 if folder.is_dir():
                     self.read(folder / "progress.jsonl")
             except OSError as error:
-                self.warnings.append(str(error))
+                self.failed_read(folder, error)
+
+    def failed_read(self, path, error):
+        self.unreadable.append(path)
+        self.warnings.append(f"Cannot read {path}: {error}")
+
+    def check_load(self):
+        if self.unreadable:
+            raise ValueError(f"Cannot count running work because {self.unreadable[0]} is unreadable. "
+                             "Restore read access to the Progress file and its folder, then retry.")
 
     def read(self, path):
         self.paths.append(path)
@@ -102,11 +120,11 @@ class Progress:
             for workspace, told in boards.items():
                 key = f"{path.parent.name}:{workspace}"
                 self.boards[key] = told
-                self.old.extend(legacy(key, told))
+                self.old.extend(legacy(key, told, self.now))
         except FileNotFoundError:
             return
         except (OSError, ValueError, IndexError, TypeError) as error:
-            self.warnings.append(f"{path}: {error}")
+            self.failed_read(path, error)
 
     def question(self, name, approval=None):
         board, _, number = name.rpartition("#")
@@ -128,12 +146,15 @@ class Progress:
     def check_question(self, q, owner, piece):
         if not related(q.get("by"), owner, self.agents):
             raise ValueError("The asker must be the owner, an ancestor or a descendant.")
-        texts = [q.get("title"), q.get("question")]
-        texts.extend(option.get(k) for option in q.get("options") or [] for k in ("label", "consequence", "text"))
-        if not any(re.search(r"\b" + re.escape(piece) + r"\b", text or "", re.ASCII) for text in texts):
-            raise ValueError(f"The question must name {piece} as a whole word.")
         if not q["answer"]:
             raise ValueError("The question has no recorded answer.")
+        then = q["at_answer"]
+        texts = [then["title"], then["question"]]
+        texts.extend(option.get(k) for option in then["options"] or [] for k in ("label", "consequence", "text"))
+        # Dots may end a sentence. A separator joining two tokens makes a different identifier.
+        token = re.compile(r"(?<!\w[-./])\b" + re.escape(piece) + r"\b(?![-./]\w)", re.ASCII)
+        if not any(token.search(text or "") for text in texts):
+            raise ValueError(f"The question must name {piece} as a whole word when answered.")
 
     def settled(self, wait):
         board, _, number = wait["question"].rpartition("#")
@@ -152,17 +173,17 @@ class Progress:
             candidates = ((link["board"], link["run"], ticket) for ticket in [None, *ids])
             match = next((links[key] for key in candidates if key in links), None)
             if match:
-                if warnings is not None and row["place"] == "doing" and match["place"] != "doing":
+                if warnings is not None and counts(row) and match["place"] != "doing":
                     warnings.append(f"Progress shows activity on {row['id']} while {match['id']} is {match['place']}. Check both records.")
                 continue
             resolved = {legacy_owner(signer, self.agents, owners) for signer in signers} - {None}
             yield {**row, "owner": resolved.pop() if len(resolved) == 1 else None}, ids
 
-    def link(self, name, rows, owner, count):
+    def link(self, name, rows, owner, count, running=False):
         board, _, ticket = name.partition("#")
         unlinked = list(self.unlinked(rows, owner))
         if owner not in self.owners:
-            count = sum(row["owner"] == owner and row["place"] == "doing" for row, _ in unlinked)
+            count = sum(row["owner"] == owner and counts(row) for row, _ in unlinked)
         for row, ids in unlinked:
             if row["link"]["board"] != board or ticket and ticket not in ids:
                 continue
@@ -170,8 +191,10 @@ class Progress:
                 raise ValueError("Shared board. Specify BOARD#TICKET from de piece list --all.")
             if row["owner"] and row["owner"] != owner:
                 raise ValueError(f"Have {row['owner']} link this record and hand it over.")
-            if not row["owner"] and row["place"] == "doing" and count >= 2:
-                raise ValueError("Claiming unsigned work would exceed two. Finish a running piece first.")
+            if not running and row["place"] == "doing" and (not row["owner"] or not counts(row)):
+                self.check_load()
+                if count >= 2:
+                    raise ValueError("Counting this link would exceed two. Finish a running piece first.")
             if row["place"] == "done":
                 raise ValueError("Link an unfinished run or ticket from de piece list --all.")
             return {**row["link"], "ticket": ticket or None}, row["place"] == "doing"

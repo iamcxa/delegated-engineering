@@ -183,7 +183,7 @@ class Record:
 
         def rank(row):
             front = self.front.get(row["id"])
-            return (PLACES.index(row["place"]), row["legacy"] and row["place"] == "next",
+            return (PLACES.index(row["place"]), row.get("quiet", False) or row["legacy"] and row["place"] == "next",
                     -front.timestamp() if front else zoned(row["at"]).timestamp())
 
         counts = Counter()
@@ -207,5 +207,5 @@ def snapshot(agents, now):
             record.read(stream)
     except OSError as error:
         record.errors.append(f"{location()}: {error}. Check the file owner and mode 0600. {RECOVERY}")
-    progress = Progress(agents, record.owners)
+    progress = Progress(agents, record.owners, now)
     return record.view(progress, now), [str(p) for p in [location(), *progress.paths]]

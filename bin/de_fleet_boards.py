@@ -173,6 +173,7 @@ def read_events(path):
 class Run:
     def __init__(self, event):
         self.by = event.get("by")
+        self.moved = when(event["ts"])
         self.title, self.started, self.finished = event.get("title"), event["ts"], None
         self.tickets, self.stuck, self.activity, self.outputs, self.now, self.last = {}, {}, {}, {}, None, event["ts"]
         self.words = {}  # ticket ID -> the last thing an agent said of it: when, who and what
@@ -247,6 +248,11 @@ class Told:
     def settle(self, event):
         """What an event says of the questions that are lost: it asks one anew or ends it, or a new run ends them all."""
         kind, asked = event["type"], event.get("id")
+        if kind in ("run.start", "run.finish") and self.runs:
+            reason = "run_replaced" if kind == "run.start" else "run_finished"
+            for number, q in self.questions.items():
+                if q["run"] is self.runs[-1]:
+                    self.releases.setdefault((number, q["ts"]), (event["ts"], reason))
         if kind == "run.start":
             self.lost.clear()
             self.freed.clear()
@@ -305,6 +311,7 @@ class Told:
             return
         # Only now: a line that was refused above is no sign of life.
         run.last = event["ts"]
+        run.moved = max(run.moved, when(run.last))
         if about and event.get("by"):  # what nobody signs is an alarm, not a word about the work
             news = next((event.get(key) for key in ("note", "text", "detail", "stage", "title") if event.get(key)), None)
             run.words[about] = event["ts"], event["by"], news
@@ -318,6 +325,8 @@ class Told:
             things[event["id"]] = {**known, "text": event.get("text"), "by": event.get("by")}
         elif kind == "question.answer":
             known["answer"] = answer_in(event)
+            # Later edits change the displayed question but cannot change what this answer addressed.
+            known["at_answer"] = {key: known.get(key) for key in ("title", "question", "options")}
         else:
             known.update({key: event[key] for key in ("question", "background", "recommend") if key in event})
             known["files"] = [*(known.get("files") or []), *(event.get("files") or [])]
