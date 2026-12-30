@@ -6,8 +6,9 @@ import type { leftAt as Left, opened as Opened } from '../client/work/stack.tsx'
 import * as jsx from 'react/jsx-runtime';
 import * as model from '../client/work/model.ts';
 import type { Step } from '../shared/work.ts';
+import { nameOfNeed, needOf } from '../shared/need.ts';
 import { compiled } from './compiled.ts';
-import { at, stepOf } from './work-harness.ts';
+import { at, purposeOf, stepOf, workOf } from './work-harness.ts';
 
 const react = { createContext: () => ({}) };
 const native = { Platform: {}, StyleSheet: { create: (all: object) => all } };
@@ -43,6 +44,16 @@ test('closing a step leads back to the block or to the row he pressed for it', a
   assert.deepEqual([left(row), left(block)], [leftAt(row), leftAt(block)]);
 });
 
+// The needs of him that he told an agent to ask about.
+const needing = async (...told: Step[]) => {
+  const names = told.flatMap(step => needOf('shed', step) ?? []).map(nameOfNeed);
+  const { useShownState } = (await compiled('needing.tsx', {
+    react: { ...react, useContext: () => ({ told: new Set(names) }) },
+    ...{ 'react/jsx-runtime': jsx, '../../shared/need.ts': { nameOfNeed, needOf } },
+  })) as { useShownState: () => (board: string, step: Step) => string };
+  return { useShownState, useNeedIn: () => () => undefined };
+};
+
 test('the course says of each step who has it, and moves only while an agent is at one', async () => {
   const steps = [
     stepOf('done', { id: 'T1' }),
@@ -53,22 +64,67 @@ test('the course says of each step who has it, and moves only while an agent is 
     stepOf('paused', { id: 'T6' }),
     stepOf('todo', { id: 'T7' }),
   ];
-  type Way = { rows: { look: string }[]; runs: boolean; there: boolean };
-  const wayOf = async (of: Step[], stands: { told?: boolean; noted?: string; old?: string } = {}) => {
+  type Way = { rows: { look: string }[]; there: boolean };
+  type Stands = { told?: boolean; noted?: string; old?: string; dropped?: boolean; asked?: Step[] };
+  const wayOf = async (of: Step[], stands: Stands = {}) => {
     const { useWay } = (await compiled('course.tsx', {
       ...{ react, 'react/jsx-runtime': jsx, 'react-native': native, './model.ts': model },
       './parts.tsx': { useScreen: () => ({ old: stands.old }) },
-      './waiting-list.tsx': { useAsked: () => ({ isTold: () => !!stands.told, notedIn: () => stands.noted }) },
+      './needing.tsx': await needing(...(stands.asked ?? [])),
+      './waiting-list.tsx': {
+        useAsked: () => ({
+          ...{ isTold: () => !!stands.told, isDropped: () => !!stands.dropped, notedIn: () => stands.noted },
+        }),
+      },
       './looks.ts': { useSince: () => [] },
-    })) as { useWay: (id: string, steps: Step[]) => Way };
-    const { rows, runs, there } = useWay('shed', of);
-    return [rows.map(({ look }) => look).join(' '), runs, there];
+    })) as { useWay: (board: string, id: string, steps: Step[]) => Way };
+    const { rows, there } = useWay('shed', 'shed', of);
+    return [rows.map(({ look }) => look).join(' '), there];
   };
-  assert.deepEqual(await wayOf(steps), ['done moving stuck his rest todo', true, false]);
+  assert.deepEqual(await wayOf(steps), ['done moving stuck his rest none', false]);
   const waits = steps.slice(4, 5);
-  assert.deepEqual(await wayOf(waits, { told: true }), ['rest', false, false]);
-  assert.deepEqual(await wayOf(waits, { noted: 'going' }), ['rest', false, false]);
-  assert.deepEqual(await wayOf(waits, { noted: 'asking' }), ['moving', true, false], 'he asked back');
-  assert.deepEqual(await wayOf(steps.slice(2, 3), { old: at(1) }), ['rest', false, false], 'nobody knows any more');
-  assert.deepEqual(await wayOf(steps.slice(0, 2)), ['done', false, true]);
+  assert.deepEqual(await wayOf(waits, { told: true }), ['rest', false]);
+  assert.deepEqual(await wayOf(waits, { noted: 'going' }), ['rest', false]);
+  assert.deepEqual(await wayOf(waits, { noted: 'asking' }), ['moving', false], 'he asked back');
+  assert.deepEqual(await wayOf(steps.slice(2, 3), { old: at(1) }), ['rest', false], 'nobody knows any more');
+  assert.deepEqual(await wayOf(steps.slice(0, 2)), ['done', true]);
+  const needs = { needs: { what: 'pick a red', since: at(0) } };
+  const his = (['stuck', 'working', 'queued'] as const).map(state => stepOf(state, needs));
+  assert.deepEqual(await wayOf(his), ['his his his', false], 'the record says that it needs him');
+  assert.deepEqual(await wayOf(his, { asked: his.slice(1) }), ['his rest rest', false], 'he told the agents to ask');
+  assert.deepEqual(await wayOf(waits, { dropped: true }), ['rest', false], 'he took the question away');
+});
+
+test('a step that needs him has his sign on its row and on its page, whatever its state on the board', async () => {
+  const signs: string[] = [];
+  const nothing = () => null;
+  const needs = stepOf('stuck', { needs: { what: 'pick a red', since: at(0) } });
+  const row = purposeOf('shed', [needs]);
+  const sharedBy = async (...told: Step[]) => ({
+    ...{ react, 'react/jsx-runtime': jsx, 'react-native': native, './model.ts': model },
+    './needing.tsx': await needing(...told),
+    './parts.tsx': { useScreen: () => ({ say: (word: string) => word, work: workOf(), open: nothing }) },
+    './waiting-list.tsx': {
+      useAsked: () => ({ isTold: () => false, isDropped: () => false, notedIn: nothing, rowsOf: () => [] }),
+    },
+    './stands.tsx': {
+      ...{ asBits: nothing, useStepStands: () => nothing },
+      signOf: (state: string) => signs.push(state),
+    },
+    './frame.tsx': { besideOf: nothing },
+    './page-parts.tsx': { useFlow: () => nothing },
+  });
+  const toneOf = async (...told: Step[]) => {
+    const { StepRow } = (await compiled('purpose.tsx', await sharedBy(...told))) as {
+      StepRow: (props: object) => { props: { tone: string } };
+    };
+    return StepRow({ board: 'shed', step: needs }).props.tone;
+  };
+  assert.deepEqual([await toneOf(), await toneOf(needs)], ['his', 'muted']);
+  const shared = await sharedBy();
+  const { StepView } = (await compiled('step.tsx', { ...shared, './purpose.tsx': { stepAsPop: nothing } })) as {
+    StepView: (props: object) => unknown;
+  };
+  StepView({ found: { step: needs, at: { id: 'shed', row, whole: true } } });
+  assert.deepEqual(signs, ['needs', 'asking', 'needs']);
 });

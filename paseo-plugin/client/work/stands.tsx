@@ -1,0 +1,224 @@
+import type { ReactNode } from 'react';
+import { View } from 'react-native';
+import { Icon } from '@getpaseo/plugin/client/ui';
+import { nameOfNeed, needOf } from '../../shared/need.ts';
+import type { Step } from '../../shared/work.ts';
+import { useNext } from './answering.tsx';
+import {
+  ago,
+  calledOf,
+  dayTime,
+  doneAt,
+  isOver,
+  lastDoing,
+  lastOf,
+  lasted,
+  nameOf,
+  overWord,
+  signersOf,
+  stageName,
+  stepAt,
+  type Unit,
+} from './model.ts';
+import { useNeeding } from './needing.tsx';
+import { useScreen, type Tone } from './parts.tsx';
+import { Pulse } from './pulse.tsx';
+import type { Bit } from './rows.tsx';
+import { askedBy, movesOf, type Piece, type State } from './view.ts';
+import { useAsked } from './waiting-list.tsx';
+
+// An agent as a small line names it, and that it is gone where it is; nothing where no record names one.
+export function useCalled() {
+  const { say, work } = useScreen();
+  return (by: string | null) => {
+    if (!by) return undefined;
+    const name = calledOf(work, by, say);
+    if (work.boards.agents[by]) return name ?? say('unnamed');
+    if (!work.boards.agents_read) return name ?? say('agentsUnread');
+    return name ? say('awayNow', { name }) : say('moverGone');
+  };
+}
+// The one that holds a piece of work, else those that were at it: two by name, and that there were more.
+export function useSigners() {
+  const called = useCalled();
+  return (unit: Unit) => {
+    const { holds, signers } = signersOf(unit.row);
+    const names = (holds ? [holds] : signers).map(called);
+    return names.length ? `${names.slice(0, 2).join('、')}${names.length > 2 ? '…' : ''}` : undefined;
+  };
+}
+// The numbers of the questions with these keys, as he reads them.
+export function useIds() {
+  const { work } = useScreen();
+  return (keys: string[]) =>
+    keys.map(key => work.boards.questions.find(row => row.key === key)?.id ?? key.split('#').at(-1)).join('、');
+}
+// The number of a step of some work (`whole`) or of a piece of work, with the word for which it is: both count alike.
+export function useNumbered() {
+  const { say } = useScreen();
+  return (whole: boolean, id: string) => `${say(whole ? 'step' : 'piece')} ${id}`;
+}
+// What has to be done before a step can go on, by its number.
+export function useBehind() {
+  const { say, work } = useScreen();
+  const numbered = useNumbered();
+  return (board: string, { waits_for: name, waits_for_id: id }: Step) => {
+    if (!name) return undefined;
+    return say('waitsFor', { name: id ? numbered(stepAt(work, board, id)?.at.whole ?? true, id) : name });
+  };
+}
+
+// What is done on it now, in the words of the one who does it.
+export function useDoing() {
+  const { chinese, say } = useScreen();
+  return ({ unit, steps }: Piece, asks: Set<string>) => {
+    const { newest, stuck } = movesOf(steps, asks);
+    const at = newest ?? stuck;
+    const stage = at?.stage ? stageName(at.stage, chinese) : undefined;
+    const now = unit.kind === 'purpose' ? unit.row.now?.text : undefined;
+    const what = stage ?? now ?? (at && unit.kind === 'purpose' ? nameOf(at) : undefined);
+    return newest ? what : lastDoing(what, say);
+  };
+}
+
+// How something stands, in the order every row has it: the state, who, when, and what else is known.
+export type Stands = { state: Bit; who?: string; when?: string | false; more: Bit[] };
+export const asBits = ({ state, who, when, more }: Stands): Bit[] => [state, who, when, ...more];
+
+// Of a step that needs him while nobody has asked him.
+function useNeedStands() {
+  const { say, work } = useScreen();
+  const { of, told } = useNeeding();
+  return (board: string, step: Step): Stands | undefined => {
+    const need = needOf(board, step);
+    if (!need) return undefined;
+    const went = told.has(nameOfNeed(need));
+    const when = ago(went ? (of(need)?.at ?? work.at) : need.since, work.at, say);
+    const unsure = of(need)?.state === 'unsure' && { text: say('unsureRow'), tone: 'danger' as const };
+    return { state: went ? say('toldToAsk') : { text: say('needsYou'), tone: 'his' }, when, more: [unsure] };
+  };
+}
+export function useStepStands() {
+  const { chinese, say, work } = useScreen();
+  const { asks, isDropped, isTold, notedIn } = useAsked();
+  const [idsOf, called, behind, next] = [useIds(), useCalled(), useBehind(), useNext()];
+  const loud = (text: string, tone: Tone): Bit => ({ text, tone });
+  const needStands = useNeedStands();
+  return (board: string, step: Step): Stands => {
+    const { by, ended, eta, note, outputs, stage, started, state, state_since: since, updated, waits_for_stuck } = step;
+    const who = called(by);
+    const long = since ? ago(since, work.at, say) : undefined;
+    const doing = stage ? stageName(stage, chinese) : (note ?? undefined);
+    const need = needStands(board, step);
+    if (need) return { ...need, who };
+    // One that needs him stands as that, not as stuck.
+    const stuckAhead = waits_for_stuck && !stepAt(work, board, step.waits_for_id)?.step.needs;
+    const held: Bit[] = [behind(board, step), stuckAhead && loud(say('thatIsStuck'), 'danger')];
+    const waiting = (): Stands => {
+      const taken = next(step);
+      if (isDropped(step)) return { state: say('youDropped'), who, more: [say('goesOn')] };
+      if (isTold(step)) return { state: say('youAnswered'), who, more: [taken && say('goesOn')] };
+      const noted = notedIn([step]);
+      if (noted) return { state: say(noted), who, more: [] };
+      const asked = askedBy([step], asks);
+      const text = asked.length ? say('waitsForAnswer', { id: idsOf(asked) }) : say('waiting');
+      return { state: loud(text, 'his'), who, when: long, more: [] };
+    };
+    const over = (word: Bit): Stands => ({
+      ...{ state: word, who, when: ended ? dayTime(ended, work.at, say) : undefined },
+      more: [
+        started && ended && say('stageTook', { time: lasted(started, ended, say) }),
+        outputs.length > 0 && say('outputCount', { count: outputs.length }),
+      ],
+    });
+    return {
+      waiting,
+      stuck: () => ({ state: loud(say('stuck'), 'danger'), who, when: long, more: [...held, doing] }),
+      working: () => ({ state: say('working'), who, more: [doing] }),
+      announced: () => ({
+        state: say('announced', { time: dayTime(eta ?? updated, work.at, say) }),
+        who,
+        more: [doing],
+      }),
+      paused: () => ({ state: say('stopped'), who, when: long, more: held }),
+      queued: () => ({ state: say('todo'), who, more: held }),
+      todo: () => ({ state: say('todo'), who, more: held }),
+      done: () => over(say('done')),
+      skipped: () => over(say('skipped')),
+      unfinished: () => over(say('unfinished')),
+    }[state]();
+  };
+}
+
+// A piece of work stands as the step does that decides it, with what is stuck in it.
+export function usePieceStands() {
+  const { say, work } = useScreen();
+  const { asks, notedIn } = useAsked();
+  const stepStands = useStepStands();
+  const [idsOf, signers, doing, next] = [useIds(), useSigners(), useDoing(), useNext()];
+  const lead: Partial<Record<State, Step['state'][]>> = {
+    ...{ stuck: ['stuck'], announced: ['announced'], paused: ['paused'], next: ['queued', 'todo'] },
+  };
+  return (piece: Piece): Stands => {
+    const { state, steps, unit } = piece;
+    const { board } = unit.row;
+    const who = signers(unit);
+    const there = signersOf(unit.row).signers.some(by => work.boards.agents[by]);
+    const step =
+      state === 'needs' || state === 'asking'
+        ? steps.find(row => row.needs && !isOver(row.state))
+        : steps.find(row => lead[state]?.includes(row.state));
+    if (step) return stepStands(board, step);
+    const { held, stuck } = movesOf(steps, asks);
+    const asked = askedBy(steps, asks);
+    const waits: Bit = asked.length > 0 && { text: say('waitsForAnswer', { id: idsOf(asked) }), tone: 'his' };
+    const since = steps.find(({ questions }) => questions.some(key => asks.has(key)))?.state_since;
+    const taken = steps.some(row => next(row));
+    const time = stuck && ago(stuck.state_since ?? stuck.updated, work.at, say);
+    const last = dayTime(doneAt(unit) ?? lastOf(unit), work.at, say);
+    return {
+      moving: (): Stands => ({
+        ...{ state: say('working'), who },
+        more: [
+          time && { text: say('stuckIn', { count: held, time }), tone: 'danger' as const },
+          waits,
+          doing(piece, asks),
+        ],
+      }),
+      his: (): Stands => ({ state: waits, who, when: since ? ago(since, work.at, say) : undefined, more: [] }),
+      lost: (): Stands => ({
+        state: waits,
+        who,
+        when: since ? ago(since, work.at, say) : undefined,
+        more: [there && say('askedGone')],
+      }),
+      dropped: (): Stands => ({ state: say('youDropped'), who, more: [say('goesOn')] }),
+      noting: (): Stands => ({ state: say(notedIn(steps) ?? 'taking'), who, more: [] }),
+      told: (): Stands => ({ state: say('youAnswered'), who, more: [taken && say('goesOn')] }),
+      old: (): Stands => ({ state: say('untouched'), who, when: say('lastMove', { time: last }), more: [] }),
+      done: (): Stands => ({ state: say(overWord(unit)), who, when: last, more: [] }),
+      // Its steps say nothing of that state any more.
+      rest: (): Stands => ({ state: say('todo'), who, more: [] }),
+    }[state in { moving: 1, his: 1, lost: 1, noting: 1, told: 1, old: 1, done: 1 } ? (state as 'old') : 'rest']();
+  };
+}
+
+// The mark before a state: it turns while an agent works, a sign is stuck, the point is his to move, a clock waits for a
+// time.
+export function signOf(state: State | Step['state'], size = 12): ReactNode {
+  const marks: Partial<Record<State | Step['state'], Step['state']>> = {
+    ...{ moving: 'working', working: 'working', stuck: 'stuck', his: 'waiting', lost: 'waiting', waiting: 'waiting' },
+    needs: 'waiting',
+  };
+  const mark = marks[state];
+  if (mark) return <Pulse state={mark} size={size} />;
+  return state === 'announced' && <Waits size={size} />;
+}
+function Waits({ size }: { size: number }) {
+  const { colors } = useScreen();
+  return (
+    <View aria-hidden>
+      <Icon name="Clock" size={size} color={colors.foregroundMuted} />
+    </View>
+  );
+}

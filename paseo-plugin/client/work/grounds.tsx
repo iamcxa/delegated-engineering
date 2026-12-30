@@ -87,7 +87,7 @@ export function Background({ question }: { question: Question }) {
       stays
       testID="work-background"
       name={say('background')}
-      folds={long ? { open: all, turn: setAll, more: 'sectionAll' } : undefined}
+      folds={long ? { open: all, turn: setAll, more: say('allText') } : undefined}
     >
       <View
         aria-hidden
@@ -120,7 +120,7 @@ export function Holds({ question }: { question: Question }) {
     holds?.length === 0 && say('holdsAlone', { id: step?.id ?? '' }),
   ].filter(text => !!text);
   return (
-    <Section name={say('ifUnanswered')} testID="work-holds" folds={{ open, turn: setOpen, more: 'openShort' }}>
+    <Section name={say('ifUnanswered')} testID="work-holds" folds={{ open, turn: setOpen, more: say('openShort') }}>
       {open && (
         <Words as="note" tone="soft">
           {lines.join('\n')}

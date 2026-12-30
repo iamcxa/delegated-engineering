@@ -15,12 +15,14 @@ export type Pop =
   | { kind: 'question'; question: Question; among?: AskedOf }
   // `block`: he pressed its block, not its row.
   | { kind: 'step'; board: string; id: string; block?: boolean }
-  | { kind: 'work' | 'steps' | 'outcome' | 'activity'; id: string }
+  // `steps`: he wants all its steps.
+  | { kind: 'work'; id: string; steps?: boolean }
+  | { kind: 'outcome' | 'activity'; id: string }
   // `write`: he came to go on with it.
   | { kind: 'talk'; talk: Said; write?: boolean }
   // A file that cannot be opened, and why.
   | { kind: 'file'; id: string; name: string; about: FileOf; place: FilePlace }
-  | { kind: 'asks' | 'works' | 'asked' | 'activities' | 'outputs' | 'talks' | 'map' | 'off' };
+  | { kind: 'asks' | 'away' | 'talks' | 'map' | 'off' };
 // Where a file belongs, and its number as an output.
 export type FileOf = { board: string; ticket: string | null; at: string; id?: string };
 export type FilePlace = Pick<Deliverable, 'path' | 'url' | 'open' | 'gone' | 'too_big'>;
@@ -162,6 +164,7 @@ export function Press({
   disabled,
   selected,
   checked,
+  pressed,
   reach,
   hold,
   hint,
@@ -178,6 +181,8 @@ export function Press({
   selected?: boolean;
   // One of several of which he chooses one.
   checked?: boolean;
+  // One that stays pressed until he presses it again.
+  pressed?: boolean;
   // How far beyond its edge a finger still meets it.
   reach?: number;
   hold?: (button: View | null) => void;
@@ -198,6 +203,7 @@ export function Press({
       }}
       accessibilityRole={role}
       aria-checked={checked}
+      {...(pressed !== undefined && { 'aria-pressed': pressed })}
       accessibilityLabel={label}
       aria-expanded={open}
       aria-selected={selected}
@@ -230,6 +236,8 @@ const arrows = {
   // A press opens it in a tab beside the conversation, or outside of Paseo.
   beside: 'Columns2',
   outside: 'ExternalLink',
+  // To all of it, in a list of its own.
+  list: 'List',
 } as const;
 export function Arrow({ to, style }: { to: keyof typeof arrows; style?: StyleProp<ViewStyle> }) {
   const { colors } = useScreen();

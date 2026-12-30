@@ -1,14 +1,39 @@
 import { View, type ViewStyle } from 'react-native';
 import { AnswerRow, nameOfCount, useWays } from './counting.tsx';
+import { needsIn } from '../../shared/need.ts';
 import { useFollowing } from './following.tsx';
+import { nameOf } from './model.ts';
+import { NeedCount, nameOfTold } from './need.tsx';
+import { AwayCount, nameOfAway } from './away.tsx';
+import { useTaking } from './taking.tsx';
+import { useNeeding } from './needing.tsx';
 import { softGround, useScreen } from './parts.tsx';
 import { TalkCount, nameOfTalk } from './talk-count.tsx';
 
 // Everything he sent of which something is to be said now, each with its row.
 export function useCounts() {
   const { held } = useFollowing();
+  const { work } = useScreen();
+  const { held: away } = useTaking();
+  const needs = useNeeding().held.flatMap(told => {
+    const found = needsIn(work).find(({ board, step }) => `${board}#${step.id}` === told.key);
+    return found ? [{ told, ...found }] : [];
+  });
   return [
     ...useWays().map(({ question }) => ({ name: nameOfCount(question), row: <AnswerRow question={question} /> })),
+    ...needs.map(({ told, board, step, whole }) => ({
+      name: nameOfTold(told),
+      row: (
+        <NeedCount
+          told={told}
+          id={step.id}
+          title={nameOf(step)}
+          by={step.by}
+          pop={whole ? { kind: 'step', board, id: step.id } : { kind: 'work', id: `${board}#${step.id}` }}
+        />
+      ),
+    })),
+    ...away.map(last => ({ name: nameOfAway(last), row: <AwayCount last={last} /> })),
     ...held.map(talk => ({ name: nameOfTalk(talk), row: <TalkCount talk={talk} /> })),
   ];
 }

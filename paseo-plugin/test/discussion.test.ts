@@ -3,12 +3,16 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
+import * as model from '../client/work/model.ts';
+import type { Said } from '../client/work/parts.tsx';
 import * as talking from '../client/work/talking.ts';
+import { sayIn } from '../client/work/words.ts';
 import { talksOf, type Asked } from '../server/discussion.ts';
-import { discussion, discussionRead } from '../shared/discussion.ts';
-import { compiled } from './compiled.ts';
+import * as away from '../shared/away.ts';
+import { discussion, discussionRead, type Talk } from '../shared/discussion.ts';
+import { compiled, partsOf } from './compiled.ts';
 import { endpoint, fleetTools, setEnv } from './fleet-harness.ts';
-import { at, damaged, projectWithBoard } from './work-harness.ts';
+import { at, damaged, projectWithBoard, workOf } from './work-harness.ts';
 
 const talk = (id: string, agent: string, more: object = {}) => ({
   ...{ id, agent, asked: at(0), sent: at(0), settled: at(1), said: `words of ${id}`, answer: `answer to ${id}` },
@@ -56,6 +60,34 @@ test('the search reads his words and the answer; what is left and the first day 
   assert.deepEqual([short.found, ids(short)], [2, ['b']]);
 });
 
+// The real row and the real page of a talk, in one language, with nothing of his sent after it.
+async function drawnIn(inChinese: boolean) {
+  const nothing = () => undefined;
+  const shared = {
+    ...{ react: { useState: (value: unknown) => [value, nothing] }, 'react/jsx-runtime': jsx },
+    ...{ './model.ts': model, './talking.ts': talking },
+    './parts.tsx': { Words: 'Words', useScreen: () => ({ colors: {}, say: sayIn(inChinese), work: workOf() }) },
+    './following.tsx': { useFollowing: () => ({ of: () => [], draftOf: () => '', askingOf: nothing }) },
+    './talk-count.tsx': { useTalkBack: nothing },
+    '../../shared/away.ts': away,
+    './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: nothing },
+    './taking.tsx': { useTaking: () => ({ of: nothing }) },
+    ...{ './frame.tsx': { PopView: 'PopView', besideOf: nothing }, './section.tsx': { Section: 'Section' } },
+  };
+  const page = (await compiled('talk.tsx', { ...shared, './talks.tsx': { useTalksBeside: () => [] } })) as {
+    TalkView: (props: { talk: Said }) => unknown;
+  };
+  const { TalkRow, useSaid: saidOf } = (await compiled('talks.tsx', { ...shared, './talk.tsx': page })) as {
+    TalkRow: (props: { talk: Said }) => { props: { bits: unknown[] } };
+    useSaid: () => (row: Talk) => Said;
+  };
+  const said = saidOf();
+  return {
+    firstBit: (row: Talk) => TalkRow({ talk: said(row) }).props.bits[0],
+    page: (row: Talk) => partsOf(page.TalkView({ talk: said(row) })),
+  };
+}
+
 test('a question that nobody saw arrive says so, and one that arrived says that it has no answer yet', async () => {
   const waits = { state: 'asking', settled: null, answer: null, via: 'board' };
   const read = talksOf(
@@ -68,18 +100,18 @@ test('a question that nobody saw arrive says so, and one that arrived says that 
     none,
   );
   assert.ok(read.why === null);
-  const { TalkState } = (await compiled('talk.tsx', {
-    'react/jsx-runtime': jsx,
-    './talking.ts': talking,
-    './following.tsx': { useFollowing: () => ({ of: () => [] }) },
-    './parts.tsx': { Words: 'Words', useScreen: () => ({ say: (word: string) => word }) },
-  })) as { TalkState: (props: { talk: object }) => { props: { children: string } } };
   const [unsure, arrived, answered] = read.rows;
-  assert.deepEqual(
-    [unsure, arrived].map(row => TalkState({ talk: row }).props.children),
-    ['unsureRow', 'talkAsking'],
-  );
   assert.equal(answered.state, 'answered');
+  for (const [inChinese, ...told] of [
+    [true, '不知道有沒有送到', '還沒回答', '回答了'],
+    [false, 'nobody knows whether it arrived', 'not answered yet', 'answered'],
+  ] as const) {
+    const { firstBit, page } = await drawnIn(inChinese);
+    assert.deepEqual([unsure, arrived, answered].map(firstBit), told, 'the row');
+    const onPage = [unsure, arrived, answered].map(row => page(row).filter(part => told.some(word => word === part)));
+    assert.deepEqual(onPage, [[told[0]], [told[1]], []], 'the page');
+    assert.ok(page(answered).includes('answer to answered'));
+  }
 });
 
 // A made-up project whose Follow-up record is `file`; null leaves it out.

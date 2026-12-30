@@ -4,25 +4,25 @@ import { Modal } from '@getpaseo/plugin/client/ui';
 import type { Question } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
 import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
-import { AskedListView } from './asked.tsx';
 import { MapView, OffView } from './everyone.tsx';
 import { FilesCarrier, FileView, useFiles } from './files.tsx';
 import { FollowingCarrier, useFollowing } from './following.tsx';
 import { FrameProvider } from './frame.tsx';
 import { HintSurface } from './hints.tsx';
-import { ActivitiesView, ActivityView, OutputsView } from './lists.tsx';
-import { askedName, everyUnit, nameOf, placed, stepAt } from './model.ts';
+import { ActivityView } from './lists.tsx';
+import { askedName, everyUnit, nameOf, placed, stepAt, type Found } from './model.ts';
+import { NeedingCarrier, useNeeding } from './needing.tsx';
 import { OutcomeView } from './outcome.tsx';
 import { ScreenProvider, Words, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
-import { WorksView } from './progress.tsx';
-import { isMoving, isOpen, isSettled } from './reach.ts';
-import { StepsView } from './purpose.tsx';
-import { AskedView } from './question.tsx';
+import { isHis, isMoving, isOpen, standingOf } from './reach.ts';
+import { AskedView, TakenView } from './question.tsx';
 import { KeptProvider, large, type Entry } from './stack.tsx';
 import { StepView } from './step.tsx';
+import { TakingCarrier, useIsTaken, useTaking } from './taking.tsx';
+import { AwayView } from './away.tsx';
 import { TalkView } from './talk.tsx';
 import { TalksView } from './talks.tsx';
-import { AsksView, RoundCarrier, useAsked, useRound } from './waiting-list.tsx';
+import { AsksView, RoundCarrier, useRound } from './waiting-list.tsx';
 import { WaitingView } from './waiting.tsx';
 import { asItIs, turnIn } from './whose.ts';
 import type { Word } from './words.ts';
@@ -40,7 +40,7 @@ function useFound() {
     // An answer he gives while this stands open shows how far it got, not the record of it.
     question: (old: Question) => {
       const row = asItIs(work, old);
-      const turn = turnIn(round, row.key, other => isSettled(reachOf(other).reach));
+      const turn = turnIn(round, row.key, other => !isHis(standingOf(other, reachOf(other))));
       return { row, turn, open: isOpen(row, reachOf(row).reach, !!turn) };
     },
   };
@@ -55,37 +55,39 @@ const brief = ({ id, name }: Names, length: number) => id ?? cut(name, length);
 export function useNames() {
   const { say, work } = useScreen();
   const found = useFound();
-  const { noted, told } = useAsked();
   const alone = (head: string): Names => ({ head, name: head, list: true });
   // What it is, with its number where it has one.
   const numbered = (word: Word, id?: string) => ({ head: id ? `${say(word)} · ${id}` : say(word), id });
   const waiting = (question: Question): Names => {
-    const { row, open } = found.question(question);
-    const name = askedName(row);
-    if (!open || !row.waits || told.has(row.key) || noted.has(row.key))
-      return { head: `${say('askedYou')} · ${row.id}`, name, id: row.id };
-    return { head: `${say('waiting')} · ${row.id}`, name, id: row.id };
+    const { row } = found.question(question);
+    return { ...numbered('lineQuestion', row.id), name: askedName(row) };
   };
+  const stepNames = ({ step, at }: Found): Names => ({
+    ...numbered(at.whole ? 'step' : 'piece', step.id),
+    name: nameOf(step),
+  });
+  const outcomeNames = ({ number, outcome }: NonNullable<ReturnType<typeof found.outcome>>): Names => ({
+    head: say('outcomeOf', { number, all: work.outcomes.length }),
+    name: nameOf(outcome),
+  });
   return (pop: Pop): Names | undefined => {
     switch (pop.kind) {
       case 'question':
         return waiting(pop.question);
       case 'step': {
         const step = found.step(pop.board, pop.id);
-        return step && { head: `${say('step')} · ${nameOf(step.at.row)}`, name: nameOf(step.step), id: step.step.id };
+        return step && stepNames(step);
       }
       case 'work': {
         const unit = found.unit(pop.id);
         if (!unit) return undefined;
-        // A step on a shared board has a number he knows it by; a whole purpose has none.
-        return { ...numbered('piece', unit.kind === 'lone' ? unit.row.id : undefined), name: nameOf(unit.row) };
+        // A piece of work without steps has a number he knows it by; one with steps has none.
+        const id = unit.kind === 'lone' ? unit.row.id : undefined;
+        return { ...numbered('piece', id ?? say('whole')), id, name: nameOf(unit.row) };
       }
-      case 'steps':
-        return found.unit(pop.id) && alone(say('stepsEvery'));
       case 'outcome': {
         const entry = found.outcome(pop.id);
-        const args = entry && { number: entry.number, all: work.outcomes.length };
-        return entry && { head: say('outcomeOf', args), name: nameOf(entry.outcome) };
+        return entry && outcomeNames(entry);
       }
       case 'talk':
         return { ...numbered('talkHead', pop.talk.id), name: pop.talk.said };
@@ -101,13 +103,10 @@ export function useNames() {
   };
 }
 const plain = {
-  activities: 'activity',
-  asked: 'asked',
+  away: 'awayList',
   map: 'map',
   off: 'off',
-  outputs: 'outputs',
   talks: 'tabTalks',
-  works: 'progress',
 } as const;
 
 // Once he looks at an answer that did not arrive, or may not have, no strip has to say so.
@@ -124,6 +123,8 @@ function useSeen(question: Question) {
 function QuestionView({ question, among }: { question: Question; among?: AskedOf }) {
   const { row, turn, open } = useFound().question(question);
   useSeen(row);
+  const taken = useIsTaken()(row);
+  if (taken && row.waits) return <TakenView question={row} />;
   return open ? <WaitingView question={row} /> : <AskedView question={row} turn={turn} among={among} />;
 }
 
@@ -134,13 +135,13 @@ function Shown({ pop }: { pop: Pop }) {
       return <QuestionView question={pop.question} among={pop.among} />;
     case 'step': {
       const step = found.step(pop.board, pop.id);
+      const alone = step && !step.at.whole && found.unit(step.at.id);
+      if (alone) return <WorkView whole={alone} />;
       return step && <StepView found={step} />;
     }
-    case 'work':
-    case 'steps': {
+    case 'work': {
       const unit = found.unit(pop.id);
-      if (pop.kind === 'steps') return unit?.kind === 'purpose' && <StepsView purpose={unit.row} />;
-      return unit && <WorkView whole={unit} />;
+      return unit && <WorkView whole={unit} steps={pop.steps} />;
     }
     case 'outcome': {
       const entry = found.outcome(pop.id);
@@ -159,14 +160,11 @@ function Shown({ pop }: { pop: Pop }) {
   }
 }
 const lists = {
-  activities: ActivitiesView,
-  asked: AskedListView,
   asks: AsksView,
+  away: AwayView,
   map: MapView,
   off: OffView,
-  outputs: OutputsView,
   talks: TalksView,
-  works: WorksView,
 };
 
 // On a phone Paseo draws a pop-up as a sheet of its own, outside the panel, so what the panel holds is handed over. A
@@ -176,14 +174,20 @@ function useCarried() {
   const files = useFiles();
   const answering = useAnswering();
   const following = useFollowing();
+  const needing = useNeeding();
+  const taking = useTaking();
   const round = useRound();
   return (inner: ReactNode) => (
     <ScreenProvider value={{ ...screen, wide: true, popped: true }}>
       <AnsweringCarrier value={answering}>
         <FollowingCarrier value={following}>
-          <RoundCarrier value={round}>
-            <FilesCarrier value={files}>{inner}</FilesCarrier>
-          </RoundCarrier>
+          <TakingCarrier value={taking}>
+            <NeedingCarrier value={needing}>
+              <RoundCarrier value={round}>
+                <FilesCarrier value={files}>{inner}</FilesCarrier>
+              </RoundCarrier>
+            </NeedingCarrier>
+          </TakingCarrier>
         </FollowingCarrier>
       </AnsweringCarrier>
     </ScreenProvider>
@@ -263,7 +267,7 @@ export function PopUp({
   stack: Entry[];
   turnTo: (pop: Pop) => void;
   back: () => void;
-  goOn: (pop: Pop | null) => void;
+  goOn: (pop: Pop | null, left: boolean) => void;
   keep: (name: string, value: unknown) => void;
   scrolled: RefObject<number>;
 }) {

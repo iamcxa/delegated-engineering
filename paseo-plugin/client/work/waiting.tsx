@@ -12,11 +12,13 @@ import { Asking, Background, Holds, QuestionQuiet } from './grounds.tsx';
 import { ago, answerText, calledOf, choiceOf, clock, inOwnWords, sayings, sending } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, softGround, useScreen, type Pop } from './parts.tsx';
-import { headOf, isAnswered, isHeard, isSettled, isUnknown, type Reach } from './reach.ts';
+import { headOf, isAnswered, isHeard, isHis, isListed, isUnknown, standingOf, type Reach } from './reach.ts';
 import { Small } from './rows.tsx';
 import { Section } from './section.tsx';
 import { useRound } from './waiting-list.tsx';
-import { nextIn, othersIn, turnIn } from './whose.ts';
+import { questionThing } from '../../shared/away.ts';
+import { useAwayTool } from './away.tsx';
+import { isGone, nextIn, othersIn, turnIn } from './whose.ts';
 import type { Word } from './words.ts';
 import { NotSaved, OwnBox } from './writing.tsx';
 
@@ -24,14 +26,19 @@ export const asPop = (question: Question): Pop => ({ kind: 'question', question 
 
 function useTurn(question: Question) {
   const reachOf = useReach();
-  return turnIn(useRound(), question.key, row => isSettled(reachOf(row).reach));
+  return turnIn(useRound(), question.key, row => !isHis(standingOf(row, reachOf(row))));
 }
-// After he sent one the next that still waits comes by itself; with none he is back where he came from.
+function useOthers(question: Question) {
+  const reachOf = useReach();
+  return othersIn(useRound(), question.key, row => isListed(standingOf(row, reachOf(row))));
+}
+// After he sent one the next of its group that he can answer comes by itself; with none he is back where he came from.
 function useGoOn(question: Question) {
   const goOnTo = useGoOnTo();
   const reachOf = useReach();
-  const next = nextIn(useRound(), question.key, row => isSettled(reachOf(row).reach));
-  return () => goOnTo(next ? asPop(next) : null);
+  const next = nextIn(useRound(), question.key, row => standingOf(row, reachOf(row)) !== 'open');
+  const others = useOthers(question);
+  return () => goOnTo(next ? asPop(next) : null, others);
 }
 
 // How it stands with what he sent, and what he can do about it.
@@ -334,18 +341,27 @@ function Sent({ question, given, reach }: { question: Question; given: Given; re
   );
 }
 
-// The way to all of them, unless he came from there: then the way back leads to it. Its number is that of the card, also
-// when the question he has open is not in it any more.
+// The way to all of them, unless he came from there: then the way back leads to it. Its number is that of the rows there.
 function ToList({ question }: { question: Question }) {
   const { open, say } = useScreen();
-  const { live } = useRound();
-  const reachOf = useReach();
+  const round = useRound();
   const fromList = useStoodOn() === 'asks';
-  const count = live.waits.filter(row => !isSettled(reachOf(row).reach)).length;
-  const word = count ? say('asksAll', { count }) : say('asksSee');
-  if (fromList || !othersIn(live, question.key)) return null;
+  const word = say('asksAll', { count: round.waits.length + round.others.length });
+  const others = useOthers(question);
+  if (fromList || !others) return null;
   const go = () => open({ kind: 'asks' });
   return <IconButton act="list" look="small" testID="work-turn-list" word={word} short={word} onPress={go} />;
+}
+
+// What it means to take a question away: who hears of it, and what waits for it.
+function useQuestionAway() {
+  const { say, work } = useScreen();
+  return (question: Question) => {
+    if (isGone(work, question)) return say('awayNobody');
+    const name = calledOf(work, question.by, say) ?? say('anAgent');
+    if (!question.holds?.length || !question.ticket) return say('awayQuestion', { name });
+    return say('awayQuestionHolds', { name, step: `${say('step')} ${question.ticket}` });
+  };
 }
 
 // A question he can answer, one at a time, in the order of the list; or one he answered, and how far that is.
@@ -356,6 +372,10 @@ export function WaitingView({ question }: { question: Question }) {
   const turn = useTurn(question);
   const { away, sent, shut } = standOf(question, lost, given, reach);
   const { go, ...button } = useSending(question, shut);
+  const { tool, box } = useAwayTool(questionThing(question), {
+    number: question.id,
+    first: useQuestionAway()(question),
+  });
   const when = (answered: boolean) => {
     const time = ago(question.asked, work.at, say);
     if (!answered || !given) return phone ? time : say('waited', { time });
@@ -366,7 +386,13 @@ export function WaitingView({ question }: { question: Question }) {
       title={question.title ?? question.question ?? question.id}
       under={<Asking question={question} />}
       quiet={<QuestionQuiet question={question} when={when(sent && reach !== 'nobody')} />}
-      tools={<ToList question={question} />}
+      tools={
+        <View style={{ flexDirection: 'row' }}>
+          <ToList question={question} />
+          {!sent && tool}
+        </View>
+      }
+      above={!sent && box}
       foot={{
         unit: 'unitQuestion',
         beside: turn && besideOf(turn.rows, turn.at, asPop),

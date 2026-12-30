@@ -1,7 +1,22 @@
-import type { Activity, Deliverable, Purpose, Question, Step, Work } from '../../shared/work.ts';
-import { everyUnit, isOver, lastOf, leftAlone, nameOf, recent, stepsIn, toldOnce, whoOf, type Unit } from './model.ts';
+import type { Activity, Deliverable, Question, Step, Work } from '../../shared/work.ts';
+import {
+  asTitled,
+  calledOf,
+  doneAt,
+  everyUnit,
+  isOver,
+  lastOf,
+  leftAlone,
+  nameOf,
+  recent,
+  sameDay,
+  stepsIn,
+  toldOnce,
+  type Unit,
+} from './model.ts';
 import type { Whose } from './whose.ts';
-import type { Word } from './words.ts';
+import { nameOfNeed, needOf } from '../../shared/need.ts';
+import type { Say, Word } from './words.ts';
 
 type Mine = Exclude<Whose, { kind: 'none' }>;
 // What the panel shows: one piece of work he opened, the work of the open agent, or everybody's. `missing`: the open
@@ -17,13 +32,11 @@ export function placeOf(work: Work, whose: Whose | undefined, off: boolean, open
   return { kind: 'all', missing: whose?.kind === 'none' && !off, back: mine };
 }
 
-// Whether a question belongs to what the panel shows.
+// Whether a question belongs to what the panel shows: that of an agent by who asked it, that of a piece of work by what it
+// is about.
 export function belongsTo(place: Place): (question: Question) => boolean {
   if (place.kind === 'all') return () => true;
-  if (place.kind === 'mine') {
-    const { id, hung } = place.whose;
-    return row => row.by === id || hung.has(row.key);
-  }
+  if (place.kind === 'mine') return row => row.by === place.whose.id;
   const { unit } = place;
   const hung = new Set(stepsIn(unit).flatMap(step => step.questions));
   const own = unit.kind === 'purpose' && unit.row.own_board;
@@ -47,8 +60,8 @@ export function courseOf(work: Work, place: Place) {
 
 type Told = { name: string; note?: Word; args?: Record<string, string> };
 // Whose work the filter names, and the line under it when that is not simply the open agent's own.
-export function namedOf(work: Work, whose: Mine): Told {
-  const name = whoOf(work, whose.id) ?? whose.name ?? '';
+export function namedOf(work: Work, whose: Mine, say: Say): Told {
+  const name = calledOf(work, whose.id, say) ?? (whose.name ? asTitled(whose.name, say) : say('anAgent'));
   if (whose.kind === 'above') return { name, note: 'filterAbove', args: { name } };
   const { units, over, signed } = whose;
   const all = [...units.map(unit => unit.id), ...over];
@@ -62,11 +75,20 @@ export function namedOf(work: Work, whose: Mine): Told {
 // `noting`: he pressed, and it is not known yet whether the host has his answer.
 // `announced`: silent, with an announced time still ahead. `paused`: it began, and waits for another step.
 export type State =
-  'moving' | 'announced' | 'paused' | 'stuck' | 'his' | 'noting' | 'told' | 'lost' | 'next' | 'old' | 'done';
+  | ('moving' | 'announced' | 'paused' | 'stuck' | 'his' | 'noting' | 'told' | 'lost' | 'next' | 'old' | 'done')
+  // It needs him and nobody asked him; or he told its agent to ask, and it has not yet.
+  | ('needs' | 'asking')
+  // He took away what it asked him, and its agent has not gone on yet.
+  | 'dropped';
 export type Piece = { unit: Unit; state: State; steps: Step[] };
 // The questions a step can wait for, by their keys: those without his answer, those of them whose asker is gone, those
 // he answered while the records still say that they wait, and those whose answer is still being noted.
-export type Asked = { asks: Set<string>; gone?: Set<string>; told?: Set<string>; noted?: Map<string, unknown> };
+export type Asked = { asks: Set<string>; gone?: Set<string>; told?: Set<string>; noted?: Map<string, unknown> } & {
+  // The needs he told an agent to ask him about, by name.
+  pressed?: Set<string>;
+  // The questions he took away.
+  dropped?: Set<string>;
+};
 const none = new Set<string>();
 // Steps that began nothing or paused, behind one that waits for his answer: his answer moves them too.
 function behindHim(open: Step[], asks: Set<string>) {
@@ -79,15 +101,32 @@ function behindHim(open: Step[], asks: Set<string>) {
     asked.includes(step) || (['queued', 'todo', 'paused'].includes(step.state) && leads(step, [step]));
 }
 // Of work that nothing but his answers moves: whether it waits for one, or how far those he gave are.
-function byHim(open: Step[], { asks, gone = none, noted }: Asked): State {
+function byHim(open: Step[], { asks, dropped = none, gone = none, noted }: Asked): State {
   const left = askedBy(open, asks);
   if (left.length) return left.every(key => gone.has(key)) ? 'lost' : 'his';
-  return open.some(step => step.questions.some(key => noted?.has(key))) ? 'noting' : 'told';
+  return open.some(step => step.questions.some(key => noted?.has(key)))
+    ? 'noting'
+    : askedBy(open, dropped).length
+      ? 'dropped'
+      : 'told';
+}
+const everyKeyOf = ({ asks, dropped = none, noted, told = none }: Asked) =>
+  new Set([...asks, ...told, ...dropped, ...(noted?.keys() ?? [])]);
+// Of work with a step that needs him while nobody has asked him.
+function byNeed(unit: Unit, open: Step[], asked: Asked): State | undefined {
+  const { asks, pressed = none } = asked;
+  const needs = open.flatMap(step => needOf(unit.row.board, step) ?? []);
+  if (needs.some(need => !pressed.has(nameOfNeed(need)))) return 'needs';
+  if (!needs.length || open.some(step => step.state === 'working' && !step.needs)) return undefined;
+  // What it has asked him already is his all the same.
+  return askedBy(open, asks).length ? byHim(open, asked) : 'asking';
 }
 function stateOf(work: Work, unit: Unit, asked: Asked): State {
   if (isOver(unit.state)) return 'done';
   const open = stepsIn(unit).filter(step => !isOver(step.state));
-  const his = behindHim(open, new Set([...asked.asks, ...(asked.told ?? []), ...(asked.noted?.keys() ?? [])]));
+  const need = byNeed(unit, open, asked);
+  if (need) return need;
+  const his = behindHim(open, everyKeyOf(asked));
   const rest = open.filter(step => !his(step));
   const has = (state: Step['state']) => rest.some(step => step.state === state);
   if (has('working')) return 'moving';
@@ -136,42 +175,32 @@ export const askedBy = (steps: Step[], asks: Set<string>) => [
   ...new Set(steps.flatMap(step => step.questions).filter(key => asks.has(key))),
 ];
 
-const pressing: State[] = ['stuck', 'moving', 'announced', 'paused', 'his', 'noting', 'told'];
+// The groups of the bar over the work, in its order. Those after `today` are all that is not over.
+export const bar = ['today', 'moving', 'his', 'waits', 'stuck'] as const;
+export type Stand = (typeof bar)[number];
+// Only where an agent is at it does work move: what is silent until a time it gave waits for that.
+const stands: Record<Exclude<State, 'done'>, Exclude<Stand, 'today'>> = {
+  ...({ moving: 'moving', stuck: 'stuck', his: 'his', lost: 'his', needs: 'his' } as const),
+  ...({ asking: 'waits', dropped: 'waits' } as const),
+  ...({ announced: 'waits', paused: 'waits', noting: 'waits', told: 'waits', next: 'waits', old: 'waits' } as const),
+};
+export function standOf(work: Work, { unit, state }: Piece): Stand | undefined {
+  if (state !== 'done') return stands[state];
+  const at = doneAt(unit);
+  return at && sameDay(at, work.at) ? 'today' : undefined;
+}
+const reading: Stand[] = ['his', 'stuck', 'moving', 'waits'];
 const holdsStuck = ({ steps }: Piece) => steps.some(step => step.state === 'stuck');
-// The work under way as he reads it: what is stuck first, then what moves with a stuck step in it, then the rest that
-// moves and what waits for him.
-export const underWayOf = (pieces: Piece[]) =>
-  pressing.flatMap(state =>
-    pieces
-      .filter(piece => piece.state === state)
-      .sort((a, b) => (state === 'moving' ? Number(holdsStuck(b)) - Number(holdsStuck(a)) : 0)),
-  );
-
-const others: State[] = [
-  'stuck',
-  'moving',
-  'announced',
-  'paused',
-  'his',
-  'noting',
-  'told',
-  'lost',
-  'next',
-  'old',
-  'done',
-];
-// How many of these are in which state, for the line that says what does not stand above it.
-export const countedBy = (pieces: Piece[]) =>
-  others.flatMap(state => {
-    const count = pieces.filter(piece => piece.state === state).length;
-    return count ? [{ state, count }] : [];
-  });
-
-// The first rows of a list, in its order. When anything runs, one of them does: what runs is seen without a press.
-export function firstOf<Kept>(rows: Kept[], count: number, runs: (row: Kept) => boolean): Kept[] {
-  const first = rows.slice(0, count);
-  const running = first.some(runs) ? undefined : rows.find(runs);
-  return running ? [...first.slice(0, -1), running] : first;
+// The work in the groups of the bar, and `open`: all that is not over, as he reads it. What is his comes first, then what
+// is stuck, then what moves, with a stuck step in it before the rest.
+export function groupedBy(work: Work, pieces: Piece[]) {
+  const groups = Object.fromEntries(
+    bar.map(name => [name, pieces.filter(piece => standOf(work, piece) === name)]),
+  ) as Record<Stand, Piece[]>;
+  // Nobody has asked him about these, so they say it first.
+  groups.his.sort((a, b) => Number(b.state === 'needs') - Number(a.state === 'needs'));
+  groups.moving.sort((a, b) => Number(holdsStuck(b)) - Number(holdsStuck(a)));
+  return { ...groups, open: reading.flatMap(name => groups[name]) };
 }
 
 // The steps of a piece of work as he reads them: what is stuck, what asks him, what moves, what has not begun, and what
@@ -190,28 +219,46 @@ export function inTurn(steps: Step[]) {
 // `past`: from a run of the board that is over. Each run counts from 1, so such a number needs its date.
 export type Row<Kept> = { row: Kept; board: string; of: string; past: boolean };
 type Made = { activity: Row<Activity>[]; outputs: Row<Deliverable>[] };
-// The activity and outputs of one piece of work, as its board holds them.
-const inPlace = ({ activity, outputs, board, id, finished }: Purpose) => ({
-  activity: activity.map(row => ({ row, board, of: id, past: !!finished })),
-  outputs: outputs.map(row => ({ row, board, of: id, past: !!finished })),
-});
-// What was done and made in what the panel shows: on the one piece of work, by the open agent, or by everybody.
-export function madeIn(work: Work, place: Place): Made {
+// Whether a step of a piece of work belongs to what the panel shows. One open piece of work is shown whole.
+function shownIn(place: Place) {
   const home = homeOf(place);
-  if (home) return inPlace(home);
-  const steps = place.kind === 'mine' ? place.whose.steps : [];
-  const mine = new Set(steps.map(({ board, id }) => `${board}#${id}`));
-  const units = everyUnit(work).filter(({ row }) => !row.same_as);
-  const all = place.kind === 'all';
-  const from = <Kept>(pick: (row: Unit['row'] | Step) => Kept[]): Row<Kept>[] =>
-    units.flatMap(unit => {
+  const mine = new Set(place.kind === 'mine' ? place.whose.steps.map(({ board, id }) => `${board}#${id}`) : []);
+  return ({ id, row }: Unit, step?: string | null) =>
+    place.kind !== 'mine' || id === home?.id || mine.has(`${row.board}#${step}`);
+}
+// What was done and made in what the panel shows; with an agent, also what it signed itself. One that nobody signed and
+// that names no step of the agent's stands with everybody's alone.
+export function madeIn(work: Work, place: Place): Made {
+  const units = place.kind === 'work' ? [place.unit] : everyUnit(work).filter(({ row }) => !row.same_as);
+  const has = shownIn(place);
+  const from = <Kept extends { by: string | null; ticket?: string | null }>(pick: (row: Unit['row']) => Kept[]) =>
+    units.flatMap((unit): Row<Kept>[] => {
       const { board, finished } = unit.row;
-      const rows = all
-        ? pick(unit.row)
-        : stepsIn(unit)
-            .filter(step => mine.has(`${board}#${step.id}`))
-            .flatMap(step => pick(step).map(row => ({ ticket: step.id, ...row })));
-      return rows.map(row => ({ row, board, of: unit.id, past: !!finished }));
+      const rows = pick(unit.row).map(row => (unit.kind === 'lone' ? { ticket: unit.row.id, ...row } : row));
+      return rows
+        .filter(({ by, ticket }) => has(unit, ticket) || (place.kind === 'mine' && by === place.whose.id))
+        .map(row => ({ row, board, of: unit.id, past: !!finished }));
     });
   return { activity: from(row => row.activity), outputs: from(row => row.outputs) };
+}
+
+// What a step came to, and when; `until`: when it came to the next thing, if it had begun. `first`: it was written down
+// then.
+export type Move = Step['line'][number] & { step: Step; unit: Unit; until?: string; first: boolean };
+export const movesOfStep = (unit: Unit, step: Step): Move[] => {
+  const began = !!(step.started ?? (step.state !== 'skipped' && step.ended));
+  return step.line.map((entry, at) => ({
+    ...{ ...entry, step, unit, first: !at },
+    until: began ? step.line[at + 1]?.at : undefined,
+  }));
+};
+// Every move of the steps that the panel shows.
+export function movesIn(work: Work, place: Place): Move[] {
+  const units = place.kind === 'work' ? [place.unit] : everyUnit(work).filter(({ row }) => !row.same_as);
+  const has = shownIn(place);
+  return units.flatMap(unit =>
+    stepsIn(unit)
+      .filter(({ id }) => has(unit, id))
+      .flatMap(step => movesOfStep(unit, step)),
+  );
 }
