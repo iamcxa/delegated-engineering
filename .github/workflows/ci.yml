@@ -187,7 +187,7 @@ jobs:
               bin/*|scripts/de_map.mjs|scripts/de_map.test.mjs|scripts/map_check.mjs) map=true ;;
               product-map/cli/*|product-map/lib/*) map=true; blueprint=true; panes=true ;;
               product-map/*) map=true; blueprint=true ;;
-              blueprint-plugin/*) panes=true ;;
+              blueprint-plugin/*|fleet-plugin/*) panes=true ;;
               paseo-plugin/*) plugin=true ;;
               workflow-core/*) plugin=true ;;
             esac
@@ -315,3 +315,6 @@ jobs:
           npm ci --prefix blueprint-plugin
           npm test --prefix blueprint-plugin
           npm run typecheck --prefix blueprint-plugin
+          npm ci --prefix fleet-plugin
+          npm test --prefix fleet-plugin
+          npm run typecheck --prefix fleet-plugin

@@ -1,0 +1,186 @@
+import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { AccessibilityInfo, Animated, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useRpc, type PluginClientContext, type PluginScreenProps, type PluginSidebarItemProps } from '@getpaseo/plugin/client';
+import { SidebarRow } from '@getpaseo/plugin/client/ui';
+import { inventory, type Row } from './shared/inventory.ts';
+
+function Entry({ openScreen }: PluginSidebarItemProps) {
+  return <SidebarRow icon="ListChecks" label="Fleet" onPress={() => openScreen({ screenId: 'fleet' })} />;
+}
+
+const actionLabel = { progress: '看問題', permission: '看權限', stuck: '開工作區' };
+const stateLabel = { progress: '有問題', permission: '要權限', stuck: '卡住' };
+
+function luminance(hex: string) {
+  if (!/^#[0-9a-f]{6}$/i.test(hex)) return NaN;
+  const channels = [1, 3, 5].map(start => {
+    const channel = parseInt(hex.slice(start, start + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function WaitingBorder({ color }: { color: string }) {
+  const [opacity] = useState(() => new Animated.Value(0.5));
+  useEffect(() => {
+    let mounted = true;
+    const animation = Animated.loop(Animated.sequence([
+      Animated.timing(opacity, { toValue: 1, duration: 2000, useNativeDriver: true }),
+      Animated.timing(opacity, { toValue: 0.5, duration: 2000, useNativeDriver: true }),
+    ]));
+    const update = (reduced: boolean) => {
+      if (!mounted) return;
+      if (reduced) {
+        animation.stop();
+        opacity.setValue(0.75);
+      } else {
+        animation.start();
+      }
+    };
+    void AccessibilityInfo.isReduceMotionEnabled().then(update).catch(() => {});
+    const preference = AccessibilityInfo.addEventListener('reduceMotionChanged', update);
+    return () => { mounted = false; animation.stop(); preference.remove(); };
+  }, [opacity]);
+  return <Animated.View pointerEvents="none" style={[
+    StyleSheet.absoluteFillObject, { opacity, borderColor: color, borderWidth: 1, borderRadius: 12 },
+  ]} />;
+}
+
+function elapsed(since: string | null) {
+  const minutes = since ? Math.floor((Date.now() - Date.parse(since)) / 60_000) : NaN;
+  if (!Number.isFinite(minutes)) return null;
+  if (minutes < 1) return '剛剛';
+  if (minutes < 60) return `${minutes} 分鐘前`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} 小時前`;
+  return `${Math.floor(minutes / 1440)} 天前`;
+}
+
+export default function contribute(client: PluginClientContext) {
+  function Screen({ theme, host, navigation, layout }: PluginScreenProps) {
+    const readInventory = useRpc(inventory);
+    const { width } = useWindowDimensions();
+    const compact = layout.compact || width < 600;
+    const { data, isFetching, isError, refetch } = useQuery({
+      queryKey: ['fleet', 'inventory', host.id],
+      queryFn: () => readInventory({}),
+      refetchInterval: 30_000,
+      retry: false,
+    });
+    const [failed, setFailed] = useState<string | null>(null);
+    const colors = theme.colors;
+    const light = theme.appearance === 'light';
+    const canvas = light ? colors.surface2 : colors.surface0;
+    const groupGround = light ? colors.surface0 : colors.surface1;
+    const cardGround = light ? colors.surface1 : colors.surface2;
+    const wait = '#bc815f';
+    const waitInk = light ? '#8a5231' : '#cf9674';
+    const body = { color: colors.foreground, fontSize: 14, lineHeight: 21 } as const;
+    const mutedOn = (ground: string) => {
+      const a = luminance(ground);
+      const b = luminance(colors.foregroundMuted);
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) >= 4.5
+        ? colors.foregroundMuted : colors.foreground;
+    };
+    const small = { color: mutedOn(cardGround), fontSize: 12, lineHeight: 18 } as const;
+    const heading = { color: colors.foreground, fontSize: 18, lineHeight: 28, fontWeight: '600' } as const;
+    const unread = isError ? ['Fleet 資料'] : (data?.unread ?? []);
+    const rows = isError ? [] : (data?.rows ?? []);
+    const waiting = rows.filter(row => row.target.kind !== 'stuck');
+    const stuck = rows.filter(row => row.target.kind === 'stuck');
+
+    function open(row: Row) {
+      if (!navigation) return;
+      const { target, serverId, workspaceId } = row;
+      try {
+        setFailed(null);
+        if (target.kind === 'permission') {
+          navigation.openAgent({ agentId: target.agentId, serverId });
+        } else {
+          if (target.kind === 'progress') {
+            const workspace = client.workspaceLayout(workspaceId);
+            workspace.open({ panelId: 'progress/progress' }, { placement: { type: 'explorer' } });
+            workspace.explorer.show();
+          }
+          navigation.openWorkspace({ workspaceId, serverId });
+        }
+      } catch {
+        setFailed(serverId + '/' + workspaceId);
+      }
+    }
+
+    function group(title: string, items: Row[], waits: boolean) {
+      const accent = waits ? waitInk : colors.statusDanger;
+      return <View style={{
+        flex: 1, minWidth: 0, padding: 12, gap: 8, borderWidth: 1, borderRadius: 12,
+        borderColor: colors.border, backgroundColor: groupGround,
+      }}>
+        {waits && items.length > 0 && <WaitingBorder color={wait} />}
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Text style={[body, { color: accent }]}>{waits ? '●' : '▲'}</Text>
+          <Text accessibilityRole="header" style={heading}>{title}</Text>
+          {data && !isError && <Text style={[small, {
+            minWidth: 24, lineHeight: 24, textAlign: 'center', borderRadius: 12,
+            backgroundColor: waits ? wait : colors.surface1, color: waits ? '#1b1410' : colors.foreground,
+          }]}>{items.length}</Text>}
+        </View>
+        {!items.length && <Text style={[small, { color: mutedOn(groupGround), paddingVertical: 12 }]}>
+          {unread.length ? '有資料未讀取' : !data ? '讀取中…' : waits ? '目前沒有工作區等你' : '目前沒有工作區卡住'}
+        </Text>}
+        {items.map((row, index) => {
+          const key = row.serverId + '/' + row.workspaceId;
+          const unverified = row.remote || !navigation || (compact && row.target.kind === 'progress');
+          const filled = waits && index === 0 && !unverified;
+          const label = actionLabel[row.target.kind];
+          return <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${label}，${row.workspace}`}
+            disabled={!navigation} onPress={() => open(row)}
+            style={({ pressed }) => ({
+              flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56,
+              paddingVertical: 12, paddingHorizontal: 12, borderWidth: 1, borderRadius: 8,
+              borderColor: colors.border, backgroundColor: cardGround,
+              opacity: pressed ? 0.85 : 1,
+            })}>
+            <Text style={[body, { color: accent, width: compact ? 12 : 48 }]}>{waits ? '●' : '▲'}</Text>
+            <View style={{ minWidth: 0, flex: 1 }}>
+              <Text numberOfLines={1} style={[body, { fontWeight: '600' }]}>{row.workspace}</Text>
+              <Text numberOfLines={compact ? 1 : 2} style={small}>
+                {[stateLabel[row.target.kind], row.title, row.project, row.machine, elapsed(row.since)].filter(Boolean).join(' · ')}
+              </Text>
+            </View>
+            <View style={{ alignItems: 'center', maxWidth: 128 }}>
+              <Text style={[body, {
+                paddingHorizontal: 12, lineHeight: compact ? 44 : 32, borderRadius: 8,
+                backgroundColor: filled ? wait : unverified ? 'transparent' : groupGround,
+                color: filled ? '#1b1410' : unverified ? mutedOn(cardGround) : colors.foreground,
+              }]}>{'↗ ' + label}</Text>
+              {unverified && <Text style={small}>還沒試過能不能開</Text>}
+              {key === failed && <Text style={small}>打不開</Text>}
+            </View>
+          </Pressable>;
+        })}
+      </View>;
+    }
+
+    return <ScrollView style={{ flex: 1, backgroundColor: canvas }}
+      contentContainerStyle={{ padding: compact ? 12 : 24, gap: 16 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
+        paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        <Text accessibilityRole="header" style={heading}>Fleet</Text>
+        <Pressable accessibilityRole="button" disabled={isFetching} onPress={() => void refetch()}>
+          <Text style={[small, { color: mutedOn(canvas), lineHeight: compact ? 44 : 32 }]}>{isFetching ? '讀取中…' : '重新讀取'}</Text>
+        </Pressable>
+      </View>
+      <View style={{ flexDirection: compact ? 'column' : 'row', gap: 16 }}>
+        {group('等你', waiting, true)}
+        {group('卡住', stuck, false)}
+      </View>
+      <Text style={[small, { color: mutedOn(canvas) }]}>
+        其他機器只讀取權限請求。{unread.length ? ' 未讀取：' + unread.join('、') : ''}
+      </Text>
+    </ScrollView>;
+  }
+
+  const removeScreen = client.addScreen({ id: 'fleet', title: 'Fleet', Component: Screen });
+  const removeEntry = client.addSidebarHeaderItem({ id: 'fleet', title: 'Fleet', Component: Entry });
+  return () => { removeEntry(); removeScreen(); };
+}
