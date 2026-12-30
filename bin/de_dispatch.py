@@ -54,7 +54,7 @@ def effective_level(level: Level, role: Role, cost: Cost, small_fix: bool = Fals
     if level == 'simple' or role == 'verify':
         return level
     if role in ('build', 'test'):
-        return 'medium' if small_fix or cost == 'low' else level
+        return 'meduim' if small_fix or cost == 'low' else level
     return LEVELS[LEVELS.index(level) - 1] if cost == 'low' else level
 
 
