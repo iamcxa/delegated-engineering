@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
 import * as model from '../client/work/model.ts';
 import * as reaches from '../client/work/reach.ts';
-import * as away from '../shared/away.ts';
+import { pieceOf, questionThing } from '../shared/away.ts';
 import * as view from '../client/work/view.ts';
 import type { Place } from '../client/work/view.ts';
 import * as whose from '../client/work/whose.ts';
@@ -101,7 +101,7 @@ async function rowsOf(
       CopyButton: nothing,
     },
     './frame.tsx': {
-      ...{ PopView: 'PopView', useTurnTo: nothing, useShow: nothing, useStoodOn: nothing },
+      ...{ PopView: 'PopView', useShow: nothing, useStoodOn: nothing },
       useGoOnTo: () => (pop: { question: Question } | null) => went.push(pop?.question.id),
       besideOf: (rows: Question[]) => {
         beside = rows.map(({ id }) => id);
@@ -129,7 +129,7 @@ async function rowsOf(
       useTaking: () => ({ of: nothing }),
       useIsTaken: () => (question: Question) => taken.has(question.id),
     },
-    '../../shared/away.ts': away,
+    '../../shared/away.ts': { pieceOf, questionThing },
     './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
     './pieces.ts': { usePieces: () => ({ his: [] }) },
     './stuck.tsx': {

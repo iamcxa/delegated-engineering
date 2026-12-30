@@ -1,7 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {batch} from '../writer/actions.mjs';
-import {problems} from '../writer/problems.mjs';
+import {batch, problems} from '../writer/actions.mjs';
 
 const path='docs/demo/README.md', other='docs/other/README.md';
 const edit=(pages,...actions)=>batch({pages,actions:actions.map(a=>({workflow:'demo',...a}))}).pages;

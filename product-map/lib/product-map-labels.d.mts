@@ -1,7 +1,5 @@
 export type ProductMapLocale = 'zh-TW' | 'en'
 
-export const SUPPORTED_LOCALES: readonly ProductMapLocale[]
-
 export const LANGUAGE_OPTIONS: readonly { readonly locale: 'zh-tw' | 'en'; readonly label: string }[]
 
 export const LABELS: Record<string, Record<ProductMapLocale, string>>

@@ -4,12 +4,12 @@ import * as jsx from 'react/jsx-runtime';
 import type { Box } from '../client/work/answering.tsx';
 import * as model from '../client/work/model.ts';
 import * as reaches from '../client/work/reach.ts';
-import * as talking from '../client/work/talking.ts';
+import { newestOf, nextMove } from '../client/work/talking.ts';
 import * as whose from '../client/work/whose.ts';
 import * as shapes from '../shared/answer.ts';
 import type { Given } from '../shared/answer.ts';
 import type { Question } from '../shared/work.ts';
-import * as away from '../shared/away.ts';
+import { pieceOf, questionThing, talkThing } from '../shared/away.ts';
 import { compiled, partsOf } from './compiled.ts';
 import { agent, at, question, workOf } from './work-harness.ts';
 
@@ -218,7 +218,7 @@ async function popUpOf(
     ...{ './options.tsx': { Options: nothing } },
     './grounds.tsx': { Asking: nothing, Background: nothing, Holds: nothing, QuestionQuiet: nothing },
     ...{ './earlier.tsx': { Earlier: nothing } },
-    '../../shared/away.ts': away,
+    '../../shared/away.ts': { pieceOf, questionThing, talkThing },
     './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
     './waiting-list.tsx': {
       useAsker: () => () => 'agent',
@@ -581,7 +581,7 @@ test('after he sent an answer the next question comes by itself, and with none l
         ...{ PopView: 'PopView', besideOf: nothing, useStoodOn: nothing },
         useGoOnTo: () => (pop: unknown) => opened.push(pop),
       },
-      '../../shared/away.ts': away,
+      '../../shared/away.ts': { pieceOf, questionThing, talkThing },
       './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
       './waiting-list.tsx': {
         useAsker: () => () => 'agent',
@@ -632,7 +632,7 @@ test('the next question is the first that still waits by the newest read, in the
         useGoOnTo: () => (pop: { question: Question } | null) => pop && opened.push(pop),
       },
       './counting.tsx': { useWays: () => [] },
-      '../../shared/away.ts': away,
+      '../../shared/away.ts': { pieceOf, questionThing, talkThing },
       './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
       './taking.tsx': { useIsTaken: () => () => false },
     };
@@ -688,8 +688,8 @@ async function talkWith(row?: Row, asking?: Row) {
   const talk = { kind: 'talk', key: 'k', agent, name: 'agent', said: 'Which red?', answer: 'Dark', at: at(0) };
   const { TalkView } = (await compiled('talk.tsx', {
     react: { useState: (value: unknown) => [value, nothing] },
-    ...{ 'react/jsx-runtime': jsx, './model.ts': model, './talking.ts': talking },
-    '../../shared/away.ts': away,
+    ...{ 'react/jsx-runtime': jsx, './model.ts': model, './talking.ts': { newestOf, nextMove } },
+    '../../shared/away.ts': { pieceOf, questionThing, talkThing },
     './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
     './parts.tsx': {
       Words: 'Words',

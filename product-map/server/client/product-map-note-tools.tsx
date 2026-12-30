@@ -64,8 +64,6 @@ export function readBatchSettings(editor: Editor): BatchSettings | undefined {
  return meta?.productMap?.batch_settings ?? meta?.productMap?.cycle_settings
 }
 
-export const readCycleSettings = readBatchSettings
-
 function readDependencies(editor: Editor): { blocker: string; blocked: string }[] {
  const meta = editor.getDocumentSettings().meta as { productMap?: { dependencies?: { blocker: string; blocked: string }[] } } | undefined
  return meta?.productMap?.dependencies ?? []

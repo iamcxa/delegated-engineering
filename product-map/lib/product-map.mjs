@@ -80,8 +80,6 @@ export function validateBatchSettings(settings) {
   }
 }
 
-export const validateCycleSettings = validateBatchSettings
-
 function validatePlan(plan, cardType) {
   const normalizedType = normalizeCardType(cardType)
   if (!plan || typeof plan !== 'object' || Array.isArray(plan)) {
@@ -210,17 +208,6 @@ export function normalizeRanks(model) {
   }
   model.placements = nextPlacements
   return model
-}
-
-export function descendantCount(children, cardId) {
-  const seen = new Set()
-  const queue = [...(children.get(cardId) ?? [])]
-  for (const id of queue) {
-    if (id === cardId || seen.has(id)) continue
-    seen.add(id)
-    for (const next of children.get(id) ?? []) queue.push(next)
-  }
-  return seen.size
 }
 
 export function cardWorkloadInfo(cards, children, types, cardId) {
@@ -553,8 +540,6 @@ export function setBetParent(model, betId, outcomeIdArg, linked) {
   validateProductMap(model)
   return { changed: true }
 }
-
-export const setProjectParent = setBetParent
 
 function layoutMilestoneSlots(boardCard, ordered, cards, types, space) {
   const milestones = boardCard?.milestones ?? []

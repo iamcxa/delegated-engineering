@@ -1,7 +1,7 @@
-import * as scope from '../client/scope.ts';
+import { defaultScope } from '../client/scope.ts';
 
 export const legacyScope = {
-  ...scope,
+  defaultScope,
   scheduleScope: () => ({ looking: false, failed: 0, inScope: () => true }),
   scheduleInScope: () => true,
   agentLookup: () => ({ state: 'found', workspaceId: 'none', archived: false }),

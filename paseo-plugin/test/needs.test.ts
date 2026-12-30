@@ -9,8 +9,17 @@ import { groupedBy, piecesOf } from '../client/work/view.ts';
 import { Tellings, sendTelling, stepInNeed } from '../server/needs.ts';
 import type { Paseo } from '../server/send-answer.ts';
 import { holdFor } from '../shared/answer.ts';
-import * as shapes from '../shared/need.ts';
-import { askMeText, nameOfNeed, type Told } from '../shared/need.ts';
+import {
+  askMeText,
+  nameOfNeed,
+  needBack,
+  needLook,
+  needOf,
+  needRead,
+  needTell,
+  workspaceOf,
+  type Told,
+} from '../shared/need.ts';
 import { compiled } from './compiled.ts';
 import { agent, at, loneOf, purposeOf, stepOf, workOf, workspace } from './work-harness.ts';
 
@@ -160,13 +169,13 @@ async function partOf(state?: Told['state'], away = false) {
     'react/jsx-runtime': jsx,
     '@tanstack/react-query': { useQuery: () => ({ data: { rows, now: 0 } }), useQueryClient: () => ({}) },
     '@getpaseo/plugin/client': { useRpc: () => () => {} },
-    '../../shared/need.ts': shapes,
+    '../../shared/need.ts': { askMeText, nameOfNeed, needBack, needLook, needOf, needRead, needTell, workspaceOf },
     './answering.tsx': { leftBy: () => 1, usePresses: () => ({ goingOf: () => undefined, lostOf: () => false }) },
     './parts.tsx': { useScreen: () => screen },
   })) as { NeedingProvider: (props: object) => { props: { value: object } }; useNeeding: () => object };
   const needing = NeedingProvider({ children: null }).props.value;
   const { NeedPart } = (await compiled('need.tsx', {
-    ...{ 'react/jsx-runtime': jsx, 'react-native': { View: 'View' }, '../../shared/need.ts': shapes },
+    ...{ 'react/jsx-runtime': jsx, 'react-native': { View: 'View' }, '../../shared/need.ts': { nameOfNeed } },
     ...{ './model.ts': model, './needing.tsx': { useNeeding }, './counting.tsx': { Counting: 'Counting' } },
     './acts.tsx': { IconButton: () => 'button' },
     './parts.tsx': { Words: 'Words', useScreen: () => screen },

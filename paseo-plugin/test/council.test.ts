@@ -70,7 +70,7 @@ async function councilHistory(t: TestContext) {
 }
 
 async function councilScreen(data: unknown) {
-  const filename = fileURLToPath(new URL('../client/council.tsx', import.meta.url));
+  const filename = join(import.meta.dirname, '../client/council.tsx');
   const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
     fileName: filename,
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
