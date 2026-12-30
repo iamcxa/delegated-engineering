@@ -172,6 +172,8 @@ def read_events(path):
 
 class Run:
     def __init__(self, event):
+        self.by = event.get("by")
+        self.moved = when(event["ts"])
         self.title, self.started, self.finished = event.get("title"), event["ts"], None
         self.tickets, self.stuck, self.activity, self.outputs, self.now, self.last = {}, {}, {}, {}, None, event["ts"]
         self.starter = event.get("by") if event["type"] == "run.start" else None
@@ -235,6 +237,7 @@ class Told:
     number was given back in this run."""
 
     def __init__(self):
+        self.releases = {}  # First event ending a wait, keyed by number and time asked.
         self.runs, self.questions, self.lost, self.closed, self.freed = [], {}, {}, {}, {}
 
     def lose(self, asked, why):
@@ -246,12 +249,20 @@ class Told:
     def settle(self, event):
         """What an event says of the questions that are lost: it asks one anew or ends it, or a new run ends them all."""
         kind, asked = event["type"], event.get("id")
+        if kind in ("run.start", "run.finish") and self.runs:
+            reason = "run_replaced" if kind == "run.start" else "run_finished"
+            for number, q in self.questions.items():
+                if q["run"] is self.runs[-1]:
+                    self.releases.setdefault((number, q["ts"]), (event["ts"], reason))
         if kind == "run.start":
             self.lost.clear()
             self.freed.clear()
         elif kind in ("question.ask", "question.answer", "question.remove"):
             self.lost.pop(asked, None)
             known = self.questions.get(asked)
+            if known:
+                reason = {"question.ask": "replaced", "question.remove": "removed", "question.answer": "answered"}[kind]
+                self.releases.setdefault((asked, known["ts"]), (event["ts"], reason))
             if kind == "question.ask":
                 self.closed.pop(asked, None)
             elif kind == "question.remove":
@@ -296,24 +307,30 @@ class Told:
                 run.tickets[about]["settled"].add(event["id"])
         elif things and event["id"] in things:
             known = things[event["id"]]
-            if kind == "ticket.update":
-                run.update_ticket(known, event, still_open)
-            elif kind == "activity.update":
-                things[event["id"]] = {**known, "text": event.get("text"), "by": event.get("by")}
-            elif kind == "question.answer":
-                known["answer"] = answer_in(event)
-            else:
-                known.update({key: event[key] for key in ("question", "background", "recommend") if key in event})
-                known["files"] = [*(known.get("files") or []), *(event.get("files") or [])]
+            self.update(run, kind, things, known, event, still_open)
         if elsewhere:
             return
         # Only now: a line that was refused above is no sign of life.
         run.last = event["ts"]
+        run.moved = max(run.moved, when(run.last))
         if about and event.get("by"):  # what nobody signs is an alarm, not a word about the work
             news = next((event.get(key) for key in ("note", "text", "detail", "stage", "title") if event.get(key)), None)
             run.words[about] = event["ts"], event["by"], news
         if event.get("by"):
             run.signers[event["by"]] = run.signers.get(event["by"]) or bool(about)
+
+    def update(self, run, kind, things, known, event, still_open):
+        if kind == "ticket.update":
+            run.update_ticket(known, event, still_open)
+        elif kind == "activity.update":
+            things[event["id"]] = {**known, "text": event.get("text"), "by": event.get("by")}
+        elif kind == "question.answer":
+            known["answer"] = answer_in(event)
+            # Later edits change the displayed question but cannot change what this answer addressed.
+            known["at_answer"] = {key: known.get(key) for key in ("title", "question", "options")}
+        else:
+            known.update({key: event[key] for key in ("question", "background", "recommend") if key in event})
+            known["files"] = [*(known.get("files") or []), *(event.get("files") or [])]
 
 
 def card_of(ticket, cards):

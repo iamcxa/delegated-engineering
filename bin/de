@@ -20,6 +20,7 @@ from de_learn import learn
 from de_bp import run_blueprint
 from de_check_map import check_map
 from de_progress import progress
+from de_piece import command as piece
 from de_watch import command as fleet
 from de_map_sync import map_sync
 from de_setup_blueprint import setup_blueprint
@@ -74,6 +75,7 @@ SUBCOMMANDS = {
     ("design", "look"): look,
     ("bp",): run_blueprint,
     ("progress",): progress,
+    ("piece",): piece,
     ("fleet",): fleet,
     ("blueprint", "sync"): map_sync,
     ("setup", "blueprint"): setup_blueprint,

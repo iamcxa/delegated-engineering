@@ -194,6 +194,8 @@ The session-start learning check reports missing learning evidence. Proposal dec
 
 ## Checks
 
+The command tests include `python3 -B -m unittest scripts.test_de_piece`. They run two writers against a private register with a simulated agent list and check the Fleet view against the same record. Cases cover one-use questions as worded at answer time, waits released by a run ending, links made after work starts, quiet runs, worker attribution before transfer, recovery after an owner closes and dependency cycles. They distinguish skipped Progress lines from loss of a whole board or folder and from register failures.
+
 Run from the repository root. Each command runs a program or tests and passes on exit status 0. A test command also prints `Ran N tests` and `OK`; with `-k` it would print `Ran 0 tests` if a name matched nothing, so read the count.
 
 1. `python3 -B -m unittest scripts.test_close_cleanup -k test_a_task_still_before_learn_keeps_everything -k test_a_branch_another_open_task_names_is_kept_and_named -k test_the_remote_is_never_written_in_either_mode -k test_the_trunk_is_never_removed -k test_agents_of_the_task_are_named_and_never_archived` prints `Ran 5 tests`, `OK`.

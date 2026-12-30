@@ -298,6 +298,41 @@ Writes `<project>/docs/<w>/README.md` for `plan`, `dev`, `review`, `council` and
 
 Holds (`scripts.test_de_pages`): the settings written from the pages, a second run changes nothing, a hand edit or an older release's page is overwritten, backed up byte for byte and named with its first differing line, an unchanged page makes no backup, a backup stays out of `git status` and `git add -A` while the pages show as modified, the commit line ends a run that wrote and not one that did not, a new release replaces a page and keeps the settings, unreadable input writes nothing, a link out of the project and a backup folder or `.gitignore` that is a link are not followed, and `spacedock status` reads each generated page (skipped where `spacedock` is not installed).
 
+### `de piece <verb> ... [--json]`
+
+Run `de piece --help` for examples. Every operation except help needs the caller's full `PASEO_AGENT_ID`. Reads and changes use `paseo ls -g --background -a --json` to trace parent links, including those of archived workers. A child works under the owner until given a piece by hand-over. Background jobs and workers occupy the owner's existing place.
+
+| Command after `de piece` | Result |
+| --- | --- |
+| `list [--all]` | Text lists the caller's pieces. Use `--all` for all owners and unassigned work. JSON always gives the host view. |
+| `add "Title" [--link BOARD[#TICKET]]` | Assign a lasting P id to the caller and queue it last. The optional link takes the current run. Use the legacy identifier from `list --all`. Existing running work stays running. |
+| `link ID BOARD[#TICKET]` | Attach the current run to an existing unfinished piece you own. A later run can replace a finished or superseded link. An active link keeps a running piece running and can promote a queued one when the work already runs. It cannot bypass a wait, pause or the limit. |
+| `start ID`, `start ID --swap OTHER`, `start ID --allow Qn` | Start queued work. Swap returns one running piece to the front of the queue. A third requires an unused answered question naming this piece. |
+| `wait ID TARGET` | Stop a running piece until an open question is answered, removed or replaced, its run ends or is replaced, another owner's unfinished P id finishes, or a future local date arrives. Use `BOARD#Qn`, `P7` or `YYYY-MM-DD`. |
+| `pause ID YYYY-MM-DD Qn` | Cite an answered question to pause running or queued work until a future local day. |
+| `first ID Qn` | Cite an answered question to put queued work first among running pieces. With two running, the last goes to the front of the queue. |
+| `request ID` | Watch records one hand-over request per piece until transfer. It accepts a queued piece or any unfinished piece of a closed owner. |
+| `hand ID AGENT` | Transfer to another open agent. A running piece keeps running. Use `all` for all unfinished registered pieces in one act. A transfer that would exceed the recipient's limit or create a wait on the same owner is refused. |
+| `take ID` | After a Watch request, an open ancestor or descendant can take one unfinished piece from a closed or archived owner. The same capacity and dependency checks apply. |
+| `done ID` | Finish the registered piece. |
+
+The running limit is two per owner across all workspaces. Unregistered running work counts only if its run had activity in the last 24 hours. Older running rows stay visible with `quiet: true` and occupy no place. Registered running pieces always count. Use `de piece link ID BOARD[#TICKET]` if the same work appears twice. Linking a quiet run to a queued piece requires room to run.
+
+A swap needs a registered P id. When old work puts an owner over the limit, close it in Progress or bring it in explicitly and finish enough pieces to get below two. Each signer is traced to its owner first. Work signed by several workers of one owner counts once. A transfer checks the worker tree as it will stand after the transfer. Work with conflicting or no known owners is visible and unassigned. A wait cannot close a cycle of dependencies. An expired pause or satisfied wait returns to the front of the queue on read. Starting still requires a command.
+
+Replace `Qn` with a Progress question number. If the number occurs on multiple boards, use `boards.questions[].key` from `de fleet progress --json`. For `start --allow`, `first` and `pause`, the owner, its ancestor or its descendant must have asked the question. The title, question or options must name the P id when answered. A later edit cannot add it. Sentence punctuation is fine. Longer identifiers such as `P3-4`, `P3.1` and `P3/P4` do not name `P3`. Each answered question can be cited only once across those three commands. A No is not detected. The agent must read the answer and act only on consent. The number stays visible. Watch uses the person marker in [ADR 0041](../adr/0041-a-host-register-for-pieces-of-work.md) for `first ID` without a question and for `request ID`. No command sends a message or changes Progress.
+
+Success exits 0. A refusal or usage error exits 1. An incomplete register read, agent lookup failure or write failure exits 2. A failed sync may have left the act on disk. Check the list before retrying. For register damage, stop writers, back up the file privately and restore a verified complete record. A sandboxed agent requests host approval for that command alone. JSON refusals have `error`. A partial list has `failed` with the reason. The register is private to the home. See ADR 0041 for recovery.
+
+The success JSON is also the top-level `register` in Fleet's full and boards reads. It holds `pieces`, the latest 200 recognized `events` in file order, `cut` indicating omitted history, `failed` for incomplete reads, and `warnings` for unreadable Progress data or conflicting activity. Warnings also go to stderr. A skipped line alone does not block changes. If a whole Progress file or folder is unreadable, restore read access to the reported path before using `start` or increasing any owner's running count. You can still queue work, wait, pause, finish and link without increasing the count. Missing evidence can still prevent a specific link or question lookup. Each piece has `id`, `title`, `owner`, `place` (doing, next, waiting, paused or done), one-based `order` within that owner's place, `at` with offset, and `legacy`. Use the local date of a done row for today's completions. The following fields can be null.
+
+- `link` gives `board`, `run` (the time in `boards.starts`) and optional `ticket`. Matching purposes or steps and lone tickets carry `piece_id` in the Fleet JSON.
+- `wait` gives `question` and `asked`, `piece` or `day`. A pause uses `until` and `agreed`. A third start uses `allowed`. Approval values are board-qualified question keys.
+- `released` gives `question`, `asked` and `reason` (`answered`, `removed`, `replaced`, `run_finished` or `run_replaced`) on return from a question wait. It is derived on read.
+- `requested` gives `at` and `to` for the outstanding request. A successful `take` appears in events as `hand` with the receiving agent in `by` and `to`.
+
+Holds: `python3 -B -m unittest scripts.test_de_piece` exercises ownership, refusals, simultaneous starts, links and replay in temporary homes.
+
 ### `de fleet status [--json] [--only <section>] [--root <path>]`
 
 Reads the watcher's fleet and prints it, and writes nothing; the watcher's log is collected into `failed`. It reads the fixed folders `~/.config/delegated-engineering/watcher` and `~/.local/state/delegated-engineering/watcher` unless `WATCHER_CONFIG_DIR` or `WATCHER_INSTALL_STATE` is set. `--json` prints `{projects, tick, schedules, failed}`; otherwise a text rendering. Exit 0; 2 for any other argument, an `--only` value outside the five sections, or a `--root` that is not an absolute path of a folder.
@@ -321,6 +356,7 @@ The plain print is an overview for a person: without `--only` it names each purp
 - `root`, and `at`, the time of the read.
 - `boards`, or `null` with `--only work`: `purposes` with their `steps`, `activity` and `outputs`; `tickets` without recorded steps; `questions` with their `options` and `answer`; by agent ID, `agents`, every open agent, and `people`, those of them that a row of a board names; and `agents_read`, which says whether the list of open agents was read whole. Only then is an agent that is not in `agents` known to be gone. That one is not in `people` says nothing about that. `runs` gives for each board that was read, by its name, the time before which no question asked there can wait any more: when its run began, or ended. `closed` lists the questions that the record answers or takes back while no usable line asks them, and `answered` gives by the same key the answer of each that got one, with `since`: a board may give a number again, so that answer belongs only to a question that was asked at or after `since` and not after the answer. Where no line tells since when, the answer is left out.
 - `outcomes` of the map with their `bets` and `pieces`, and `loose`, unfinished cards that name no map card. Both are `null` with `--only boards`, which skips the cards' history.
+- `register`, the host-wide view described under `de piece`, omitted with `--only work`.
 - `names`, from the files `bin/de_fleet_says.py` describes.
 - `failed`, lines of text on what could not be read. A question whose line cannot be used, and that nothing later in the record settles, has a line of its own that begins `<folder>, <workspace>, <Q id>: `, when the line still says its ID and an earlier line that could be used told of that workspace. Any other line is counted under its folder alone.
 - `sources`, the paths whose change can change this print, also those where nothing is yet. While the size and the time of each stay the same, only the open agents, the files that a record names and the passing of time can bring another print.
