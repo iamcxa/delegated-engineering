@@ -7,87 +7,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from functools import lru_cache
 from pathlib import Path
 
-GUIDE = """Before you draw a screen, write story.md. The first thing you show is one person
-finishing one real task, in three to five steps the reader can click through.
-Never the whole screen at once.
-
-Write these lines, nothing else. Answer each from what you were given or
-read; write `unknown` and what you would ask, never an invention.
-
-Settle the Goal first: find where he said why and copy his words. The story shows
-that being met: it is the largest thing in step 1, and the last step leaves the
-person with it. What is easy to act out, like pressing a button, is a step on
-the way unless he said it is why.
-
-Who: <one person and their role>
-Goal: <what they want done> | <his words on why he wants this screen> | <where they are recorded>
-Problem: <what really happened, with its date and where it is recorded>
-Ends when: <what can be seen on the screen when it is done>
-Step 1: <what they see> -> <the one thing they press or type> -> <what changes>
-Step 2: ...
-Must know: <person> | <step n: question it answers unpressed> | <the right answer>
-Must know: ...          (every kind of person; written before anyone reads)
-Already there: <one thing the screen does today> -> <step n | the place that opens it>
-Already there: ...              (one for each; `none` for a new screen)
-Asked before: <what he already said about screens like this> | <where it is recorded> -> <step n | the place that shows it | does not apply: why>
-Asked before: ...               (`none | <what you searched>` when there is nothing)
-
-Where he said it before: the card or plan this screen belongs to, and the cards
-and plans of screens beside it (docs/*/.spacedock-state, search the screen's name
-and its parts); docs/ia/README.md and docs/reference/components/; comments.json
-under design/; the project's practice lines; docs/adr/. A rule he gave for one
-screen counts for the next one like it.
-
-Then run `de design story story.md` until it says `ok`, then `de design draw`.
-"""
-
-DRAW = """2 of 3, the drawing. Draw story.md as index.html beside it, in one go: one
-self-contained file (no network), real size, clickable. When the screen exists,
-begin from a saved copy. `index.html#2` opens step 2, and so on;
-`index.html?plain#2` shows only the screen, no outline.
-
-- First a short card (who, goal, problem, ends when, the steps), then one screen
-  for each step, with Back and Next, and one line above: what happens and why.
-  The next thing to press has an outline in a colour the design does not
-  use; pressing it goes on.
-- The largest thing in step 1 is the reason in Goal. One group leads, one comes
-  second, everything else is quiet.
-- What a step changed shows in the next; the last shows where to find it again.
-- The same thing (a row, a status) looks the same everywhere.
-- An action is an icon with its word beside it. An icon stands alone only for
-  close, find and zoom, or in a list or a row whose word stands once in view;
-  its name then shows on hover and focus and is there for screen readers. What
-  is read or chosen: words.
-- What opens or can be changed can be closed, cancelled and refreshed, and
-  leaves the person where they were.
-- Every `Already there` and `Asked before` line is on the page where the line
-  says, and opens.
-- One value for each kind of gap; the gap between sections at least twice the
-  gap between rows; a label is closest to what it belongs to.
-- Leave out what no step needs, or fold it. Never fold the next thing a person
-  comes to do.
-
-Then run `de design look index.html [<their window width>]`. Open no picture
-before it says ok.
-"""
-
-LOOK = """3 of 3, the look. Open all pictures in one go, as the person in the story who
-knows nothing. Do I see at once why I am here, and what to press? Do two
-numbers or times disagree?
-Then two readers in clean sessions (new processes, not subagents) get, first,
-one of each icon drawn without its word beside it, cut out with nothing around
-it: what happens when you press it? Write that down. One miss or guess: its
-word beside it. Only then the `plain` pictures and the `Must know` questions,
-never the answers. A question that neither answers right changes the design.
-Optional: start new sessions, each playing another kind of person doing real
-tasks on the `?plain` page; write the right results first.
-Then repair all in one edit, run this again, open only what changed, put right
-only what that edit broke, and stop.
-End with: what to look at first.
-"""
-
+SKILL = Path(__file__).resolve().parents[1] / "skills/design-draw"
 WIDTH, HEIGHT, PHONE = 1440, 1000, (390, 844)
 TIMEOUT = 30
 NAMES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome")
@@ -106,7 +29,15 @@ SCRIPT_ERROR = re.compile(r'CONSOLE[^\]]*\]\s*"(Uncaught.*?)", source:', re.DOTA
 SINGLE = ("Who", "Goal", "Problem", "Ends when")
 MANY = ("Must know", "Already there", "Asked before")
 LINE = re.compile(r"(Who|Goal|Problem|Ends when|Must know|Already there|Asked before|Step (\d+)):(.*)")
-PLACEHOLDERS = tuple(re.findall(r"<[^<>]*>", GUIDE))
+
+
+def instructions(command):
+    return (SKILL / f"{command}.md").read_text(encoding="utf-8")
+
+
+@lru_cache(maxsize=1)
+def placeholders():
+    return tuple(re.findall(r"<[^<>]*>", instructions("story")))
 
 
 def filled(part):
@@ -114,7 +45,7 @@ def filled(part):
 
 
 def unanswered(value):
-    return not filled(value) or any(x in value for x in PLACEHOLDERS)
+    return not filled(value) or any(x in value for x in placeholders())
 
 
 def value_gaps(key, value):
@@ -187,7 +118,7 @@ def story(plugin_root, args):
         print("de: usage: de design story [<file>]", file=sys.stderr)
         return 2
     if not args:
-        print(GUIDE, end="")
+        print(instructions("story"), end="")
         return 0
     try:
         text = Path(args[0]).read_text(encoding="utf-8-sig")
@@ -203,7 +134,7 @@ def draw(plugin_root, args):
     if args:
         print("de: usage: de design draw", file=sys.stderr)
         return 2
-    print(DRAW, end="")
+    print(instructions("draw"), end="")
     return 0
 
 
@@ -322,7 +253,7 @@ def look(plugin_root, args):
               f"`#1` to `#{steps}` and `?plain#1` to `?plain#{steps}` at {width} by {HEIGHT}, "
               f"and `#1` at {PHONE[0]} by {PHONE[1]}. "
               "These pictures stand in for `ok`, so you may open them.\n")
-        print(LOOK, end="")
+        print(instructions("look"), end="")
         return 2
     out = page.parent / "look"
     numbers = range(1, steps + 1)
@@ -376,5 +307,5 @@ def look(plugin_root, args):
         print("\n".join(broken))
         return 1
     print("\n".join(["ok", *(str(picture) for picture, *_ in shots)]))
-    print(LOOK, end="")
+    print(instructions("look"), end="")
     return 0

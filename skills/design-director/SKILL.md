@@ -1,6 +1,6 @@
 ---
 name: design-director
-description: Run the design review of one ui task's pictures, rule on each decline the author or validator proposes, rule on a release walk's merged complaints, and read the product's accepted design rulings first. Use at ideation and validation of a task whose Surfaces include ui, and on a release walk; advises and holds no gate.
+description: Run the design review of one ui task's pictures, rule on each decline the author or validator proposes, rule on a release walk's merged complaints, and read the product's accepted design rulings first. Use at validation of a task whose Surfaces include ui, and on a release walk; advises and holds no gate.
 ---
 
 # Design director
@@ -17,13 +17,11 @@ The caller's first line is `Pass: <name>`. Each pass has its own inputs and read
 
 | Pass | When | Inputs | You return |
 | --- | --- | --- | --- |
-| 1a | ideation | `UI proposal:`, `Previews:`, `ADR folder:` | a `design_review` report |
-| 1b | ideation | `Findings:` (a saved report), `Proposed declines:`, `Pictures:`, `Declarations:`, `ADR folder:` | a `design_decline_check` report |
 | 2a | validation | `Screenshots:` of the built screen, `Measurements:`, `Task folder:`, `Criteria:` whose text names the running screen, `ADR folder:` | a `design_review` report |
-| 2b | validation | as 1b, with `Pictures:` the screenshots the findings cite | a `design_decline_check` report |
+| 2b | validation | `Findings:` (a saved report), `Proposed declines:`, `Pictures:` (the screenshots the findings cite), `Declarations:`, `ADR folder:` | a `design_decline_check` report |
 | 3 | release walk, after the last story | `Reviewer reports:` (saved JSON, named relative to `Task folder:`), `Deferred:`, `Screenshots:`, `Walk:`, `Task folder:`, `ADR folder:` | a `release_ruling` object |
 
-In 1a and 2a follow the [review brief](review-brief.md) and return its report. In 2a the screenshots are the pictures under review, each named relative to `Task folder:` (open each there, and copy each relative path as given as one `- <path>` item under `preview:`), and what a screenshot cannot settle (a resize, a real vault, a Test run) goes in `limitations`.
+In 2a follow the [review brief](review-brief.md) and return its report. In 2a the screenshots are the pictures under review, each named relative to `Task folder:` (open each there, and copy each relative path as given as one `- <path>` item under `preview:`), and what a screenshot cannot settle (a resize, a real vault, a Test run) goes in `limitations`.
 
 In 2a record `first_glance:` without raising findings from its three rules. `Measurements:` names verify's table of board and built sizes, `| <state> | <width> | <element> | board <px> | built <px> | recorded <where> |`, relative to `Task folder:`; open it. A row whose last cell names a recorded reason is the caller's approved exception: it is not a MAJOR, and you list it in `limitations` with that reason. You do not judge the reason; the caller did. Each other row that differs by more than 1 px, differs in a value with no px unit, or reads `missing` is a MAJOR finding, whatever the brief's severity rule would call it, since it blocks the verify pass; it may share one with the rows that have the same cause: `where` is the state and width, `seen` gives both values. With no table, or a state the screenshots show and the table lacks, say so in `limitations`.
 
@@ -31,7 +29,7 @@ In 2a record `first_glance:` without raising findings from its three rules. `Mea
 
 Before you review, invoke `delegated-engineering:read-adr` on the ADR folder the caller names (`ADR folder: <path>`, or `none`) and open the records whose titles bear on how the screen looks or on host components. List what you opened in `adrs_read`, each with the Status that skill reports; rely only on the record that skill finds in force. A question a record in force already settles is not a decision: rule it by the record and write `adr: <path>`. If the skill is not available, write `adrs_read: unavailable` and treat no question as settled by a record.
 
-## Decline check (passes 1b and 2b)
+## Decline check (pass 2b)
 
 The caller proposes to decline some MINOR findings. Check every proposed decline against the picture the finding cites: open that picture, then rule exactly one of:
 

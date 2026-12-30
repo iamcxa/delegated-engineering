@@ -317,11 +317,11 @@ class DesignLookTests(Folder):
     def runs(self):
         return sorted(self.log.read_text().splitlines())
 
-    def how_to_look(self):
-        sys.path.insert(0, str(ROOT / 'bin'))
-        self.addCleanup(sys.path.remove, str(ROOT / 'bin'))
-        import de_design
-        return de_design.LOOK.splitlines()
+    def assert_reader_handoff(self, output):
+        instructions = (ROOT / 'skills/design-draw/look.md').read_text(encoding='utf-8').splitlines()
+        self.assertTrue(instructions)
+        self.assertEqual(output[-len(instructions):], instructions)
+        return output[:-len(instructions)]
 
     def test_two_pictures_a_step_and_one_phone_picture_all_at_once(self):
         status, output = self.look(peers=7)
@@ -331,7 +331,7 @@ class DesignLookTests(Folder):
         pictures = [str(self.root / 'look' / name)
                     for name in ('step-1.png', 'step-2.png', 'step-3.png',
                                  'plain-1.png', 'plain-2.png', 'plain-3.png', 'phone.png')]
-        self.assertEqual(output, ['ok', *pictures, *self.how_to_look()])
+        self.assertEqual(self.assert_reader_handoff(output), ['ok', *pictures])
         self.assertTrue(all(Path(p).is_file() for p in pictures))
         self.assertEqual(list(self.temporary.iterdir()), [])
 
@@ -479,9 +479,8 @@ class DesignLookTests(Folder):
         status, output = self.in_process('ok', PLACES=())
         self.assertEqual(status, 2)
         self.assertEqual(self.runs(), [])
-        text = self.how_to_look()
-        self.assertEqual(output[-len(text):], text)
-        self.assertTrue(any(line.strip() for line in output[:-len(text)]))
+        fallback = self.assert_reader_handoff(output)
+        self.assertTrue(any(line.strip() for line in fallback))
 
 
 class FindChromeTests(unittest.TestCase):
