@@ -264,7 +264,7 @@ def audit(root: Union[Path, str]) -> list[str]:
                     out = lacks(text) if text is not None else None
                     what = f"unknown ({why or 'the gate room does not record the card as it was prepared'})" if text is None else \
                         "no ## Scope in the card at that commit" if out is None else "; ".join(out) or "ok"
-                    rows.append((cast(datetime, learn.stamp(log.splitlines()[0])), f"{folder}/{slug}  attempt {n}  {sha}  {what}"))  # git log %aI
+                    rows.append((cast(datetime, learn.stamp(log.splitlines()[0])), f"{folder}/{slug}  attempt {n}  {sha}  {what}"))  # If the first log line is not a parseable date, stamp returns None and sorting raises TypeError if it compares that value.
     return [row for _, row in sorted(rows, key=lambda r: r[0])]
 
 
