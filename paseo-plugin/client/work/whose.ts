@@ -1,5 +1,5 @@
 import type { Lone, Maker, Purpose, Question, Step, Work } from '../../shared/work.ts';
-import { isAway } from '../../shared/work.ts';
+import { isAway, receiptOf } from '../../shared/work.ts';
 import { daysBetween, openUnits, type Unit } from './model.ts';
 
 type Placed = { unit: string; row: Purpose | Lone; board: string; step: Step };
@@ -119,9 +119,9 @@ const lastSeen = new WeakMap<Question, Seen>();
 export function asItIs(work: Work, opened: Question): Question {
   const last = lastSeen.get(opened) ?? { question: opened, failed: [] };
   if (isUnread(work, last)) return last.question;
-  const { answered, questions } = work.boards;
+  const { questions } = work.boards;
   const now = questions.find(({ key, asked }) => key === opened.key && asked === opened.asked);
-  const answer = answered[opened.key] ?? last.question.answer;
+  const answer = receiptOf(work.boards, opened) ?? last.question.answer;
   const question = now ?? { ...last.question, answer, waits: false };
   lastSeen.set(opened, { question, failed: work.failed });
   return question;
