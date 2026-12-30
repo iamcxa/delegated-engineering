@@ -800,7 +800,20 @@ test('the work box previews the chosen talk and sends only the draft he pressed 
   assert.ok(button && !button.props.off);
   assert.deepEqual(sent, []);
   button.props.onPress();
-  assert.deepEqual(sent, [[{ where, workspaceId: 'bread', agent, language: 'en', talk: 'oven' }, preview, text]]);
+  assert.deepEqual(sent, [
+    [
+      {
+        where,
+        workspaceId: 'bread',
+        agent,
+        language: 'en',
+        talk: 'oven',
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      },
+      preview,
+      text,
+    ],
+  ]);
   tied.rows[0].state = 'held';
   assert.equal(useWorkBox(row).act?.props.off, true);
   delete work.boards.agents[agent];
@@ -828,22 +841,53 @@ async function workPage() {
     due: 0,
     at: at(2),
   };
+  const draft = { value: '' };
+  const sent: unknown[][] = [];
+  const layout = { height: 0, open: false };
+  const actions = new Map<string, () => void>();
   const tied = {
+    left: () => 4,
+    send: (...args: unknown[]) => sent.push(args),
     rows: [row],
     ready: true,
     goingOf: () => undefined,
     lostOf: () => false,
-    boxOf: () => ({ value: '' }),
+    boxOf: () => draft,
     unsaved: () => false,
     fresh: () => false,
   };
   const nothing = () => undefined;
+  const preview = {
+    press: 'c'.repeat(32),
+    along: 'Work T7 · Oven\nNow · Hot\n\nSend on stdin\n/bridge/bin/de fleet reply sample\nOr use chat',
+  };
+  const query: { data?: typeof preview } = {};
   const modules = {
     'react/jsx-runtime': jsx,
-    react: { useState: (value: unknown) => [value, nothing], useEffect: nothing, useRef: () => ({}) },
+    react: {
+      useState: (value: unknown) => {
+        if (typeof value === 'number')
+          return [
+            layout.height,
+            (height: number) => {
+              layout.height = height;
+            },
+          ];
+        if (typeof value === 'boolean')
+          return [
+            layout.open,
+            (open: boolean) => {
+              layout.open = open;
+            },
+          ];
+        return [value, nothing];
+      },
+      useEffect: nothing,
+      useRef: () => ({}),
+    },
     'react-native': { View: 'View' },
     '@getpaseo/plugin/client/ui': { ScrollView: 'ScrollView' },
-    '@tanstack/react-query': { useQuery: () => ({}) },
+    '@tanstack/react-query': { useQuery: () => query },
     '@getpaseo/plugin/client': { useRpc: () => nothing },
     '../../shared/work-talks.ts': talks,
     '../../shared/work.ts': await import('../shared/work.ts'),
@@ -851,11 +895,20 @@ async function workPage() {
     './model.ts': model,
     './following.tsx': { useFollowing: () => ({ tied }) },
     './parts.tsx': {
-      Words: 'Words',
+      Words: ({ children, lines, testID }: { children: unknown; lines?: number; testID?: string }) => [
+        testID,
+        typeof children === 'string' && lines ? children.split('\n').slice(0, lines).join('\n') : children,
+      ],
       useSight: nothing,
       useScreen: () => ({ work, popped: true, colors: {}, workspaceId: 'bread', say: (word: string) => word }),
     },
-    './acts.tsx': { CopyButton: ({ text }: { text: string }) => `copy ${text}` },
+    './acts.tsx': {
+      IconButton: ({ word, onPress }: { word: string; onPress: () => void }) => {
+        actions.set(word, onPress);
+        return word;
+      },
+      CopyButton: ({ text }: { text: string }) => `copy ${text}`,
+    },
     './frame.tsx': {
       PopView: ({ tools, children }: { tools: unknown; children: unknown }) => [tools, children],
       useGoOnTo: nothing,
@@ -864,9 +917,15 @@ async function workPage() {
     './away.tsx': { useAwayTool: () => ({ tool: 'put away' }), useAwayFoot: nothing },
     './answering.tsx': { useAnswering: () => ({}) },
     './rows.tsx': { Row: ({ bits }: { bits: string[] }) => bits },
-    './writing.tsx': { OwnBox: 'OwnBox' },
+    './writing.tsx': {
+      OwnBox: ({ box, testID, focus }: { box: Box; testID: string; focus?: boolean }) => [
+        testID,
+        box.value,
+        focus && 'focused',
+      ],
+    },
   };
-  const box = (await compiled('work-box.tsx', modules)) as { useWorkBox: (ticket: object) => { above: unknown } };
+  const box = (await compiled('work-box.tsx', modules)) as typeof import('../client/work/work-box.tsx');
   const views = (await compiled('work-conversation.tsx', { ...modules, './work-box.tsx': box })) as Record<
     string,
     (props: object) => unknown
@@ -876,6 +935,14 @@ async function workPage() {
     work,
     row,
     rows: tied.rows,
+    preview,
+    query,
+    draft,
+    layout,
+    actions,
+    sent,
+    ask: () => box.useWorkAsk(ticket),
+    focused: () => partsOf(box.useWorkBox(ticket, undefined, undefined, true).above),
     modules,
     workBox: box,
     earlier: () =>
@@ -886,7 +953,7 @@ async function workPage() {
         }),
       ),
     box: () => partsOf(box.useWorkBox(ticket).above),
-    summary: () => partsOf(views.WorkTalkRow({ rows: [row] })),
+    summary: () => partsOf(views.WorkTalkRow({ rows: tied.rows })),
     talk: () => partsOf(views.WorkConversation({ talk: { key: row.talk, agent }, where })),
   };
 }
@@ -900,7 +967,7 @@ test('a failed question can be seen and copied when the holder has gone', async 
 
 test('the row of a sent question allows for an answer in chat', async () => {
   const page = await workPage();
-  assert.ok(page.summary().includes('talkUnseen'));
+  assert.equal(page.summary().filter(word => word === 'talkUnseen').length, 1);
   assert.ok(!page.summary().includes('talkAsking'));
 });
 
@@ -1023,4 +1090,108 @@ test('a stuck piece keeps its reason, one ask box and one copy of the failed sen
   const page = partsOf(WorkView({ whole: model.everyUnit(work)[0] }));
   for (const word of [say('reported', { what: ticket.note }), 'work-ask-box', 'workMissed', `copy ${row.said}`])
     assert.equal(page.filter(part => part === word).length, 1, word);
+});
+
+test('a piece shows twelve lines of an answer and can unfold longer replies', async () => {
+  const page = await workPage();
+  const answer = Array.from({ length: 12 }, (_, i) => String(i)).join('\n');
+  page.row.reply = { answer, at: at(3) };
+  page.layout.height = 12 * 22;
+  assert.ok(page.summary().includes(answer));
+  assert.ok(!page.summary().includes('allText'));
+  page.row.reply.answer += '\nlast';
+  page.layout.height += 22;
+  assert.ok(page.summary().includes('allText'));
+  page.actions.get('allText')!();
+  assert.ok(page.summary().includes(page.row.reply.answer));
+  assert.ok(page.summary().includes('sectionLess'));
+});
+
+test('a held follow-up keeps the earlier exchange and one countdown', async () => {
+  const page = await workPage();
+  page.row.reply = { answer: 'Ready', at: at(3) };
+  page.rows.push({ ...page.row, press: 'b'.repeat(32), state: 'held', said: 'How hot?', reply: undefined });
+  const shown = page.summary();
+  for (const word of ['work-ask-held', 'Warm?', 'Ready'])
+    assert.equal(shown.filter(part => part === word).length, 1, word);
+});
+
+test('the failed draft stands once in the box and a different draft cannot hide it', async () => {
+  const page = await workPage();
+  page.row.state = 'failed';
+  page.draft.value = page.row.said;
+  const shown = page.box();
+  assert.ok(shown.includes('workMissed'));
+  assert.equal(shown.filter(part => part === page.row.said).length, 1);
+  page.draft.value = 'Next batch?';
+  assert.ok(page.box().includes('copy Warm?'));
+  assert.ok(page.focused().includes('focused'));
+});
+
+test('a row action uses the work sender, protects a draft and reports unresolved failures of this run', async () => {
+  const page = await workPage();
+  page.rows.length = 0;
+  page.ask().send?.('Warm?');
+  assert.equal(page.sent.length, 1);
+  assert.equal(page.sent[0][2], 'Warm?');
+  page.draft.value = 'Mine';
+  assert.equal(page.ask().send, undefined);
+  page.draft.value = '';
+  page.row.state = 'failed';
+  page.row.where = { ...page.row.where, step: 'mix' };
+  page.rows.push(page.row);
+  assert.ok(page.ask().failed);
+  page.rows.push({ ...page.row, press: 'b'.repeat(32), state: 'sent' });
+  assert.ok(!page.ask().failed);
+  page.rows.pop();
+  page.work.boards.starts = { shared: at(9) };
+  assert.ok(!page.ask().failed);
+});
+
+test('the expanded instructions and the list together reproduce the preview, including blank lines in the talk', async () => {
+  const page = await workPage();
+  page.draft.value = 'Hot?';
+  page.preview.along = 'Work T7 · Oven\nNow · Hot\n\nFirst\n\nNext\n\nReply here\ncommand\nOr use chat';
+  page.query.data = page.preview;
+  page.layout.open = true;
+  const shown = page.box();
+  const list = shown[shown.indexOf('work-ask-along') + 1];
+  const command = shown[shown.indexOf('work-ask-command') + 1];
+  assert.equal([list, command].join('\n\n'), page.preview.along);
+});
+
+test('a row press prepares once and sends through the same work RPC with that press', async () => {
+  const page = await workPage();
+  const talks = await import('../shared/work-talks.ts');
+  const seen: unknown[] = [];
+  let sending: Promise<unknown> | undefined;
+  const { useWorkRounds } = (await compiled('work-rounds.ts', {
+    ...page.modules,
+    react: { useCallback: (fn: unknown) => fn },
+    '@getpaseo/plugin/client': {
+      useRpc: (rpc: unknown) => async (input: unknown) => {
+        seen.push([rpc, input]);
+        return rpc === talks.prepareWork ? page.preview : {};
+      },
+    },
+    '@tanstack/react-query': { useQueryClient: () => ({}), useQuery: () => ({ data: { rows: [] } }) },
+    './answering.tsx': {
+      useTyped: () => ({ forget: () => {} }),
+      usePresses: () => ({
+        press: (_key: string, _shown: unknown, call: { send: () => Promise<unknown> }) => {
+          sending = call.send();
+        },
+      }),
+    },
+    './parts.tsx': { useAway: () => {} },
+  })) as typeof import('../client/work/work-rounds.ts');
+  const rounds = useWorkRounds('host', 'bread');
+  const aim = { where: page.row.where, agent, workspaceId: 'bread', language: 'en' as const, talk: null };
+  assert.deepEqual(seen, []);
+  rounds.send(aim, undefined, 'Hot?');
+  await sending;
+  assert.deepEqual(seen, [
+    [talks.prepareWork, aim],
+    [talks.askWork, { ...aim, ...page.preview, said: 'Hot?' }],
+  ]);
 });

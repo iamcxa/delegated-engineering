@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import {
   askWork,
+  prepareWork,
   draftWork,
   locationKey,
   lookWork,
@@ -24,6 +25,7 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
   const read = useRpc(readWorkTalks);
   const seen = useRpc(seenWork);
   const ask = useRpc(askWork);
+  const prepare = useRpc(prepareWork);
   const look = useRpc(lookWork);
   const undo = useRpc(undoWork);
   const draft = useRpc(draftWork);
@@ -82,15 +84,21 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
     fresh: (r: Round) => !!r.reply && !r.seen,
     unsaved: (key: string) => !!typed[key]?.failed,
     left: (r: Round) => leftBy(r.due, query.data?.now, query.dataUpdatedAt),
-    send: (aim: Aim, preview: Preview, said: string) => {
+    send: (aim: Aim, preview: Preview | undefined, said: string) => {
       const key = locationKey(aim.where);
       forget(key);
       press(
         key,
         { said },
         {
-          send: () => ask({ ...aim, ...preview, said }),
-          look: () => look({ workspaceId, press: preview.press }),
+          send: async () => {
+            preview ??= await prepare(aim);
+            return ask({ ...aim, ...preview, said });
+          },
+          look: async () => {
+            if (preview) return look({ workspaceId, press: preview.press });
+            return { ...(await read({ workspaceId })), refused: true };
+          },
           take,
           back: () => type(key, said),
         },

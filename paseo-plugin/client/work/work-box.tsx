@@ -67,7 +67,8 @@ function Unavailable({ agent, workspace }: { agent: string | null; workspace?: s
   );
 }
 
-function useTarget(row: Lone | Purpose, step?: Step, fixed?: string) {
+const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+function useRecipient(row: Lone | Purpose, step?: Step, fixed?: string) {
   const { work, workspaceId, chinese } = useScreen();
   const { tied } = useFollowing();
   const where = onWork(work, row, step);
@@ -86,18 +87,7 @@ function useTarget(row: Lone | Purpose, step?: Step, fixed?: string) {
   const locked = !!tied.goingOf(key) || last?.state === 'held' || last?.state === 'sending';
   const box = tied.boxOf(key);
   const written = !!box.value.trim() && !locked;
-  const aim: Aim = { where, workspaceId, agent: agent ?? '', language: chinese ? 'zh' : 'en', talk };
-  const prepare = useRpc(prepareWork);
-  const preview = useQuery({
-    networkMode: 'always',
-    queryKey: ['work-preview', aim, written, last?.press, prior?.reply?.at],
-    queryFn: () => prepare(aim),
-    enabled: !!available && written,
-    gcTime: 0,
-    staleTime: Infinity,
-    retry: false,
-  });
-
+  const aim: Aim = { where, timeZone, workspaceId, agent: agent ?? '', language: chinese ? 'zh' : 'en', talk };
   const failed = unsent(piece).filter(r => !fixed || r.talk === fixed);
   const lost = tied.lostOf(key);
   return {
@@ -105,7 +95,7 @@ function useTarget(row: Lone | Purpose, step?: Step, fixed?: string) {
     workspace,
     available,
     aim,
-    preview,
+    last,
     key,
     prior,
     talk,
@@ -119,9 +109,36 @@ function useTarget(row: Lone | Purpose, step?: Step, fixed?: string) {
   };
 }
 
+export function useWorkAsk(row: Lone | Purpose, step?: Step) {
+  const { tied } = useFollowing();
+  const { aim, available, locked, box, failed, lost, last } = useRecipient(row, step);
+  const lostStep =
+    !step && 'steps' in row && row.steps.some(s => tied.lostOf(locationKey({ ...aim.where, step: s.id })));
+  const send =
+    tied.ready && available && !locked && !box.value ? (said: string) => tied.send(aim, undefined, said) : undefined;
+  return { last, failed: lost || lostStep || failed.length > 0, send };
+}
+
+function useTarget(row: Lone | Purpose, step?: Step, fixed?: string) {
+  const target = useRecipient(row, step, fixed);
+  const { aim, written, last, prior, available } = target;
+  const prepare = useRpc(prepareWork);
+  const preview = useQuery({
+    networkMode: 'always',
+    queryKey: ['work-preview', aim, written, last?.press, prior?.reply?.at],
+    queryFn: () => prepare(aim),
+    enabled: !!available && written,
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+  });
+
+  return { ...target, preview };
+}
+
 type Target = ReturnType<typeof useTarget>;
 function Along({ target, name, fixed }: { target: Target; name: string; fixed?: string }) {
-  const { say, colors } = useScreen();
+  const { say } = useScreen();
   const { prior, talk, setSplit, preview } = target;
   const [expanded, expand] = useState(false);
   const join = say('joinTalk', { id: prior?.number ? `C${prior.number}` : say('talkHead') });
@@ -169,28 +186,59 @@ function Along({ target, name, fixed }: { target: Target; name: string; fixed?: 
           onPress={() => expand(!expanded)}
         />
       )}
-      {expanded && preview.data && (
-        <ScrollView style={{ maxHeight: 145, backgroundColor: colors.surface2, borderRadius: 8 }}>
-          <Words as="note" testID="work-ask-along" style={{ padding: 10 }}>
-            {preview.data.along}
-          </Words>
-        </ScrollView>
-      )}
+      {expanded && preview.data && <Enclosure along={preview.data.along} />}
     </>
   );
 }
 
-function Failed({ target: { failed, lost, box } }: { target: Target }) {
+function Enclosure({ along }: { along: string }) {
+  const { say, colors } = useScreen();
+  const [show, setShow] = useState(false);
+  const cut = along.lastIndexOf('\n\n');
+  const label = say(show ? 'sectionLess' : 'replyInstructions');
+  return (
+    <ScrollView
+      style={{ maxHeight: 220, backgroundColor: colors.surface2, borderRadius: 8 }}
+      keyboardShouldPersistTaps="handled"
+    >
+      <View style={{ padding: 10, gap: 6 }}>
+        <Words as="note" testID="work-ask-along" style={{ lineHeight: 23 }}>
+          {cut < 0 ? along : along.slice(0, cut)}
+        </Words>
+        {cut >= 0 && (
+          <IconButton
+            testID="work-ask-instructions"
+            act={show ? 'fold' : 'unfold'}
+            look="small"
+            word={label}
+            short={label}
+            onPress={() => setShow(!show)}
+            style={{ alignSelf: 'flex-start' }}
+          />
+        )}
+        {show && (
+          <Words as="small" tone="muted" testID="work-ask-command">
+            {along.slice(cut + 2)}
+          </Words>
+        )}
+      </View>
+    </ScrollView>
+  );
+}
+
+function Failed({ target: { failed, lost, box, available, locked } }: { target: Target }) {
   const { say } = useScreen();
   if (!failed.length && !lost) return null;
-  const rows = failed.map(({ said, press }) => ({ said, press }));
-  if (lost && box.value) rows.unshift({ said: box.value, press: 'draft' });
+  const shown = available && !locked ? box.value : '';
+  const rows = new Map(failed.map(({ said, press }) => [said, press]));
+  if (lost && box.value) rows.set(box.value, 'draft');
+  rows.delete(shown);
   return (
     <ScrollView style={{ maxHeight: 120 }} keyboardShouldPersistTaps="handled">
       <Words as="note" tone="danger">
         {say('workMissed')}
       </Words>
-      {rows.map(({ press, said }) => (
+      {[...rows].map(([said, press]) => (
         <View key={press} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
           <Words as="note" style={{ flex: 1 }}>
             {said}
@@ -202,7 +250,7 @@ function Failed({ target: { failed, lost, box } }: { target: Target }) {
   );
 }
 
-export function useWorkBox(row: Lone | Purpose, step?: Step, fixed?: string) {
+export function useWorkBox(row: Lone | Purpose, step?: Step, fixed?: string, focus?: boolean | number) {
   const { say, work } = useScreen();
   const { tied } = useFollowing();
   const target = useTarget(row, step, fixed);
@@ -232,6 +280,7 @@ export function useWorkBox(row: Lone | Purpose, step?: Step, fixed?: string) {
         <OwnBox
           key={key + locked}
           box={locked ? { value: '' } : box}
+          focus={focus}
           editable={!locked}
           testID="work-ask-box"
           label={hint}

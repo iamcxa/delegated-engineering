@@ -1,9 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { isThere } from '../../shared/work.ts';
 import { locate, missed, type Location, type Round } from '../../shared/work-talks.ts';
 import { talkThing } from '../../shared/away.ts';
-import { CopyButton } from './acts.tsx';
+import { CopyButton, IconButton } from './acts.tsx';
 import { useAwayFoot, useAwayTool } from './away.tsx';
 import { Counting, NumberedLine } from './counting.tsx';
 import { useFollowing } from './following.tsx';
@@ -12,6 +12,38 @@ import { calledOf, clock, dayTime } from './model.ts';
 import { Words, useScreen, useSight, type Said } from './parts.tsx';
 import { Row, Small } from './rows.tsx';
 import { Chat, useWorkBox } from './work-box.tsx';
+
+const lineHeight = 22;
+const foldedHeight = 12 * lineHeight;
+function PieceAnswer({ text }: { text: string }) {
+  const { say } = useScreen();
+  const [height, measure] = useState(0);
+  const [open, expand] = useState(false);
+  const long = height > foldedHeight;
+  const label = say(open ? 'sectionLess' : 'allText');
+  return (
+    <>
+      <View style={long && !open && { maxHeight: foldedHeight, overflow: 'hidden' }}>
+        <View style={{ flexShrink: 0 }} onLayout={event => measure(event.nativeEvent.layout.height)}>
+          <Words tone="soft" style={{ lineHeight }}>
+            {text}
+          </Words>
+        </View>
+      </View>
+      {long && (
+        <IconButton
+          act={open ? 'fold' : 'unfold'}
+          word={label}
+          short={label}
+          testID="work-answer-more"
+          look="small"
+          style={{ alignSelf: 'flex-start' }}
+          onPress={() => expand(!open)}
+        />
+      )}
+    </>
+  );
+}
 
 function Answer({ row, full }: { row: Round; full: boolean }) {
   const { say, work, popped } = useScreen();
@@ -32,7 +64,7 @@ function Answer({ row, full }: { row: Round; full: boolean }) {
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Words as="note" tone="muted" style={{ flex: 1 }}>
-          {say(row.state === 'sending' ? 'onItsWay' : row.unsure ? 'unsure' : 'talkUnseen')}
+          {say(statusOf(row))}
         </Words>
         {row.state === 'sent' && <Chat agent={row.agent} />}
       </View>
@@ -43,9 +75,15 @@ function Answer({ row, full }: { row: Round; full: boolean }) {
       <Words as="small" tone="muted">
         {name} · {clock(row.reply.at)}
       </Words>
-      <Words tone="soft" lines={full ? undefined : 3} style={{ lineHeight: 22, marginTop: 4 }}>
-        {row.reply.answer}
-      </Words>
+      <View style={{ marginTop: 4 }}>
+        {full ? (
+          <Words tone="soft" style={{ lineHeight }}>
+            {row.reply.answer}
+          </Words>
+        ) : (
+          <PieceAnswer text={row.reply.answer} />
+        )}
+      </View>
     </View>
   );
 }
@@ -88,40 +126,40 @@ export function WorkTalkRow({ rows }: { rows: Round[] }) {
   const held = last.state === 'held';
   const see = useSight(!!popped && held);
   const pop = { kind: 'talk', talk } as const;
-  if (held && popped)
-    return (
-      <View ref={see}>
-        <Counting
-          key={last.press}
-          {...undo}
-          testID="work-ask-held"
-          line={soon => (
-            <NumberedLine id={id} title={last.said} lines={2} onPress={() => open(pop)}>
-              <Small bits={[soon, name]} />
-            </NumberedLine>
-          )}
-        />
-      </View>
-    );
   const bits = [
-    say(statusOf(last)),
+    (!popped || !!last.reply) && say(statusOf(last)),
     name,
     dayTime(last.at, work.at, say),
     rows.length > 1 && say('rounds', { count: rows.length }),
   ];
   return (
     <View>
-      <Row testID="work-ask-row" id={id} title={last.said} bits={bits} pop={pop} />
-      {popped && <Answer row={last} full={false} />}
+      {held && popped ? (
+        <View ref={see}>
+          <Counting
+            key={last.press}
+            {...undo}
+            testID="work-ask-held"
+            line={soon => (
+              <NumberedLine id={id} title={last.said} lines={2} onPress={() => open(pop)}>
+                <Small bits={[soon, name]} />
+              </NumberedLine>
+            )}
+          />
+        </View>
+      ) : (
+        <>
+          <Row testID="work-ask-row" id={id} title={last.said} bits={bits} pop={pop} />
+          {popped && <Answer key={last.press} row={last} full={false} />}
+        </>
+      )}
       {popped &&
         rows
           .slice(0, -1)
           .reverse()
           .map(row => (
             <View key={row.press} style={{ marginTop: 12 }}>
-              <Words as="note" lines={2}>
-                {row.said}
-              </Words>
+              <Words as="note">{row.said}</Words>
               <Answer row={row} full={false} />
             </View>
           ))}

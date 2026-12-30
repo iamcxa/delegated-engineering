@@ -1,6 +1,23 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 
+const stages: Record<string, [string, string]> = {
+  scope: ['定範圍', 'scope'],
+  build: ['開發', 'build'],
+  verify: ['驗證', 'verify'],
+  review: ['審查', 'review'],
+  learn: ['收尾', 'learn'],
+  intent: ['定目標', 'intent'],
+  cut: ['拆任務', 'cut'],
+  filed: ['交給開發', 'filed'],
+  try: ['試做', 'try'],
+  intake: ['收件', 'intake'],
+  repair: ['修正', 'repair'],
+  backlog: ['待排', 'backlog'],
+  done: ['做完', 'done'],
+};
+export const stageName = (stage: string, chinese: boolean) => stages[stage]?.[chinese ? 0 : 1] ?? stage;
+
 const text = z.string().nullable();
 const time = z.string();
 const why = z.object({ why: z.string(), said: text, where: text }).nullable().default(null);

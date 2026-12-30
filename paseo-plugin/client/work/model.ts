@@ -63,22 +63,7 @@ export function dayTime(at: string, now: string, say: Say) {
 }
 export const lasted = (from: string, to: string, say: Say) => long(minutesBetween(from, to), say);
 
-const stages: Record<string, [string, string]> = {
-  scope: ['定範圍', 'scope'],
-  build: ['開發', 'build'],
-  verify: ['驗證', 'verify'],
-  review: ['審查', 'review'],
-  learn: ['收尾', 'learn'],
-  intent: ['定目標', 'intent'],
-  cut: ['拆任務', 'cut'],
-  filed: ['交給開發', 'filed'],
-  try: ['試做', 'try'],
-  intake: ['收件', 'intake'],
-  repair: ['修正', 'repair'],
-  backlog: ['待排', 'backlog'],
-  done: ['做完', 'done'],
-};
-export const stageName = (stage: string, chinese: boolean) => stages[stage]?.[chinese ? 0 : 1] ?? stage;
+export { stageName } from '../../shared/work.ts';
 
 // The stages of the workflow a step's card goes through, when the cards say them.
 export const stagesOf = (work: Work, card: string | null) =>

@@ -70,8 +70,8 @@ export const sendWork =
 const prefix = (project: string) => `${JSON.stringify(project)} `;
 const keyOf = (project: string, where: Aim['where']) => prefix(project) + locationKey(where);
 
-const previewKey = (project: string, { workspaceId, where, agent, talk, language }: Aim, de: string) =>
-  JSON.stringify([project, workspaceId, locationKey(where), agent, talk, language, de]);
+const previewKey = (project: string, { workspaceId, where, agent, talk, language, timeZone }: Aim, de: string) =>
+  JSON.stringify([project, workspaceId, locationKey(where), agent, talk, language, timeZone, de]);
 
 function listed(r: z.infer<typeof row>): Talk {
   const { agent, where, along } = r.target;
