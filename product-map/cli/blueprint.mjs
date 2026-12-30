@@ -1132,7 +1132,7 @@ export async function run(argv, { script = process.argv[1] } = {}) {
       try { text = readFileSync(resolve(from), 'utf8') } catch (error) { throw new Refusal(`Cannot read the answer from ${from}: ${error.message}. Nothing was written.`, again()) }
     } else if (!process.stdin.isTTY) for await (const part of process.stdin.setEncoding('utf8')) text += part
     if (!text.trim()) throw new Refusal('The answer is empty: give it as Markdown on stdin, or with --file. Nothing was written.', cmd('answer', `${flag('question', id)} --file ANSWER.md`))
-    if (text.length > LONGEST_ANSWER) throw new Refusal(`The answer has ${text.length} characters, and one answer may have ${LONGEST_ANSWER}. Nothing was written. Give a shorter one, which says where the whole stands.`, cmd('answer', `${flag('question', id)} --file ANSWER.md`))
+    if (text.length > LONGEST_ANSWER) throw new Refusal(`The answer has ${text.length} characters, and one answer may have ${LONGEST_ANSWER}, counted as UTF-16 units: an emoji counts as two. Nothing was written. Give a shorter one, which says where the whole stands.`, cmd('answer', `${flag('question', id)} --file ANSWER.md`))
     return reach(() => changeQuestions(mapFile, (entries) => {
       const question = find(entries), before = question.answer
       const said = { question: { id, asked: question.asked, about: question.about, said: question.said }, answer: { characters: text.length, begins: short(text) } }

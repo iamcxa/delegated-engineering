@@ -6,4 +6,4 @@ export type Question = {
 }
 export function questionsFile(map: string): string
 export function readQuestions(map: string): Question[]
-export function changeQuestions<T>(map: string, change: (entries: Question[]) => T): Promise<T>
+export function changeQuestions<T>(map: string, change: (entries: Question[]) => T, lies?: string[]): Promise<T>

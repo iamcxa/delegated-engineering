@@ -22,8 +22,8 @@ VERSION, BOARD_VERSION = 2, 1
 STATES = ("asking", "answered", "chat", "failed", "withdrawn")
 # Follow-up keeps this many for each workspace and drops the oldest beyond it.
 KEPT = 200
-# The Bridge panel takes 16 MiB of print at most, and refuses all of it beyond that. The rest is for what stands around the entries.
-ROOM = 12 * 1024 * 1024
+# The Bridge panel takes 16 MiB of print at most, and refuses all of it beyond that.
+ROOM = 16 * 1024 * 1024
 
 
 # Its name for each part of an entry; all have to be there, and those of NEEDED may not be empty.
@@ -45,8 +45,12 @@ def entry(row, parts=PARTS, needed=NEEDED):
 
 
 def board_entry(row):
+    found = entry(row, BOARD_PARTS, BOARD_NEEDED)
+    # The one form that Blueprint writes and takes; `time` of product-map/lib/questions.mjs is the same rule.
+    if any(found[name] is not None and when(found[name]).astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z") != found[name] for name in ("asked", "sent", "settled")):
+        raise ValueError("a time in another form than Blueprint writes")
     # Only he asks there, and it knows no workspace.
-    return {**entry(row, BOARD_PARTS, BOARD_NEEDED), "workspace": None, "by": "developer"}
+    return {**found, "workspace": None, "by": "developer"}
 
 
 def read_entries(data, path, failed, version=VERSION, rows="requests", make=entry):
@@ -62,7 +66,7 @@ def read_entries(data, path, failed, version=VERSION, rows="requests", make=entr
     return entries
 
 
-def read_board(w, folders, path, failed):
+def read_board(w, folders, common, path, failed):
     """Its questions; none when the map lies in another project, or when the file is not kept for the map it names, as a copy is."""
     # A link could show here what is kept somewhere else.
     with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as file:
@@ -70,7 +74,9 @@ def read_board(w, folders, path, failed):
     place = data.get("map") if isinstance(data, dict) else None
     if not isinstance(place, str):
         raise ValueError("the file names no map")
-    if path.stem != hashlib.sha256(place.encode()).hexdigest()[:16] or not surrounds(w, folders, os.path.dirname(place)):
+    # The checkout may be moved or gone by now: the file names the repositories the map lay in when he asked.
+    lay_in = data.get("repositories")
+    if path.stem != hashlib.sha256(place.encode()).hexdigest()[:16] or not (surrounds(w, folders, os.path.dirname(place)) or isinstance(lay_in, list) and common in lay_in):
         return []
     return read_entries(data, path, failed, BOARD_VERSION, "entries", board_entry)
 
@@ -78,13 +84,15 @@ def read_board(w, folders, path, failed):
 def read_boards(w, folders, failed):
     """What was asked on the boards of this project: that goes by where the map lies, not by who was asked."""
     asked, folder = [], Path.home() / BOARDS
+    exit, out, _ = w.run(["git", "-C", folders[0], "rev-parse", "--path-format=absolute", "--git-common-dir"])
+    common = os.path.realpath(out.strip()) if exit == 0 else ""
     if folder.is_symlink():
         failed.append("%s is a symbolic link, and is not read" % folder)
         return asked
     for path in sorted(folder.glob("*.json")):
         wrong = []
         try:
-            asked += [{**row, "file": str(path)} for row in read_board(w, folders, path, wrong)]
+            asked += [{**row, "file": str(path)} for row in read_board(w, folders, common, path, wrong)]
         except Exception as error:
             wrong = ["%s: %s" % (path, error)]
         failed += wrong
@@ -100,23 +108,31 @@ def surrounds(w, folders, place):
     return False
 
 
-def within_room(rows, failed):
-    """The rows, the newest first, without what of the boards is too much for one print. Follow-up bounds its own."""
-    size = lambda row: len(json.dumps(row)) + 2
-    whole = [{name: part for name, part in row.items() if name != "file"} for row in rows]
-    short = [{**new, "answer": "This answer is left out here, because the list has grown too long. It is whole in %s, at `%s`." % (row["file"], row["id"])}
-             if "file" in row and row["answer"] is not None else new for row, new in zip(rows, whole)]
-    room, kept, cut, gone = ROOM - sum(map(size, short)), [], 0, 0
+def within_room(data):
+    """The print as Bridge can take it. What is too much for it goes out of the rows of the boards; Follow-up bounds its own."""
+    size, bare = lambda part: len(json.dumps(part)) + 2, lambda row: {name: part for name, part in row.items() if name != "file"}
+    rows = data["entries"]
+    whole = [bare(row) for row in rows]
+    if size({**data, "entries": whole}) <= ROOM:
+        return {**data, "entries": whole}
+
+    def told(gone, cut):
+        parts = ["%d questions from boards are left out" % len(gone)] * bool(gone) + ["%d answers from boards are shortened to a note" % len(cut)] * bool(cut)
+        return ["the list is too long for one print: %s. They are whole in %s" % (" and ".join(parts), ", ".join(sorted({row["file"] for row in gone + cut})))] * bool(parts)
+
+    board = [row for row in rows if "file" in row]
+    kept = [min(row, {**row, "answer": "This answer is left out here, because the list is too long for one print. It is whole in %s, at `%s`." % (new["file"], new["id"])}, key=size)
+            if "file" in new and new["answer"] is not None else row for new, row in zip(rows, whole)]
+    room = ROOM - size({**data, "entries": [], "failed": data["failed"] + told(board, board)}) - sum(map(size, kept))
     for at in reversed(range(len(rows))):
         if room < 0 and "file" in rows[at]:
-            room, gone, short[at] = room + size(short[at]), gone + 1, None
-    for full, less in zip(whole, short):
-        if less is not None:
-            fits = size(full) - size(less) <= room
-            room, cut = room - (size(full) - size(less) if fits else 0), cut + (not fits)
-            kept.append(full if fits else less)
-    failed += ["the list has grown too long: %d answers and %d questions from boards are left out" % (cut, gone)] if cut or gone else []
-    return kept
+            room, kept[at] = room + size(kept[at]), None
+    for at, row in enumerate(whole):
+        if kept[at] and size(row) - size(kept[at]) <= room:
+            room, kept[at] = room - size(row) + size(kept[at]), row
+    gone, cut = [row for row, less in zip(rows, kept) if not less], [row for row, full, less in zip(rows, whole, kept) if less and less is not full]
+    asked = {row["agent"] for row in kept if row}
+    return {**data, "entries": [row for row in kept if row], "failed": data["failed"] + told(gone, cut), "agents": {name: agent for name, agent in data["agents"].items() if name in asked}}
 
 
 def holds(w, folders, place):
@@ -155,10 +171,10 @@ def collect(w, root, now):
         failed.append(lost)
     spaces = [row["workspace"] for row in kept]
     full = {space for space in spaces if space and spaces.count(space) >= KEPT}
-    mine = within_room(sorted(mine, key=lambda row: when(row["asked"]), reverse=True), failed)
-    return {**data, "entries": mine, "unplaced": sum(row["agent"] not in agents for row in his),
+    mine.sort(key=lambda row: when(row["asked"]), reverse=True)
+    return within_room({**data, "entries": mine, "unplaced": sum(row["agent"] not in agents for row in his),
             "agents": {row["agent"]: {"name": agents[row["agent"]].get("name"), "closed": bool(agents[row["agent"]].get("archivedAt"))} for row in mine if row["agent"] in agents},
-            "older_dropped": any(row["workspace"] in full for row in mine)}
+            "older_dropped": any(row["workspace"] in full for row in mine)})
 
 
 def render(data):

@@ -1975,7 +1975,7 @@ test('an answer goes to the question it names, once, and none is lost when sever
   // A file that cannot be used is named and stays as it is, also when the question itself is whole.
   const store = atHome(() => questionsFile(mapFile)), whole = JSON.parse(readFileSync(store, 'utf8')), [entry] = whole.entries, link = join(dir, 'elsewhere', 'kept.json')
   const refuses = () => { const { code, out } = answer('Third', '--question', ids[1], '--replace'); return code === 1 && out.error.includes(store) }
-  for (const damaged of [{ entries: [...whole.entries, null] }, { entries: [{ ...entry, cards: undefined }, ...whole.entries] }, { entries: [...whole.entries, { ...entry, asked: 'yesterday' }] }, { map: `${whole.map}x` }]) {
+  for (const damaged of [{ entries: [...whole.entries, null] }, { entries: [{ ...entry, cards: undefined }, ...whole.entries] }, ...['yesterday', '2026-01-02T03:01:00', '2026-01-02T03:01:00+08:00'].map((asked) => ({ entries: [...whole.entries, { ...entry, asked }] })), { map: `${whole.map}x` }]) {
     const text = JSON.stringify({ ...whole, ...damaged })
     writeFileSync(store, text)
     assert.deepEqual([refuses(), readFileSync(store, 'utf8')], [true, text])
@@ -2055,9 +2055,9 @@ writeFileSync(${JSON.stringify(said)}, JSON.stringify({ ...now, sent: { id, flag
   const tools = join(dir, 'asked-tools')
   mkdirSync(tools)
   symlinkSync(paseo, join(tools, 'paseo'))
-  const listed = JSON.parse(spawnSync('python3', ['-B', fileURLToPath(new URL('../../bin/de', import.meta.url)), 'fleet', 'discussion', '--json', '--root', linked], { encoding: 'utf8', env: { ...process.env, HOME: join(dir, 'home'), PASEO_HOME: join(dir, 'no-paseo'), PATH: `${tools}:${process.env.PATH}` } }).stdout)
+  const lists = (root) => JSON.parse(spawnSync('python3', ['-B', fileURLToPath(new URL('../../bin/de', import.meta.url)), 'fleet', 'discussion', '--json', '--root', root], { encoding: 'utf8', env: { ...process.env, HOME: join(dir, 'home'), PASEO_HOME: join(dir, 'no-paseo'), PATH: `${tools}:${process.env.PATH}` } }).stdout).entries
   const shared = ({ id, agent, asked, sent, settled, said, answer, state, about, error }) => ({ id, agent, asked, sent, settled, said, answer, state, about, error })
-  assert.deepEqual(listed.entries.map(shared), kept().map(shared).reverse())
+  assert.deepEqual(lists(linked).map(shared), kept().map(shared).reverse())
 
   paseoSays({ agents: [far, { ...near, background: true }] })
   assert.equal((await asks()).id, 'near')
@@ -2102,6 +2102,13 @@ writeFileSync(${JSON.stringify(said)}, JSON.stringify({ ...now, sent: { id, flag
     const { why, command } = await (await from.say('ask', { to: 'near', question: 'Yes', look: from.last })).json()
     assert.deepEqual([why, command.includes(own.mapFile), sent()], ['not-yours', true, undefined])
     await from.close()
+  }
+  // Also when the checkout the map lay in is gone.
+  const before = lists(project)
+  assert.ok(before.length > 3)
+  for (const change of [['move', linked, `${linked}-moved`], ['remove', '--force', `${linked}-moved`]]) {
+    git(project, 'worktree', ...change)
+    assert.deepEqual(lists(project), before)
   }
 })
 

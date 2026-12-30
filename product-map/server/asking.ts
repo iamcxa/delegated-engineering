@@ -93,7 +93,7 @@ export async function ask(file: string, { to, look, question }: { to?: unknown; 
  const map = load(file), id = `board-${randomUUID().replaceAll('-', '').slice(0, 12)}`, message = messageOf(file, map, look, question, id)
  const kept: Question = { id, agent: whom.id, asked: new Date().toISOString(), sent: null, settled: null, said: question, answer: null, state: 'asking', via: 'board', before: null, error: 'Paseo did not say whether it took the question.', ...subject(map, look), opened: false }
  // Before it goes out: a quick agent answers at once. With the doubt, which stays when this service is stopped meanwhile.
- try { await changeQuestions(file, all => { all.push(kept) }) } catch (error) {
+ try { await changeQuestions(file, all => { all.push(kept) }, await repositories(dirname(realpathSync(file)))) } catch (error) {
   console.error('A question was not stored:', error)
   return { why: 'not-kept', command: questionsFile(file) }
  }
