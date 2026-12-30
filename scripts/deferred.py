@@ -13,6 +13,7 @@ import posixpath
 import re
 import sys
 from pathlib import Path
+from typing import Iterable, Iterator, Union
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import state_root  # noqa: E402
@@ -20,12 +21,12 @@ import state_root  # noqa: E402
 STATE = ".spacedock-state"
 
 
-def norm(path):
+def norm(path: str) -> str:
     path = path.strip()
     return posixpath.normpath(path) if path else ""
 
 
-def matches(target, wanted):
+def matches(target: str, wanted: Iterable[str]) -> bool:
     if target == "none":
         return False
     for p in wanted:
@@ -34,7 +35,7 @@ def matches(target, wanted):
     return False
 
 
-def cards(cards_dir):
+def cards(cards_dir: Union[Path, str]) -> Iterator[Path]:
     root = Path(cards_dir)
     for base in (root, root / "_archive"):
         found = sorted(base.glob("*.md")) + sorted(base.glob("*/index.md"))
@@ -43,7 +44,7 @@ def cards(cards_dir):
                 yield card
 
 
-def deferred_lines(text):
+def deferred_lines(text: str) -> Iterator[list[str]]:
     """The `<file> | <id> | <summary>` lines of the card's `## Deferred` section, malformed ones left out."""
     inside = False
     fence = None
@@ -65,7 +66,7 @@ def deferred_lines(text):
                 yield [field.strip() for field in fields]
 
 
-def lookup(cards_dir, paths):
+def lookup(cards_dir: Union[Path, str], paths: Iterable[str]) -> list[str]:
     wanted = [p for p in map(norm, paths) if p and not p.startswith("/") and p != ".." and not p.startswith("../")]
     found = []
     for card in cards(cards_dir):
@@ -76,7 +77,7 @@ def lookup(cards_dir, paths):
     return found
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
     if len(argv) < 3:
         print(__doc__)
         return 1
