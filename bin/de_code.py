@@ -104,7 +104,8 @@ def git(*args: str, data: Optional[bytes] = None) -> bytes:
 def load_settings(data: bytes) -> Settings:
     config: Settings = json.loads(data)
     keys = cast(Iterable[Literal["tools", "leave"]], config)
-    if set(config) != {"tools", "leave"} or not all(isinstance(config[k], dict) for k in keys):
+    fields: set[Literal["tools", "leave"]] = {"tools", "leave"}
+    if set(config) != fields or not all(isinstance(config[k], dict) for k in keys):
         raise ValueError(f"{SETTINGS} needs tools and leave objects")
     for name, version in config["tools"].items():
         dots = "{1,3}" if name == "vulture" else "{2,3}"
@@ -536,7 +537,8 @@ def install_code(_plugin: Path, args: list[str]) -> int:
     if python_library(files) or not any(kind(p, data) == "Python" and not python_test(p)
                                         and not leaving(p, config["leave"]) for p, data in files.items()):
         tools.pop("vulture", None)
-    wanted = {SETTINGS: json.dumps({"tools": tools, "leave": {}}, indent=2) + "\n"}
+    written: Settings = {"tools": tools, "leave": {}}
+    wanted = {SETTINGS: json.dumps(written, indent=2) + "\n"}
     for tool in tools:
         locations = TOOLS[tool][3]
         if locations[0] in CONFIGS and not config_file(files, locations):
