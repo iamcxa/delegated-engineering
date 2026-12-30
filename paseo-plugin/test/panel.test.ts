@@ -9,8 +9,10 @@ import { Fragment, type ReactElement } from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
 import ts from 'typescript';
 import * as messages from '../client/messages.ts';
-import * as scope from '../client/scope.ts';
-import * as workWords from '../client/work/words.ts';
+import { agentLookup, defaultScope, scheduleInScope, scheduleScope, type Lookup } from '../client/scope.ts';
+import { connectedServer } from '../client/catalog.ts';
+import { healthStatus, scheduleTime, watchTime } from '../client/time.ts';
+import { sayIn, words } from '../client/work/words.ts';
 import { legacyScope } from './legacy-scope.ts';
 import { PluginTranslationRuntime } from '@getpaseo/plugin/client/host';
 import { recent } from '../shared/recent.ts';
@@ -50,7 +52,7 @@ function visibleText(node: unknown): string {
 
 type Snapshot = z.infer<typeof recent.output>;
 type ScopeLookups = {
-  lookups: Map<string, scope.Lookup>;
+  lookups: Map<string, Lookup>;
   ready: boolean;
   projectOf: (id: string) => string | undefined;
   own?: { projectId: string; name: string; project: string };
@@ -169,7 +171,7 @@ async function mountPanel(
       }),
     },
     '../shared/recent': { recent },
-    './scope': withScope ? scope : legacyScope,
+    './scope': withScope ? { agentLookup, defaultScope, scheduleInScope, scheduleScope } : legacyScope,
     './scope-lookup': {
       useScopeLookups: ({ identities }: { identities?: unknown }) => ({
         ...scopeLookups,
@@ -180,12 +182,12 @@ async function mountPanel(
     './bridge': { BridgePanel: bridgePanel },
     './ledger': { LedgerPanel: () => null },
     './schedules': { Schedules: () => null },
-    './catalog': await import('../client/catalog.ts'),
+    './catalog': { connectedServer },
     './messages': messages,
     './live-agents': { LiveAgentNames: liveAgents },
   };
-  modules['./time'] = await import('../client/time.ts');
-  const componentsFile = fileURLToPath(new URL('../client/components.tsx', import.meta.url));
+  modules['./time'] = { healthStatus, scheduleTime, watchTime };
+  const componentsFile = join(import.meta.dirname, '../client/components.tsx');
   const componentsCode = ts.transpileModule(await readFile(componentsFile, 'utf8'), {
     fileName: componentsFile,
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
@@ -199,7 +201,7 @@ async function mountPanel(
     return modules[name];
   });
   modules['./components'] = components;
-  const filename = fileURLToPath(new URL('../client/panel.tsx', import.meta.url));
+  const filename = join(import.meta.dirname, '../client/panel.tsx');
   const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
     fileName: filename,
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
@@ -334,7 +336,7 @@ test('the panel opens on Stopped cards, then Schedules and Council, with no Acti
 });
 
 test('the workspace panels are the watcher, with its bilingual title, the DE panel and the workflow editor', async () => {
-  const filename = fileURLToPath(new URL('../index.client.tsx', import.meta.url));
+  const filename = join(import.meta.dirname, '../index.client.tsx');
   const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
     fileName: filename,
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -349,7 +351,7 @@ test('the workspace panels are the watcher, with its bilingual title, the DE pan
       './client/panel': { WatcherPanel: () => null },
       './client/flow.tsx': { FlowPanel: () => null },
       './client/work/panel.tsx': { WorkPanel: () => null },
-      './client/work/words.ts': workWords,
+      './client/work/words.ts': { sayIn, words },
       './client/work/pill.tsx': { addPill: () => () => removed++ },
       './client/work/stopped.ts': { watch: { start: () => () => removed++ } },
     };
@@ -784,7 +786,7 @@ test('status chip: retained target keeps the 44-unit press area and the pre-chan
 });
 
 const scopeAgents = ['scope-a1', 'scope-a1-old', 'scope-b'];
-const scopeFound = new Map<string, scope.Lookup>([
+const scopeFound = new Map<string, Lookup>([
   ['preview/scope-a1', { state: 'found', workspaceId: 'preview', archived: false }],
   ['preview/scope-a1-old', { state: 'found', workspaceId: 'preview', archived: true }],
   ['preview/scope-b', { state: 'found', workspaceId: 'B', archived: false }],

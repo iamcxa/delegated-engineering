@@ -15,25 +15,62 @@
       "vite": false,
       "entry": [
         "server/client/main.tsx",
-        "lib/journey-*.mjs",
-        "checks/*.mjs",
+        "cli/blueprint.mjs",
+        "lib/doctor.mjs",
+        "lib/test-editor.mjs",
+        "lib/journey-accept.mjs",
+        "lib/journey-add-story.mjs",
+        "lib/journey-contract.mjs",
+        "lib/journey-export.mjs",
+        "lib/journey-fold.mjs",
+        "lib/journey-handoff.mjs",
+        "lib/journey-lint.mjs",
+        "lib/journey-progress.mjs",
+        "lib/journey-read.mjs",
+        "lib/journey-reconcile.mjs",
+        "lib/journey-render.mjs",
+        "lib/journey-review.mjs",
+        "lib/journey-tldr.mjs",
+        "lib/journey-walk.mjs",
+        "checks/add-check.mjs",
+        "checks/agent-view-browser.mjs",
+        "checks/ask-mark-touch.mjs",
+        "checks/browser.mjs",
+        "checks/card-door-touch.mjs",
+        "checks/hierarchy-check.mjs",
+        "checks/list-browser.mjs",
+        "checks/list-fixture.mjs",
+        "checks/list-recovery-browser.mjs",
+        "checks/plan-implementation-check.mjs",
+        "checks/take-away-browser.mjs",
+        "checks/tech-tree-browser.mjs",
+        "checks/tech-tree-map.mjs",
         "server/{canvas-server,sites-entry}.ts",
         "server/map-canvas.mjs",
         "server/host/{cloudflare,cutover}.ts",
-        "vite*.config.mts"
+        "vite.config.mts",
+        "vite.share.config.mts"
       ]
     },
     "workflow-core": {
       "entry": [
         "browser/standalone.tsx",
         "editor/host.ts",
-        "writer/{actions,cli}.mjs"
+        "writer/{actions,cli}.mjs",
+        "build.mjs",
+        "build-package-types.mjs"
       ]
     },
     "paseo-plugin": {
       "entry": [
+        "index.client.tsx",
         "server/timeline-source.ts",
-        "preview/*.mjs",
+        "preview/accept-council.mjs",
+        "preview/accept-flow.mjs",
+        "preview/accept-schedules.mjs",
+        "preview/editor.mjs",
+        "preview/fixtures.mjs",
+        "preview/schedule-fixtures.mjs",
         "test/legacy-flow-view.tsx"
       ]
     },
@@ -42,5 +79,37 @@
         "index.client.tsx"
       ]
     }
+  },
+  "ignoreIssues": {
+    "blueprint-plugin/index.client.tsx": [
+      "exports"
+    ],
+    "paseo-plugin/index.client.tsx": [
+      "exports"
+    ],
+    "paseo-plugin/server/timeline-source.ts": [
+      "exports"
+    ],
+    "paseo-plugin/test/legacy-flow-view.tsx": [
+      "exports"
+    ],
+    "product-map/server/host/cloudflare.ts": [
+      "exports"
+    ],
+    "product-map/server/host/cutover.ts": [
+      "exports"
+    ],
+    "product-map/server/sites-entry.ts": [
+      "exports"
+    ],
+    "product-map/vite.config.mts": [
+      "exports"
+    ],
+    "product-map/vite.share.config.mts": [
+      "exports"
+    ],
+    "workflow-core/editor/host.ts": [
+      "types"
+    ]
   }
 }

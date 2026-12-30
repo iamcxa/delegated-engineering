@@ -7,7 +7,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parse } from 'yaml'
-import { FAILING, planFold, readFootprints } from './journey-fold.mjs'
+import { planFold, readFootprints } from './journey-fold.mjs'
 import { taskListing } from './progress.mjs'
 
 const hasText = (v) => typeof v === 'string' && v.trim().length > 0
@@ -87,5 +87,3 @@ function main(argv) {
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
 	try { process.exitCode = main(process.argv.slice(2)) } catch (error) { console.error(error.message); process.exitCode = 1 }
 }
-
-export { FAILING }

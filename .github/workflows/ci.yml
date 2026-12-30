@@ -68,21 +68,25 @@ jobs:
         if: github.event_name == 'pull_request'
         shell: bash
         run: |
-          check_dir=$(mktemp -d)
-          trap 'rm -rf "$check_dir"' EXIT
-          # Copy HEAD's tracked files without applying export-ignore or using the working index.
-          GIT_INDEX_FILE="$check_dir/.git-index" git read-tree HEAD
-          GIT_INDEX_FILE="$check_dir/.git-index" git checkout-index -a --prefix="$check_dir/"
-          rm "$check_dir/.git-index"
+          scratch=$(mktemp -d)
+          trap 'rm -rf "$scratch"' EXIT
+          scratch=$(cd "$scratch" && pwd -P)
+          check_dir="$scratch/tree"
+          mkdir "$check_dir" "$scratch/run"
+          # Copy HEAD's tracked files with an empty attribute source so attributes cannot re-encode them.
+          GIT_INDEX_FILE="$scratch/index" git read-tree HEAD
+          GIT_INDEX_FILE="$scratch/index" git --attr-source="$(git hash-object -t tree /dev/null)" checkout-index -a --prefix="$check_dir/"
           cd "$check_dir"
           rm -rf paseo-plugin/shared/workflow-core
           # Knip needs a root manifest. Analyze imports of the generated copy against its source.
           printf '%s\n' '{"private":true,"workspaces":["blueprint-plugin","paseo-plugin","product-map","workflow-core"]}' > package.json
           # Knip always skips exports tagged @public, @beta or @alias and has no option to disable this.
-          find . -type f \( -name '*.[jt]s' -o -name '*.[cm][jt]s' -o -name '*.[jt]sx' \) -exec perl -pi -e 's/@(?=(?:public|beta|alias)\b)/@_/g' {} +
+          find . -type f \( -name '*.[jt]s' -o -name '*.[cm][jt]s' -o -name '*.[jt]sx' \) -exec perl -pi -e 's/@(?=(?:public|beta|alias)\b)/\@_/g' {} +
           ln -s ../../workflow-core/src paseo-plugin/shared/workflow-core
+          # Launch from an empty folder so npm does not load repository settings or binaries.
+          cd "$scratch/run"
           # List files loaded directly by a host as entries in knip.json.
-          npx --yes --script-shell=bash knip@6.59.0 --config knip.json --include files,exports,types --no-suppressions --no-gitignore
+          npx --yes knip@6.59.0 --directory "$check_dir" --config knip.json --include files,exports,types --include-entry-exports --no-suppressions --no-gitignore
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         if: github.event_name == 'pull_request'
         id: python39

@@ -1,5 +1,5 @@
-import * as choices from '../shared/workflow-core/choices.js';
-import * as operations from '../shared/workflow-core/operations.ts';
+import { answerChoices, backToChoices, endShortChoice, firstStepNote } from '../shared/workflow-core/choices.js';
+import { commandLine } from '../shared/workflow-core/operations.ts';
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
@@ -14,8 +14,29 @@ import ts from 'typescript';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import type { z } from 'zod';
 import contribute from '../index.server.ts';
-import * as model from '../shared/workflow-core/model.ts';
-import * as session from '../shared/workflow-core/session.ts';
+import {
+  LIMITS,
+  atWord,
+  boardOf,
+  flowHasName,
+  flowName,
+  flowSummary,
+  kindOf,
+  layoutOf,
+  moveWord,
+  openerWord,
+  pageOf,
+  pillText,
+  resultWord,
+  skillHasName,
+  skillTitle,
+  skillsOf,
+  stageName,
+  troubleOf,
+  uncapped,
+  whoText,
+} from '../shared/workflow-core/model.ts';
+import type { FlowSession } from '../shared/workflow-core/session.ts';
 import * as shared from '../shared/flow.ts';
 import { flowAct, flowCheck, flowRead, flowSave, type FlowAction } from '../shared/flow.ts';
 
@@ -163,7 +184,7 @@ export const de = (root: string, ...args: string[]) =>
   execFileSync(realDe, ['flow', ...args], { cwd: root, encoding: 'utf8', stdio: 'pipe' });
 
 type Element = ReactElement<Record<string, unknown>>;
-export type View = (props: { theme: { colors: Record<string, string> }; session: session.FlowSession }) => unknown;
+export type View = (props: { theme: { colors: Record<string, string> }; session: FlowSession }) => unknown;
 
 export async function loadView() {
   const compile = async (name: string, modules: Record<string, unknown>) => {
@@ -178,13 +199,32 @@ export async function loadView() {
     });
     return output;
   };
+  const model = {
+    LIMITS,
+    atWord,
+    boardOf,
+    flowHasName,
+    flowName,
+    flowSummary,
+    kindOf,
+    layoutOf,
+    moveWord,
+    openerWord,
+    pageOf,
+    pillText,
+    resultWord,
+    skillHasName,
+    skillTitle,
+    skillsOf,
+    stageName,
+    troubleOf,
+    uncapped,
+    whoText,
+  };
   const common = {
     'react/jsx-runtime': jsx,
     react: {},
-    '../shared/workflow-core/choices.js': choices,
-    '../shared/workflow-core/operations.ts': operations,
     '../shared/workflow-core/model.ts': model,
-    '../shared/workflow-core/session.ts': session,
     'react-native': {
       Platform: { OS: 'web' },
       Pressable: 'Pressable',
@@ -196,9 +236,9 @@ export async function loadView() {
   };
   const viewer = await compile('../shared/workflow-core/viewer.tsx', {
     ...common,
-    './choices.js': choices,
+    './choices.js': { answerChoices, backToChoices, endShortChoice, firstStepNote },
     './model.ts': model,
-    './operations.ts': operations,
+    './operations.ts': { commandLine },
   });
   const output = (await compile('./legacy-flow-view.tsx', {
     ...common,
@@ -222,7 +262,7 @@ export async function loadView() {
       'statusDanger',
     ].map(key => [key, `demo-${key}`]),
   );
-  return (current: session.FlowSession) => output.FlowView({ theme: { colors }, session: current });
+  return (current: FlowSession) => output.FlowView({ theme: { colors }, session: current });
 }
 
 export function all(node: unknown, matches: (element: Element) => boolean): Element[] {

@@ -5,6 +5,7 @@ import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { TalkNumbers } from '../server/talk-numbers.ts';
 import { at } from './work-harness.ts';
 
@@ -58,7 +59,7 @@ test('a Paseo that stops while it gives a number and goes on much later never gi
     await t.test(ends ? 'it never goes on' : 'it goes on', { timeout: 20_000 }, async t => {
       const { folder, open, path } = await storeAt(t);
       open().of([talk('a', 1)]);
-      const url = new URL('../server/talk-numbers.ts', import.meta.url).href;
+      const url = pathToFileURL(join(import.meta.dirname, '../server/talk-numbers.ts')).href;
       const told = JSON.stringify({ url, path, talks: [talk('b', 2)] });
       const other = spawn(process.execPath, ['--input-type=module', '-e', stopping, told]);
       t.after(() => other.kill('SIGKILL'));

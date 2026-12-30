@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { compileFunction } from 'node:vm';
 import { Fragment } from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
@@ -190,7 +190,7 @@ function mount(items: unknown[], { pending = false, reducedMotion = false } = {}
     });
     return exports;
   }
-  const panelModule = load(fileURLToPath(new URL('../client/panel.tsx', import.meta.url)));
+  const panelModule = load(join(import.meta.dirname, '../client/panel.tsx'));
   const root = (panelModule.WatcherPanel as (props: object) => Node)({
     theme: { colors: {} },
     layout: { compact: false },
