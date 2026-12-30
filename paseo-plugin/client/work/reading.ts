@@ -34,20 +34,22 @@ export function useWork(hostId: string, workspaceId: string, rests = false) {
   return {
     query,
     work,
-    old: useOld(work, query.dataUpdatedAt),
+    old: useOld(query.isError ? work : undefined, query.dataUpdatedAt),
     ask: (open: string[]) => void wanted.set(mine, { workspaceId, open }),
   };
 }
 
 const fresh = 120_000;
-// Since when what stands here could not be read again; its own clock, because nothing comes in to say so.
-function useOld(work: Work | undefined, readAt: number) {
-  const [now, setNow] = useState(Date.now);
+// A pause leaves the last read successful. Only a failed refresh starts the wait for the warning.
+function useOld(failed: Work | undefined, readAt: number) {
+  const [, wake] = useState(0);
+  const late = Date.now() - readAt > fresh;
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), every);
-    return () => clearInterval(timer);
-  }, []);
-  return work && now - readAt > fresh ? work.at : undefined;
+    if (!failed || late) return;
+    const timer = setTimeout(() => wake(n => n + 1), readAt + fresh + 1 - Date.now());
+    return () => clearTimeout(timer);
+  }, [failed, late, readAt]);
+  return late ? failed?.at : undefined;
 }
 
 const off = new Set<string>();

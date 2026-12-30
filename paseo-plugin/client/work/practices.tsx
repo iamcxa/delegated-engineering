@@ -3,7 +3,6 @@ import { ScrollView, View } from 'react-native';
 import { agentText, titleOfPractice, type Practice } from '../../shared/practices.ts';
 import type { Work } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
-import { useAnswering } from './answering.tsx';
 import { useRemoval } from './away.tsx';
 import { Counting, NumberedLine } from './counting.tsx';
 import { besideOf, PopView } from './frame.tsx';
@@ -12,7 +11,7 @@ import { useScreen, Words, type Pop } from './parts.tsx';
 import type { PracticeBook } from './practice-book.ts';
 import { Empty, Row, Small, type Bit } from './rows.tsx';
 import { Section } from './section.tsx';
-import { Mild, Quiet } from './who.tsx';
+import { Mild, Quiet, useConversation } from './who.tsx';
 import { OwnBox } from './writing.tsx';
 
 const page = ({ id }: Practice): Pop => ({ kind: 'practice', id });
@@ -167,15 +166,14 @@ export function PracticesPage({ book }: { book: PracticeBook }) {
 
 function Origin({ row }: { row: Practice }) {
   const { say } = useScreen();
-  const { openAgent } = useAnswering();
   const { agent, name, from, time } = useOrigin(row);
-  const go =
-    agent && openAgent && name
-      ? { hint: say('goTo', { name }), testID: 'practice-open-chat', press: () => openAgent(agent) }
-      : undefined;
+  const { here, press } = useConversation(agent);
+  const go = press && name ? { hint: say('goTo', { name }), testID: 'practice-open-chat', press } : undefined;
   return (
     <Quiet>
-      {from && <Mild mark="talk" name={from} go={go} after={go ? ` · ${say('goToShort')}` : undefined} />}
+      {from && (
+        <Mild mark="talk" name={from} go={go} after={go || here ? ` · ${here ?? say('goToShort')}` : undefined} />
+      )}
       {time && <Mild mark="clock" name={time} />}
     </Quiet>
   );

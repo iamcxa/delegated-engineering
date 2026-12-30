@@ -2,7 +2,7 @@ import { useLayoutEffect, useEffect, useRef, useState, type RefObject } from 're
 import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { IconSign } from './acts.tsx';
-import { useAnswering } from './answering.tsx';
+import { useConversation } from './who.tsx';
 import { Card } from './card.tsx';
 import { ago, asTitled, calledOf, nameOf, stepsIn } from './model.ts';
 import { AskMe } from './need.tsx';
@@ -52,14 +52,15 @@ function Warning({ on }: { on?: boolean }) {
 // itself.
 export function StoppedRow({ row, lead, on }: { row: Stopped; lead?: boolean; on?: boolean }) {
   const { say, work } = useScreen();
-  const { openAgent } = useAnswering();
+  const { here, press } = useConversation(row.id);
   const name = useStoppedName()(row);
-  const go = !on && openAgent ? () => openAgent(row.id) : undefined;
+  const go = on ? undefined : press;
   return (
     <Row
       testID={`work-stopped-${row.id}`}
       lead={<Warning on={on} />}
       title={name}
+      under={[!on && here]}
       bits={on ? [say('wentOn')] : [{ text: say(haltWord[row.why]), tone: 'danger' }, ago(row.since, work.at, say)]}
       act={
         go && <IconSign act="talk" look={lead ? 'lead' : 'end'} word={say('goTo', { name })} short={say('goToShort')} />

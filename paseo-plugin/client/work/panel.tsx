@@ -269,8 +269,8 @@ function Pages({ visit, alone, children, ...ways }: Ways & { visit: string; alon
 
 // Which work the panel shows, and the ways to other work. Each conversation he opens begins a new turn, without what
 // he had opened in the one before; a filter he took off stays off until he puts it back.
-function usePlace(workspaceId: string, work: Work | undefined) {
-  const agent = useOpenAgent(workspaceId);
+function usePlace(workspaceId: string, work: Work | undefined, compact: boolean) {
+  const agent = useOpenAgent(workspaceId, compact);
   const [off, setOff] = useFilterOff(workspaceId);
   const turn = useRef<{ count: number; agent?: string; first?: string }>({ count: 0 });
   if (turn.current.agent !== agent.id) turn.current = { count: turn.current.count + 1, agent: agent.id };
@@ -290,6 +290,7 @@ function usePlace(workspaceId: string, work: Work | undefined) {
   return {
     place,
     behind,
+    agent,
     off: own.length ? false : off,
     line: own.length ? own : above,
     count,
@@ -313,15 +314,15 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
   const { query, work, old, ask } = useWork(host.id, workspaceId);
   const practices = usePracticeBook(host.id, workspaceId, !!work);
   const stopped = useStopped(workspaceId);
-  const shown = usePlace(workspaceId, work);
+  const shown = usePlace(workspaceId, work, layout.compact);
   const { place, behind, off, line, count, show } = shown;
   const scrolled = useRef(0);
   const stacked = useStack(count, scrolled);
   const { stack, aside, open, stepAside, comeBack, putAway } = stacked;
-  // The conversation may be the one already open, so nothing but this closes the pop-up over it.
   const goTo = (agentId: string) => {
     stepAside();
     navigation?.openAgent({ agentId, serverId: host.id });
+    shown.agent.reveal?.();
   };
   ask(stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : [])));
   const status = query.isError ? 'failed' : query.data ? 'noProject' : 'loading';
@@ -333,6 +334,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
     chinese,
     wide,
     phone: layout.compact,
+    beside: shown.agent.beside,
     workspaceId,
     line,
     off,

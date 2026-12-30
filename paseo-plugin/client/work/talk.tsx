@@ -5,7 +5,6 @@ import type { FollowUp } from '../../shared/follow-up.ts';
 import { CopyButton, IconButton } from './acts.tsx';
 import { talkThing } from '../../shared/away.ts';
 import { useAwayFoot, useAwayTool } from './away.tsx';
-import { useAnswering } from './answering.tsx';
 import { Counting } from './counting.tsx';
 import { useFollowing } from './following.tsx';
 import { PopView, besideOf } from './frame.tsx';
@@ -16,7 +15,7 @@ import { Section } from './section.tsx';
 import { nameOfTalk, useTalkBack } from './talk-count.tsx';
 import { newestOf, nextMove } from './talking.ts';
 import { useTalksBeside } from './talks.tsx';
-import { Mild, Quiet, Who } from './who.tsx';
+import { ChatButton, Mild, Quiet, Who } from './who.tsx';
 import type { Word } from './words.ts';
 import { NotSaved, OwnBox } from './writing.tsx';
 
@@ -83,7 +82,6 @@ function Again({ testID, onPress }: { testID: string; onPress: () => void }) {
 // How far his follow-up is, when no answer stands under it.
 function Far({ row, talk }: { row: FollowUp; talk: Said }) {
   const { say } = useScreen();
-  const { openAgent } = useAnswering();
   const { ask } = useFollowing();
   if (row.state === 'held') return null;
   if (row.state === 'sending') return <Told text={say('onItsWay')} />;
@@ -105,16 +103,13 @@ function Far({ row, talk }: { row: FollowUp; talk: Said }) {
   }
   return (
     <Told text={say(row.state === 'chat' ? 'talkChat' : 'talkUnseen')}>
-      {openAgent && (
-        <IconButton
-          act="talk"
-          side="above"
-          testID="work-follow-see"
-          word={say('goTo', { name: talk.name })}
-          short={say('goToShort')}
-          onPress={() => openAgent(talk.agent)}
-        />
-      )}
+      <ChatButton
+        by={talk.agent}
+        side="above"
+        testID="work-follow-see"
+        word={say('goTo', { name: talk.name })}
+        short={say('goToShort')}
+      />
     </Told>
   );
 }

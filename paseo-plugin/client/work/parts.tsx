@@ -59,6 +59,8 @@ export type Screen = {
   wide: boolean;
   // Paseo's narrow layout: nothing hovers there, and a pop-up is a sheet.
   phone: boolean;
+  // The conversation already visible beside the Explorer, independent of the work filter.
+  beside?: string;
   // Inside a pop-up, where a row shows all of its title.
   popped?: boolean;
   work: Work;
