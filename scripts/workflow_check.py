@@ -9,18 +9,27 @@
 import json
 import re
 import sys
+from os import PathLike
 from pathlib import Path
+from typing import Iterable, Optional, TypedDict, Union
 
 SKILL = re.compile(r"delegated-engineering:([a-z0-9-]+)")
 STAGE_SKILLS = re.compile(r"^Stage skills:[ \t]*(.*)$", re.M)
 
 
-def handoff(name):
+FrontmatterValue = Union[str, int, bool, None, list["FrontmatterValue"], dict[str, "FrontmatterValue"]]
+
+
+class SkillManifest(TypedDict):
+    skills: list[str]
+
+
+def handoff(name: str) -> re.Pattern[str]:
     return re.compile(rf"^First officer: hand the orchestration of the project's `docs/{re.escape(name)}` workflow to "
                       r"`spacedock:first-officer`", re.M)
 
 
-def scalar(text):
+def scalar(text: str) -> FrontmatterValue:
     text = text.strip()
     if text[:1] == "'":
         quoted = re.match(r"'((?:[^']|'')*)'", text)
@@ -44,10 +53,10 @@ def scalar(text):
     return text or None
 
 
-def block(lines, i, indent):
+def block(lines: list[tuple[int, str]], i: int, indent: int) -> tuple[FrontmatterValue, int]:
     """The value of the block of `lines` that starts at line i with this indent, and the line after it."""
     if lines[i][1].startswith("- ") or lines[i][1] == "-":
-        items = []
+        items: list[FrontmatterValue] = []
         while i < len(lines) and lines[i][0] == indent and (lines[i][1].startswith("- ") or lines[i][1] == "-"):
             rest = lines[i][1][2:]
             if re.match(r"[\w.-]+:(\s|$)", rest):
@@ -57,7 +66,7 @@ def block(lines, i, indent):
                 value, i = scalar(rest), i + 1
             items.append(value)
         return items, i
-    mapping = {}
+    mapping: dict[str, FrontmatterValue] = {}
     while i < len(lines) and lines[i][0] == indent and not lines[i][1].startswith("- "):
         key, colon, rest = lines[i][1].partition(":")
         if not colon or rest[:1] not in ("", " ", "\t"):
@@ -74,7 +83,7 @@ def block(lines, i, indent):
     return mapping, i
 
 
-def frontmatter(text):
+def frontmatter(text: str) -> Optional[dict[str, FrontmatterValue]]:
     """The frontmatter as a dict, from the plain YAML subset the workflow pages and cards use (block mappings, block
     lists, one-line scalars and lists, comments); None when there is none or it cannot be read. No YAML library:
     the host's `python3` may have none."""
@@ -92,15 +101,15 @@ def frontmatter(text):
     return data if isinstance(data, dict) and end == len(lines) else None
 
 
-def dispatched_stages(page):
+def dispatched_stages(page: str) -> Optional[list[str]]:
     """Stage names whose own keys, or the stage defaults, set `fresh: true` or `worktree: true`."""
     front = frontmatter(page)
     stages = front.get("stages") if front else None
-    if not isinstance(stages, dict) or not isinstance(stages.get("states"), list):
+    if not isinstance(stages, dict) or not isinstance(states := stages.get("states"), list):
         return None
-    defaults = stages.get("defaults") if isinstance(stages.get("defaults"), dict) else {}
+    defaults = value if isinstance(value := stages.get("defaults"), dict) else {}
     out = []
-    for state in stages.get("states") or []:
+    for state in states:
         if not isinstance(state, dict) or state.get("terminal") is True or "name" not in state:
             continue
         if any(state.get(key, defaults.get(key)) is True for key in ("fresh", "worktree")):
@@ -108,17 +117,17 @@ def dispatched_stages(page):
     return out
 
 
-def listed_skills(root, listed):
+def listed_skills(root: Path, listed: Iterable[str]) -> set[str]:
     """Skill names in the folders the plugin manifest lists: only those ship with the plugin."""
     return {p.parent.name for folder in listed for p in (root / folder).glob("*/SKILL.md")}
 
 
-def check(root):
+def check(root: Union[str, PathLike[str]]) -> list[str]:
     root = Path(root)
     problems = []
     try:
-        listed = {Path(s).as_posix().strip("./").rstrip("/") for s in
-                  json.loads((root / ".claude-plugin/plugin.json").read_text())["skills"]}
+        manifest: SkillManifest = json.loads((root / ".claude-plugin/plugin.json").read_text())
+        listed = {Path(s).as_posix().strip("./").rstrip("/") for s in manifest["skills"]}
     except (OSError, ValueError, KeyError) as error:
         return [f".claude-plugin/plugin.json: cannot read its skills list ({error})"]
     skills = listed_skills(root, listed)
@@ -171,7 +180,7 @@ def check(root):
     return problems
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
     root = Path(argv[1]) if len(argv) > 1 else Path(__file__).resolve().parent.parent
     problems = check(root)
     for line in problems:
