@@ -332,7 +332,7 @@ export function Ask({
         {controls}
       </Section>
     );
-  const worker = question.by !== conversation && calledOf(work, question.by, say);
+  const worker = !isGone(work, question) && question.by !== conversation && calledOf(work, question.by, say);
   return (
     <>
       <Background question={question} />
@@ -538,7 +538,7 @@ function useQuestionTools(question: Question, read: ReturnType<ReturnType<typeof
     {
       list: standing === 'rests' ? null : list,
       menu: phone || (!!back && back !== 'asks'),
-      question: standing === 'open' || standing === 'rests' || standing === 'noted' ? question : undefined,
+      question: standing === 'open' || standing === 'rests' ? question : undefined,
       wake: standing === 'rests' && rest ? () => void resting.end(question, rest.until) : undefined,
     },
   );
@@ -562,7 +562,7 @@ export function WaitingView({ question, change }: { question: Question; change?:
   const { tools, box, note } = useQuestionTools(question, read, sent);
   const when = (answered: boolean) => {
     const time = ago(question.asked, work.at, say);
-    if (!answered || !given) return phone ? time : say('waited', { time });
+    if (!answered || !given) return say('waited', { time });
     return !isUnknown(reach) && say('youAnsweredAt', { time: dayTime(given.at, work.at, say) });
   };
   return (

@@ -17,7 +17,7 @@ import { watch } from './stopped.ts';
 import { Ask, useSending, useCancelChange } from './waiting.tsx';
 import { Small } from './rows.tsx';
 import { useRound, useWaitBit } from './waiting-list.tsx';
-import { workersOf } from './whose.ts';
+import { isGone, workersOf } from './whose.ts';
 
 // The footer and composer are separate React trees. Only the composer reads the host.
 type Source = { screen: Screen; answering: ReturnType<typeof useAnswering>; rows: Question[] };
@@ -105,7 +105,7 @@ function Facts({ question }: { question: Question }) {
   const file = question.files[0];
   const name = file?.label ?? file?.path ?? file?.url ?? '';
   const text = textOf(question);
-  const worker = question.by !== conversation && calledOf(work, question.by, say);
+  const worker = !isGone(work, question) && question.by !== conversation && calledOf(work, question.by, say);
   return (
     <View style={{ marginLeft: phone ? 0 : 50, gap: 4 }}>
       {text && question.title && (
