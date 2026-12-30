@@ -12,10 +12,11 @@ import { DeTool } from './server/de.ts';
 import { homedir } from 'node:os';
 import { dropFor } from './server/replies.ts';
 import { Answers } from './server/answers.ts';
-import { wroteSince, isAtWork, mayFollow, recordedSince, sendAnswer } from './server/send-answer.ts';
+import { wroteSince, isAtWork, mayFollow, sendAnswer } from './server/send-answer.ts';
 import {
   spokeAfter,
   currentAnswer,
+  recordedSince,
   boxOf,
   draftAnswer,
   giveAnswer,
@@ -24,6 +25,7 @@ import {
   readAnswers,
   takeAnswerBack,
   type Given,
+  type Kept,
   type Prior,
   type PressedOn,
 } from './shared/answer.ts';
@@ -52,6 +54,14 @@ import { pictureRead } from './shared/picture.ts';
 import { pictureOf, withPictures } from './server/pictures.ts';
 import { askedOf } from './server/asked.ts';
 import { askedRead } from './shared/asked.ts';
+
+function beforePress(input: PressedOn, { given, history }: Kept) {
+  const here = (row: Given) => boxOf(row) === boxOf(input);
+  const last = given.find(here);
+  // When handing over a correction the last row is the failed attempt, not the answer being changed.
+  const source = input.to && last?.state === 'gone' ? history?.filter(here).at(-1) : last;
+  return { last, source };
+}
 
 function validPress(input: PressedOn, question: Question, previous?: Prior, last?: Given) {
   if (input.kind === 'ask') return !input.change && question.waits && !('choice' in input.answer);
@@ -180,10 +190,10 @@ export default function contribute(server: PluginServerContext) {
     const { question, target, answer, boards, project } = pressed;
     const store = answers(context);
     const { kind, change } = input;
-    const last = (await store.read()).given.find(row => boxOf(row) === boxOf(question));
+    const { last, source } = beforePress(input, await store.read());
     if (kind === 'ask' || change) {
-      const from = change ? currentAnswer(question, last) : undefined;
-      const valid = validPress(input, question, from, last);
+      const from = change ? currentAnswer(question, source) : undefined;
+      const valid = validPress(input, question, from, source);
       if (!question.by || !canAddress(input, last, answer) || !valid) {
         const result = await store.look(press, { ...answer, ...target, kind });
         return { ...result, changed: changedSince(input, question, valid) };

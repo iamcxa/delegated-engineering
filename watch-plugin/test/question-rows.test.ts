@@ -1190,13 +1190,20 @@ test('a stopped clarification counts again, as does a later response to a previo
   shown.become({ questions: [row] }, () => ({ given: ask, reach: 'back', late: later }));
   assert.ok(shown.page().includes('agentReplied'));
 });
-test('a correction without a step makes no claim about work', async () => {
+test('a correction names the recorded letter only when its step exists', async () => {
+  const say = sayIn(false);
+  const ticket = loneOf('T1', 'working', { board: row.board, updated: at(4) });
+  const work = workOf({ tickets: [ticket] });
   const { ChangeNote } = (await compiled('question-talk.tsx', {
     'react/jsx-runtime': jsx,
-    './parts.tsx': { useScreen: () => ({ work: workOf(), say: (key: string) => key }) },
+    './parts.tsx': { useScreen: () => ({ work, say }), Words: 'Words' },
     './model.ts': model,
   })) as typeof import('../client/work/question-talk.tsx');
-  assert.equal(ChangeNote({ question: row, prior: { at: at(0), choice: 'A', said: 'Red', words: null } }), null);
+  const q = question({ waits: false, answer: { at: at(1), choice: 'B：Light red', words: 'Q1 B', by: agent } });
+  const prior = answers.currentAnswer(q)!;
+  assert.equal(ChangeNote({ question: q, prior }), null);
+  const note = ChangeNote({ question: { ...q, ticket: ticket.id }, prior });
+  assert.equal(note?.props.children, say('workSince', { ticket: ticket.id, letter: 'B' }));
 });
 
 test('an idle interval before a slow start never calls the person back', () => {

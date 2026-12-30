@@ -126,17 +126,41 @@ export const spokeAfter = defineRpc({
 });
 export const readAnswers = defineRpc({ name: 'work.answer.read', input: z.object({}), output: kept });
 
+const letterOf = (choice: string | null) => /^([A-Z])(?:[\s\p{P}].+)?$/su.exec(choice?.trim() ?? '')?.[1];
+
+// An agent can restate a pick in its own words, or put a summary of a written answer in the choice field.
+export function matches(board: NonNullable<Question['answer']>, prior: Prior) {
+  if (prior.choice !== null) return letterOf(board.choice) === prior.choice;
+  const said = even(prior.said);
+  return !!said && even(board.words).includes(said);
+}
+
+// The editor may have opened between delivery and the agent recording that answer.
+export function recordedSince({ answer, by }: Question, last: Given | undefined, change: string) {
+  const sent = sentAnswer(last);
+  return (
+    !!answer &&
+    !!last &&
+    sent?.at === change &&
+    answer.by === (last.to ?? by) &&
+    Date.parse(answer.at) >= last.due &&
+    matches(answer, sent)
+  );
+}
+
 // A reply explains the change. Only the board can confirm that it was recorded.
 export function currentAnswer(q: Question, last?: Given): Prior | undefined {
   const a = q.answer;
-  if (a) {
-    const said = a.choice ? (q.options.find(o => o.letter === a.choice)?.label ?? a.choice) : (a.words ?? '');
-    return { at: a.at, choice: a.choice, said, words: a.choice ? a.words : null };
-  }
-  return sentAnswer(last);
+  const sent = sentAnswer(last);
+  if (!a) return sent;
+  if (sent && recordedSince(q, last, sent.at)) return { ...sent, at: a.at };
+  const choice = letterOf(a.choice);
+  const option = choice && q.options.find(o => o.letter === choice);
+  if (choice && option) return { at: a.at, choice, said: option.label ?? choice, words: a.words };
+  return { at: a.at, choice: null, said: a.words ?? a.choice ?? '', words: null };
 }
 
-export function sentAnswer(last?: Given): Prior | undefined {
+function sentAnswer(last?: Given): Prior | undefined {
   if (last?.kind === 'answer' && last.state === 'sent' && !last.unsure && !last.linked && !last.from) {
     const { at, choice, said, words } = last;
     return { at, choice, said, words };

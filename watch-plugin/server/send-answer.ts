@@ -1,15 +1,7 @@
 // see docs/adr/0028-the-de-panel-may-send-answers-and-keep-words.md
 import { makeDrop, workPrompt } from './replies.ts';
 import type { PluginHandlerContext } from '@getpaseo/plugin/server';
-import {
-  guessFor,
-  settling,
-  sameWords,
-  sentAnswer,
-  type AnswerTarget,
-  type Given,
-  type Prior,
-} from '../shared/answer.ts';
+import { guessFor, settling, matches, recordedSince, type AnswerTarget, type Given } from '../shared/answer.ts';
 import { isAway, isThere, type Question } from '../shared/work.ts';
 import { Unsure, type Answer, type Deliver } from './answers.ts';
 
@@ -147,22 +139,6 @@ function onPage(page: Awaited<ReturnType<Agent['timeline']['refetch']>>, since: 
   return page.hasOlder ? undefined : false;
 }
 
-function matches(board: NonNullable<Question['answer']>, prior: Prior) {
-  return board.choice === prior.choice && sameWords(board.words, prior.choice ? prior.words : prior.said);
-}
-
-// The editor may have opened between delivery and the agent recording that answer.
-export function recordedSince({ answer, by }: Question, last: Given | undefined, change: string) {
-  const sent = sentAnswer(last);
-  return (
-    !!answer &&
-    !!last &&
-    sent?.at === change &&
-    answer.by === (last.to ?? by) &&
-    Date.parse(answer.at) >= last.due &&
-    matches(answer, sent)
-  );
-}
 function conflict(question: Question, { from, previous }: Answer) {
   const board = question.answer;
   if (!board || !from || board.at === from.at) return false;

@@ -49,6 +49,7 @@ async function host(t: TestContext) {
   t.mock.method(DiscussionCommand.prototype, 'read', async () => ({ ok: true, data: { entries: [talk] } }));
   const calls = new Map<unknown, (input: object | null, context: object) => Promise<unknown>>();
   const sent: string[] = [];
+  const messages: string[] = [];
   const recipients: string[] = [];
   const hidden = new Set<string>();
   const reads: string[] = [];
@@ -78,8 +79,9 @@ async function host(t: TestContext) {
               if (name !== 'service' && hidden.has(id)) throw new Error('Access denied');
               return visible && id in work.boards.agents;
             },
-            send: async () => {
+            send: async (text: string) => {
               check();
+              messages.push(text);
               sent.push(name);
               recipients.push(id);
             },
@@ -139,6 +141,7 @@ async function host(t: TestContext) {
     last,
     move,
     recipients,
+    messages,
     hidden,
     agents: work.boards.agents,
     cached: cached.boards,
@@ -237,7 +240,7 @@ for (const issue of ['same', 'reopened', 'choice', 'words', 'signer', 'earlier',
     row.waits = false;
     row.answer = {
       at: issue === 'earlier' ? at(4) : at(6),
-      choice: issue === 'choice' ? 'B' : first.choice,
+      choice: issue === 'choice' || issue === 'uncached' ? 'B' : first.choice,
       words: issue === 'words' || issue === 'uncached' ? 'Three coats' : 'Two  coats',
       by: issue === 'signer' ? 'other' : agent,
     };
@@ -252,7 +255,7 @@ for (const issue of ['same', 'reopened', 'choice', 'words', 'signer', 'earlier',
         drafts: Record<string, string>;
       }>;
     const result = await press('b');
-    if (issue === 'same' || issue === 'reopened') {
+    if (issue === 'same' || issue === 'reopened' || issue === 'words') {
       assert.equal(result.refused, false);
       assert.equal(result.given[0].from?.at, row.answer.at);
       await flush();
@@ -268,21 +271,99 @@ for (const issue of ['same', 'reopened', 'choice', 'words', 'signer', 'earlier',
     assert.deepEqual(recipients, [agent]);
   });
 
-for (const different of [false, true])
-  test(`a written answer recorded during the hold can only be replaced if unchanged (${different})`, async t => {
-    const { call, give, row, flush, recipients } = await host(t);
+const request = '先用長木盆，試一週再說';
+const records = [
+  [{ choice: 'A' }, 'A', 'Q1 A', true],
+  [{ choice: 'A' }, 'A', 'Q1 選 A', true],
+  [{ choice: 'A', words: 'Only in spring' }, 'A', 'A, but in spring', true],
+  [{ choice: 'B' }, 'B：陶盆', 'Q1 B', true],
+  [{ words: request }, '用長木盆，先試一週', 'Q1: 先用長木盆，試一週再說', true],
+  [{ words: 'Two coats' }, null, 'Two  coats', true],
+  [{ words: 'Two coats' }, 'Short summary', 'Q1: Two\n coats today', true],
+  [{ words: 'Two coats' }, null, 'Three coats', false],
+  [{ words: 'Two coats' }, 'Two coats', null, false],
+  [{ choice: 'A' }, 'B：陶盆', 'Q1 A', false],
+  [{ choice: 'A' }, 'Apple', 'Q1 A', false],
+] as const;
+
+for (const during of [false, true])
+  for (const [answer, choice, words, same] of records)
+    test(`a board entry ${during ? 'during the hold' : 'before the correction'}: ${choice} / ${words}`, async t => {
+      const { call, give, row, flush, recipients, messages } = await host(t);
+      const input = { ...give, kind: 'answer' };
+      await call(giveAnswer, { ...input, answer });
+      await flush();
+      const record = () => {
+        row.waits = false;
+        row.answer = { at: at(6), choice, words, by: agent };
+      };
+      if (!during) record();
+      const change = { ...input, answer: { words: 'One coat' }, change: at(5), press: 'c'.repeat(32) };
+      const result = (await call(giveAnswer, change)) as { refused: boolean; changed?: string };
+      assert.equal(result.refused, !during && !same);
+      if (result.refused) assert.equal(result.changed, change.change);
+      if (during) record();
+      await flush();
+      const { drafts, given } = (await call(readAnswers, {})) as { drafts: Record<string, string>; given: Given[] };
+      assert.equal(given[0].state, during && !same ? 'closed' : 'sent');
+      assert.equal(drafts[boxOf(row)], same ? undefined : change.answer.words);
+      assert.deepEqual(recipients, same ? [agent, agent] : [agent]);
+      if (same && 'choice' in answer) {
+        assert.equal(currentAnswer(row)?.choice, answer.choice);
+        assert.equal(given[0].from?.choice, answer.choice);
+        assert.ok(messages[1].includes(`replace ${answer.choice}.`));
+      }
+    });
+
+test('an option recorded with its label stays a letter through a second record in the hold', async t => {
+  const { call, give, row, flush, messages } = await correction(t);
+  row.answer!.choice = 'A: Dark red';
+  const prior = currentAnswer(row);
+  assert.equal(prior?.choice, 'A');
+  assert.equal(prior?.said, 'Dark red');
+  const reply = (await call(giveAnswer, give)) as { given: Given[] };
+  assert.equal(reply.given[0].from?.choice, 'A');
+  row.answer = { at: at(6), choice: 'A — Dark red', words: 'Q1 A', by: agent };
+  await flush();
+  assert.ok(messages[0].includes('replace A.'));
+});
+
+for (const when of ['never', 'before', 'after', 'during', 'different'] as const)
+  test(`hand over a gone correction once with a board receipt ${when}`, async t => {
+    const { call, give, row, flush, recipients, agents, messages } = await host(t);
     const input = { ...give, kind: 'answer' };
-    await call(giveAnswer, { ...input, answer: { words: 'Two coats' } });
+    await call(giveAnswer, input);
     await flush();
-    const answer = { words: 'One coat' };
-    await call(giveAnswer, { ...input, answer, change: at(5), press: 'c'.repeat(32) });
-    row.waits = false;
-    row.answer = { at: at(6), choice: null, words: different ? 'Three coats' : 'Two  coats', by: agent };
+    agents.other = { ...agents[agent], seat: 'paint' };
+    delete agents[agent];
+    const record = () => {
+      row.waits = false;
+      row.answer = { at: at(6), by: agent, choice: when === 'different' ? 'B' : 'A', words: 'Q1 A' };
+    };
+    if (when === 'before') record();
+    const edit = { ...input, change: at(5), press: 'b'.repeat(32), answer: { words: 'Use a clay pot' } };
+    await call(giveAnswer, edit);
     await flush();
-    const { drafts, given } = (await call(readAnswers, {})) as { drafts: Record<string, string>; given: Given[] };
-    assert.equal(given[0].state, different ? 'closed' : 'sent');
-    assert.equal(drafts[boxOf(row)], different ? answer.words : undefined);
-    assert.equal(recipients.length, different ? 1 : 2);
+    const history = async () => (await call(readAnswers, {})) as { given: Given[]; history: Given[] };
+    const [gone] = (await history()).given;
+    assert.equal(gone.state, 'gone');
+    assert.deepEqual(recipients, [agent]);
+    if (when === 'after' || when === 'different') record();
+    const hand = { ...edit, change: gone.from?.at, to: 'other', press: 'c'.repeat(32) };
+    const reply = (await call(giveAnswer, hand)) as { refused: boolean };
+    assert.equal(reply.refused, when === 'different');
+    if (when === 'during') record();
+    await flush();
+    await call(giveAnswer, { ...hand, press: 'd'.repeat(32) });
+    await flush();
+    const sent = (await history()).history.filter(r => r.to === 'other');
+    const refused = when === 'different';
+    assert.deepEqual(recipients, refused ? [agent] : [agent, 'other']);
+    assert.deepEqual(
+      sent.map(r => r.said),
+      refused ? [] : [edit.answer.words],
+    );
+    if (!refused) assert.ok(messages[1].includes(edit.answer.words));
   });
 
 for (const returns of [true, false])
