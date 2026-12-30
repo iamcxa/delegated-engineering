@@ -7,12 +7,13 @@ import * as view from '../client/work/view.ts';
 import type { Place } from '../client/work/view.ts';
 import * as whose from '../client/work/whose.ts';
 import { mayFollow } from '../server/send-answer.ts';
+import * as answers from '../shared/answer.ts';
 import type { Given } from '../shared/answer.ts';
 import { work, type Question } from '../shared/work.ts';
 import { compiled } from './compiled.ts';
-import { agent, at, purposeOf, question, stepOf, workOf } from './work-harness.ts';
+import { agent, at, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
-type Props = { testID?: string; children?: unknown; foot?: unknown; tools?: unknown; label?: string };
+type Props = { title?: string; testID?: string; children?: unknown; foot?: unknown; tools?: unknown; label?: string };
 type Node = { type: unknown; props: Props };
 // The words on the screen from top to bottom, a button by its name.
 const read = (node: unknown): string[] => {
@@ -20,7 +21,9 @@ const read = (node: unknown): string[] => {
   if (Array.isArray(node)) return node.flatMap(read);
   const { type, props } = (node || {}) as Node;
   if (typeof type === 'function') return read(type(props));
-  return [props?.label ?? [], props?.tools ?? [], props?.children ?? [], props?.foot ?? []].flatMap(read);
+  return [props?.label ?? [], props?.title ?? [], props?.tools ?? [], props?.children ?? [], props?.foot ?? []].flatMap(
+    read,
+  );
 };
 
 const other = '2'.repeat(8);
@@ -38,13 +41,16 @@ async function rowsOf(
   stands: Stands = { reach: 'open' },
   there: Parameters<typeof workOf>[0] = {},
 ) {
-  const parts = { waits: questions, elsewhere: [], idle: [], gone: [], sent: [] };
-  let round: whose.Round = { ...parts, live: parts };
+  let round: whose.Round = { waits: questions, others: [], sent: [] };
   // What the provider keeps between two drawings, and what it does after one.
   const refs: { current: unknown }[] = [];
   let nth = 0;
   let effects: (() => unknown)[] = [];
   let counting: string[] = [];
+  let lost = false;
+  // Where a press led: the questions beside this one, and what came after he sent.
+  let beside: string[] = [];
+  const went: (string | undefined)[] = [];
   const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
   let work = workOf({ questions, people, ...there });
   let standsOf: StandsOf = () => stands;
@@ -60,6 +66,7 @@ async function rowsOf(
     'react-native': { View: 'View' },
     '@getpaseo/plugin/client/ui': { Icon: nothing },
     '@getpaseo/plugin/client': { useRpc: nothing },
+    '../../shared/answer.ts': answers,
     '@tanstack/react-query': { useQuery: () => ({ data: { rows: questions } }) },
     './parts.tsx': {
       ...{ Words: 'Words', Press: 'Press', Arrow: nothing, keyOf: nothing, useSight: nothing, softGround: nothing },
@@ -75,28 +82,55 @@ async function rowsOf(
       useAnswering: () => ({
         draftOf: () => '',
         pickOf: () => '',
-        lostOf: () => false,
+        lostOf: () => lost,
+        ...{ of: (question: Question) => standsOf(question).given, here: work.boards.questions, held: [] },
+        ...{ pressedOf: nothing, leftOf: () => 5000, give: nothing, takeBack: nothing },
         unsavedOf: nothing,
         boxOf: nothing,
       }),
     },
     './files.tsx': { useFiles: () => ({ openOf: nothing }) },
     './acts.tsx': {
-      IconSign: ({ word }: { word: string }) => word,
+      IconSign: ({ word, look }: { word: string; look: string }) => (look === 'lead' ? `first: ${word}` : word),
       IconButton: ({ testID, short }: { testID: string; short: string }) => testID === 'work-turn-list' && short,
       CopyButton: nothing,
     },
     './frame.tsx': {
-      ...{ PopView: 'PopView', useTurnTo: nothing, useGoOnTo: nothing, useStoodOn: nothing, besideOf: nothing },
+      ...{ PopView: 'PopView', useTurnTo: nothing, useShow: nothing, useStoodOn: nothing },
+      useGoOnTo: () => (pop: { question: Question } | null) => went.push(pop?.question.id),
+      besideOf: (rows: Question[]) => {
+        beside = rows.map(({ id }) => id);
+      },
     },
     './counting.tsx': {
       useWays: () =>
-        work.boards.questions.filter(({ id }) => counting.includes(id)).map(question => ({ question, ways: ['held'] })),
-      isRunning: () => true,
+        counting.flatMap(name => {
+          const [id, way = 'held'] = name.split(' ');
+          const question = work.boards.questions.find(row => row.id === id);
+          return question ? [{ question, ways: [way] }] : [];
+        }),
+      isRunning: (ways: string[]) => ways.some(way => way !== 'missed' && way !== 'unsure'),
       AnswerRow: ({ question }: { question: Question }) => question.id,
-      Numeral: ({ id }: { id: string }) => id,
     },
-    './card.tsx': { Card: 'Card', Head: ({ name }: { name: string }) => name },
+    './drain.tsx': {
+      Folds: ({ away, children }: { away: boolean; children: unknown }) => [away ? 'folds' : [], children],
+      foldTime: 350,
+    },
+    './card.tsx': {
+      Card: ({ calls, children }: { calls?: boolean; children: unknown }) => [calls ? 'it calls' : [], children],
+    },
+    './pieces.ts': { usePieces: () => ({ his: [] }) },
+    './calling.tsx': {
+      ...{ Arrives: 'Arrives', useNew: () => [] },
+      CallingCount: ({ count }: { count: number }) => `waiting ${count}`,
+    },
+    './section.tsx': {
+      Heading: ({ name, count }: { name: string; count: number }) => `${name} ${count}`,
+      Section: ({ name, count, children }: { name: string; count?: number; children: unknown }) => [
+        [name, count].join(' '),
+        children,
+      ],
+    },
     './stack.tsx': { useLeft: nothing },
   };
   const rows = { ...shared, './rows.tsx': await compiled('rows.tsx', shared) };
@@ -105,7 +139,6 @@ async function rowsOf(
     ...{ ...rows, './waiting-list.tsx': waiting, './earlier.tsx': { Earlier: nothing } },
     ...{ './files-part.tsx': { FilesPart: nothing }, './options.tsx': { Options: nothing } },
     './grounds.tsx': { Asking: nothing, Background: nothing, Holds: nothing, QuestionQuiet: nothing },
-    './section.tsx': { Section: ({ name, children }: { name: string; children: unknown }) => [name, children] },
     './writing.tsx': { OwnBox: nothing, NotSaved: nothing },
   });
   const bar = await compiled('popups.tsx', { ...rows, './waiting-list.tsx': waiting });
@@ -114,6 +147,7 @@ async function rowsOf(
     ...pop,
     ...(await compiled('question.tsx', { ...rows, './waiting-list.tsx': waiting })),
     ...(await compiled('earlier.tsx', rows)),
+    ...(await compiled('counting.tsx', { ...rows, './sight.tsx': { useStand: nothing } })),
   } as Record<string, (props: object) => unknown>;
   const shown = (view: string, props: object = {}) => read(views[view](props));
   // The page as the panel itself sorts the questions.
@@ -129,13 +163,26 @@ async function rowsOf(
     for (const one of work.boards.questions) one.waits = false;
   };
   // What the next read brings, and how his answers stand then.
-  const become = (boards: Parameters<typeof workOf>[0], next: StandsOf) => {
-    work = workOf({ people, ...boards });
+  const become = (boards: Parameters<typeof workOf>[0], next: StandsOf, failed: string[] = []) => {
+    work = workOf({ people, ...boards }, { failed });
     standsOf = next;
   };
   return Object.assign(shown, {
     ...{ page, answered, become },
-    // The ones whose answers he can still take back.
+    lose: (is: boolean) => {
+      lost = is;
+    },
+    beside: (question: Question) => {
+      shown('WaitingView', { question });
+      return beside;
+    },
+    // What opens after he sent the answer to this one.
+    after: (question: Question) => {
+      const page = views.WaitingView({ question }) as { props: { foot: { act: { props: { onPress: () => void } } } } };
+      page.props.foot.act.props.onPress();
+      return went.at(-1);
+    },
+    // The ones whose answers he can still take back; `Q1 unheard` for another way to stand there.
     count: (...ids: string[]) => {
       counting = ids;
     },
@@ -148,22 +195,27 @@ async function rowsOf(
   });
 }
 
-test('a waiting question stands by its own number alone, on the page and in the list of all, where the first is the one to answer', async () => {
+test('a waiting question says its state, who asked and since when, and each has the way to answer it', async () => {
   const shown = await rowsOf([row, twin]);
-  const painter = ['Q41', 'Which red?', 'askedByName painter', ' · ', 'waited hours 1'];
-  assert.deepEqual(shown('WaitingRow', { question: row }), painter);
-  const joiner = ['Q41', 'Which nail?', 'askedByName joiner', ' · ', 'waited hours 1'];
-  assert.deepEqual(shown('AsksView'), [...painter, 'answerOne Q41', ...joiner]);
+  const lines = (name: string, title: string, first = '') => [
+    ...['Q41', title, 'waiting', ' · ', name, ' · ', 'hours 1', `${first}answerOne Q41`],
+  ];
+  assert.deepEqual(shown('AsksView'), [
+    'waiting 2',
+    ...lines('painter', 'Which red?', 'first: '),
+    ...lines('joiner', 'Which nail?'),
+  ]);
 });
 
-test('an asked question stands by its number, and names who asked only beside another of the same number', async () => {
+test('an asked question says what he answered, who asked and when, and his own words under it', async () => {
   const answer = { choice: null, words: 'Dark', by: agent, at: at(5) };
   const asked = { ...row, waits: false, answer };
   const shown = await rowsOf([asked]);
-  assert.deepEqual(shown('AskedRow', { question: asked }), ['Q41', 'Which red?', 'youSaid Dark']);
-  assert.deepEqual(shown('AskedRow', { question: asked, rows: [asked, twin] }), [
-    ...['Q41', 'Which red?', 'askedByName painter', ' · ', 'youSaid Dark'],
-  ]);
+  const time = model.dayTime(at(5), at(60), (word, args) => `${word} ${args?.time}`);
+  const line = (state: string) => ['Q41', 'Which red?', state, ' · ', 'painter', ' · ', time];
+  assert.deepEqual(shown('AskedRow', { question: asked }), [...line('youAnswered'), 'Dark']);
+  const picked = { ...asked, answer: { ...answer, choice: 'A', words: null } };
+  assert.deepEqual(shown('AskedRow', { question: picked }), line('youChoseIt A'));
 });
 
 test('the question it was talked about in before stands by its number too', async () => {
@@ -188,56 +240,31 @@ test('until the host has his answer, its question neither waits for him nor is a
   assert.deepEqual([(await stateWith('open'))[0], (await stateWith('sent'))[0]], ['his', 'told']);
 });
 
-test('a question he wrote back on stays in sight and is counted alike everywhere: not while its agent is at it, and again after', async () => {
+test('a question he wrote back on stays in sight and is counted, and its work is his again once the agent is not at it', async () => {
   const purposes = [purposeOf('shed', [stepOf('waiting', { questions: [row.key] })])];
   const words = { key: row.key, asked: row.asked, said: 'Why red?', choice: null, words: null, to: null } as const;
   const wrote: Given = { ...words, at: at(1), due: Date.parse(at(1)), state: 'sent' };
-  const cases: [string, Given, boolean, typeof people | Record<string, never>, string, string, boolean][] = [
-    ['at work', wrote, true, people, 'asking', 'noting', true],
-    ['stopped', wrote, false, people, 'asksWaiting 1', 'his', true],
-    ['gone', wrote, true, {}, 'asksWaiting 1', 'his', true],
-    ['an option', { ...wrote, said: 'Dark red', choice: 'A' }, false, people, 'asksNone', 'told', false],
+  const cases: [string, Given, boolean, typeof people | Record<string, never>, string, string, string][] = [
+    ['at work', wrote, true, people, 'waiting 1', 'noting', 'agentReads'],
+    ['stopped', wrote, false, people, 'waiting 1', 'his', 'stillWaits'],
+    ['gone', wrote, true, {}, 'waiting 1', 'his', 'stillWaits'],
+    ['an option', { ...wrote, said: 'Dark red', choice: 'A' }, false, people, 'waiting 0', 'told', 'asksNone'],
   ];
-  for (const [name, given, atWork, there, head, state, inSight] of cases) {
+  for (const [name, given, atWork, there, head, state, told] of cases) {
     const work = workOf({ purposes, questions: [row], people: there });
     const reach = reaches.reachIn(work, row, given, atWork);
     const shown = await rowsOf([row], everywhere, { reach, given }, { purposes, people: there });
     const page = shown.page();
-    assert.equal(page[0], head, name);
-    assert.equal(page.includes('youWroteBack Why red?'), inSight, name);
-    assert.equal(page.includes('agentBusy'), name === 'at work', name);
-    assert.equal(shown('AsksView').includes('answerOne Q41'), state === 'his', name);
+    assert.ok(page.includes(head), name);
+    assert.ok(page.includes(told), name);
+    assert.equal(page.includes('youWroteBack Why red?'), given.choice === null, name);
     assert.equal(view.piecesOf(work, everywhere, shown.asked())[0].state, state, name);
   }
 });
 
-test('a question he wrote back on counts however old it is, on the page as in the state of its work', async () => {
-  const old = question({ id: 'Q41', key: 'shed#Q41', asked: at(-5000), holds: [] });
-  const purposes = [purposeOf('shed', [stepOf('waiting', { questions: [old.key], updated: at(-5000) })])];
-  const words = { key: old.key, asked: old.asked, said: 'Why red?', choice: null, words: null, to: null } as const;
-  const wrote: Given = { ...words, at: at(1), due: Date.parse(at(1)), state: 'sent' };
-  for (const there of [people, {}]) {
-    const work = workOf({ purposes, questions: [old], people: there });
-    const reach = reaches.reachIn(work, old, wrote);
-    const shown = await rowsOf([old], everywhere, { reach, given: wrote }, { purposes, people: there });
-    assert.equal(shown.page()[0], 'asksWaiting 1');
-    assert.equal(view.piecesOf(work, everywhere, shown.asked())[0].state, 'his');
-  }
-  const untouched = await rowsOf([old]);
-  assert.equal(untouched.page()[0], 'asksNone');
-});
-
-test('the line to all counts what waits now, not the rows that keep their place while he looks', async () => {
-  const four = ['Q1', 'Q2', 'Q3', 'Q4'].map(id => question({ id, key: `shed#${id}` }));
-  const shown = await rowsOf(four, everywhere, { reach: 'open' });
-  assert.ok(shown.page(true).includes('asksAll 4'));
-  shown.answered();
-  const page = shown.page(true);
-  assert.deepEqual([page[0], page.filter(line => line.startsWith('asksAll'))], ['allAnswered', []]);
-});
-
 // Every state an open question can be in: what its record says, what he sent, and what the panel knows of that.
-// `counts`: it is his to answer now; `settled`: nothing about it is, for as long as this lasts. Both are written by hand.
+// `counts`: it stands in one of the two groups; `settled`: nothing about it is his to do for as long as this lasts. Both
+// are written by hand.
 type State = { more?: Partial<Question>; given?: Partial<Given>; atWork?: boolean; pressed?: reaches.Reach } & {
   counts?: true;
   settled?: true;
@@ -245,20 +272,23 @@ type State = { more?: Partial<Question>; given?: Partial<Given>; atWork?: boolea
 const long = { asked: at(-5000), holds: [] };
 const states: Record<string, State> = {
   open: { counts: true },
-  taking: { pressed: 'taking', settled: true },
-  unheard: { pressed: 'unheard', settled: true },
-  held: { given: { state: 'held' }, settled: true },
-  going: { given: { state: 'sending' }, settled: true },
-  grey: { given: {}, atWork: true, settled: true },
+  taking: { pressed: 'taking', counts: true, settled: true },
+  unheard: { pressed: 'unheard', counts: true, settled: true },
+  held: { given: { state: 'held' }, counts: true, settled: true },
+  going: { given: { state: 'sending' }, counts: true, settled: true },
+  'being read': { given: {}, atWork: true, counts: true, settled: true },
   back: { given: {}, counts: true },
   unsure: { given: { unsure: true }, counts: true },
   failed: { given: { state: 'failed' }, counts: true },
+  // Answered here: the one state that takes a question out before the records say so.
   'an option': { given: { choice: 'A' }, settled: true },
+  'an option, nobody knows': { given: { choice: 'A', unsure: true }, counts: true },
+  'an option, kept back': { given: { choice: 'A', state: 'closed' }, counts: true },
   'an option nobody got': { given: { choice: 'A', state: 'gone' }, counts: true },
   'an option, its reader gone': { given: { choice: 'A', to: 'nobody here' }, counts: true },
-  // These two are open, in groups of their own beside the number.
-  old: { more: long },
-  gone: { more: { by: 'nobody here' } },
+  // Neither its age nor that its asker is gone takes a question out.
+  old: { more: long, counts: true },
+  gone: { more: { by: 'nobody here' }, counts: true },
   'old, back': { more: long, given: {}, counts: true },
   'gone, back': { more: { by: 'nobody here' }, given: {}, counts: true },
 };
@@ -280,40 +310,57 @@ function recordsOf(names: string[]) {
   };
   return { questions, boards: { questions, purposes }, standsOf };
 }
-const linesOf = (texts: string[]) => texts.flatMap(text => text.split(' · '));
-const numberIn = (lines: string[], word: string) => lines.find(line => line.startsWith(`${word} `))?.split(' ')[1];
-const isLink = (line: string) => /^asks(All|See|Also|Elsewhere|Idle|Gone|Sent)/.test(line);
+const idsIn = (texts: string[]) => texts.filter(text => /^Q\d+$/.test(text));
+const numberIn = (texts: string[], word: string) =>
+  Number(texts.find(text => text.startsWith(`${word} `))?.split(' ')[1] ?? 0);
 
-test('whatever state his questions are in, the numbers are those of the work, and each can be reached from the card', async () => {
-  const first = purposeOf('Q1', [stepOf('waiting', { questions: ['shed#Q1'] })]);
-  const [unit] = model.everyUnit(workOf({ purposes: [first] }));
-  const shown = await rowsOf([]);
-  const alone = await rowsOf([], { kind: 'work', unit });
+test('whatever state his questions are in, each open one stands in one of the two groups, and their numbers are those of the rows', async () => {
+  // The panel shows one agent; every second question is another one's.
+  const mine = { kind: 'mine', whose: { id: agent } } as unknown as Place;
+  const [every, one] = [await rowsOf([]), await rowsOf([], mine)];
   const check = (names: string[], still: boolean, told: string) => {
     const { questions, boards, standsOf } = recordsOf(names);
-    alone.become(boards, standsOf);
-    const card = linesOf(alone.page(still));
-    const all = card.some(isLink) ? alone('AsksView') : [];
-    for (const { id } of questions) assert.ok(card.includes(id) || all.includes(id), `${told}: ${id}, one work alone`);
-    shown.become(boards, standsOf);
-    const page = linesOf(shown.page(still));
-    const count = names.filter(name => states[name].counts).length;
-    assert.equal(Number(numberIn(page, 'asksWaiting') ?? 0), count, `${told}: the card`);
-    const quiet = names.filter(name => name === 'old').length;
-    // One he never wrote on and that nothing waits for has a number of its own.
-    const his = shown.states(shown.asked()).filter(state => state === 'his').length;
-    assert.equal(his, count + quiet, `${told}: the state of the work`);
-    assert.equal(Number(numberIn(page, 'asksAll') ?? count), count, `${told}: the line to all`);
-    assert.equal(Number(numberIn(page, 'asksIdle') ?? quiet), quiet, `${told}: the idle ones`);
-    const list = page.some(isLink) ? shown('AsksView') : [];
-    for (const { id } of questions) assert.ok(page.includes(id) || list.includes(id), `${told}: ${id} is out of reach`);
-    // The pop-up of each of them, also of one that stood in the number as he opened it and does not now.
-    questions.slice(0, 2).forEach((row, at) => {
-      const { settled } = states[names[at]];
-      assert.equal(shown.head(row), `${settled ? 'askedYou' : 'waiting'} · ${row.id}`, `${told}: the bar`);
-      const way = shown('WaitingView', { question: row }).find(text => /^asks(All|See)/.test(text));
-      const open = names.some((name, other) => other !== at && name !== 'an option');
-      assert.equal(way, open ? (count ? `asksAll ${count}` : 'asksSee') : undefined, `${told}: over ${row.id}`);
+    const open = questions.filter((_, at) => states[names[at]].counts).map(({ id }) => id);
+    const over = questions.filter(({ id }) => !open.includes(id)).map(({ id }) => id);
+    every.become(boards, standsOf);
+    const page = every.page(still);
+    assert.equal(numberIn(page, 'waiting'), open.length, `${told}: the number of all`);
+    assert.deepEqual(idsIn(every('AsksView')).sort(), open, `${told}: the list of all`);
+    assert.equal(numberIn(page, 'asksAll'), open.length > 3 ? open.length : 0, `${told}: the way to the list`);
+    if (open.length <= 3) assert.deepEqual(idsIn(page).sort(), open, `${told}: the card`);
+    assert.deepEqual(
+      every
+        .round()
+        .sent.map(({ id }) => id)
+        .sort(),
+      over,
+      `${told}: what he answered`,
+    );
+    const work = every.states(every.asked());
+    const his = names.filter(name => !states[name].settled).length;
+    assert.equal(
+      work.filter(state => state === 'his' || state === 'lost').length,
+      his,
+      `${told}: the work that is his`,
+    );
+
+    const [own, others] = [0, 1].map(turn =>
+      questions.filter((_, at) => at % 2 === turn && open.includes(`Q${at + 1}`)),
+    );
+    const asked = questions.map((row, at) =>
+      at % 2 ? { ...row, by: row.by === agent ? other : row.by } : { ...row, by: agent },
+    );
+    one.become({ ...boards, questions: asked }, standsOf);
+    const held = one.page(still);
+    assert.equal(numberIn(held, 'waiting'), own.length, `${told}: its own`);
+    assert.equal(numberIn(held, 'otherAgents'), others.length, `${told}: those of others`);
+    assert.deepEqual(idsIn(one('AsksView')).sort(), open, `${told}: the list with both`);
+
+    questions.slice(0, 2).forEach(row => {
+      assert.equal(every.head(row), `lineQuestion · ${row.id}`, `${told}: the bar`);
+      const way = every('WaitingView', { question: row }).find(text => text.startsWith('asksAll'));
+      const beside = open.some(id => id !== row.id);
+      assert.equal(way, beside ? `asksAll ${open.length}` : undefined, `${told}: over ${row.id}`);
     });
   };
   const names = Object.keys(states);
@@ -329,47 +376,23 @@ test('whatever state his questions are in, the numbers are those of the work, an
       }
 });
 
-test('the line to all is there while everything he wrote is on its way', async () => {
-  const shown = await rowsOf([]);
-  const { boards, standsOf } = recordsOf(['going', 'going', 'going', 'going']);
-  shown.become(boards, standsOf);
-  assert.deepEqual(shown.page().slice(-1), ['asksSee']);
-  assert.ok(shown('AsksView').includes('Q4'));
-});
-
-test('a question that begins to count while he looks counts at once, behind those that stand there', async () => {
-  const idsIn = (texts: string[]) => texts.filter(text => /^Q\d$/.test(text));
-  const four = ['open', 'open', 'open', 'open'];
-  for (const [before, now, order, count] of [
-    [four, [...four, 'open'], ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'], 5],
-    [['old', ...four], ['old, back', ...four], ['Q2', 'Q3', 'Q4', 'Q5', 'Q1'], 5],
-    [['old'], ['old, back'], ['Q1'], 1],
-    [['old'], ['gone, back'], ['Q1'], 1],
-  ] as const) {
-    const shown = await rowsOf([]);
-    const [first, then] = [recordsOf([...before]), recordsOf([...now])];
-    shown.become(first.boards, first.standsOf);
-    shown.page(true);
-    shown.become(then.boards, then.standsOf);
-    const page = linesOf(shown.page(true));
-    assert.deepEqual([numberIn(page, 'asksWaiting'), idsIn(shown('AsksView'))], [`${count}`, order], now.join());
-    if (count > 3) assert.equal(numberIn(page, 'asksAll'), `${count}`);
-  }
-});
-
-test('one of his own that comes while he looks stands behind those of others, so that no row moves', async () => {
+test('one that comes while he looks stands last in its group, so that no row moves', async () => {
   const [mine, others] = [question({ id: 'Q1', key: 'shed#Q1' }), question({ id: 'Q2', key: 'roof#Q2', by: other })];
-  const place = { kind: 'mine', missing: false, whose: { id: agent, hung: new Set() } } as unknown as Place;
+  const place = { kind: 'mine', whose: { id: agent } } as unknown as Place;
   const shown = await rowsOf([mine, others], place);
   shown.page(true);
-  shown.become({ questions: [mine, others, question({ id: 'Q3', key: 'shed#Q3' })] }, () => ({ reach: 'open' }));
+  const early = question({ id: 'Q3', key: 'shed#Q3', asked: at(-60) });
+  shown.become({ questions: [early, mine, others] }, () => ({ reach: 'open' }));
   shown.page(true);
-  const heads = shown('AsksView').filter(text => /^(Q\d|asks(Others|More).*)$/.test(text));
-  assert.deepEqual(heads, ['Q1', 'asksOthers 1', 'Q2', 'asksMore 1', 'Q3']);
+  const heads = shown('AsksView').filter(text => /^(Q\d|askedByName.*|otherAgents.*)$/.test(text));
+  assert.deepEqual(heads, ['askedByName painter 2', 'Q1', 'Q3', 'otherAgents 1', 'Q2'], 'the page says who asked');
+  const work = { kind: 'work', unit: { kind: 'purpose', row: purposeOf('gate', []) } } as unknown as Place;
+  const alone = await rowsOf([mine], work);
+  assert.deepEqual(alone.page().slice(1, 4), ['waiting 0', 'asksNoneWork', 'otherWorks 1']);
 });
 
 test('every row that counted down stays on the card until all of them fold together', async t => {
-  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const four = ['Q1', 'Q2', 'Q3', 'Q4'].map(id => question({ id, key: `shed#${id}` }));
   const shown = await rowsOf([]);
   const over = { current: true };
@@ -378,7 +401,7 @@ test('every row that counted down stays on the card until all of them fold toget
     shown.become({ questions: four }, ({ id }) => ({
       reach: sent.includes(id) ? 'sent' : counts.includes(id) ? 'held' : 'open',
     }));
-    return shown.page(false, over).filter(text => /^Q\d$/.test(text));
+    return idsIn(shown.page(false, over));
   };
   const all = ['Q1', 'Q2', 'Q3', 'Q4'];
   assert.deepEqual(idsAfter([], ['Q1', 'Q2', 'Q3']), all);
@@ -387,8 +410,32 @@ test('every row that counted down stays on the card until all of them fold toget
   t.mock.timers.tick(5000);
   assert.deepEqual(idsAfter(['Q1', 'Q2', 'Q3'], []), all, 'the pointer is over the panel');
   over.current = false;
-  t.mock.timers.tick(5000);
+  t.mock.timers.tick(900);
+  const folding = shown.page(false, over).filter(text => text === 'folds' || /^Q\d$/.test(text));
+  assert.deepEqual(folding, ['folds', 'Q1', 'folds', 'Q2', 'folds', 'Q3', 'Q4']);
+  t.mock.timers.tick(350);
   assert.deepEqual(idsAfter(['Q1', 'Q2', 'Q3'], []), ['Q4']);
+});
+
+test('it calls him for as long as a question waits, and not for the row of one he answered', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const one = question({ id: 'Q1', key: 'shed#Q1' });
+  const shown = await rowsOf([one]);
+  const calls = () => shown.page(false, { current: true }).includes('it calls');
+  assert.equal(calls(), true);
+  shown.count('Q1');
+  shown.become({ questions: [one] }, () => ({ reach: 'held' }));
+  assert.equal(calls(), false, 'it counts down');
+  shown.count();
+  shown.become({ questions: [{ ...one, waits: false }] }, () => ({ reach: 'sent' }));
+  const page = shown.page(false, { current: true });
+  assert.deepEqual([page.includes('Q1'), page.includes('it calls')], [true, false]);
+  const offers = (question: Question) => shown('WaitingRow', { question }).includes('answerOne Q1');
+  assert.equal(offers({ ...one, waits: false }), false, 'it is on record');
+  shown.become({ questions: [one] }, () => ({ reach: 'sent' }));
+  assert.equal(offers(one), false, 'it went out');
+  shown.become({ questions: [one] }, () => ({ reach: 'failed' }));
+  assert.deepEqual([calls(), offers(one)], [true, true], 'it did not arrive');
 });
 
 test('a row says that an answer went out also when its reader is gone since', async () => {
@@ -452,71 +499,236 @@ test('a read that does not say whether it has every open agent calls nobody gone
   assert.equal(mayFollow(now.boards, row, sent), false);
 });
 
-test('a row that keeps its place says what was answered elsewhere, and only without an answer that there is none', async () => {
-  const { questions, boards, standsOf } = recordsOf(['open']);
+test('a row says what was answered elsewhere, and only without an answer that there is none', async () => {
   for (const [answer, told] of [
     [{ choice: 'A', words: null }, 'youSaid Dark red'],
     [{ choice: null, words: 'Ask\nagain' }, 'youSaid Ask'],
     [{ choice: null, words: null }, 'youAnswered'],
     [null, 'answeredNever'],
   ] as const) {
-    const shown = await rowsOf([]);
-    shown.become(boards, standsOf);
-    shown.page(true);
-    const over = { ...questions[0], waits: false, answer: answer && { ...answer, by: agent, at: at(2) } };
-    shown.become({ questions: [over] }, standsOf);
-    shown.page(true);
-    const list = shown('AsksView').filter(text => /^(you|answered)/.test(text));
-    assert.deepEqual(list, [told]);
+    const over = { ...row, waits: false, answer: answer && { ...answer, by: agent, at: at(2) } };
+    const shown = (await rowsOf([over]))('WaitingRow', { question: over });
+    assert.deepEqual(
+      shown.filter(text => /^(you|answered)/.test(text)),
+      [told],
+    );
   }
 });
 
-test('a row that keeps its place while he looks says what the newest read says of its question', async () => {
+test('a row that stays after it counted down says what the newest read says of its question', async () => {
   const { questions, boards, standsOf: sent } = recordsOf(['an option']);
   const shown = await rowsOf([]);
-  shown.become(boards, sent);
-  shown.page(true);
+  shown.become(boards, recordsOf(['held']).standsOf);
+  shown.count('Q1');
+  shown.page();
   const answer = { choice: 'A', words: null, by: agent, at: at(2) };
   const over = { ...questions[0], waits: false, answer };
   const given = sent(questions[0]).given;
   const reach = (row: Question): Stands => ({ given, reach: reaches.reachIn(workOf(), row, given) });
   // The agent noted his answer and left.
   shown.become({ questions: [over], people: {} }, reach);
-  shown.page(true);
-  const list = shown('AsksView');
+  shown.count();
+  const page = shown.page();
   assert.deepEqual(
-    [list.includes('Q1'), list.includes('youSaid Why red?'), list.includes('sentGone')],
+    [page.includes('Q1'), page.includes('youSaid Why red?'), page.includes('sentGone')],
     [true, true, false],
   );
 });
 
-test('a group whose last question is on record while he looks keeps the row, and counts none', async () => {
-  const shown = await rowsOf([]);
-  const [first, second] = [recordsOf(['open', 'an option']), recordsOf(['open'])];
-  shown.become(first.boards, first.standsOf);
-  shown.page(true);
-  assert.ok(shown('AsksView').includes('asksSent 1'));
-  const { questions, purposes } = second.boards;
-  const over = { ...first.boards.questions[1], waits: false };
-  shown.become({ questions: [...questions, over], purposes }, first.standsOf);
-  shown.page(true);
-  const list = shown('AsksView');
-  assert.deepEqual([list.includes('asksWere'), list.includes('Q2')], [true, true]);
-});
-
-test('words of which nobody knows whether they arrived stand on the row beside that', async () => {
-  const wrote = { said: 'Why red?', choice: null, words: null, state: 'sent', unsure: true } as Given;
-  const shown = (await rowsOf([row], everywhere, { reach: 'back', given: wrote }))('WaitingRow', { question: row });
-  for (const part of ['unsureRow', 'youWroteBack Why red?']) assert.ok(shown.includes(part), part);
-});
-
-test('a question whose answer did not arrive says so in its row, also beside an answer that came on record', async () => {
-  const answer = { choice: null, words: 'Dark', by: agent, at: at(5) };
-  for (const [reach, question, missed] of [
-    ['failed', row, 'missedRow'],
-    ['before', { ...row, waits: false, answer }, 'otherNotSent'],
+test('where his own words did not arrive and the question was answered elsewhere, its row says both', async () => {
+  const answer = { choice: null, words: 'Dark red', by: agent, at: at(2) };
+  for (const [over, told] of [
+    [{ ...row, waits: false, answer }, 'youSaid Dark red'],
+    [{ ...row, waits: false, answer: null }, 'answeredNever'],
   ] as const) {
-    const shown = await rowsOf([question], everywhere, { reach });
-    assert.ok(shown('AskedRow', { question }).includes(missed), reach);
+    const rows = await rowsOf([over], everywhere, { reach: 'failed' });
+    const shown = rows('WaitingRow', { question: over });
+    assert.deepEqual(
+      shown.filter(text => /^(missed|you|answered)/.test(text)),
+      ['missedRow', told],
+    );
   }
+});
+
+test('an answer of which nobody knows whether it arrived keeps its question and its work his, and cannot be sent again', async () => {
+  const { questions, boards, standsOf } = recordsOf(['an option, nobody knows', 'open']);
+  const shown = await rowsOf([]);
+  shown.become(boards, standsOf);
+  const page = shown.page();
+  assert.ok(page.includes('waiting 2') && page.includes('it calls'));
+  const line = shown('WaitingRow', { question: questions[0] });
+  assert.deepEqual([line.includes('unsureRow'), line.includes('answerOne Q1')], [true, false]);
+  assert.ok(page.includes('first: answerOne Q2'), 'he begins with one he can answer');
+  assert.deepEqual(shown.states(shown.asked()), ['his', 'his']);
+  assert.deepEqual([shown.beside(questions[1]), shown.after(questions[1])], [['Q1', 'Q2'], undefined]);
+});
+
+test('a question he saw open stays for as long as its board cannot be read, and leaves once a read says that it is over', async () => {
+  const [one, two] = ['Q1', 'Q2'].map(id => question({ id, key: `shed#${id}`, board: 'shed' }));
+  const open = () => ({ reach: 'open' }) as const;
+  const gap = ['Progress, /project: unreadable'];
+  for (const still of [false, true]) {
+    const shown = await rowsOf([]);
+    const seen = (questions: Question[], failed?: string[]) => {
+      shown.become({ questions }, open, failed);
+      const page = shown.page(still);
+      return [numberIn(page, 'waiting'), ...idsIn(shown('AsksView'))];
+    };
+    assert.deepEqual(seen([one]), [1, 'Q1']);
+    assert.deepEqual(seen([], gap), [1, 'Q1']);
+    assert.deepEqual(seen([], gap), [1, 'Q1'], 'also at the next read');
+    assert.ok(shown.asked().asks.has(one.key));
+    assert.deepEqual(seen([two], ['Progress, /roof: unreadable']), [1, 'Q2'], 'another place could not be read');
+    assert.deepEqual(seen([]), [0]);
+    assert.deepEqual(seen([one, two]), [2, 'Q1', 'Q2']);
+    assert.deepEqual(seen([{ ...one, waits: false }, two], gap), [1, 'Q2']);
+  }
+});
+
+test('a question whose board is gone leaves, also while another place cannot be read', async () => {
+  const [one, two] = ['shed', 'roof'].map(board =>
+    question({ id: board === 'shed' ? 'Q1' : 'Q2', key: `${board}#Q`, board, folder: `/${board}` }),
+  );
+  const kept = async (failed: string[]) => {
+    const shown = await rowsOf([]);
+    const page = () => [numberIn(shown.page(), 'waiting'), ...idsIn(shown('AsksView')).sort()];
+    shown.become({ questions: [one, two], runs: { shed: at(0), roof: at(0) } }, () => ({ reach: 'open' }));
+    assert.deepEqual(page(), [2, 'Q1', 'Q2']);
+    shown.become({ questions: [two], runs: { roof: at(0) } }, () => ({ reach: 'open' }), failed);
+    return page();
+  };
+  const cut = '1 lines left out, line 3: JSONDecodeError';
+  assert.deepEqual(await kept([`Progress, /roof: ${cut}`]), [1, 'Q2']);
+  assert.deepEqual(await kept([`/roof, ${workspace}, Q9: line 3: no usable \`options\``]), [1, 'Q2']);
+  assert.deepEqual(await kept([`/shed, another: KeyError: 'run'`]), [1, 'Q2'], 'another board of its folder');
+  for (const why of [`Progress, /shed: ${cut}`, `/shed, ${workspace}: KeyError: 'run'`])
+    assert.deepEqual(await kept([why]), [2, 'Q1', 'Q2'], why);
+});
+
+test('a damaged line keeps the question it asked, and one too broken to name it only while it is new and nothing settled it', async () => {
+  const [one, two] = ['Q1', 'Q2'].map((id, minute) =>
+    question({ id, key: `shed#${id}`, board: 'shed', asked: at(minute + 10) }),
+  );
+  const lines = (count: number, why: string) => `Progress, /project: ${count} lines left out, ${why}`;
+  const options = lines(1, 'line 34: ValueError: no usable `options`');
+  const cut = lines(1, 'line 34: JSONDecodeError: Expecting value');
+  const named = `/project, ${workspace}, Q1: line 34: ValueError: no usable \`options\``;
+  type Boards = Parameters<typeof workOf>[0];
+  // What stands there at the end of these reads, when Q1 stood there at the first.
+  const after = async (...reads: [Boards, string[]?][]) => {
+    const shown = await rowsOf([]);
+    for (const [boards, failed] of reads) {
+      shown.become({ runs: { shed: at(0) }, ...boards }, () => ({ reach: 'open' }), failed);
+      shown.page();
+    }
+    return idsIn(shown('AsksView'));
+  };
+  const [both, left] = [{ questions: [one, two] }, { questions: [two] }];
+  assert.deepEqual(await after([both], [left, [options]]), ['Q1', 'Q2'], 'by an older reader, which names nothing');
+  assert.deepEqual(await after([both, [options]], [left, [options, named]]), ['Q1', 'Q2'], 'its line is named');
+  assert.deepEqual(await after([both], [left, [cut]], [left, [cut]]), ['Q1', 'Q2'], 'also at the next read');
+  assert.deepEqual(await after([both, [cut]], [left, [cut]]), ['Q2'], 'an old one, and it was taken back');
+  assert.deepEqual(await after([both], [{ ...left, closed: [one.key] }, [cut]]), ['Q2'], 'the record settles it');
+  const run = { questions: [], runs: { shed: at(20) } };
+  assert.deepEqual(await after([both], [run, [cut]]), [], 'a new run');
+  const other = named.replace(workspace, 'another');
+  assert.deepEqual(await after([both], [left, [other]]), ['Q2'], 'the same number on another board');
+});
+
+test('the strip of an answer that went wrong says beside it what the record holds', async () => {
+  const answer = { choice: 'B', words: null, by: agent, at: at(2) };
+  const over = { ...row, waits: false, answer };
+  const shown = await rowsOf([over], everywhere, { reach: 'failed' });
+  const said = (question: Question) =>
+    shown('AnswerRow', { question }).filter(text => /^(missed|unsure|you|answered)/.test(text));
+  shown.lose(true);
+  assert.deepEqual(said(over), ['missedRow', 'youSaid Light red']);
+  assert.deepEqual(said({ ...over, answer: null }), ['missedRow', 'answeredNever']);
+  assert.deepEqual(said(row), ['missedRow']);
+  shown.lose(false);
+  const given = { said: 'Dark red', choice: 'A', words: null, state: 'sent', unsure: true } as Given;
+  shown.become({ questions: [over] }, () => ({ reach: 'otherwise', given }));
+  assert.deepEqual(said(over), ['unsureRow', 'youSaid Light red']);
+  const line = shown('WaitingRow', { question: over }).filter(text => /^(unsure|youSaid)/.test(text));
+  assert.deepEqual(line, ['unsureRow', 'youSaid Light red']);
+});
+
+test('a row that stays says the answer the record holds, also when the line that asked it is damaged', async () => {
+  const answer = { choice: 'B', words: 'the matt one', by: agent, at: at(2) };
+  for (const [given, told] of [
+    [answer, 'youSaid Light red'],
+    [null, 'answeredNever'],
+  ] as const) {
+    const [one] = recordsOf(['open']).questions;
+    const shown = await rowsOf([]);
+    shown.become({ questions: [one] }, () => ({ reach: 'held' }));
+    shown.count('Q1');
+    shown.page();
+    const failed = [`Progress, ${one.folder}: 1 lines left out, line 3: ValueError`];
+    shown.become(
+      { closed: [one.key], answered: given ? { [one.key]: { ...given, since: one.asked } } : {} },
+      () => ({ reach: 'failed' }),
+      failed,
+    );
+    shown.count();
+    const page = shown.page();
+    const said = page.filter(text => /^(missed|youSaid|answered)/.test(text));
+    assert.deepEqual([page.includes('Q1'), said], [true, ['missedRow', told]]);
+  }
+});
+
+test('an answer to another question of the same number is not said on the row that stays', async () => {
+  const [one] = recordsOf(['open']).questions;
+  const minute = (Date.parse(one.asked) - Date.parse(at(0))) / 60_000;
+  const answer = { choice: null, words: 'A steel handle', by: agent };
+  for (const [since, given] of [
+    [minute + 1, minute + 2],
+    [minute - 2, minute - 1],
+  ]) {
+    const shown = await rowsOf([]);
+    shown.become({ questions: [one] }, () => ({ reach: 'held' }));
+    shown.count('Q1');
+    shown.page();
+    const receipt = { ...answer, at: at(given), since: at(since) };
+    shown.become({ closed: [one.key], answered: { [one.key]: receipt } }, () => ({ reach: 'failed' }));
+    shown.count();
+    const said = shown.page().filter(text => /^(missed|youSaid|answered)/.test(text));
+    assert.deepEqual(said, ['missedRow', 'answeredNever']);
+  }
+});
+
+test('no way leads to a question that the board closed while its row still stands there', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const [one, two, three] = ['Q1', 'Q2', 'Q3'].map(id => question({ id, key: `shed#${id}` }));
+  const shown = await rowsOf([]);
+  shown.count('Q2');
+  shown.become({ questions: [one, two, three] }, ({ id }) => ({ reach: id === 'Q2' ? 'held' : 'open' }));
+  shown.page();
+  shown.count();
+  // He took his answer back, and the board got one from elsewhere.
+  const over = { ...two, waits: false, answer: { choice: 'A', words: null, by: agent, at: at(2) } };
+  shown.become({ questions: [one, over, three] }, () => ({ reach: 'open' }));
+  assert.deepEqual(idsIn(shown.page()), ['Q1', 'Q2', 'Q3'], 'it keeps its place until the rows fold');
+  assert.deepEqual([shown.beside(one), shown.after(one), shown.after(three)], [['Q1', 'Q3'], 'Q3', 'Q1']);
+  shown.become({ questions: [one, over] }, () => ({ reach: 'open' }));
+  shown.page();
+  const ways = shown('WaitingView', { question: one }).filter(text => text.startsWith('asksAll'));
+  assert.deepEqual(ways, [], 'no other one waits');
+});
+
+test('only what he can take back keeps the finished rows standing', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const [one, two] = ['Q1', 'Q2'].map(id => question({ id, key: `shed#${id}` }));
+  const shown = await rowsOf([]);
+  const idsAfter = (first: reaches.Reach, second: reaches.Reach, ...counts: string[]) => {
+    shown.count(...counts);
+    shown.become({ questions: [one, two] }, ({ id }) => ({ reach: id === 'Q1' ? first : second }));
+    return idsIn(shown.page());
+  };
+  assert.deepEqual(idsAfter('held', 'open', 'Q1'), ['Q1', 'Q2']);
+  assert.deepEqual(idsAfter('sent', 'unheard', 'Q2 unheard'), ['Q1', 'Q2']);
+  t.mock.timers.tick(900);
+  shown.page();
+  t.mock.timers.tick(350);
+  assert.deepEqual(idsAfter('sent', 'unheard', 'Q2 unheard'), ['Q2']);
 });

@@ -10,20 +10,19 @@ import { MapLine } from './everyone.tsx';
 import { FilesProvider } from './files.tsx';
 import { FollowingProvider } from './following.tsx';
 import { HintSurface } from './hints.tsx';
-import { WorkLists } from './lists.tsx';
-import { clock, nameOf, openUnits, sameDay, timeOf } from './model.ts';
+import { clock, nameOf, openUnits, sameDay, signersOf, timeOf, type Unit } from './model.ts';
 import { useOpenAgent } from './open-agent.ts';
 import { ScreenProvider, Tabs, Words, useScreen, type Screen } from './parts.tsx';
 import { Aside, PopUp } from './popups.tsx';
-import { ProgressCard } from './progress.tsx';
-import { PurposeCard } from './purpose.tsx';
+import { ProgressPart } from './progress.tsx';
 import { useStack } from './stack.tsx';
 import { FootRows, useCounts } from './counts.tsx';
 import { Sight } from './sight.tsx';
 import { overAll } from './talking.ts';
 import { TalksPage, useTalker, useTalks } from './talks.tsx';
-import { courseOf, namedOf, placeOf, type Place } from './view.ts';
-import { RoundProvider, WaitingCard, useRound } from './waiting-list.tsx';
+import { TimelinePart } from './timeline.tsx';
+import { namedOf, placeOf, type Place } from './view.ts';
+import { RoundProvider, WaitingCard } from './waiting-list.tsx';
 import { isChinese, sayIn, words, type Word } from './words.ts';
 import { lineOf, whoseOf } from './whose.ts';
 
@@ -93,9 +92,7 @@ function All({ word, put, onPut }: { word: Word; put?: string; onPut: () => void
           style={{
             paddingHorizontal: 12,
             borderRadius: height / 2,
-            borderWidth: 1,
-            borderStyle: 'dashed',
-            borderColor: colors.foregroundMuted,
+            backgroundColor: colors.surface2,
           }}
         />
       )}
@@ -116,7 +113,7 @@ type Ways = { setOff: SetOff; close: () => void; behind: Place };
 function useBehind(behind: Place) {
   const { say, work } = useScreen();
   if (behind.kind !== 'mine') return say('onlyBack');
-  return say('onlyBackTo', { name: namedOf(work, behind.whose).name });
+  return say('onlyBackTo', { name: namedOf(work, behind.whose, say).name });
 }
 // One filter in sight: whose work this is, and the way to everybody's and back.
 function WorkFilter({ setOff, close, behind }: Ways) {
@@ -124,18 +121,31 @@ function WorkFilter({ setOff, close, behind }: Ways) {
   const back = useBehind(behind);
   if (place.kind === 'all') {
     const held = place.back;
-    const put = held && say(held.kind === 'above' ? 'onlyPutAbove' : 'onlyPut', { name: namedOf(work, held).name });
+    const put =
+      held && say(held.kind === 'above' ? 'onlyPutAbove' : 'onlyPut', { name: namedOf(work, held, say).name });
     return <All word={place.missing ? 'filterNone' : 'seeAll'} put={put} onPut={() => setOff(false)} />;
   }
   if (place.kind === 'work') {
-    const label = place.unit.kind === 'lone' ? say('onlyName', { name: place.unit.row.id }) : say('only');
+    const label = place.unit.kind === 'lone' ? say('onlyWork', { name: place.unit.row.id }) : say('only');
     return <Only label={label} clear={back} onClear={close} />;
   }
-  const { name, note, args } = namedOf(work, place.whose);
+  const { name, note, args } = namedOf(work, place.whose, say);
   return (
     <>
       <Only label={say('onlyName', { name })} clear={say('onlyClear')} onClear={() => setOff(true)} />
       {note && <Note>{say(note, args)}</Note>}
+    </>
+  );
+}
+// Over the talks beside one piece of work: whose they are, and what that agent has to do with it.
+function TalksOfWork(of: { unit: Unit; of: string; name: string; clear: string; close: () => void }) {
+  const { say } = useScreen();
+  const { name, unit } = of;
+  const told = signersOf(unit.row).holds === of.of ? 'talksOfWork' : 'talksOfSigner';
+  return (
+    <>
+      <Only label={say('onlyName', { name })} clear={of.clear} onClear={of.close} />
+      <Note>{say(told, { name, work: nameOf(unit.row) })}</Note>
     </>
   );
 }
@@ -150,14 +160,8 @@ function TalksFilter({ talks, setOff, close, behind }: Ways & { talks?: Talks })
     const put = of ? say(of === line[0] ? 'onlyPut' : 'onlyPutAbove', { name: talker(of) }) : undefined;
     return <All word={overAll(off, line, talks?.why === null ? talks.all : 0)} put={put} onPut={() => setOff(false)} />;
   }
-  if (place.kind === 'work' && of === place.unit.row.by) {
-    const [name, work] = [talker(of), nameOf(place.unit.row)];
-    return (
-      <>
-        <Only label={say('onlyName', { name })} clear={back} onClear={close} />
-        <Note>{say('talksOfWork', { name, work })}</Note>
-      </>
-    );
+  if (place.kind === 'work' && signersOf(place.unit.row).signers.includes(of)) {
+    return <TalksOfWork unit={place.unit} of={of} name={talker(of)} clear={back} close={close} />;
   }
   return (
     <>
@@ -167,30 +171,25 @@ function TalksFilter({ talks, setOff, close, behind }: Ways & { talks?: Talks })
   );
 }
 
-// What waits for him comes first, and with nothing there how far it is; then the lists; the map only when nothing is
+// What waits for him, where the work stands, and what happened, always in this order; the map only when nothing is
 // filtered.
 function Page() {
   const { place, say, wide, work } = useScreen();
-  const home = courseOf(work, place);
-  const calm = !useRound().waits.length;
-  const progress = home ? <PurposeCard purpose={home} first={calm} /> : <ProgressCard first={calm} />;
   return (
     <ScrollView
       testID="work-scroll"
       style={{ flex: 1 }}
       contentContainerStyle={{
-        gap: 28,
         paddingHorizontal: wide ? 28 : 20,
         paddingTop: wide ? 16 : 12,
         paddingBottom: 16,
       }}
     >
-      {calm && progress}
       <WaitingCard />
-      {!calm && progress}
-      <WorkLists />
+      <ProgressPart />
+      <TimelinePart place={place} />
       {place.kind === 'all' && <MapLine />}
-      <View style={{ marginTop: -12 }}>
+      <View style={{ marginTop: 12 }}>
         {work.failed.length > 0 && (
           <Words as="small" tone="warning">
             {say('partly', { names: work.failed.join(', ') })}
@@ -227,7 +226,11 @@ function Pages({ visit, alone, children, ...ways }: Ways & { visit: string; alon
             {say('oldSince', { time: (sameDay(old, new Date().toISOString()) ? timeOf : clock)(old) })}
           </Words>
         )}
-        {tab === 'work' ? <WorkFilter {...ways} /> : <TalksFilter talks={talks} {...ways} />}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 8 }}>
+          <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
+            {tab === 'work' ? <WorkFilter {...ways} /> : <TalksFilter talks={talks} {...ways} />}
+          </View>
+        </View>
         <View style={{ height: 4 }} />
         <Tabs tabs={[...tabs]} chosen={tab} choose={setTab} edge={side} />
       </View>
@@ -260,14 +263,16 @@ function usePlace(workspaceId: string, work: Work | undefined) {
   const place = work && placeOf(work, whose, off, opened === undefined ? turn.current.first : opened);
   const behind = work && placeOf(work, whose, off, null);
   const goTo = (next: string | null) => setLook({ turn: count, visit: visit + 1, opened: next });
-  // The open agent and those above it, the nearest first; with one piece of work alone, the agent that holds it.
-  const holder = place?.kind === 'work' ? place.unit.row.by : undefined;
+  // The open agent and those above it, the nearest first; with one piece of work alone, the agent that holds it, else
+  // those that were at it.
+  const { holds, signers } = place?.kind === 'work' ? signersOf(place.unit.row) : { signers: [] };
+  const own = holds ? [holds] : signers;
   const above = work && agent.id ? lineOf(work, agent.id, agent.live).map(({ id }) => id) : [];
   return {
     place,
     behind,
-    off: holder ? false : off,
-    line: holder ? [holder] : above,
+    off: own.length ? false : off,
+    line: own.length ? own : above,
     count,
     visit: `${count}:${visit}`,
     show: (next: string) => goTo(next),
@@ -394,7 +399,18 @@ const nothing: Work = {
   at: '1970-01-01T00:00:00Z',
   outcomes: [],
   loose: [],
-  boards: { purposes: [], tickets: [], questions: [], people: {}, agents_read: false, agents: {}, seats: {} },
+  boards: {
+    purposes: [],
+    tickets: [],
+    questions: [],
+    people: {},
+    agents_read: false,
+    agents: {},
+    seats: {},
+    runs: {},
+    closed: [],
+    answered: {},
+  },
   names: {},
   failed: [],
 };

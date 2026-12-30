@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
 import * as model from '../client/work/model.ts';
 import { compiled } from './compiled.ts';
-import { agent, stepOf, workOf } from './work-harness.ts';
+import { agent, workOf } from './work-harness.ts';
 
 type Node = { props: { name?: string; after?: string; go?: { press: () => void } } };
 const away = '3'.repeat(8);
@@ -42,25 +42,19 @@ test('the name of an agent goes to its conversation, and one that is gone cannot
   assert.deepEqual([told(away), told('4'.repeat(8)), told(null)], ['joiner', 'agentsUnread', 'nobody']);
 });
 
-test('who has to move a step is told as gone only when no open agent is that one', async () => {
-  const people = { [agent]: { name: null, seat: null } };
-  const mover = async (by: string | null, agents_read = true) => {
-    const { useMover } = (await compiled('progress.tsx', {
-      ...{ 'react/jsx-runtime': jsx, 'react-native': {}, '@getpaseo/plugin/client/ui': {}, './answering.tsx': {} },
-      ...{ './card.tsx': {}, './frame.tsx': {}, './pulse.tsx': {}, './rows.tsx': {}, './view.ts': {} },
-      './waiting-list.tsx': {},
-      './model.ts': model,
+test('who holds a step is told as gone only when no open agent is that one', async () => {
+  const people = { [agent]: { name: null, seat: 'painter' } };
+  const called = async (by: string | null, agents_read = true) => {
+    const { useCalled } = (await compiled('stands.tsx', {
+      ...{ 'react/jsx-runtime': jsx, './model.ts': model },
       './parts.tsx': {
-        useScreen: () => ({
-          say: (word: string, args: object = {}) => [word, ...Object.values(args)].join(' '),
-          work: workOf({ people, agents_read }),
-        }),
+        useScreen: () => ({ say: (word: string) => word, work: workOf({ people, agents_read }) }),
       },
-    })) as { useMover: () => (step: ReturnType<typeof stepOf>) => string };
-    return useMover()(stepOf('stuck', { by }));
+    })) as { useCalled: () => (by: string | null) => string | undefined };
+    return useCalled()(by);
   };
   assert.deepEqual(
-    [await mover(agent), await mover(away), await mover(away, false), await mover(null)],
-    ['moverIs unnamed', 'moverGone', 'agentsUnread', 'noMover'],
+    [await called(agent), await called(away), await called(away, false), await called(null)],
+    ['painter', 'moverGone', 'agentsUnread', undefined],
   );
 });

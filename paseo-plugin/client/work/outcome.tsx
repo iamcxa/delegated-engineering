@@ -46,6 +46,7 @@ export function OutcomeView({ outcome }: { outcome: Outcome }) {
   const { bets, moved, pieces, state } = outcome;
   const rows = placed(work.outcomes).map(row => row.outcome);
   const at = rows.findIndex(row => row.id === outcome.id);
+  const why = outcome.why ?? bets.find(bet => bet.why)?.why;
   const done = pieces.filter(piece => finished(piece.state)).length;
   const under = new Set(bets.flatMap(bet => bet.pieces.map(piece => piece.key)));
   const lines = (list: Piece[]): ReactNode => list.map(piece => <PieceLine key={piece.key} piece={piece} />);
@@ -61,9 +62,11 @@ export function OutcomeView({ outcome }: { outcome: Outcome }) {
       foot={{ unit: 'unitOutcome', beside: besideOf(rows, at, outcomeAsPop) }}
     >
       <Fact label={say('reached')}>{say('reachedUnknown')}</Fact>
-      <Fact label={say('whyTitle')}>
-        <Why why={outcome.why ?? bets.find(bet => bet.why)?.why ?? null} />
-      </Fact>
+      {why && (
+        <Fact label={say('whyTitle')}>
+          <Why why={why} />
+        </Fact>
+      )}
       {bets.map(bet => (
         <Group key={bet.id} text={say('betNamed', { name: nameOf(bet) })}>
           {bet.pieces.length ? lines(bet.pieces) : <Words tone="muted">{say('noPieces')}</Words>}

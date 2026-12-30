@@ -9,9 +9,9 @@ import { PopView, besideOf } from './frame.tsx';
 import { useFiles } from './files.tsx';
 import { FilesPart } from './files-part.tsx';
 import { Asking, Background, QuestionQuiet } from './grounds.tsx';
-import { answerText, calledOf, clock } from './model.ts';
+import { answerText, calledOf, clock, dayTime } from './model.ts';
 import { Options } from './options.tsx';
-import { Words, useScreen, type AskedOf, type Pop } from './parts.tsx';
+import { Words, useScreen, type AskedOf, type Pop, type Said } from './parts.tsx';
 import { headOf, isUnknown } from './reach.ts';
 import { QuestionRow } from './rows.tsx';
 import { Section } from './section.tsx';
@@ -21,27 +21,30 @@ import { NotKnown, Unsent, Unsure, asPop } from './waiting.tsx';
 import { isGone, type Turn } from './whose.ts';
 import type { Word } from './words.ts';
 
-// A question he was asked, in one line: what he answered, or how far his answer is; and who asked, when another of
-// these `rows` has its number.
-export function AskedRow({ question, among, rows = [] }: { question: Question; among?: AskedOf; rows?: Question[] }) {
-  const { say } = useScreen();
+// A question he was asked: what he chose or how far his answer is, who asked and when; and under it the step it was
+// about, where that is not the page it stands on (`step`), and his own words.
+export function AskedRow({ question, among, step }: { question: Question; among?: AskedOf; step?: string | false }) {
+  const { say, work } = useScreen();
   const own = useOwnWords()(question);
   const waits = useWaitBit()(question);
   const missed = useMissedBit()(question);
   const file = useFiles().openOf(question.key);
-  const asker = useAsker()(question) ?? say('askedByNobody');
-  const twice = rows.some(({ id, key }) => id === question.id && key !== question.key);
-  const answer = answerText(question);
-  const said = answer && (answer.picked || own || answer.words || '');
+  const asker = useAsker()(question);
+  const { answer } = question;
+  const said = answerText(question);
+  const letter = question.options.some(option => option.letter && option.letter === answer?.choice);
+  const words = own ?? said?.words;
   return (
     <QuestionRow
       question={question}
       bits={[
-        twice && asker,
+        ...(said ? [letter ? say('youChoseIt', { letter: answer?.choice ?? '' }) : say('youAnswered')] : waits),
         file && { text: say('attachedOpen'), tone: 'success' },
-        said !== undefined && missed && { text: say('otherNotSent'), tone: 'danger' },
-        said === undefined ? waits : say('youSaid', { answer: said.split('\n')[0] }),
+        said && missed && { text: say('otherNotSent'), tone: 'danger' },
+        asker,
+        dayTime(answer?.at ?? question.asked, work.at, say),
       ]}
+      under={[step, words?.replace(/\s+/g, ' ')]}
       pop={{ kind: 'question', question, among }}
     />
   );
@@ -100,30 +103,35 @@ function useAmong(question: Question, turn?: Turn, among?: AskedOf) {
   return besideOf(rows, at, (row): Pop => ({ kind: 'question', question: row, among }));
 }
 
+// A question of an agent as something he can go on from; none where nobody is recorded that asked it.
+export function useSaidOf() {
+  const { say, work } = useScreen();
+  const ownOf = useOwnWords();
+  return (question: Question): Said | undefined => {
+    const { asked: at, by: agent, id, title } = question;
+    if (!agent) return undefined;
+    const said = answerText(question);
+    return {
+      ...{ kind: 'question', id, key: boxOf(question), agent, at, closed: isGone(work, question) },
+      name: calledOf(work, agent, say) ?? say('anAgent'),
+      said: question.question ?? title ?? id,
+      answer: ownOf(question) ?? ([said?.picked, said?.words].filter(Boolean).join('。') || null),
+    };
+  };
+}
+
 const neverOut: Given['state'][] = ['closed', 'gone', 'failed'];
 // A question that does not wait for him: as he was asked it, and what he answered, if anything.
 export function AskedView({ question, turn, among }: { question: Question; turn?: Turn; among?: AskedOf }) {
   const { open, say, work } = useScreen();
-  const own = useOwnWords()(question);
   const { given } = useReach()(question);
   const beside = useAmong(question, turn, among);
-  const { answer, by, asked: at, title, id } = question;
-  const said = answerText(question);
+  const { answer, by, title, id } = question;
   // The records may hold an answer that this read did not bring.
   const never = !answer && work.boards.questions.includes(question);
   const name = calledOf(work, by, say) ?? say('anAgent');
-  const goOn = () =>
-    by &&
-    open({
-      kind: 'talk',
-      write: true,
-      talk: {
-        ...({ kind: 'question', id, key: boxOf(question), agent: by, at, closed: isGone(work, question) } as const),
-        name,
-        said: question.question ?? title ?? id,
-        answer: own ?? ([said?.picked, said?.words].filter(Boolean).join('。') || null),
-      },
-    });
+  const talk = useSaidOf()(question);
+  const goOn = () => talk && open({ kind: 'talk', write: true, talk });
   return (
     <PopView
       title={title ?? question.question ?? id}
