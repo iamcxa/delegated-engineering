@@ -32,6 +32,7 @@ const states: Partial<Record<NonNullable<Said['state']>, Word>> = {
   asking: 'talkAsking',
   chat: 'talkChat',
   failed: 'talkFailed',
+  unsure: 'unsureRow',
   withdrawn: 'talkWithdrawn',
 };
 // Where the answer would stand: how far his last word is.

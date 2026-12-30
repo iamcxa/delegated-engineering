@@ -34,6 +34,8 @@ export class DiscussionCommand {
 // `taken`: the entries that stand in a thread of the panel. `from`: those a thread hangs on and the record dropped.
 export type Hung = { taken: Set<string>; from: Talk[] };
 export type Asked = { line: string[]; off: boolean; find: string; limit: number };
+const stateOf = ({ via, state, sent, error }: Talk) =>
+  via === 'board' && state === 'asking' && !sent && error ? 'unsure' : state;
 const newest = (rows: Talk[]) => [...rows].sort((a, b) => Date.parse(b.asked) - Date.parse(a.asked));
 
 // `numbersOf`: the number of each talk, by its ID.
@@ -46,7 +48,7 @@ export function talksOf(
   const { agents, older_dropped, why, failed } = data;
   const numbered = (rows: Talk[]) => {
     const numbers = numbersOf(rows);
-    return newest(rows).map(row => ({ ...row, number: numbers[row.id] ?? null }));
+    return newest(rows).map(row => ({ ...row, state: stateOf(row), number: numbers[row.id] ?? null }));
   };
   if (!data.entries) return { why: why ?? 'no reason given', agents, kept: numbered(from) };
   const entries = numbered([...data.entries.filter(row => !taken.has(row.id)), ...from]);

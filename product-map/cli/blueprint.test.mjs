@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
 import { createServer as createTcpServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { mapLockPath, withMapLock } from '../lib/product-map-file.mjs'
+import { changeQuestions, questionsFile, readQuestions } from '../lib/questions.mjs'
 import { pageId, pageLimit, seenOf } from '../lib/product-map.mjs'
 import { connector, connectorBindings } from '../lib/records.mjs'
 import { cardChips } from '../lib/tech-tree.mjs'
@@ -65,7 +66,7 @@ const withMap = (...args) => starmap('--map', file, ...args)
 test('help names every command and its next command runs', () => {
   const help = starmap('--help')
   assert.equal(help.code, 0)
-  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'stop', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'view', 'focus', 'path', 'selected', 'find', 'walk', 'add', 'edit', 'remove', 'ideas', 'idea', 'trade', 'export', 'import', 'card use', 'card unbind', 'card show', 'card step', 'card ask'])
+  assert.deepEqual(help.out.commands.map(({ name }) => name), ['start', 'stop', 'init', 'levels', 'cards', 'show', 'depend', 'undepend', 'view', 'focus', 'path', 'selected', 'answer', 'find', 'walk', 'add', 'edit', 'remove', 'ideas', 'idea', 'trade', 'export', 'import', 'card use', 'card unbind', 'card show', 'card step', 'card ask'])
   assert.ok(help.out.commands.every(({ returns }) => returns.length > 20))
   const detail = starmap('show', '--help')
   assert.match(detail.out.usage, /show --card CARD_ID/)
@@ -1929,10 +1930,75 @@ test('an answer or a picture of a connection that was replaced meanwhile is not 
   for (const page of [third, two]) await page.close()
 })
 
+// The commands of these tests have a home of their own.
+const atHome = (run) => { const { HOME } = process.env; process.env.HOME = join(dir, 'home'); try { return run() } finally { process.env.HOME = HOME } }
+
+test('an answer goes to the question it names, once, and none is lost when several come together', async () => {
+  const mapFile = join(dir, 'answered.json'), written = join(dir, 'answer.md')
+  copyFileSync(file, mapFile)
+  const ids = Array.from({ length: 6 }, (_, at) => `board-${at}`)
+  const asked = { agent: 'near', asked: new Date().toISOString(), sent: null, settled: null, answer: null, state: 'asking', via: 'board', about: null, before: null, cards: [], board: 'star' }
+  await atHome(() => changeQuestions(mapFile, (all) => { all.push(...ids.map((id) => ({ ...asked, id, said: `Why ${id}?`, opened: true, error: 'x' }))) }, ['its project']))
+  const env = { ...process.env, HOME: join(dir, 'home') }
+  const answer = (input, ...args) => parsed(spawnSync(process.execPath, [script, '--map', mapFile, 'answer', ...args], { encoding: 'utf8', input, env }))
+  const kept = (id) => atHome(() => readQuestions(mapFile)).find((one) => one.id === id)
+
+  for (const wrong of [['--question', 'board-x'], []]) {
+    const refused = answer('Yes', ...wrong)
+    assert.deepEqual([refused.code, refused.out.not_answered_yet.map(({ id }) => id)], [1, ids])
+  }
+  assert.equal(answer(' \n', '--question', ids[0]).code, 1)
+  assert.ok(ids.every((id) => kept(id).answer === null))
+  await Promise.all(ids.map((id) => new Promise((done) => {
+    const child = spawn(process.execPath, [script, '--map', mapFile, 'answer', '--question', id], { env })
+    child.on('close', done)
+    child.stdin.end(`to-${id}\n`)
+  })))
+  assert.deepEqual(ids.map((id) => [kept(id).answer, kept(id).state, kept(id).opened, Boolean(kept(id).error)]), ids.map((id) => [`to-${id}\n`, 'answered', false, false]))
+
+  // No repository found, as when Git fails: the known one stays.
+  await atHome(() => changeQuestions(mapFile, () => {}, []))
+  assert.deepEqual(JSON.parse(readFileSync(atHome(() => questionsFile(mapFile)), 'utf8')).repositories, ['its project'])
+
+  const second = answer('Another', '--question', ids[0])
+  assert.deepEqual([second.code, kept(ids[0]).answer], [1, `to-${ids[0]}\n`])
+  assert.equal(answer(`to-${ids[0]}\n`, '--question', ids[0]).out.unchanged, true)
+  // Its first line is code by its indentation.
+  writeFileSync(written, '    Another\n    one\n')
+  const replaced = answer('', '--question', ids[0], '--file', written, '--replace')
+  assert.deepEqual([replaced.out.replaced, replaced.out.question.said, kept(ids[0]).answer], [`to-${ids[0]}\n`, `Why ${ids[0]}?`, '    Another\n    one\n'])
+  assert.equal(answer('x'.repeat(100_001), '--question', ids[1], '--replace').code, 1)
+
+  const folder = join(atHome(() => questionsFile(mapFile)), '..')
+  chmodSync(folder, 0o500)
+  try {
+    const blocked = answer('Third', '--question', ids[1], '--replace')
+    assert.deepEqual([blocked.code, blocked.out.cause, kept(ids[1]).answer], [1, 'EACCES', `to-${ids[1]}\n`])
+  } finally { chmodSync(folder, 0o700) }
+
+  // A file that cannot be used is named and stays as it is, also when the question itself is whole.
+  const store = atHome(() => questionsFile(mapFile)), whole = JSON.parse(readFileSync(store, 'utf8')), [entry] = whole.entries, link = join(dir, 'elsewhere', 'kept.json')
+  const refuses = () => { const { code, out } = answer('Third', '--question', ids[1], '--replace'); return code === 1 && out.error.includes(store) }
+  for (const damaged of [{ entries: [...whole.entries, null] }, { entries: [{ ...entry, cards: undefined }, ...whole.entries] }, ...['yesterday', '2026-01-02T03:01:00', '2026-01-02T03:01:00+08:00'].map((asked) => ({ entries: [...whole.entries, { ...entry, asked }] })), { map: `${whole.map}x` }]) {
+    const text = JSON.stringify({ ...whole, ...damaged })
+    writeFileSync(store, text)
+    assert.deepEqual([refuses(), readFileSync(store, 'utf8')], [true, text])
+  }
+  mkdirSync(join(link, '..'))
+  writeFileSync(link, JSON.stringify(whole))
+  rmSync(store)
+  symlinkSync(link, store)
+  assert.deepEqual([refuses(), JSON.parse(readFileSync(link, 'utf8')), lstatSync(store).isSymbolicLink()], [true, whole, true])
+  // Not even a lock is laid where the link leads: it could not be, there.
+  chmodSync(join(link, '..'), 0o500)
+  try { await assert.rejects(atHome(() => changeQuestions(mapFile, () => {})), { code: 'NOT_QUESTIONS' }) } finally { chmodSync(join(link, '..'), 0o700) }
+})
+
 test('a question from the board goes to the one main first officer of the map with what the page showed, and none goes from a service the person did not start in their own terminal', async () => {
-  // Stands in for Paseo's command: it lists the agents of a file and writes down what it is given to send.
+  // Stands in for Paseo's command: it lists the agents of a file and writes down what it is given to send. A quick agent has run the command of the message before it returns.
   const said = join(dir, 'paseo.json'), paseo = join(dir, 'paseo.mjs'), project = join(dir, 'asked-project'), linked = join(dir, 'asked-linked'), records = join(linked, 'records')
   writeFileSync(paseo, `#!${process.execPath}
+import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 const [command, id, ...flags] = process.argv.slice(2), now = JSON.parse(readFileSync(${JSON.stringify(said)}, 'utf8')), all = flags.includes('--background')
 if (command === 'ls' && all && now.older) { console.error("error: unknown option '--background'"); process.exit(1) }
@@ -1940,7 +2006,11 @@ if (now.exit || (command === 'ls' && all && now.unlisted)) process.exit(1)
 if (command === 'send' && now.fails) { console.log(JSON.stringify({ error: { code: now.fails } })); process.exit(1) }
 if (command === 'ls') console.log(JSON.stringify(now.agents.filter(({ background }) => all || !background)))
 if (command === 'daemon') console.log('{"serverId":"srv_x"}')
-if (command === 'send') writeFileSync(${JSON.stringify(said)}, JSON.stringify({ ...now, sent: { id, flags, words: readFileSync(0, 'utf8') } }))
+if (command !== 'send') process.exit()
+const stands = now.store && JSON.parse(readFileSync(now.store, 'utf8')).entries.at(-1)
+const words = readFileSync(0, 'utf8'), answer = words.split('\\n').find((line) => line.startsWith('blueprint ') && line.includes(' answer '))
+if (now.answers) spawnSync('bash', ['-c', 'blueprint() { "$NODE" "$SCRIPT" "$@"; }\\n' + answer], { input: now.answers, env: { ...process.env, NODE: process.execPath, SCRIPT: ${JSON.stringify(script)} } })
+writeFileSync(${JSON.stringify(said)}, JSON.stringify({ ...now, sent: { id, flags, words, stands } }))
 `, { mode: 0o755 })
   // The records of a project are a repository of their own inside each of its checkouts.
   const git = (folder, ...args) => assert.equal(spawnSync('git', ['-C', folder, '-c', 'user.name=x', '-c', 'user.email=x@example.com', ...args]).status, 0)
@@ -1958,8 +2028,9 @@ if (command === 'send') writeFileSync(${JSON.stringify(said)}, JSON.stringify({ 
 
   paseoSays({ agents: [far, near] })
   assert.deepEqual(await asks(), { id: 'near', name: 'Main', busy: true, link: 'paseo://h/srv_x/agent/near' })
+  const kept = () => atHome(() => readQuestions(svc.mapFile))
   assert.equal((await ask('far')).why, 'other')
-  assert.equal(sent(), undefined)
+  assert.deepEqual([sent(), kept()], [undefined, []])
   assert.equal((await ask('near', '--no\n$(x)')).name, 'Main')
   const { id, flags, words } = sent()
   assert.equal(id, 'near')
@@ -1968,14 +2039,49 @@ if (command === 'send') writeFileSync(${JSON.stringify(said)}, JSON.stringify({ 
   const told = JSON.parse(words.split('\n').find((line) => line.startsWith('{')) ?? words.split('\n').find((line) => line.includes('"selected"')))
   assert.deepEqual([told.selected[0].id, told.selected[0].under.map(({ id }) => id), told.board.id], ['s1', ['o1', 'b1'], 'b1'])
 
+  const [first] = kept(), { id: key, asked, sent: taken, about, error, ...rest } = first
+  assert.deepEqual(rest, { agent: 'near', settled: null, said: '--no\n$(x)', answer: null, state: 'asking', via: 'board', before: null, cards: ['s1'], board: 'b1', opened: false })
+  assert.ok(!error && words.includes(key) && taken >= asked && about === page.last.words.s1.text)
+  assert.equal(statSync(atHome(() => questionsFile(svc.mapFile))).mode & 0o777, 0o600)
+
+  // The answer is there before Paseo has said that it took the question. What a drawing lies over is what it is about; without anything selected it is the open board.
+  paseoSays({ agents: [near], store: atHome(() => questionsFile(svc.mapFile)), answers: '**Yes**\n\n- it waits\n' })
+  await page.look(Date.now(), [{ drawing: 'ellipse', text: '', over: [{ card: 's1', board: 'b1' }, { card: 's2', board: 'b1' }] }], { boards: ['star', 'o1', 'b1'] })
+  await ask('near', 'And these?')
+  await page.look(Date.now(), [], { boards: ['star', 'o1', 'b1'] })
+  await ask('near', 'And here?')
+  assert.deepEqual(kept().slice(1).map(({ said, answer, state, sent, cards, about }) => [said, answer, state, Boolean(sent), cards, about]), [
+    ['And these?', '**Yes**\n\n- it waits\n', 'answered', true, ['s1', 's2'], 'Slice first · Slice second'], ['And here?', '**Yes**\n\n- it waits\n', 'answered', true, [], 'Bet A']])
+  // What stands there when the service is stopped before Paseo has said anything.
+  const { stands } = sent()
+  assert.deepEqual([stands.said, stands.sent, Boolean(stands.error), kept().at(-1).error], ['And here?', null, true, null])
+  // The side panel lists the same ones.
+  const tools = join(dir, 'asked-tools')
+  mkdirSync(tools)
+  symlinkSync(paseo, join(tools, 'paseo'))
+  const lists = (root) => JSON.parse(spawnSync('python3', ['-B', fileURLToPath(new URL('../../bin/de', import.meta.url)), 'fleet', 'discussion', '--json', '--root', root], { encoding: 'utf8', env: { ...process.env, HOME: join(dir, 'home'), PASEO_HOME: join(dir, 'no-paseo'), PATH: `${tools}:${process.env.PATH}` } }).stdout).entries
+  const shared = ({ id, agent, asked, sent, settled, said, answer, state, about, error }) => ({ id, agent, asked, sent, settled, said, answer, state, about, error })
+  assert.deepEqual(lists(linked).map(shared), kept().map(shared).reverse())
+
   paseoSays({ agents: [far, { ...near, background: true }] })
   assert.equal((await asks()).id, 'near')
   paseoSays({ agents: [far, near], older: true })
   assert.equal((await asks()).id, 'near')
   for (const [fails, why] of [['DAEMON_UNREACHABLE', 'paseo-off'], ['SEND_FAILED', 'unsure']]) {
     paseoSays({ agents: [near], fails })
-    assert.equal((await ask('near')).why, why)
+    assert.equal((await ask('near', fails)).why, why)
   }
+  // One that Paseo surely never had is forgotten; one that it may have stays.
+  assert.deepEqual(kept().slice(3).map(({ said, sent, error }) => [said, sent, Boolean(error)]), [['SEND_FAILED', null, true]])
+  // What cannot be stored is not sent, and a file of another kind stays as it is.
+  const store = atHome(() => questionsFile(svc.mapFile)), whole = readFileSync(store)
+  paseoSays({ agents: [near] })
+  for (const text of ['{"version":9}', JSON.stringify({ ...JSON.parse(whole), entries: [null] })]) {
+    writeFileSync(store, text)
+    assert.equal((await ask('near')).command, store)
+    assert.deepEqual([sent(), readFileSync(store, 'utf8')], [undefined, text])
+  }
+  writeFileSync(store, whole)
   // Another map, or a page that does not say which it has loaded.
   paseoSays({ agents: [near] })
   for (const action of ['asks', 'ask']) for (const map of [`${page.map}x`, '']) assert.equal((await page.say(action, { to: 'near', question: 'Why?', look: page.last }, undefined, map)).status, 409)
@@ -2000,6 +2106,13 @@ if (command === 'send') writeFileSync(${JSON.stringify(said)}, JSON.stringify({ 
     const { why, command } = await (await from.say('ask', { to: 'near', question: 'Yes', look: from.last })).json()
     assert.deepEqual([why, command.includes(own.mapFile), sent()], ['not-yours', true, undefined])
     await from.close()
+  }
+  // Also when the checkout the map lay in is gone.
+  const before = lists(project)
+  assert.ok(before.length > 3)
+  for (const change of [['move', linked, `${linked}-moved`], ['remove', '--force', `${linked}-moved`]]) {
+    git(project, 'worktree', ...change)
+    assert.deepEqual(lists(project), before)
   }
 })
 
