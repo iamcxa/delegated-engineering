@@ -295,7 +295,10 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     const hung = hungOn(await followUps(context).rows(project?.root), data);
     const away = takenAway(context).all(project?.root).rows;
     const hidden = away.filter(row => row.kind === 'talk' && isAway(row)).map(({ key }) => key);
-    if (project) hung.from.push(...workTalks.list(project.root));
+    if (project) {
+      const boards = workTalks.hasFailures(project.root) ? await work.boards(project.root) : undefined;
+      hung.from.push(...workTalks.list(project.root, boards?.ok ? boards.data.boards.starts : undefined));
+    }
     return talksOf(data, asked, { ...hung, hidden: new Set(hidden) }, talks => numbers.of(talks));
   });
   server.handle(followRead, async ({ workspaceId }, context) => {
@@ -391,7 +394,7 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     const all = takenAway(context).all(project?.root);
     if (!project || !all.rows.some(({ kind }) => kind === 'talk')) return all;
     const read = await talks.read(project.root);
-    const entries = (read.ok && read.data.entries) || [];
+    const entries = [...((read.ok && read.data.entries) || []), ...workTalks.failures(project.root)];
     return {
       ...all,
       rows: all.rows.map(row => ({ ...row, talk: entries.find(({ id }) => row.kind === 'talk' && id === row.key) })),
@@ -401,6 +404,8 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
   // stood when he took it away.
   const aboutThing = async (thing: Thing, root: string) => {
     if (thing.kind === 'talk') {
+      const failed = workTalks.list(root).find(t => t.id === thing.key && t.state === 'failed');
+      if (failed) return aboutTalk(failed, numbers.of([failed])[failed.id]);
       const read = await talks.read(root);
       const talk = read.ok ? read.data.entries?.find(({ id }) => id === thing.key) : undefined;
       return talk && aboutTalk(talk, numbers.of([talk])[talk.id]);

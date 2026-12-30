@@ -31,20 +31,34 @@ function recent(row: Lone | Purpose | Step, steps: Step[]) {
     .slice(0, 3);
 }
 
-// Keep the newest suffix intact so a question never goes along without its linked answer.
+function shortened(question: string, answer: string, room: number, zh: boolean) {
+  const cut = zh ? '回答已截短。' : 'Answer shortened.';
+  const bytes = Math.max(0, room - Buffer.byteLength(question) - Buffer.byteLength(cut) - 2);
+  // Streaming leaves a partial UTF-8 character out of the prefix.
+  const prefix = new TextDecoder().decode(Buffer.from(answer).subarray(0, bytes), { stream: true });
+  return `${question}\n${prefix}\n${cut}`;
+}
+
 function history(prior: Round[], zh: boolean) {
   const omitted = zh ? '更早的問答已省略。' : 'Older rounds omitted.';
-  let left = 64 * 1024 - Buffer.byteLength(omitted) - 1;
+  const label = zh ? '先前問過' : 'Previously asked';
+  let left = 64 * 1024;
   const newest: string[] = [];
   for (let i = prior.length - 1; i >= 0; i--) {
     const { said, reply } = prior[i];
-    const text = [`${zh ? '先前問過' : 'Previously asked'} · ${said}`, reply?.answer].filter(Boolean).join('\n');
-    left -= Buffer.byteLength(text) + 1;
-    if (left < 0) {
-      newest.push(omitted);
-      break;
+    const question = `${label} · ${said}`;
+    const text = [question, reply?.answer].filter(Boolean).join('\n');
+    const room = left - (i ? Buffer.byteLength(omitted) + 1 : 0);
+    const length = Buffer.byteLength(text);
+    if (length <= room) {
+      newest.push(text);
+      left -= length + 1;
+      continue;
     }
-    newest.push(text);
+    if (newest.length) return [omitted, ...newest.reverse()];
+    newest.push(reply ? shortened(question, reply.answer, room, zh) : question);
+    if (i) newest.push(omitted);
+    break;
   }
   return newest.reverse();
 }

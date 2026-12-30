@@ -197,3 +197,53 @@ test('a new run keeps one discussion under the original title and out of the reu
   const { talksHere } = await import('../shared/work-talks.ts');
   assert.deepEqual(talksHere((await reopened.rounds(project)).rows, onWork(work, ticket)), []);
 });
+
+test('a failed follow-up stays under its old title until those words go out again', async t => {
+  const { store, work, send, later, ticket, live, aim } = fixture(t);
+  const first = await send('Hot?');
+  await later();
+  const lost = await send('Warm?', first.row.talk);
+  live.workspaceId = 'elsewhere';
+  await later();
+  assert.equal(store.list(project, work.boards.starts).length, 1);
+  ticket.title = 'Cooling';
+  work.boards.starts = { [board]: at(9) };
+  const listed = () => store.list(project, work.boards.starts);
+  const failed = listed().find(r => r.state === 'failed');
+  assert.ok(failed);
+  assert.notEqual(failed.id, first.row.talk);
+  assert.deepEqual([failed.where, failed.about, failed.said, failed.sent], [lost.row.where, 'Oven', 'Warm?', null]);
+  aim.where = onWork(work, ticket);
+  live.workspaceId = workspace;
+  await send('Cold?');
+  await later();
+  await send('Warm?');
+  assert.ok(listed().some(r => r.id === failed.id));
+  await later();
+  assert.ok(!listed().some(r => r.id === failed.id));
+  assert.ok(listed().some(r => r.id === first.row.talk));
+  assert.deepEqual(store.failures(project), [failed]);
+});
+
+test('the long follow-up keeps its question and a marked UTF-8 prefix of its answer', async t => {
+  const { store, work, send, later, aim } = fixture(t);
+  const first = await send('Old batch?');
+  await later();
+  const said = 'x'.repeat(277);
+  const { press, drop } = await send(said, first.row.talk);
+  await later();
+  const answer = '麵'.repeat(21760);
+  writeFileSync(join(drop, 'answer.json'), JSON.stringify({ press, agent, project, answer, at: at(8) }), {
+    mode: 0o600,
+  });
+  const { along } = await store.preview(work, project, { ...aim, talk: first.row.talk }, de);
+  assert.ok(along.includes(`${said}\n${answer.slice(0, 20000)}`));
+  assert.ok(!along.includes(answer) && !along.includes('\uFFFD'));
+  assert.ok(!along.includes('Old batch?'));
+  assert.match(along, /omitted/);
+  assert.match(along, /shortened/);
+  const history = along.slice(along.indexOf('Older'), along.indexOf('\n\nSend your answer'));
+  assert.ok(Buffer.byteLength(history) <= 65536);
+  const saved = (await store.rounds(project)).rows.at(-1);
+  assert.equal(saved?.reply?.answer, answer);
+});

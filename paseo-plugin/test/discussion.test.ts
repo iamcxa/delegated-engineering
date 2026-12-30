@@ -3,6 +3,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { talksOf, type Asked } from '../server/discussion.ts';
+import { awayDo, talkThing } from '../shared/away.ts';
+import { holdFor } from '../shared/answer.ts';
 import { discussion, discussionRead } from '../shared/discussion.ts';
 import { endpoint, fleetTools, setEnv } from './fleet-harness.ts';
 import { at, damaged, projectWithBoard } from './work-harness.ts';
@@ -95,4 +97,52 @@ test('a readable record with nothing in it is an empty list', async t => {
   const read = await called(t, { version: 2, requests: [] });
   assert.ok(read.why === null);
   assert.deepEqual([read.all, read.rows], [0, []]);
+});
+
+test('putting away a failed question from a prior run hides just its press', async t => {
+  const { home, root } = await projectWithBoard(t, []);
+  const pane = join(home, '.local/state/delegated-engineering/pane');
+  await mkdir(pane, { recursive: true });
+  const where = { board: 'shop', piece: 'shop#T7', step: null, run: at(1) };
+  const press = 'a'.repeat(32);
+  const key = 'oven';
+  const target = {
+    key,
+    asked: where.run,
+    project: root,
+    where,
+    agent: 'lead',
+    talk: `work-${press}`,
+    along: 'Work T7 · Oven',
+    drop: '',
+    tiedBy: 'captain',
+  };
+  const row = {
+    key,
+    asked: where.run,
+    target,
+    press,
+    said: 'Warm?',
+    state: 'failed',
+    at: at(2),
+    due: 0,
+    to: null,
+    choice: null,
+  };
+  await writeFile(join(pane, 'work-talks.json'), JSON.stringify({ given: [row], drafts: {} }));
+  setEnv(t, { PASEO_HOME: join(home, 'paseo') });
+  const call = endpoint([root]);
+  const list = async () => {
+    const read = await call(discussionRead, { workspaceId: 'ws0', ...asking([]) });
+    return read.why === null ? read.rows : read.kept;
+  };
+  const [failed] = await list();
+  assert.deepEqual([failed.about, failed.said, failed.state], ['Oven', 'Warm?', 'failed']);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const taken = await call(awayDo, { workspaceId: 'ws0', ...talkThing(failed.id), act: 'away', press: 'put-away' });
+  assert.equal(taken.refused, false);
+  assert.deepEqual(taken.rows[0].talk?.where, where);
+  t.mock.timers.tick(holdFor);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(await list(), []);
 });

@@ -56,7 +56,28 @@ const round = z.object({
   reply: z.object({ answer: z.string(), at: z.string() }).optional(),
 });
 export type Round = z.infer<typeof round>;
-export const missed = (r: Round) => ['closed', 'gone', 'failed'].includes(r.state);
+export const missed = (r: Pick<Round, 'state'>) => ['closed', 'gone', 'failed'].includes(r.state);
+
+type Attempt = Pick<Round, 'where' | 'said' | 'state' | 'unsure'>;
+export function unsent<T extends Attempt>(rows: T[]) {
+  const sent = new Set<string>();
+  const retried = new Set<string>();
+  const failed: T[] = [];
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    const { board, piece, step } = row.where;
+    const box = locationKey(row.where);
+    // A new run can reuse the ticket. Only resending the same words clears its old failure.
+    const words = JSON.stringify([board, piece, step, row.said]);
+    if (row.state === 'sent' && !row.unsure) {
+      sent.add(box);
+      retried.add(words);
+    } else if (missed(row) && !sent.has(box) && !retried.has(words)) {
+      failed.push(row);
+    }
+  }
+  return failed;
+}
 const rounds = z.object({
   rows: z.array(round),
   drafts: z.record(z.string(), z.string()),
@@ -80,12 +101,20 @@ export const draftWork = defineRpc({
 });
 
 // A piece includes its steps. A step shows its own talks alone.
+export function roundsHere(rows: Round[], here: Location) {
+  return rows.filter(
+    ({ where }) =>
+      where.board === here.board &&
+      where.run === here.run &&
+      where.piece === here.piece &&
+      (here.step === null || where.step === here.step),
+  );
+}
+
 export function talksHere(rows: Round[], here: Location) {
   const groups = new Map<string, Round[]>();
-  for (const row of rows) {
-    const { board, run, piece, step } = row.where;
-    if (missed(row) || board !== here.board || run !== here.run || piece !== here.piece) continue;
-    if (here.step !== null && step !== here.step) continue;
+  for (const row of roundsHere(rows, here)) {
+    if (missed(row)) continue;
     const group = groups.get(row.talk) ?? [];
     group.push(row);
     groups.set(row.talk, group);

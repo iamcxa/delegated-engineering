@@ -842,7 +842,12 @@ async function workPage() {
       useScreen: () => ({ work, popped: true, colors: {}, workspaceId: 'bread', say: (word: string) => word }),
     },
     './acts.tsx': { CopyButton: ({ text }: { text: string }) => `copy ${text}` },
-    './frame.tsx': { PopView: 'PopView', useGoOnTo: nothing },
+    './frame.tsx': {
+      PopView: ({ tools, children }: { tools: unknown; children: unknown }) => [tools, children],
+      useGoOnTo: nothing,
+    },
+    '../../shared/away.ts': away,
+    './away.tsx': { useAwayTool: () => ({ tool: 'put away' }), useAwayFoot: nothing },
     './answering.tsx': { useAnswering: () => ({}) },
     './rows.tsx': { Row: ({ bits }: { bits: string[] }) => bits },
     './writing.tsx': { OwnBox: 'OwnBox' },
@@ -856,6 +861,14 @@ async function workPage() {
     ticket,
     work,
     row,
+    rows: tied.rows,
+    earlier: () =>
+      partsOf(
+        views.WorkConversation({
+          talk: { key: row.talk, agent, said: row.said, state: 'failed', pieceTitle: 'Oven' },
+          where,
+        }),
+      ),
     box: () => partsOf(box.useWorkBox(ticket).above),
     summary: () => partsOf(views.WorkTalkRow({ rows: [row] })),
     talk: () => partsOf(views.WorkConversation({ talk: { key: row.talk, agent }, where })),
@@ -893,9 +906,50 @@ test('unreadable agents, a missing run and a new holder do not say the agent is 
   assert.ok(!page.box().includes('ownerGone'));
 });
 
-test('the new run shows failed words for copying without continuing the old talk', async () => {
+test('a failed question stays through the hold and leaves when the retry goes out', async () => {
+  const page = await workPage();
+  page.row.state = 'failed';
+  const retry = { ...page.row, press: 'b'.repeat(32), talk: 'retry', state: 'held' as const };
+  page.rows.push(retry);
+  assert.ok(page.box().includes('copy Warm?'));
+  page.rows[1].state = 'sent';
+  page.rows[1].unsure = true;
+  assert.ok(page.box().includes('copy Warm?'));
+  delete page.rows[1].unsure;
+  assert.ok(!page.box().includes('workMissed'));
+  assert.ok(!page.box().includes('Warm?'));
+});
+
+test('a reused ticket never shows the failed question of the old run', async () => {
+  const page = await workPage();
+  page.row.state = 'failed';
+  page.ticket.title = 'Cooling';
+  page.work.boards.starts = { shared: at(8) };
+  assert.ok(!page.box().includes('workMissed'));
+  assert.ok(!page.box().includes('Warm?'));
+});
+
+test('an earlier failed question can be copied and put away with the agent gone', async () => {
   const page = await workPage();
   page.row.state = 'failed';
   page.work.boards.starts = { shared: at(8) };
-  for (const word of ['workMissed', 'Warm?', 'copy Warm?']) assert.ok(page.box().includes(word), word);
+  delete page.work.boards.agents[agent];
+  const shown = page.earlier();
+  for (const word of ['workMissed', 'Warm?', 'copy Warm?', 'put away']) assert.ok(shown.includes(word), word);
+});
+
+test('a failed step question stays on its piece until that step sends again', async () => {
+  const page = await workPage();
+  page.row.where = { ...page.row.where, step: 'mix' };
+  page.row.state = 'failed';
+  const other = {
+    ...page.row,
+    where: { ...page.row.where, step: 'bake' },
+    press: 'b'.repeat(32),
+    state: 'sent' as const,
+  };
+  page.rows.push(other);
+  assert.ok(page.box().includes('copy Warm?'));
+  page.rows.push({ ...other, where: page.row.where, press: 'c'.repeat(32) });
+  assert.ok(!page.box().includes('workMissed'));
 });

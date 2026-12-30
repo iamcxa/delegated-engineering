@@ -74,6 +74,7 @@ export function TalkRow({ talk, full }: { talk: Said; full?: boolean }) {
   const bits = useTalkBits()(talk);
   const going = useTaking().of(talkThing(talk.key));
   const back = useTalkBack(talk);
+  if (going?.state === 'held') return <AwayCount last={going} id={talk.id} out="away" />;
   if (talk.where) {
     const last = tied.rows.filter(r => r.talk === talk.key && !missed(r)).at(-1);
     return (
@@ -81,13 +82,12 @@ export function TalkRow({ talk, full }: { talk: Said; full?: boolean }) {
         testID="work-discussion"
         id={talk.id}
         title={talk.pieceTitle ?? talk.said}
-        bits={[last && say(statusOf(last)), talk.name, clock(talk.at)]}
+        bits={talk.state === 'failed' ? bits : [last && say(statusOf(last)), talk.name, clock(talk.at)]}
         under={[talk.said]}
         pop={{ kind: 'talk', talk }}
       />
     );
   }
-  if (going?.state === 'held') return <AwayCount last={going} id={talk.id} out="away" />;
   if (back) return <TalkCount talk={talk} />;
   const { answer, said } = newestOf(talk.answer, of(talk.key));
   const go = full && !talk.closed && (

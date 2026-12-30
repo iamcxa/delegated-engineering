@@ -5,7 +5,16 @@ import { useRpc } from '@getpaseo/plugin/client';
 import { useQuery } from '@tanstack/react-query';
 import { workspaceOf } from '../../shared/need.ts';
 import { hasLeft, isThere, type Lone, type Purpose, type Step } from '../../shared/work.ts';
-import { locationKey, missed, onWork, owner, prepareWork, type Aim } from '../../shared/work-talks.ts';
+import {
+  locationKey,
+  missed,
+  roundsHere,
+  unsent,
+  onWork,
+  owner,
+  prepareWork,
+  type Aim,
+} from '../../shared/work-talks.ts';
 import { CopyButton, IconButton } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
 import { useFollowing } from './following.tsx';
@@ -67,7 +76,8 @@ function useTarget(row: Lone | Purpose, step?: Step, fixed?: string) {
   const workspace = workspaceOf(row.board);
   const available = agent && where.run && isThere(work.boards.agents[agent], workspace);
   const unknown = !where.run || (agent && !work.boards.agents_read && !isThere(work.boards.agents[agent]));
-  const here = tied.rows.filter(r => locationKey(r.where) === key);
+  const piece = roundsHere(tied.rows, where);
+  const here = piece.filter(r => r.where.step === where.step);
   const last = here.at(-1);
   const prior = here.filter(r => !missed(r) && r.agent === agent && (!fixed || r.talk === fixed)).at(-1);
   const [split, setSplit] = useState<string>();
@@ -87,16 +97,7 @@ function useTarget(row: Lone | Purpose, step?: Step, fixed?: string) {
     retry: false,
   });
 
-  const failed = tied.rows
-    .filter(
-      r =>
-        missed(r) &&
-        r.where.board === where.board &&
-        r.where.piece === where.piece &&
-        (!where.step || r.where.step === where.step) &&
-        (!fixed || r.talk === fixed),
-    )
-    .reverse();
+  const failed = unsent(piece).filter(r => !fixed || r.talk === fixed);
   const lost = tied.lostOf(key);
   return {
     agent,

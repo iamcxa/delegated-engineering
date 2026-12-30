@@ -14,6 +14,7 @@ import {
   locationKey,
   prepareWork,
   missed,
+  unsent,
   type Aim,
   type Round,
   type Rounds,
@@ -72,6 +73,32 @@ const keyOf = (project: string, where: Aim['where']) => prefix(project) + locati
 const previewKey = (project: string, { workspaceId, where, agent, talk, language }: Aim, de: string) =>
   JSON.stringify([project, workspaceId, locationKey(where), agent, talk, language, de]);
 
+function listed(r: z.infer<typeof row>): Talk {
+  const { agent, where, along } = r.target;
+  // Putting away a failed follow-up must leave the delivered talk in place.
+  const failed = missed(r);
+  const talk = failed ? `work-${r.press}` : r.target.talk;
+
+  // The first line of the enclosure names the piece as it was when he saw the preview.
+  const about = along.split('\n', 1)[0].replace(/^[^·]*· /, '');
+  return {
+    id: talk,
+    where,
+    about,
+    agent,
+    said: r.said,
+    asked: r.at,
+    sent: failed ? null : new Date(r.due).toISOString(),
+    answer: null,
+    settled: null,
+    state: failed ? 'failed' : 'asking',
+    via: 'bridge',
+    before: null,
+    error: null,
+    number: null,
+  };
+}
+
 export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
   private previews = new Map<string, { key: string; along: string }>();
   private pane: string;
@@ -86,29 +113,24 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
     super.lost(file, entry);
     collectReply(this.pane, entry);
   }
-  list(project: string): Talk[] {
+  hasFailures(project: string) {
+    return this.file.given.some(r => r.target.project === project && missed(r));
+  }
+  // The put-away view can still open its original press after a successful retry.
+  failures(project: string) {
+    return this.file.given.filter(r => r.target.project === project && missed(r)).map(listed);
+  }
+  list(project: string, starts?: Work['boards']['starts']): Talk[] {
     const result = new Map<string, Talk>();
-    for (const r of this.file.given) {
-      const { agent, talk, where, along } = r.target;
-      if (r.target.project !== project || r.state !== 'sent' || result.has(talk)) continue;
-      // The first line of the enclosure names the piece as it was when he saw the preview.
-      const about = along.split('\n', 1)[0].replace(/^[^·]*· /, '');
-      result.set(talk, {
-        id: talk,
-        where,
-        about,
-        agent,
-        said: r.said,
-        asked: r.at,
-        sent: new Date(r.due).toISOString(),
-        answer: null,
-        settled: null,
-        state: 'asking',
-        via: 'bridge',
-        before: null,
-        error: null,
-        number: null,
-      });
+    const rows = this.file.given.filter(r => r.target.project === project);
+    for (const r of rows) {
+      if (r.state === 'sent' && !result.has(r.target.talk)) result.set(r.target.talk, listed(r));
+    }
+    if (!rows.some(missed)) return [...result.values()];
+    for (const r of unsent(rows.map(r => ({ ...r, where: r.target.where })))) {
+      if (starts?.[r.where.board] === r.where.run) continue;
+      const talk = listed(r);
+      result.set(talk.id, talk);
     }
     return [...result.values()];
   }

@@ -1,5 +1,6 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
+import { talk } from './discussion.ts';
 import { isAt, signersOf } from './signers.ts';
 import type { Lone, Purpose, Question, Work } from './work.ts';
 
@@ -39,7 +40,9 @@ const last = taken
   .omit({ project: true })
   .extend({ id: z.string(), act: acts, at: z.string(), due: z.number(), state: z.enum(states), note })
   // Of a talk, as its record has it now: when he asked and what the agent noted as the answer.
-  .extend({ talk: z.object({ asked: z.string(), answer: z.string().nullable() }).optional() });
+  .extend({
+    talk: talk.pick({ asked: true, answer: true, where: true, about: true }).partial({ about: true }).optional(),
+  });
 // The last thing he did with something: he took it away or put it back.
 export type Last = z.infer<typeof last>;
 // Whether it is away now. For the five seconds in which he can take that back, everything stands as it was.

@@ -2,6 +2,9 @@ import { useEffect, useRef } from 'react';
 import { View } from 'react-native';
 import { isThere } from '../../shared/work.ts';
 import { locate, missed, type Location, type Round } from '../../shared/work-talks.ts';
+import { talkThing } from '../../shared/away.ts';
+import { CopyButton } from './acts.tsx';
+import { useAwayFoot, useAwayTool } from './away.tsx';
 import { Counting, NumberedLine } from './counting.tsx';
 import { useFollowing } from './following.tsx';
 import { PopView, useGoOnTo } from './frame.tsx';
@@ -145,7 +148,34 @@ function Exchange({ row }: { row: Round }) {
   );
 }
 
-export function WorkConversation({ talk, where }: { talk: Said; where: Location }) {
+function UnsentQuestion({ talk }: { talk: Said }) {
+  const { say } = useScreen();
+  const thing = talkThing(talk.key);
+  const { tool, box } = useAwayTool(thing, { number: talk.id ?? null, first: say('awayTalk') });
+  const away = useAwayFoot(thing);
+  return (
+    <PopView
+      title={talk.pieceTitle ?? talk.said}
+      bits={[talk.name, clock(talk.at)]}
+      tools={!away && tool}
+      above={!away && box}
+      foot={away}
+    >
+      <Words as="note" tone="danger">
+        {say('workMissed')}
+      </Words>
+      <Words>{talk.said}</Words>
+      <CopyButton text={talk.said} does="copyWritten" side="above" testID="work-ask-copy" />
+    </PopView>
+  );
+}
+
+type Conversation = { talk: Said; where: Location };
+export function WorkConversation(props: Conversation) {
+  return props.talk.state === 'failed' ? <UnsentQuestion talk={props.talk} /> : <SentConversation {...props} />;
+}
+
+function SentConversation({ talk, where }: Conversation) {
   const { work, say } = useScreen();
   const { tied } = useFollowing();
   const rows = tied.rows.filter(r => r.talk === talk.key && !missed(r));

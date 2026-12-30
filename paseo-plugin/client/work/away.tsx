@@ -32,6 +32,11 @@ function popOf(last: Last, questions: Question[], name: string): Pop | undefined
     ...{ kind: 'talk', id: number ?? undefined, key, agent: agent ?? '', name, closed: false },
     ...{ said: title, answer: noted?.answer ?? null, at: noted?.asked ?? at },
   };
+  if (noted?.where) {
+    talk.where = noted.where;
+    talk.pieceTitle = noted.about ?? undefined;
+    talk.state = 'failed';
+  }
   return { kind: 'talk', talk };
 }
 
