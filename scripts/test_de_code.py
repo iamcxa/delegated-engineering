@@ -149,16 +149,19 @@ class CodeChecks(unittest.TestCase):
         self.assertTrue((self.repo / ".github/workflows/code-checks.yml").is_file())
 
     def test_shellcheck_honors_the_projects_source_setting(self):
-        self.write(".code-checks.json", settings("shellcheck", "jscpd"))
-        self.write(".shellcheckrc", "external-sources=true\n")
-        self.write("lib.sh", "#!/bin/sh\nlib_a=1\nlib_b=2\n")
-        self.write("a.sh", '#!/bin/sh\n. ./lib.sh\necho "$lib_a"\n')
-        base = self.commit()
-        self.write("a.sh", '#!/bin/sh\n. ./lib.sh\necho "$lib_a"\necho "$lib_b"\n')
-        changed = self.commit()
-        self.check(0, base, changed)
-        self.write("entry.sh", '#!/bin/sh\n. ./lib.sh\nprintf "%s\\n" "$lib_b"\n')
-        self.check(0, changed, self.commit())
+        for tools in (("shellcheck",), ("shellcheck", "jscpd")):
+            with self.subTest(tools=tools):
+                (self.repo / "entry.sh").unlink(missing_ok=True)
+                self.write(".code-checks.json", settings(*tools))
+                self.write(".shellcheckrc", "external-sources=true\n")
+                self.write("lib.sh", "#!/bin/sh\nlib_a=1\nlib_b=2\n")
+                self.write("a.sh", '#!/bin/sh\n. ./lib.sh\necho "$lib_a"\n')
+                base = self.commit()
+                self.write("a.sh", '#!/bin/sh\n. ./lib.sh\necho "$lib_a"\necho "$lib_b"\n')
+                changed = self.commit()
+                self.check(0, base, changed)
+                self.write("entry.sh", '#!/bin/sh\n. ./lib.sh\nprintf "%s\\n" "$lib_b"\n')
+                self.check(0, changed, self.commit())
 
     def test_jscpd_settings_cannot_change_reporting_or_exit(self):
         self.write(".code-checks.json", settings("jscpd"))

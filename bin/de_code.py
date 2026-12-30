@@ -264,7 +264,7 @@ def root_configs(revision):
 
 def compare(base, head, settings, configs):
     changed = set(map(os.fsdecode, git("diff", "--name-only", "--no-relative", "--no-renames", "-z", base, head).split(b"\0")[:-1]))
-    old, new = (snapshot(ref, None if "jscpd" in settings["tools"] else changed, settings["leave"]) for ref in (base, head))
+    old, new = (snapshot(ref, leave=settings["leave"]) for ref in (base, head))
     if not any(kind(path, data) for files in (old, new) for path, data in files.items() if path in changed):
         return [], Counter()
     configs = {p: data.encode() for p, data in CONFIGS.items() if p != "biome.json" or "biome.jsonc" not in configs} | configs
