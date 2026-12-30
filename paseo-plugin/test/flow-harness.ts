@@ -37,7 +37,6 @@ import {
   whoText,
 } from '../shared/workflow-core/model.ts';
 import type { FlowSession } from '../shared/workflow-core/session.ts';
-import * as shared from '../shared/flow.ts';
 import { flowAct, flowCheck, flowRead, flowSave, type FlowAction } from '../shared/flow.ts';
 
 export const pluginFolder = fileURLToPath(new URL('..', import.meta.url));
@@ -244,7 +243,6 @@ export async function loadView() {
     ...common,
     '@getpaseo/plugin/client': {},
     '@getpaseo/plugin/client/ui': { Icon: 'Icon' },
-    '../shared/flow.ts': shared,
     '../shared/workflow-core/viewer.tsx': viewer,
   })) as { FlowView: View };
   const colors = Object.fromEntries(
