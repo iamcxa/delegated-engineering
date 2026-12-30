@@ -185,17 +185,17 @@ test('the timeline holds what was asked, made, talked over and done, the newest 
   const { counts, rows } = await timelineOf(work, { place: all }, { talks, sent });
   assert.deepEqual(
     counts,
-    { question: 41, output: 1, talk: 7, move: 3 },
+    { question: 41, output: 1, talk: 7, move: 4 },
     'also what he answered and no record holds yet',
   );
   assert.deepEqual(rows, [
     ...['output D1 shed', 'talk Why?', 'question Q1 shed', 'noted A1 shed', 'question Q2 shed'],
-    ...['move workAdded', 'move workChanged first side done'],
+    ...['move workAdded', 'move workChanged first side done', 'move started'],
   ]);
   assert.equal((await timelineOf(work, { place: all })).unread, false);
   assert.deepEqual(
     (await timelineOf(work, { place: all })).counts,
-    { question: 40, output: 1, talk: undefined, move: 3 },
+    { question: 40, output: 1, talk: undefined, move: 4 },
     'no number before it is read',
   );
   const mine = (id: string) =>
@@ -216,8 +216,8 @@ test('on the page of a step stands what belongs to it alone, and nothing there s
   const work = workOf({ purposes: [{ ...shed, steps: [sand, other] }], questions: [asked], people });
   const [unit] = model.everyUnit(work);
   const { counts, rows } = await timelineOf(work, { place: { kind: 'work', unit }, step: sand }, { popped: true });
-  assert.deepEqual(counts, { question: 1, output: 1, talk: 0, move: 2 });
-  assert.deepEqual(rows, ['output D1', 'question Q1', 'noted A1', 'own move']);
+  assert.deepEqual(counts, { question: 1, output: 1, talk: 0, move: 3 });
+  assert.deepEqual(rows, ['output D1', 'question Q1', 'noted A1', 'own move', 'own move']);
   const lone = workOf({ tickets: [loneOf('T07', 'working', { line, title: 'gate' })], people });
   const page = { kind: 'work', unit: model.everyUnit(lone)[0] } as const;
   assert.deepEqual((await timelineOf(lone, { place: page }, { popped: true })).rows, ['move workAdded', 'own move']);
@@ -251,7 +251,7 @@ test('unknown status tokens do not leak through a translation', async () => {
   const odd = stepOf('working', { id: 'T01', title: 'sand', line: [{ ...line[0], stage: 'constructor' }] });
   const work = workOf({ purposes: [purposeOf('shed', [odd])], people });
   const { rows } = await timelineOf(work, { place: { kind: 'all', missing: false } }, { talks: { why: '', kept: [] } });
-  assert.deepEqual(rows, ['move workAdded']);
+  assert.deepEqual(rows, ['move workAdded', 'move started']);
 });
 
 test('a failed refresh stops live marks immediately and recovery restores them', async t => {
@@ -468,4 +468,21 @@ test('a note and duration belong only to a move of that step at that instant', (
     { ...item, row: { ...item.row, at: at(-29) } },
   ])
     assert.equal(view.moveFor(moves, other), undefined);
+});
+
+test('first notes survive on a step and under a lone addition', async () => {
+  const place = { kind: 'all', missing: false } as const;
+  const notes = [{ at: at(1), text: 'Dry paint' }];
+  const start = { at: at(1), by: agent, stage: 'working', notes };
+  const step = stepOf('working', { line: [start] });
+  const work = workOf({ purposes: [purposeOf('gate', [step])] });
+  const moves = () => timelineOf(work, { place });
+  assert.deepEqual((await moves()).rows, ['move started Dry paint', 'move workAdded']);
+  const lone = loneOf('T1', 'working', { line: [start], since: at(1) });
+  assert.deepEqual((await timelineOf(workOf({ tickets: [lone] }), { place })).rows, ['move workAdded Dry paint']);
+  const first = work.boards.purposes[0].steps[0].line[0];
+  first.stage = 'not_started';
+  assert.equal((await moves()).rows.length, 2);
+  first.notes = [];
+  assert.equal((await moves()).rows.length, 1);
 });

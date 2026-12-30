@@ -11,7 +11,7 @@ import { Card } from './card.tsx';
 import { AnswerRow, useWays } from './counting.tsx';
 import { Folds, foldTime } from './drain.tsx';
 import { PopView } from './frame.tsx';
-import { ago, calledOf, dayTime, recordIn, stepAt, pieceTitle } from './model.ts';
+import { ago, calledOf, dayTime, recordIn, questionPiece } from './model.ts';
 import { useScreen } from './parts.tsx';
 import { isAnswered, isBack, isHis, isListed, isNoted, standingOf, type Noted, type Reach } from './reach.ts';
 import { Empty, QuestionRow, type Bit } from './rows.tsx';
@@ -328,12 +328,10 @@ function useWaitingBits(
       !over && time,
       ...(returned ? states : []),
     ];
-  const parent = question.ticket && stepAt(work, question.board, question.ticket);
-  const piece = parent ? pieceTitle(parent.at.row) : question.ticket_title;
   return [
-    !local && piece,
-    isGone(work, question) ? say('askedGone') : place.kind === 'all' && question.by && asker,
     ...states,
+    !local && questionPiece(work, question),
+    isGone(work, question) ? say('askedGone') : place.kind === 'all' && question.by && asker,
     !over && say('waited', { time }),
   ];
 }
@@ -466,14 +464,12 @@ function useWaitingCount(rows: Question[]) {
   return rows.filter(row => isHis(standingOf(row, reach(row)))).length;
 }
 
-export function WaitingCard({ height = 900 }: { height?: number } = {}) {
-  const { say, place, incomplete, conversation } = useScreen();
-  const { waits: pending, resting, leaving, over, counted } = useRound();
+export function WaitingCard({ height = 900, room }: { height?: number; room?: number } = {}) {
+  const { say, place, incomplete } = useScreen();
+  const { waits, resting, leaving, over, counted } = useRound();
   const lead = useLead();
-  const { agents: stops } = useStuck();
-  const missing = conversation && place.kind === 'all' && place.missing;
-  const waits = missing ? pending.filter(row => row.by === conversation) : pending;
-  const agents = missing ? [] : stops;
+  const { agents } = useStuck();
+  const missing = place.kind === 'all' && place.missing;
   const went = useWent(over, agents);
   const reach = useReach();
   const waiting = useWaitingCount(waits);
@@ -483,7 +479,7 @@ export function WaitingCard({ height = 900 }: { height?: number } = {}) {
   const fresh = new Set(waits.filter((_, i) => arrived.includes(arrivals[i])).map(q => q.key));
   const here = belongsTo(place);
   const later = missing ? [] : resting.filter(({ question }) => here(question));
-  const empty = say(incomplete ? 'waitingUnknown' : place.kind === 'mine' ? 'waitingNone' : 'waitingEmpty');
+  const empty = say(incomplete ? 'waitingUnknown' : missing || place.kind === 'mine' ? 'waitingNone' : 'waitingEmpty');
   const rows = useFolding(waits);
   const indexOf = (keys: Set<string>) => rows.findIndex(({ question }) => keys.has(question.key));
   const arrival = indexOf(fresh);
@@ -496,6 +492,7 @@ export function WaitingCard({ height = 900 }: { height?: number } = {}) {
       arrival={arrival < 0 ? -1 : agents.length + arrival}
       first={first < 0 ? 0 : agents.length + first}
       height={height}
+      room={room}
       empty={empty}
       later={shut => later.length > 0 && <RestLine rows={later} shut={shut} />}
     >

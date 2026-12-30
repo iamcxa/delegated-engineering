@@ -234,6 +234,7 @@ class Told:
     number was given back in this run."""
 
     def __init__(self):
+        self.starters = set()
         self.runs, self.questions, self.lost, self.closed, self.freed = [], {}, {}, {}, {}
 
     def lose(self, asked, why):
@@ -264,6 +265,8 @@ class Told:
 
     def add(self, event):
         kind, questions = event["type"], self.questions
+        if kind == "run.start" and event.get("by"):
+            self.starters.add(event["by"])
         if kind == "run.start" or not self.runs:
             self.runs.append(Run(event if kind == "run.start" else {**event, "title": None}))
         run = self.runs[-1]
@@ -368,6 +371,7 @@ class Board:
 
     def __init__(self, folder, workspace, told, cards, now):
         self.folder, self.workspace, self.cards, self.now = folder, workspace, cards, now
+        self.starters = told.starters
         self.run, self.questions = told.runs[-1], told.questions
         # The one name of a board, in every ID built on it. Two projects can have folders of one name, so it is by the whole folder.
         self.key = "%s:%s" % (board_file("", folder).parent.name, workspace)
@@ -586,6 +590,7 @@ def read_boards(home, folders, cards, top_of, now, agents):
     carried = carried_by(found, agents, failed)
     each(((board.where, board) for board in found), tell, failed)
     return {"purposes": purposes, "tickets": tickets, "questions": questions, "failed": failed,
+            "starters": sorted({agent for board in found for agent in board.starters}),
             "starts": {board.key: board.run.started for board in found},
             "runs": {board.key: board.since for board in found}, "closed": [key for board in found for key in board.closed],
             "answered": {key: answer for board in found for key, answer in board.closed.items() if answer}}

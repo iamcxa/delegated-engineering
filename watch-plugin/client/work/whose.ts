@@ -95,8 +95,13 @@ export type Whose =
 export function lineOf(work: Work, open: string, live?: Maker) {
   const unknown: Maker = { name: null, created: null, parent: null, task: null, ticket: null };
   const line = new Map<string, Maker>();
-  for (let id: string | null = open; id && !line.has(id); id = line.get(id)?.parent ?? null)
-    line.set(id, (id === open && live) || work.boards.agents[id] || unknown);
+  let id: string | null = open;
+  while (id && !line.has(id)) {
+    const agent: Maker = (id === open && live) || work.boards.agents[id] || unknown;
+    line.set(id, agent);
+    if (work.boards.starters?.includes(id) || !agent.parent || !work.boards.agents[agent.parent]) break;
+    id = agent.parent;
+  }
   return [...line].map(([id, agent]) => ({ id, agent }));
 }
 
@@ -107,7 +112,7 @@ export function workersOf(work: Work, open: string, stopped: Stopped[]) {
   for (const row of stopped) if (row.parent?.id) parents.set(row.id, row.parent.id);
   const children = new Map<string, string[]>();
   for (const [id, parent] of parents) {
-    if (!parent) continue;
+    if (!parent || work.boards.starters?.includes(id)) continue;
     const group = children.get(parent) ?? [];
     group.push(id);
     children.set(parent, group);

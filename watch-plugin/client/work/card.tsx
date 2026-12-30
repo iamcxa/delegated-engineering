@@ -107,17 +107,19 @@ function Depth({ count }: { count: number }) {
 export function wholeRows(ends: number[], limit: number) {
   return ends.filter(end => end > 0 && end <= limit).at(-1) ?? limit;
 }
-function drawerStyle(
+export function drawerStyle(
   { phone, width = 0, colors, wide }: ReturnType<typeof useScreen>,
   choice: Rest | undefined,
   set: (r: Rest) => void,
   content: number,
   height: number,
+  room = height,
 ) {
   const header = phone ? 65 : 53;
   const rest = choice ?? (width < 400 ? 'shut' : 'open');
   const third = Math.max(header + 55, Math.floor(height / 3));
-  const limit = rest === 'full' ? height - 4 : third;
+  const available = Math.max(0, room - 4);
+  const limit = rest === 'full' ? available : Math.min(available, third);
   const more = content + header > third;
   const edge = content + header > limit ? (phone ? 44 : 28) : 0;
   const turn = (d: number) => set(restAfter(rest, more, d));
@@ -231,6 +233,7 @@ export function Card({
   later,
   empty,
   height,
+  room,
 }: {
   count: number;
   fresh: number;
@@ -239,13 +242,14 @@ export function Card({
   children: ReactNode[];
   later: (shut: boolean) => ReactNode;
   empty: string;
+  room?: number;
   height: number;
 }) {
   const screen = useScreen();
   const { phone, say } = screen;
   const [choice, set] = useState<Rest>();
   const [content, measure] = useState(0);
-  const { edge, limit, header, rest, turn, side, surface } = drawerStyle(screen, choice, set, content, height);
+  const { edge, limit, header, rest, turn, side, surface } = drawerStyle(screen, choice, set, content, height, room);
   const any = children.length > 0;
   const keys = children.map(rowKey);
   const { scroll, move, locate, remaining, hidden, reveal, resize, openHeight } = useDrawerRows(
@@ -262,7 +266,7 @@ export function Card({
       testID="work-waits"
       role="region"
       accessibilityLabel={say('waiting')}
-      style={{ maxHeight: shut ? limit : openHeight }}
+      style={{ maxHeight: shut ? limit : Math.min(limit, openHeight) }}
     >
       <ScreenProvider value={{ ...screen, drawer: true }}>
         <Depth count={shut ? count : 0} />

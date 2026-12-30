@@ -1,6 +1,7 @@
 import { defineTranslations } from '@getpaseo/plugin/client';
 
 const chinese = {
+  started: '開始',
   partialRead: '讀不到完整的紀錄',
   shortEstimate: '估 {{time}}',
   quotedReason: '「{{why}}」',
@@ -634,6 +635,7 @@ const chinese = {
 };
 type Words = Record<keyof typeof chinese, string>;
 const english: Words = {
+  started: 'Started',
   partialRead: 'Could not read all records',
   shortEstimate: 'Estimated {{time}}',
   quotedReason: '“{{why}}”',

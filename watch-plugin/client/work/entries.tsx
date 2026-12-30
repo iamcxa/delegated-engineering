@@ -37,13 +37,15 @@ function useCame() {
     skipped: 'skipped',
   } as const;
   return ({ first, stage }: Move) => {
+    if (first) return say('started');
     const label = stageName(stage, chinese);
     if (!Object.hasOwn(states, stage) && stageName(stage, true) === stage && /^[a-z][a-z0-9_.:-]*$/i.test(stage))
-      return say(first ? 'workAdded' : 'workChanged');
-    const known = Object.hasOwn(states, stage) ? say(states[stage as keyof typeof states]) : label;
-    if (!first) return known;
-    return stage === 'not_started' ? say('added') : say('addedAs', { stage: known });
+      return say('workChanged');
+    return Object.hasOwn(states, stage) ? say(states[stage as keyof typeof states]) : label;
   };
+}
+function noteLines({ at, notes }: Pick<Move, 'at' | 'notes'>) {
+  return notes.map(note => (clock(note.at) === clock(at) ? note.text : `${note.text} · ${clock(note.at)}`));
 }
 // A move of a step. On the page of that step it opens nothing, and the notes the agent wrote with it stand under it.
 function MoveRow({ move, own }: { move: Move; own: boolean }) {
@@ -68,7 +70,7 @@ function MoveRow({ move, own }: { move: Move; own: boolean }) {
         id=""
         title={came}
         bits={[label, ...time]}
-        under={notes.slice(-1).map(note => note.text)}
+        under={first ? noteLines(move) : notes.slice(-1).map(note => note.text)}
         pop={pop}
       />
     );
@@ -245,6 +247,7 @@ function useAdditions({ place, step }: Of): Entry[] {
             key={`added ${id}`}
             id=""
             title={say('workAdded')}
+            under={unit.kind === 'lone' && unit.row.line[0] ? noteLines({ at, notes: unit.row.line[0].notes }) : []}
             bits={[!popped && pieceTitle(row), source]}
             pop={popped ? undefined : { kind: 'work', id }}
           />
@@ -294,7 +297,9 @@ function useMade(of: Of): Record<'outputs' | 'moves', Entry[]> {
         }),
       ),
       ...moves
-        .filter(m => !m.first && !covered.has(m))
+        .filter(m =>
+          m.first ? m.unit.kind !== 'lone' && (m.stage !== 'not_started' || m.notes.length > 0) : !covered.has(m),
+        )
         .map(
           (move): Entry => ({
             ...{ kind: 'move', step: move.step.updated === move.at ? move.step : undefined, at: move.at },

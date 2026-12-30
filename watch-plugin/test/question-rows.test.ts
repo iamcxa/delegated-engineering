@@ -540,7 +540,7 @@ test('the pane and pill count the open conversation and its workers and group th
   for (const [open, off, count] of [
     [agent, false, 4],
     [agent, true, 6],
-    ['missing', false, 6],
+    ['missing', false, 0],
   ] as const) {
     const place = view.placeOf(work, whose.whoseOf(work, open), off);
     const pieces = view.piecesOf(work, place, { ...asked, asks: new Set() });
@@ -560,7 +560,7 @@ test('the pane and pill count the open conversation and its workers and group th
     Object.assign(shown.stuck, blocks);
     const page = shown.page();
     const mine = place.kind === 'mine';
-    assert.deepEqual([blocks.count, pill?.says[0]], [count, `${count} 件卡住`]);
+    assert.deepEqual([blocks.count, pill?.says[0]], [count, count ? `${count} 件卡住` : undefined]);
     assert.deepEqual(
       page.filter(line => line.startsWith('stopped ')),
       blocks.agents.map(row => `stopped ${row.id}`),
@@ -571,7 +571,7 @@ test('the pane and pill count the open conversation and its workers and group th
         .round()
         .waits.map(row => row.by)
         .sort(),
-      mine ? ['helper', 'oven'] : ['far', 'helper', 'oven'],
+      open === 'missing' ? [] : mine ? ['helper', 'oven'] : ['far', 'helper', 'oven'],
     );
   }
 });
@@ -1234,4 +1234,23 @@ test('a stuck step counts from the stop and a finished one keeps its estimate', 
     model.stepTiming({ ...step, state: 'done', ended: at(120) }, at(180), say, true),
     '花了 2 小時，原本估 1 小時',
   );
+});
+
+test('the drawer puts the answer state before the piece and asker', async () => {
+  const q = { ...row, ticket: 'T1', ticket_title: 'Gate' };
+  const shown = await rowsOf([q], everywhere, { reach: 'taking' });
+  const bits = shown('WaitingRow', { question: q, drawer: 1 });
+  assert.ok(
+    bits.includes('taking') &&
+      bits.indexOf('taking') < bits.indexOf('Gate') &&
+      bits.indexOf('Gate') < bits.indexOf('painter'),
+    JSON.stringify(bits),
+  );
+});
+
+test('no record means this conversation has nothing waiting even when another has a question', async () => {
+  const shown = await rowsOf([twin], { kind: 'all', missing: true });
+  const page = shown.page();
+  assert.ok(page.includes('waitingNone'), JSON.stringify(page));
+  assert.deepEqual(shown.round().waits, []);
 });

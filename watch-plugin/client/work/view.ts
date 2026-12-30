@@ -37,7 +37,7 @@ export function placeOf(work: Work, whose: Whose | undefined, off: boolean, open
 // Whether a question belongs to what the panel shows: that of an agent by who asked it, that of a piece of work by what it
 // is about.
 export function belongsTo(place: Place): (question: Question) => boolean {
-  if (place.kind === 'all') return () => true;
+  if (place.kind === 'all') return () => !place.missing;
   if (place.kind === 'mine') return row => inConversation(place.whose, row.by);
   const { unit } = place;
   const hung = new Set(stepsIn(unit).flatMap(step => step.questions));
@@ -184,6 +184,7 @@ function stateOf(work: Work, unit: Unit, asked: Asked): State {
 // Every piece of work the panel shows, by what it does now, the newest move first. A step whose question stands in the
 // list above is his to move, so it neither moves nor is stuck. The state of each step is the record's; nothing here judges it again.
 export function piecesOf(work: Work, place: Place, asked: Asked): Piece[] {
+  if (place.kind === 'all' && place.missing) return [];
   const ids = place.kind === 'mine' ? [...place.whose.units.map(unit => unit.id), ...place.whose.over] : [];
   const units =
     place.kind === 'work'

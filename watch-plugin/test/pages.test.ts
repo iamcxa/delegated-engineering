@@ -324,3 +324,32 @@ test('a goal links a piece without steps by root or card and leaves unrelated wo
   }
   assert.equal(model.stepsOf(work, 'dev/fence'), undefined);
 });
+
+test('the all agents filter has a distinct dark and light edge', async () => {
+  const colors = { surface0: '#111', border: 'faint' };
+  const { Filter } = (await compiled('panel.tsx', {
+    'react/jsx-runtime': jsx,
+    'react-native': { View: 'View' },
+    './acts.tsx': { IconButton: 'Button' },
+    './view.ts': { namedOf: () => ({ name: 'Painter' }) },
+    './parts.tsx': {
+      isDark: (v: string) => v === '#111',
+      useScreen: () => ({ place: { kind: 'all', back: {} }, colors, say: () => '' }),
+    },
+  })) as { Filter: (props: object) => { props: { children: { props: { style: { borderColor: string } } }[] } } };
+  const edge = () => Filter({}).props.children[1].props.style.borderColor;
+  assert.equal(edge(), '#5a605e');
+  colors.surface0 = '#fff';
+  assert.equal(edge(), '#c2c2c8');
+});
+
+test('the open drawer takes a third of the pane and the full drawer fits below notices', async () => {
+  const { drawerStyle } = (await compiled('card.tsx', {
+    './parts.tsx': { isDark: () => false },
+  })) as typeof import('../client/work/card.tsx');
+  for (const phone of [true, false]) {
+    const screen = { phone, colors: {} } as Parameters<typeof drawerStyle>[0];
+    const max = (rest: 'full' | 'open') => drawerStyle(screen, rest, () => {}, 1100, 900, 680).limit;
+    assert.deepEqual([max('open'), max('full')], [300, 676]);
+  }
+});

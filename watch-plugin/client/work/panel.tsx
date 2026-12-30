@@ -10,7 +10,7 @@ import { Held } from './held.tsx';
 import { HintSurface } from './hints.tsx';
 import { clock, timeOf, sameDay } from './model.ts';
 import { useOpenAgent } from './open-agent.ts';
-import { ScreenProvider, Press, Words, useScreen, type Screen } from './parts.tsx';
+import { ScreenProvider, Press, Words, useScreen, isDark, type Screen } from './parts.tsx';
 import { Aside } from './popups.tsx';
 import { usePracticeBook } from './practice-book.ts';
 import { ProgressPart } from './progress.tsx';
@@ -75,7 +75,7 @@ function Notice({ retry, talks }: { retry?: () => void; talks?: Talks }) {
     </View>
   );
 }
-function Filter({ setOff }: { setOff: (v: boolean) => void }) {
+export function Filter({ setOff }: { setOff: (v: boolean) => void }) {
   const { place, work, say, colors, wide } = useScreen();
   const mine = place.kind === 'mine';
   const whose = mine ? place.whose : place.kind === 'all' ? place.back : undefined;
@@ -94,7 +94,12 @@ function Filter({ setOff }: { setOff: (v: boolean) => void }) {
             word={only}
             short={only}
             onPress={() => setOff(false)}
-            style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 22, flexShrink: 1 }}
+            style={{
+              borderWidth: 1,
+              borderColor: isDark(colors.surface0) ? '#5a605e' : '#c2c2c8',
+              borderRadius: 22,
+              flexShrink: 1,
+            }}
           />
         )}
       </View>
@@ -192,6 +197,7 @@ function Pages({
 }) {
   const { place, say, wide, line, off, incomplete } = useScreen();
   const [height, set] = useState(800);
+  const [room, measure] = useState<number>();
   const all = useCounts();
   const counts = alone ? all : [];
   const missing = place.kind === 'all' && place.missing;
@@ -206,7 +212,7 @@ function Pages({
         style={{ flex: 1 }}
         foot={out => <FootRows counts={counts} out={out} style={{ paddingHorizontal: 12 }} />}
       >
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1 }} onLayout={e => measure(e.nativeEvent.layout.height)}>
           <ScrollView
             key={line[0] + String(off)}
             testID="work-scroll"
@@ -233,7 +239,7 @@ function Pages({
               </>
             )}
           </ScrollView>
-          <WaitingCard height={height} />
+          <WaitingCard height={height} room={room} />
         </View>
       </Sight>
     </View>

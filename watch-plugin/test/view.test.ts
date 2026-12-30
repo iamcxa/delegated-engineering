@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   belongsTo,
   byLine,
+  byAgent,
   courseOf,
   groupedBy,
   homeOf,
@@ -16,7 +17,9 @@ import {
 } from '../client/work/view.ts';
 import { clock, everyUnit, lastDoing, overWord, signersOf, whenOf, whoOf } from '../client/work/model.ts';
 import { blocksOf } from '../client/work/halts.ts';
-import { inOrder, whoseOf } from '../client/work/whose.ts';
+import { pillOf } from '../client/work/pill-says.ts';
+import { sayIn } from '../client/work/words.ts';
+import { inOrder, whoseOf, lineOf, ownerOf } from '../client/work/whose.ts';
 import type { Maker, Question, Step, Work } from '../shared/work.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf } from './work-harness.ts';
 
@@ -271,7 +274,7 @@ test('a time is told as how long ago until it is seven days old', () => {
   const told = (minutes: number) =>
     whenOf(at(0), at(minutes), (word, args) => [word, args?.count ?? args?.time].join(' '));
   assert.deepEqual([told(0), told(12), told(200)], ['justNow ', 'ago minutes 12', 'ago hours 3']);
-  assert.deepEqual([told(7 * day - 1), told(7 * day)], ['ago days 6', clock(at(0))]);
+  assert.deepEqual([told(6 * day), told(7 * day)], ['ago days 6', clock(at(0))]);
 });
 
 test('one conversation keeps its title when the seat or agent has an alias', () => {
@@ -422,6 +425,73 @@ test('a worker taking over a stuck piece keeps it on the owner page and in the p
     );
     const blocks = blocksOf(place, [], open);
     assert.equal(blocks.count, state === 'stuck' ? 1 : 0);
+    const piece = blocks.pieces[0]?.unit;
+    const pill = pillOf(sayIn(true), {
+      blocks: { count: blocks.count, work: piece && { id: piece.id, name: piece.row.title } },
+      questions: { mine: [], others: [] },
+      needs: [],
+    });
+    assert.equal(pill?.to.id, state === 'stuck' ? 'shared#T1' : undefined);
     if (state === 'stuck') assert.equal(blocks.pieces[0].unit.id, doing?.[0].unit.id);
   }
+});
+
+test('run starters own separate pages, questions, stops and groups below a common parent', () => {
+  const ids = [agent, worker, stranger, 'joiner', 'mixer'];
+  const parents = [null, agent, agent, worker, stranger];
+  const agents = Object.fromEntries(ids.map((id, i) => [id, maker({ parent: parents[i] })]));
+  const tickets = ids.map((by, i) => loneOf(`T${i}`, 'working', { by }));
+  const questions = ids.map((by, i) => wait(`Q${i}`, { by }));
+  const stopped = ids.map(id => ({ id, name: id, workspaceId: 'w', why: 'permission' as const, since: at(0) }));
+  const work = workOf({ agents, tickets, questions, starters: ids.slice(0, 3) });
+  const groups = byAgent(work, piecesOf(work, seen(work, true), { asks: new Set() }));
+  assert.equal(groups.size, 3);
+  for (const [id, team] of [
+    [agent, [agent]],
+    [worker, [worker, 'joiner']],
+    [stranger, [stranger, 'mixer']],
+  ] as const) {
+    assert.deepEqual(
+      groups.get(id)?.map(p => p.unit.row.by),
+      team,
+    );
+    for (const open of team) {
+      const place = seen(work, false, open);
+      assert.ok(place.kind === 'mine');
+      assert.equal(place.whose.id, id);
+      assert.deepEqual(
+        lineOf(work, open).map(a => a.id),
+        open === id ? [id] : [open, id],
+      );
+      assert.deepEqual(
+        questions.filter(belongsTo(place)).map(q => q.by),
+        team,
+      );
+      assert.deepEqual(
+        blocksOf(place, stopped, []).agents.map(a => a.id),
+        team,
+      );
+      assert.deepEqual(
+        place.whose.units.map(u => u.row.by),
+        team,
+      );
+    }
+  }
+});
+
+test('two agents cannot inherit a shared unknown parent even without starter history', () => {
+  const agents = { [worker]: maker({ parent: agent }), [stranger]: maker({ parent: agent }) };
+  for (const id of [worker, stranger]) assert.equal(ownerOf(workOf({ agents }), id).id, id);
+});
+
+test('midnight preserves recent minutes and hours before switching to calendar days', () => {
+  const time = (day: number, hour: number, minute = 0) => new Date(2026, 0, day, hour, minute).toISOString();
+  const when = (now: string) =>
+    whenOf(time(1, 23, 57), now, (key, args) => [key, args?.count ?? args?.time].join(' ').trim());
+  assert.deepEqual([time(2, 0, 3), time(2, 5, 56), time(2, 5, 57), time(3, 0)].map(when), [
+    'ago minutes 6',
+    'ago hours 5',
+    'yesterdayShort',
+    'ago days 2',
+  ]);
 });

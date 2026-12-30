@@ -229,7 +229,7 @@ test('the pill takes back the answer it counts down, not an older one to a quest
   let notice: string | undefined;
   let chinese = true;
   const putting = [{ question: current, rest: reminder }];
-  const none = { waits: [], others: [], sent: [], putting };
+  const none = { waits: [] as (typeof current)[], others: [current], sent: [], putting };
   const { pillFor } = (await compiled('pill.tsx', {
     react: { useRef: () => ({}) },
     'react/jsx-runtime': jsx,
@@ -247,6 +247,7 @@ test('the pill takes back the answer it counts down, not an older one to a quest
         here: [current],
         resting: {
           here: [reminder],
+          of: nothing,
           notice,
           left: (due: number) => due,
           end: (...args: unknown[]) => back.push(args),
@@ -273,8 +274,12 @@ test('the pill takes back the answer it counts down, not an older one to a quest
     './stack.tsx': { useStack: () => ({ stack: [] }) },
     './stopped.ts': { useStopped: () => [] },
     './stuck.tsx': { useStoppedName: nothing, useStuck: () => ({ count: 0, agents: [], others: [], pieces: [] }) },
-    './view.ts': { placeOf: nothing },
-    './waiting-list.tsx': { useAsked: () => ({ asks: new Set() }), useRound: () => none },
+    './view.ts': { placeOf: () => ({ kind: 'all', missing: false }) },
+    './waiting-list.tsx': {
+      arrivalOf: () => current.key,
+      useAsked: () => ({ asks: new Set([current.key]) }),
+      useRound: () => none,
+    },
     './whose.ts': { lineOf: () => [], whoseOf: nothing },
     './words.ts': { isChinese: () => true, sayIn },
   })) as { pillFor: (client: object) => (props: object) => unknown };
@@ -306,7 +311,10 @@ test('the pill takes back the answer it counts down, not an older one to a quest
   if (latest) putting.push(latest);
   notice = undefined;
   putting[0].rest = { ...reminder, due: 5000 };
-  assert.ok(!render().some(({ props }) => props.testID === 'work-pill'), 'a different press is not his to undo');
+  const visible = () => render().some(({ props }) => props.testID === 'work-pill');
+  assert.ok(!visible(), 'a different press is not his to undo and another officer’s question does not count');
+  none.waits.push(current);
+  assert.ok(visible(), 'clearing the filter makes that question count');
 });
 
 test('the pill uses the card count even when permissions have no recorded work', () => {

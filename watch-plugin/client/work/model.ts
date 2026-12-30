@@ -62,14 +62,17 @@ export function ago(from: string, to: string, say: Say) {
 }
 // When something was, as he takes it in at once: how long ago, and the date from seven days on.
 export function whenOf(at: string, now: string, say: Say) {
-  if (Math.round((midnight(now) - midnight(at)) / 86400000) === 1) return say('yesterdayShort');
-  if (daysBetween(at, now) >= 7) return clock(at);
+  const days = calendarDays(at, now);
+  if (days >= 7) return clock(at);
+  if (days >= 2) return say('ago', { time: say('days', { count: days }) });
+  if (days === 1 && minutesBetween(at, now) >= 360) return say('yesterdayShort');
   return minutesBetween(at, now) < 1 ? say('justNow') : say('ago', { time: ago(at, now, say) });
 }
+const calendarDays = (at: string, now: string) => Math.round((midnight(now) - midnight(at)) / 86_400_000);
 const midnight = (value: string) => new Date(value).setHours(0, 0, 0, 0);
 // The day and the hour of something, the two nearest days by their names.
 export function dayTime(at: string, now: string, say: Say) {
-  const days = Math.round((midnight(now) - midnight(at)) / 86_400_000);
+  const days = calendarDays(at, now);
   const word = days === -1 ? 'tomorrow' : (['today', 'yesterday'] as const)[days];
   return word ? say(word, { time: timeOf(at) }) : clock(at);
 }
@@ -235,6 +238,11 @@ export function stepAt(work: Work, board: string, id: string | null | undefined)
   if (row && step) return { step, at: { id: row.id, row, whole: true } };
   const lone = work.boards.tickets.find(entry => entry.board === board && entry.id === id);
   return lone && { step: lone, at: { id: `${board}#${lone.id}`, row: lone, whole: false } };
+}
+
+export function questionPiece(work: Work, { board, ticket, ticket_title }: Question) {
+  const found = stepAt(work, board, ticket);
+  return found ? pieceTitle(found.at.row) : ticket_title;
 }
 
 // A question where something else names it: its number first, for a line that is cut keeps its start.

@@ -80,6 +80,7 @@ export const blockedStep = (piece: Piece) => piece.steps.find(step => step.state
 
 // Count each stopped agent even without a piece, and each separate block reported by the board.
 export function blocksOf(place: Place, stopped: Halt[], open: Piece[]) {
+  if (place.kind === 'all' && place.missing) return { agents: [], others: stopped, pieces: [], count: 0 };
   const visible = new Set(open.map(piece => piece.unit.id));
   const mine = (row: Halt) => place.kind === 'mine' && inConversation(place.whose, row.id);
   const agents = stopped.filter(row => {

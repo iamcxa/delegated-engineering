@@ -67,7 +67,7 @@ export function QuestionQuiet({
 }) {
   const { say, work, conversation, open } = useScreen();
   const { board, by, ticket, ticket_title: title } = question;
-  const whole = card ? undefined : stepAt(work, board, ticket)?.at;
+  const whole = stepAt(work, board, ticket)?.at;
   return (
     <Quiet wrap={!card}>
       {isGone(work, question) ? (
@@ -77,7 +77,7 @@ export function QuestionQuiet({
       ) : (
         <Who by={by} as="askedByName" gone={say(by ? 'askedGone' : 'askedByNobody')} style={{ maxWidth: 262 }} />
       )}
-      {whole?.whole ? (
+      {whole && (whole.whole || card) ? (
         <Mild
           mark="step"
           before={`${say('ofWhole')}\u00a0`}

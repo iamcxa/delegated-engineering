@@ -101,6 +101,11 @@ class FleetProgress(unittest.TestCase):
     def states(self, purpose):
         return {s["id"]: s["state"] for s in purpose["steps"]}
 
+    def test_starters_include_earlier_runs_on_the_same_board(self):
+        self.board(event("run.start", 90, title="Fence", by=WORKER), event("run.start", 30, title="Gate"),
+                   ticket("T01", 10, by=HELPER), event("run.start", 5, title="Garden"))
+        self.assertEqual(self.boards()["starters"], sorted([WORKER, AGENT]))
+
     def test_a_board_of_one_purpose_gives_its_steps_and_their_states(self):
         self.board(event("run.start", 90, title="Paint the shed"), ticket("T01", 80, status="working"), event("ticket.update", 60, id="T01", status="done"),
                    ticket("T02", 80, status="working"), event("question.ask", 5, id="Q1", title="Which red?", question="Which?", ticket="T02"),

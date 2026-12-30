@@ -6,7 +6,7 @@ import * as reach from '../client/work/reach.ts';
 import * as whose from '../client/work/whose.ts';
 import * as model from '../client/work/model.ts';
 import { sayIn } from '../client/work/words.ts';
-import { agent, at, question, workOf } from './work-harness.ts';
+import { agent, at, question, workOf, stepOf, purposeOf } from './work-harness.ts';
 import { compiled, paneHooks, textReader } from './compiled.ts';
 import type { Question } from '../shared/work.ts';
 
@@ -26,7 +26,12 @@ const given: answers.Given = {
   words: null,
 };
 
-async function onScreen(actions: Record<string, () => void> = {}, check = async () => true, board = mine) {
+async function onScreen(
+  actions: Record<string, () => void> = {},
+  check = async () => true,
+  board = mine,
+  phone = true,
+) {
   const hooks = paneHooks();
   const { begin, react } = hooks;
   let waits = [mine, child, other];
@@ -36,6 +41,7 @@ async function onScreen(actions: Record<string, () => void> = {}, check = async 
   let draft = '';
   const work = workOf({
     questions: [board, child, other],
+    purposes: [purposeOf('T8', [stepOf('working', { id: 'T3', title: 'Mix' })], { title: 'Paint', board: 'shed' })],
     agents: { helper: { parent: agent, name: 'Helper', task: null, ticket: null, created: null } },
   });
   const of = (q: Question) => (q.key === mine.key ? sent : undefined);
@@ -61,6 +67,7 @@ async function onScreen(actions: Record<string, () => void> = {}, check = async 
     '@getpaseo/plugin/client/ui': { ScrollView: 'Scroll' },
     '@getpaseo/plugin/client': { useAgent: () => permission, useRpc: () => check },
 
+    './rows.tsx': { Small: ({ bits }: { bits: string[] }) => bits },
     './later.tsx': { RestCount: () => 'rest-count' },
     '../../shared/answer.ts': answers,
     './whose.ts': whose,
@@ -76,7 +83,7 @@ async function onScreen(actions: Record<string, () => void> = {}, check = async 
       }),
     },
     './parts.tsx': {
-      useScreen: () => ({ work, say, phone: true, colors: {}, open: () => {} }),
+      useScreen: () => ({ work, say, phone, colors: {}, open: () => {} }),
       his: {},
       Words: 'Words',
       Press: ({ testID, onPress, children }: { testID: string; onPress: () => void; children: unknown }) => {
@@ -202,4 +209,23 @@ test('the conversation is read only once per later timestamp with a visible rece
   draw({ message: at(3) });
   assert.equal(calls, 1);
   assert.ok(draw().includes(sayIn(true)('youChose', { letter: 'A' })));
+});
+
+test('a folded card and its chip identify the piece containing the step', async () => {
+  const q = { ...child, board: 'shed', ticket: 'T3' };
+  const draw = await onScreen({}, undefined, mine, false);
+  const page = draw({ waits: [mine, q] });
+  assert.ok(page.includes('T8 Paint'), JSON.stringify(page));
+  const work = workOf({
+    purposes: [purposeOf('T8', [stepOf('working', { id: 'T3' })], { title: 'Paint', board: 'shed' })],
+  });
+  const { QuestionQuiet } = (await compiled('grounds.tsx', {
+    'react/jsx-runtime': jsx,
+    './whose.ts': whose,
+    './model.ts': model,
+    './parts.tsx': { useScreen: () => ({ work, say: sayIn(true) }) },
+    './who.tsx': { Quiet: 'Quiet', Mild: 'Mild' },
+  })) as typeof import('../client/work/grounds.tsx');
+  const chip = textReader(['children', 'name', 'before'])(QuestionQuiet({ question: q, card: true }));
+  assert.ok(chip.includes('T8 Paint') && chip.some(v => v.trim() === '屬於工作'));
 });

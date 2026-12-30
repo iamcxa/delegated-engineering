@@ -58,7 +58,7 @@ function useWaits(footer: boolean) {
     pieces: [piece],
     count,
   } = useStuck();
-  const all = usePieces({ kind: 'all', missing: false });
+  const all = usePieces();
   const agent = first && { id: first.id, name: nameOfStopped(first), halt: say(haltWord[first.why]) };
   const asked = (rows: typeof round.waits) =>
     rows
@@ -80,7 +80,7 @@ function useWaits(footer: boolean) {
   });
   const waits: Waits = {
     blocks: { count, agent, work: piece && asWork(piece) },
-    questions: { mine: asked(round.waits), others: asked(round.others) },
+    questions: { mine: asked(round.waits), others: [] },
     takes: taking ?? (undo && { id: undo.question.id, action: restId(undo) }),
     needs,
   };
@@ -300,7 +300,7 @@ function Loaded({
     ...{ work, place, stopped, old, open, stepAside, chinese, workspaceId, off },
     conversation: agentId,
     ...{ colors: theme.colors, say: sayIn(chinese), wide: true, phone: layout.compact },
-    line: lineOf(work, agentId, live).map(({ id }) => id),
+    line: place.kind === 'mine' ? [place.whose.id] : lineOf(work, agentId, live).map(({ id }) => id),
   };
   const go = goingTo(client, workspaceId, layout.compact);
   const openAgent = (id: string) => {

@@ -9,7 +9,7 @@ import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
 import { Counting } from './counting.tsx';
 import { QuestionQuiet, textOf } from './grounds.tsx';
 import { LaterBox, RestCount } from './later.tsx';
-import { ago, calledOf, dayTime, nameOf, stepAt } from './model.ts';
+import { ago, calledOf, dayTime, questionPiece } from './model.ts';
 import { Words, Press, ScreenProvider, useScreen, his, type Screen } from './parts.tsx';
 import { ChangeButton, QuestionTalk } from './question-talk.tsx';
 import { isListed, isHis, standingOf } from './reach.ts';
@@ -286,10 +286,6 @@ function phoneBit(
 ) {
   return [states.find(Boolean) || asker || time];
 }
-function stepLabel(work: Screen['work'], { board, ticket, ticket_title }: Question) {
-  const step = ticket && stepAt(work, board, ticket)?.step;
-  return [ticket, step ? nameOf(step) : ticket_title].filter(Boolean).join(' ');
-}
 function Folded({
   question,
   show,
@@ -309,7 +305,7 @@ function Folded({
   const asker = conversation !== question.by && calledOf(work, question.by, say);
   const time = say('waited', { time: ago(question.asked, work.at, say) });
   const page = pageOnly(read);
-  const details = phone ? phoneBit(states, asker, time) : [stepLabel(work, question), ...states, asker, time];
+  const details = phone ? phoneBit(states, asker, time) : [questionPiece(work, question), ...states, asker, time];
   const layout = phone ? ({ flexDirection: 'row', alignItems: 'center', gap: 6 } as const) : {};
   const action = page ? say('cardPage') : say('answer');
   return (
@@ -321,7 +317,7 @@ function Folded({
         borderTopWidth: divider ? 1 : 0,
         borderColor: colors.border,
       }}
-      testID={'watch-row-' + question.id}
+      testID={`watch-row-${question.id}`}
       onPress={show}
     >
       <Words style={{ width: 50 }} tone={mine ? 'his' : 'muted'} as="note" bold>

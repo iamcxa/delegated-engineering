@@ -180,6 +180,7 @@ export const work = z.object({
     questions: z.array(question),
     // Each board that was read, with the time before which no question it was asked can wait any more; and the questions
     // that its record settles without holding the line that asks them, with the answer of those that got one.
+    starters: z.array(z.string()).optional(),
     starts: z.record(z.string(), time).optional(),
     runs: z.record(z.string(), time).default({}),
     closed: z.array(z.string()).default([]),
