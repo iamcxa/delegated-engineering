@@ -22,7 +22,7 @@ For the first picture only, work in `<card>/design/` beside the calling card (`<
 
 ## The rest or a built screen's look or motion
 
-Draw the requested mock-up directly. Keep the icon rule. Do not run `de design look` in this round. The caller captures the pictures. The drawer hands over icon cut-outs only.
+Draw the requested mock-up directly. Keep the icon rule that `de design draw` prints. Do not run `de design look` in this round. The caller captures the pictures. The drawer hands over icon cut-outs only.
 
 Before drawing the mock-up, record `First look: <first>; <second>; quiet: <what>` on the calling card. Keep this order at every width. Quiet groups never take first or second place. Draw at his actual and narrow widths, inside a capture of any host's real frame. For several reasonable looks, give two or three artboards in one design and recommend one with a reason. Share one tokens and fonts stylesheet. Vary tokens only when they are the decision.
 
