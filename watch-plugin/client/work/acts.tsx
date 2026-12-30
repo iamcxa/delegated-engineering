@@ -24,6 +24,7 @@ export const icons = {
   large: 'Maximize2',
   list: 'List',
   later: 'AlarmClock',
+  hand: 'Send',
   wake: 'ArrowUpToLine',
   map: 'Map',
   more: 'Ellipsis',

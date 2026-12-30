@@ -1,3 +1,7 @@
+import { PieceControls, canMove, usePendingPiece } from './piece-controls.tsx';
+import { loadOf } from './record-words.ts';
+import { hasRegister } from './register.ts';
+import { Unregistered } from './unregistered.tsx';
 import { usePieceAsk, usePresetHold } from './piece-ask.tsx';
 import { useWorkAsk } from './work-box.tsx';
 import { useNews } from './following.tsx';
@@ -28,12 +32,38 @@ import { StuckPiece } from './stuck.tsx';
 import type { Word } from './words.ts';
 
 export const pieceAsPop = ({ unit }: Piece): Pop => ({ kind: 'work', id: unit.id });
-export function PieceRow({ piece, active, bet }: { piece: Piece; active?: boolean; bet?: string }) {
+type PieceProps = { piece: Piece; active?: boolean; bet?: string };
+export function PieceRow({ piece, active, bet }: PieceProps) {
+  const { unit } = piece;
+  const { say, work } = useScreen();
+  const news = useNews(unit.row.board, unit.id);
+  const missed = useWorkAsk(unit.row).failed && { text: say('missedRow'), tone: 'danger' as const };
+  const record = unit.record;
+  const pending = usePendingPiece();
+  const stands = usePieceStands();
+  const id = pieceNumber(unit.row) ?? say('whole');
+  const pop = pieceAsPop(piece);
+  if (record && ((!active && record.place !== 'done') || record.requested || canMove(work, record))) {
+    const message = pending(record);
+    return (
+      <Row
+        testID={`work-unit-${unit.id}`}
+        id={id}
+        title={nameOf(unit.row)}
+        bits={message ? [message] : [missed, news, ...asBits(stands(piece)), bet]}
+        pop={pop}
+        act={canMove(work, record) && <PieceControls row={record} />}
+      />
+    );
+  }
+
+  return <BoardRow piece={piece} active={active} bet={bet} news={news} missed={missed} />;
+}
+function BoardRow({ piece, active, bet, news, missed }: PieceProps & { news: Bit; missed: Bit }) {
   const { say } = useScreen();
   const stands = usePieceStands()(piece);
   const { unit, state } = piece;
-  const news = useNews(unit.row.board, unit.id);
-  const missed = useWorkAsk(unit.row).failed && { text: say('missedRow'), tone: 'danger' as const };
+
   const id = pieceNumber(unit.row) ?? say('whole');
   const pop = pieceAsPop(piece);
   const inNeed = useNeedIn()(piece);
@@ -228,8 +258,9 @@ function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<strin
   const stands = usePieceStands();
   const first = rows[0]?.unit;
   if (!first) return null;
-  const reason = line === 'waiting' && stands(rows[0]).state;
+  const reason = ['waiting', 'paused'].includes(line) && stands(rows[0]).state;
   const unchecked = line === 'today' && goal(rows[0]).untried && say('untried');
+  const side = [wide, phone].some(Boolean);
   const preview = pieceTitle(first.row);
   const note = previewOf(reason, unchecked);
   return (
@@ -251,7 +282,7 @@ function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<strin
           <Words bold>{say(lineNames[line])}</Words>
           <Words tone="muted">{say('pieceCount', { count: rows.length })}</Words>
         </View>
-        <View style={{ flex: 1, flexDirection: wide ? 'row' : 'column', gap: wide ? 10 : 0 }}>
+        <View style={{ flex: 1, flexDirection: side ? 'row' : 'column', gap: side ? 10 : 0 }}>
           {!open && (
             <Words tone="soft" lines={wide ? 1 : 2} style={{ flexShrink: 1 }}>
               {preview}
@@ -310,9 +341,38 @@ function Places({
     </>
   );
 }
+function Count({ agent, active }: { agent?: string; active: Piece[] }) {
+  const { say, work } = useScreen();
+  const registered = hasRegister(work) && !agent;
+  const rows = active.flatMap(p => p.unit.record ?? []);
+  const stuck = active.filter(p => p.state === 'stuck').length;
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5 }}>
+      <Words as={agent ? 'small' : 'body'} tone={agent ? 'muted' : 'plain'} bold={!agent}>
+        {say('barMoving')}
+      </Words>
+      <Words as={agent ? 'small' : 'body'} tone="muted">
+        {say('pieceCount', { count: active.length })}
+        {registered && say('comma')}
+      </Words>
+      {!!stuck && (
+        <Words as="note" tone="danger">
+          {say(registered ? 'belowLimit' : 'lineStuck', { count: stuck })}
+          {registered && say('comma')}
+        </Words>
+      )}
+      {registered && <Words tone="muted">{loadOf(rows, say)}</Words>}
+      {registered && active.length > 2 && !(active.length === 3 && rows.some(r => r.allowed)) && (
+        <Words tone="his">
+          {say('comma')}
+          {say('overTwo', { n: active.length - 2 })}
+        </Words>
+      )}
+    </View>
+  );
+}
 function Heading({ agent, active }: { agent?: string; active: Piece[] }) {
   const { wide, say, incomplete } = useScreen();
-  const stuck = active.filter(p => p.state === 'stuck').length;
   const side = wide || !!agent;
   return (
     <View
@@ -326,21 +386,7 @@ function Heading({ agent, active }: { agent?: string; active: Piece[] }) {
       <Words bold lines={1} style={agent ? { flexShrink: 1 } : { fontSize: 18, lineHeight: 28 }}>
         {agent ?? say('progress')}
       </Words>
-      {(!!active.length || (!agent && !incomplete)) && (
-        <View style={{ flexDirection: 'row', gap: 5 }}>
-          <Words as={agent ? 'small' : 'body'} tone={agent ? 'muted' : 'plain'} bold={!agent}>
-            {say('barMoving')}
-          </Words>
-          <Words as={agent ? 'small' : 'body'} tone="muted">
-            {say('pieceCount', { count: active.length })}
-          </Words>
-          {!!stuck && (
-            <Words as="note" tone="danger">
-              {say('lineStuck', { count: stuck })}
-            </Words>
-          )}
-        </View>
-      )}
+      {(!!active.length || (!agent && !incomplete)) && <Count agent={agent} active={active} />}
     </View>
   );
 }
@@ -371,6 +417,7 @@ function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
           </View>
         );
       })}
+      {!agent && <Unregistered />}
       <Places groups={groups} bets={bets} combined={!!agent} />
     </View>
   );
@@ -395,8 +442,13 @@ export function ProgressPart() {
       <Words bold style={{ fontSize: 18, lineHeight: 28 }}>
         {say('progress')}
       </Words>
+      {hasRegister(work) && (
+        <Words tone="muted" as="small">
+          {say('limitAll', { n: by.size - Number(by.has('')) })}
+        </Words>
+      )}
       {[...by].map(([id, rows]) => (
-        <Block key={id} agent={calledOf(work, id, say) || say('notPlaced')} pieces={rows} />
+        <Block key={id} agent={id ? (calledOf(work, id, say) ?? say('notPlaced')) : say('noOneOwns')} pieces={rows} />
       ))}
     </View>
   );

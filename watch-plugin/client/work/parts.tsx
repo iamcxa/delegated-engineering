@@ -52,6 +52,7 @@ export type Said = {
   state?: Talk['state'];
 };
 export type Screen = {
+  changes?: import('./piece-controls.tsx').Changes;
   practices?: PracticeBook;
   // Since when what stands here could not be read again.
   old?: string;

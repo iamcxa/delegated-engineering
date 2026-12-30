@@ -260,6 +260,15 @@ export const workRequest = z.object({
   open: z.array(z.string()).optional(),
   agents: z.string().optional(),
 });
+export const moveRequest = z.object({
+  workspaceId: z.string(),
+  act: z.enum(['first', 'request']),
+  id: z.string().regex(/^P[0-9]+$/),
+  owner: z.string().min(1),
+});
+export type PieceMove = z.infer<typeof moveRequest>;
+export const pieceMove = defineRpc({ name: 'work.piece', input: moveRequest, output: z.object({ why: text }) });
+
 export const workRead = defineRpc({
   name: 'work.read',
   input: workRequest,

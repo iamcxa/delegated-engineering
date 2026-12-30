@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { work, type Registered } from '../shared/work.ts';
 import { byAgent, byLine, groupedBy, piecesOf, placeOf, belongsTo } from '../client/work/view.ts';
+import { loadOf, recordedWords } from '../client/work/record-words.ts';
+import { sayIn } from '../client/work/words.ts';
 import { whoseOf } from '../client/work/whose.ts';
 import { agent, at, workOf, stepOf, purposeOf, loneOf, question } from './work-harness.ts';
 
@@ -79,4 +81,23 @@ test('a link to an earlier run does not take the new ticket of the same number',
   w.boards.starts = { gate: at(3) };
   const rows = piecesOf(w, { kind: 'all', missing: false }, { asks: new Set() });
   assert.deepEqual(rows.map(p => p.unit.id).sort(), ['P1', 'gate#T1']);
+});
+
+test('the limit, queue, pause date and release describe the record without inventing an answer', () => {
+  const say = sayIn(true);
+  const queue = entry('P3', 'next', { order: 2 });
+  const w = read([linked, entry('P2', 'doing'), queue]);
+  const rows = w.register!.pieces;
+  assert.equal(loadOf(rows, say), '最多 2 件');
+  assert.equal(loadOf([...rows.slice(0, 2), entry('P4', 'doing', { allowed: 'shed#Q2' })], say), '你同意的（Q2）');
+  const words = (more: Partial<Registered>, wide = true) => recordedWords(w, { ...queue, ...more }, say, wide);
+  const paused = { place: 'paused' as const, until: '2027-01-03' };
+  assert.deepEqual(words(paused), ['你同意的，1 月 3 日再問你']);
+  assert.deepEqual(words(paused, false), ['1 月 3 日再問你']);
+  assert.deepEqual(words({ place: 'waiting', wait: { piece: 'P2' } }), ['等 P2 做完，再排到最前面']);
+  assert.deepEqual(words({ released: { question: 'shed#Q1', reason: 'removed' } }), ['排第 2', '不再等 Q1']);
+  w.register!.events.push({ id: 'P3', kind: 'refused', at: at(6), v: 1, by: 'owner' });
+  assert.deepEqual(words({}), ['排第 2', '想開第 3 件，先排著']);
+  w.register!.events.push({ id: 'P4', kind: 'first', at: at(7), v: 1, by: 'person', swap: 'P3' });
+  assert.deepEqual(words({}), ['排第 2', '讓給 P4']);
 });

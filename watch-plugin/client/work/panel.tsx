@@ -5,6 +5,7 @@ import { useTranslation, type PluginWorkspacePanelProps } from '@getpaseo/plugin
 import type { Talks } from '../../shared/discussion.ts';
 import type { Work } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
+import { Refusal, usePieceChanges } from './piece-controls.tsx';
 import { MapLine } from './everyone.tsx';
 import { Held } from './held.tsx';
 import { HintSurface } from './hints.tsx';
@@ -212,6 +213,7 @@ function Pages({
   const name = say('onlyClear');
   return (
     <View style={{ flex: 1 }} onLayout={e => set(e.nativeEvent.layout.height)}>
+      <Refusal />
       <Notice retry={retry} talks={talks} />
       <Header setOff={setOff}>{children}</Header>
       <Sight
@@ -236,7 +238,15 @@ function Pages({
             {missing ? (
               <View style={{ alignItems: 'flex-start' }}>
                 {!incomplete && <Words>{say('agentEmpty')}</Words>}
-                <IconButton testID="work-agents" act="all" word={name} short={name} onPress={() => setOff(true)} />
+                <IconButton
+                  testID="work-agents"
+                  look="end"
+                  style={{ marginTop: 8 }}
+                  act="all"
+                  word={name}
+                  short={name}
+                  onPress={() => setOff(true)}
+                />
               </View>
             ) : (
               <>
@@ -281,6 +291,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
   const [width, setWidth] = useState(0);
   const over = useRef(false);
   const { query, work, old, ask } = useWork(host.id, workspaceId);
+  const changes = usePieceChanges(host.id, workspaceId);
   const practices = usePracticeBook(host.id, workspaceId, !!work);
   const stopped = useStopped(workspaceId);
   const shown = usePlace(workspaceId, work, layout.compact, stopped);
@@ -315,6 +326,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
     incomplete: query.isError || !!work?.register?.failed.length || !!work?.failed.length || !work?.boards.agents_read,
     seeAll: () => shown.filter(true),
     stopped,
+    changes,
     practices,
     stepAside,
   };

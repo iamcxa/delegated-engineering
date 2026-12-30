@@ -169,6 +169,7 @@ export const overWord = ({ state }: Unit): Word =>
   state === 'skipped' ? 'notDoing' : state === 'unfinished' ? 'unfinished' : 'done';
 // When a piece of work was done; nothing for one that ended without being done.
 export function doneAt(unit: Unit): string | undefined {
+  if (unit.record?.place === 'done') return unit.record.at;
   if (overWord(unit) !== 'done' || !isOver(unit.state)) return undefined;
   const ends = stepsIn(unit).flatMap(({ ended, state }) => (state === 'done' && ended) || []);
   return ends.sort((a, b) => Date.parse(b) - Date.parse(a))[0];

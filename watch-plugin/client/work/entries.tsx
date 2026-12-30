@@ -4,7 +4,8 @@ import { WorkTalkRow } from './work-conversation.tsx';
 import { talksHere, onWork } from '../../shared/work-talks.ts';
 import { boxOf } from '../../shared/answer.ts';
 import { textOf } from '../../shared/asked.ts';
-import type { Question, Step } from '../../shared/work.ts';
+import { hasTwo } from './record-words.ts';
+import type { Question, Step, Work, Registered } from '../../shared/work.ts';
 import { useReach } from './answering.tsx';
 import { askedIn, useAskedOf } from './asked.tsx';
 import { useFollowing } from './following.tsx';
@@ -226,34 +227,89 @@ function useDid({ place, step }: Of): Entry[] {
 }
 
 // What was made, what was noted, and each move of the steps.
+type RecordedEvent = NonNullable<Work['register']>['events'][number];
+function changeOf(work: Work, row: Registered, event: RecordedEvent, say: ReturnType<typeof useScreen>['say']) {
+  switch (event.kind) {
+    case 'first':
+      return say('didFirst');
+    case 'request':
+      return say('askedHand');
+    case 'hand':
+      return event.to && say('handed', { name: calledOf(work, event.to, say) ?? event.to });
+    case 'refused':
+      return say(row.place === 'next' && hasTwo(work, row) ? 'pendingThird' : 'refusedMove');
+    case 'pause':
+      return say('linePause');
+    case 'wait':
+      return say('barWaits');
+    case 'done':
+      return say('done');
+    case 'start':
+      return say('started');
+  }
+}
+function addition(
+  unit: ReturnType<typeof everyUnit>[number],
+  events: RecordedEvent[],
+  { work, say, popped }: ReturnType<typeof useScreen>,
+): Entry | undefined {
+  const { row, id } = unit;
+  const add = events.find(e => e.kind === 'add');
+  const at = unit.kind === 'purpose' ? unit.row.started : unit.row.since;
+  const by = add?.by ?? (unit.kind === 'purpose' ? unit.row.by : unit.row.line[0]?.by);
+  const who = by && calledOf(work, by, say);
+  const source = by === 'person' ? say('youAdded') : who && say('addedBy', { name: who });
+  if (!row.board && !add) return;
+  return {
+    kind: 'move',
+    at: row.board ? at : (add?.at ?? at),
+    row: () => (
+      <Row
+        key={`added ${id}`}
+        id=""
+        title={say('workAdded')}
+        under={unit.kind === 'lone' && unit.row.line[0] ? noteLines({ at, notes: unit.row.line[0].notes }) : []}
+        bits={[!popped && pieceTitle(row), source]}
+        pop={popped ? undefined : { kind: 'work', id }}
+      />
+    ),
+  };
+}
+function changes(unit: ReturnType<typeof everyUnit>[number], screen: ReturnType<typeof useScreen>) {
+  const { work, popped, say } = screen;
+  const entries: Entry[] = [];
+  const { row, id, record } = unit;
+
+  const pop = popped ? undefined : { kind: 'work' as const, id };
+  const title = !popped && pieceTitle(row);
+  const events = record
+    ? (work.register?.events.filter(e => e.id === record.id || e.ids?.includes(record.id)) ?? [])
+    : [];
+  const added = addition(unit, events, screen);
+  if (added) entries.push(added);
+  if (!record) return entries;
+  for (const e of events) {
+    const label = changeOf(work, record, e, say);
+    if (label)
+      entries.push({
+        kind: 'move',
+        at: e.at,
+        row: () => <Row key={`${e.kind} ${id} ${e.at}`} id="" title={label} bits={[title]} pop={pop} />,
+      });
+  }
+  return entries;
+}
 function useAdditions({ place, step }: Of): Entry[] {
-  const { work, say, popped } = useScreen();
+  const screen = useScreen();
+  const { work } = screen;
   if (step) return [];
   const units = place.kind === 'work' ? [place.unit] : everyUnit(work).filter(unit => !unit.row.same_as);
   const mine = place.kind === 'mine' ? new Set([...place.whose.units.map(u => u.id), ...place.whose.over]) : undefined;
-  return units
-    .filter(u => !mine || mine.has(u.id))
-    .map(unit => {
-      const { row, id } = unit;
-      const at = unit.kind === 'purpose' ? unit.row.started : unit.row.since;
-      const by = unit.kind === 'purpose' ? unit.row.by : unit.row.line[0]?.by;
-      const who = by && calledOf(work, by, say);
-      const source = by === 'person' ? say('youAdded') : who && say('addedBy', { name: who });
-      return {
-        kind: 'move',
-        at,
-        row: () => (
-          <Row
-            key={`added ${id}`}
-            id=""
-            title={say('workAdded')}
-            under={unit.kind === 'lone' && unit.row.line[0] ? noteLines({ at, notes: unit.row.line[0].notes }) : []}
-            bits={[!popped && pieceTitle(row), source]}
-            pop={popped ? undefined : { kind: 'work', id }}
-          />
-        ),
-      };
-    });
+  const entries: Entry[] = [];
+  for (const unit of units) {
+    if (!mine || mine.has(unit.id)) entries.push(...changes(unit, screen));
+  }
+  return entries;
 }
 function useMade(of: Of): Record<'outputs' | 'moves', Entry[]> {
   const { popped, work } = useScreen();

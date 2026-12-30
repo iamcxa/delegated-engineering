@@ -98,6 +98,7 @@ export function useDoing() {
 export const haltWord: Record<Stopped['why'], Word> = { permission: 'haltPermission', error: 'haltError' };
 
 // How something stands, in the order every row has it: the state, who, when, and what else is known.
+import { recordedWords } from './record-words.ts';
 export type Stands = { state: Bit; who?: string; when?: string | false; more: Bit[] };
 export const asBits = ({ state, who, when, more }: Stands): Bit[] => [state, who, when, ...more];
 
@@ -186,7 +187,7 @@ export function useStepStands() {
 
 // A piece of work stands as the step does that decides it, with what is stuck in it.
 export function usePieceStands() {
-  const { say, work } = useScreen();
+  const { say, work, wide } = useScreen();
   const { asks, halted, notedIn, agents = [] } = useAsked();
   const stepStands = useStepStands();
   const resting = useRestStands();
@@ -245,7 +246,11 @@ export function usePieceStands() {
     }[state in { moving: 1, his: 1, lost: 1, noting: 1, told: 1, old: 1, done: 1 } ? (state as 'old') : 'rest']();
   };
   return (piece: Piece): Stands => {
+    const record = piece.unit.record;
+    const words = record && recordedWords(work, record, say, wide);
+    if (words) return { state: words[0], more: words.slice(1) };
     const result = standing(piece);
+    if (record?.requested) result.more.push(say('askedHand'));
     const block = piece.state === 'halted' && piece.steps.find(step => step.state === 'stuck');
     if (block) result.more.push(reasonOf(block, say));
     // Other steps can still be moving while one or more agents need the conversation.

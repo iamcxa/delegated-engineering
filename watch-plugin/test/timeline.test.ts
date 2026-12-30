@@ -297,6 +297,7 @@ test('a failed refresh stops live marks immediately and recovery restores them',
     './words.ts': { isChinese: () => false, sayIn: () => (word: string) => word },
   };
   const { WorkPanel } = (await compiled('panel.tsx', {
+    './piece-controls.tsx': { usePieceChanges: nothing },
     ...modules,
     './reading.ts': await compiled('reading.ts', modules),
   })) as { WorkPanel: (props: object) => Shown };

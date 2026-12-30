@@ -164,6 +164,12 @@ function stateOf(work: Work, unit: Unit, asked: Asked): State {
   if (!steps.length) return unit.state === 'working' ? 'moving' : 'next';
   return stepState(work, unit, asked);
 }
+function waitingBeforeTodo(open: Step[], rest: Step[], asks: Set<string>) {
+  return (
+    rest.every(s => s.state === 'todo') &&
+    open.some(s => s.state === 'waiting' && s.questions.some(key => asks.has(key)))
+  );
+}
 function stepState(work: Work, unit: Unit, asked: Asked): State {
   const open = stepsIn(unit).filter(step => !isOver(step.state));
   const need = byNeed(unit, open, asked);
@@ -178,7 +184,7 @@ function stepState(work: Work, unit: Unit, asked: Asked): State {
   if (has('silent')) return 'silent';
   if (has('announced')) return 'announced';
   if (has('paused')) return leftAlone(work, unit, rest) ? 'old' : 'paused';
-  if (!rest.length) return byHim(open, asked);
+  if (!rest.length || waitingBeforeTodo(open, rest, asked.asks)) return byHim(open, asked);
   return recent(work, unit) ? 'next' : 'old';
 }
 
@@ -351,6 +357,11 @@ export function byAgent(work: Work, pieces: Piece[], open?: string) {
     const rows = groups.get(id) ?? [];
     rows.push(piece);
     groups.set(id, rows);
+  }
+  const unowned = groups.get('');
+  if (unowned) {
+    groups.delete('');
+    groups.set('', unowned);
   }
   const first = open && ownerOf(work, open).id;
   if (first && groups.has(first)) return new Map([[first, groups.get(first) ?? []], ...groups]);

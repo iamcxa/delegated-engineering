@@ -1,9 +1,16 @@
 import { statSync } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { AnswerTarget, Said } from '../shared/answer.ts';
-import { hasReader, work, type Question, type Work } from '../shared/work.ts';
+import { hasReader, work, type PieceMove, type Question, type Work } from '../shared/work.ts';
 import type { Answer } from './answers.ts';
 import { run } from './de.ts';
+export async function movePiece(de: string, root: string, { act, id, owner }: PieceMove, execute = run) {
+  const env = { ...process.env, PASEO_AGENT_ID: owner, DE_WATCH_ACT: 'person' };
+  const result = await execute(de, ['piece', act, id, '--json'], root, env);
+  if (!result.exit) return null;
+  const reason = result.stdout && JSON.parse(result.stdout).error;
+  return typeof reason === 'string' ? reason : result.stderr.trim() || `exit ${result.exit}`;
+}
 type Tool = () => Promise<{ de: string } | { why: string }>;
 type Part = 'boards' | 'work';
 type Read = { ok: true; data: Work } | { ok: false; why: string };
@@ -48,6 +55,16 @@ export class WorkCommand {
 
   boards(root: string) {
     return this.part(root, 'boards');
+  }
+
+  async move(root: string, input: PieceMove) {
+    const tool = await this.tool();
+    if ('why' in tool) throw new Error(tool.why);
+    try {
+      return { why: await movePiece(tool.de, root, input) };
+    } finally {
+      for (const key of this.kept.keys()) if (key.endsWith('\nboards')) this.kept.delete(key);
+    }
   }
 
   // Has the next read look at once whether the boards changed.

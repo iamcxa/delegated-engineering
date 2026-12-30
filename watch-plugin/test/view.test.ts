@@ -187,7 +187,7 @@ test('work left with nothing but his answer and what stands behind it is his to 
       { asks: new Set(['shed#Q1']) },
     )[0].state;
   assert.equal(state(asks, behind, last), 'his');
-  assert.equal(state(asks, behind, signed('todo', 'T04')), 'next');
+  assert.equal(state(asks, behind, signed('todo', 'T04')), 'his');
   assert.equal(state(asks, signed('stuck', 'T02', { waits_for_id: 'T01' })), 'stuck');
   const namesake = signed('todo', 'T04', { title: 'pick a red' });
   assert.equal(state(asks, namesake, signed('paused', 'T05', { waits_for_id: 'T04' })), 'paused');

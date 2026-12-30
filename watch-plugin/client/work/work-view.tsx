@@ -9,6 +9,7 @@ import { IconButton } from './acts.tsx';
 import { PopView, besideOf } from './frame.tsx';
 import { pieceThing, stopsFor, toldOf } from '../../shared/away.ts';
 import { useAwayFoot, useAwayTool } from './away.tsx';
+import { PieceControls, Refusal, usePendingPiece } from './piece-controls.tsx';
 import { ago, calledOf, doneAt, isOver, nameOf, signersOf, type Unit } from './model.ts';
 import { HolderOf, NowPart, Took, WhyPart } from './page-parts.tsx';
 import { Words, useScreen } from './parts.tsx';
@@ -100,6 +101,22 @@ function currentStands(stands: Stands, { summary, current }: ReturnType<typeof u
   return { ...stands, state: summary, more };
 }
 
+function Controls({ unit }: { unit: Unit }) {
+  return unit.record ? <PieceControls row={unit.record} /> : null;
+}
+function usePageStands(
+  piece: Piece,
+  progress: ReturnType<typeof useCurrent>,
+  away: ReturnType<typeof useAwayFoot>,
+): Stands {
+  const { unit } = piece;
+  const { say } = useScreen();
+  const pending = usePendingPiece();
+  const message = unit.record && pending(unit.record);
+  const details = usePieceStands()(piece);
+  const stands = unit.record && unit.record.place !== 'doing' ? details : currentStands(details, progress);
+  return away ? { state: say('tookAway'), when: away.when, more: [] } : message ? { state: message, more: [] } : stands;
+}
 // Everything about one piece of work, from any page: where it stands, what waits for him, why it is done, its steps and
 // what happened. `steps`: he wants to see all of these.
 export function WorkView({ whole, write }: { whole: Unit; steps?: boolean; write?: true | string }) {
@@ -111,7 +128,6 @@ export function WorkView({ whole, write }: { whole: Unit; steps?: boolean; write
   const stops = asked.agents.filter(agent => agent.unit?.id === id);
   const { open, today } = usePieces();
   const rows = pageOrder(work, place, [...open, ...today]);
-  const pieceStands = usePieceStands();
 
   const [piece] = piecesOf(work, { kind: 'work', unit: whole }, asked);
   const { state, steps, unit } = piece;
@@ -119,7 +135,7 @@ export function WorkView({ whole, write }: { whole: Unit; steps?: boolean; write
   const at = lineOfPiece(work, piece);
   const progress = useCurrent(piece, asked);
   const { current, description, report } = progress;
-  const stands = currentStands(pieceStands(piece), progress);
+
   const inNeed = useNeedIn()(piece);
   const over = isOver(unit.state);
   const waits = asked.rowsOf(steps);
@@ -129,7 +145,10 @@ export function WorkView({ whole, write }: { whole: Unit; steps?: boolean; write
     first: usePieceAway()(piece, waits.length),
   });
   const away = useAwayFoot(thing);
+  const stands = usePageStands(piece, progress, away);
   const foot = useWorkFoot(row, away, box, write);
+  const actions = row.board ? foot : undefined;
+
   return (
     <PopView
       title={nameOf(row)}
@@ -139,10 +158,10 @@ export function WorkView({ whole, write }: { whole: Unit; steps?: boolean; write
           <Took since from={row.started} to={over ? (doneAt(unit) ?? row.finished) : null} over={over} />
         </Quiet>
       }
-      tools={<View style={{ flexDirection: 'row' }}>{!over && !away && tool}</View>}
-      above={foot.above}
+      tools={<View style={{ flexDirection: 'row' }}>{!!row.board && !over && !away && tool}</View>}
+      above={actions?.above}
       foot={{
-        act: foot.act,
+        act: actions?.act,
         unit: 'unitWork',
         beside: besideOf(
           rows,
@@ -151,8 +170,9 @@ export function WorkView({ whole, write }: { whole: Unit; steps?: boolean; write
         ),
       }}
     >
+      <Refusal />
       <NowPart
-        stands={away ? { state: say('tookAway'), when: away.when, more: [] } : stands}
+        stands={stands}
         placement={!away && at ? say(lineNames[at.line]) : undefined}
         sign={!away && state !== 'moving' && signOf(state, 14)}
         done={state === 'done' && unit.state === 'done'}
@@ -173,12 +193,13 @@ export function WorkView({ whole, write }: { whole: Unit; steps?: boolean; write
               onPress={() => openAgent(stop.id)}
             />
           ))}
-        {!away && !stops.length && <PiecePrompt piece={piece} />}
+        <Controls unit={unit} />
+        {!!row.board && !away && !stops.length && <PiecePrompt piece={piece} />}
         {inNeed && !away && <NeedPart inNeed={inNeed} />}
       </NowPart>
       <AskBlock questions={waits} />
       <WhyPart row={row} step={current} />
-      {unit.kind === 'purpose' ? (
+      {unit.kind === 'purpose' && unit.row.steps.length ? (
         <StepsPart purpose={unit.row} />
       ) : (
         <Section testID="work-steps" name={say('stepsTitle')}>

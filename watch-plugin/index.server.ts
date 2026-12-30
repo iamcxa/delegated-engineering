@@ -44,7 +44,7 @@ import {
 } from './server/follow-ups.ts';
 import { followAsk, followBack, followDraft, followLook, followRead } from './shared/follow-up.ts';
 import { discussionRead } from './shared/discussion.ts';
-import { workRead } from './shared/work.ts';
+import { pieceMove, workRead } from './shared/work.ts';
 import { pictureRead } from './shared/picture.ts';
 import { pictureOf, withPictures } from './server/pictures.ts';
 import { askedOf } from './server/asked.ts';
@@ -168,6 +168,12 @@ export default function contribute(server: PluginServerContext) {
         .catch(error => console.error('An answer that did not arrive could not be noted', error));
     }
     return found;
+  });
+  server.handle(pieceMove, async (input, context) => {
+    const [project] = await rootsOf(context, input.workspaceId);
+    if (!project) throw new Error('No project for this workspace');
+    mustRun();
+    return work.move(project.root, input);
   });
   server.handle(workRead, async ({ workspaceId, open = [], agents }, context) => {
     const [project] = await rootsOf(context, workspaceId);
