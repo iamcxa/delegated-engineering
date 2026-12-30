@@ -109,13 +109,16 @@ function drawerStyle(
   height: number,
 ) {
   const header = phone ? 65 : 53;
-  const limit = Math.max(header + 55, Math.floor(height / 3));
-  const more = content + header > limit;
   const rest = choice ?? (width < 400 ? 'shut' : 'open');
+  const third = Math.max(header + 55, Math.floor(height / 3));
+  const limit = rest === 'full' ? height - 4 : third;
+  const more = content + header > third;
+  const edge = content + header > limit ? (phone ? 44 : 32) : 0;
   const turn = (d: number) => set(restAfter(rest, more, d));
   return {
+    edge,
     limit,
-    header,
+    header: header + edge,
     rest,
     turn,
     side: wide ? 28 : 20,
@@ -124,6 +127,53 @@ function drawerStyle(
 }
 function rowKey(child: ReactNode, i: number) {
   return typeof child === 'object' && child && 'key' in child ? child.key : String(i);
+}
+export function nextRows(ends: number[], offset: number, visible: number, arrival: number) {
+  const below = ends.findIndex(end => end > offset + visible + 1);
+  const hidden = arrival >= 0 && ((ends[arrival - 1] ?? 0) < offset - 1 || ends[arrival] > offset + visible + 1);
+  const index = hidden ? arrival : below;
+  return { hidden, remaining: below < 0 ? 0 : ends.length - below, top: ends[index - 1] ?? 0 };
+}
+function Edge({
+  remaining,
+  fresh,
+  reveal,
+  height,
+}: {
+  remaining: number;
+  fresh: number;
+  reveal: () => void;
+  height: number;
+}) {
+  const { say, colors } = useScreen();
+  if (!height) return null;
+  return (
+    <View style={{ height, justifyContent: 'center', alignItems: 'center' }}>
+      {(remaining > 0 || fresh > 0) && (
+        <Press
+          testID={fresh ? 'work-fresh' : 'work-drawer-more'}
+          onPress={reveal}
+          hover={colors.surface2}
+          style={{
+            height,
+            paddingHorizontal: 12,
+            borderRadius: height / 2,
+            backgroundColor: colors.surface2,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          {remaining > 0 && <Words as="note">{say('moreQuestions', { count: remaining })}</Words>}
+          {fresh > 0 && (
+            <Words as="note" tone="his">
+              {say('freshWait', { count: fresh })}
+            </Words>
+          )}
+        </Press>
+      )}
+    </View>
+  );
 }
 function useDrawerRows(length: number, arrival: number, limit: number, header: number) {
   const scroll = useRef<ScrollView>(null);
@@ -137,16 +187,17 @@ function useDrawerRows(length: number, arrival: number, limit: number, header: n
       next[i] = end;
       return next;
     });
-  const top = ends[arrival - 1] ?? 0;
-  const hidden = top < offset - 1 || ends[arrival] > offset + visible + 1;
+  const rows = ends.slice(0, length);
+  const { hidden, remaining, top } = nextRows(rows, offset, visible, arrival);
   const reveal = () => scroll.current?.scrollTo({ y: top, animated: false });
-  const openHeight = header + wholeRows(ends.slice(0, length), limit - header);
-  return { scroll, move, locate, hidden, reveal, resize, openHeight };
+  const openHeight = header + wholeRows(rows, limit - header);
+  return { scroll, move, locate, remaining, hidden, reveal, resize, openHeight };
 }
 export function Card({
   count,
   fresh,
   arrival,
+  first,
   children,
   later,
   empty,
@@ -155,6 +206,7 @@ export function Card({
   count: number;
   fresh: number;
   arrival: number;
+  first: number;
   children: ReactNode[];
   later: (shut: boolean) => ReactNode;
   empty: string;
@@ -164,21 +216,22 @@ export function Card({
   const { colors, phone, say } = screen;
   const [choice, set] = useState<Rest>();
   const [content, measure] = useState(0);
-  const { limit, header, rest, turn, side, surface } = drawerStyle(screen, choice, set, content, height);
+  const { edge, limit, header, rest, turn, side, surface } = drawerStyle(screen, choice, set, content, height);
   const any = children.length > 0;
-  const { scroll, move, locate, hidden, reveal, resize, openHeight } = useDrawerRows(
+  const { scroll, move, locate, remaining, hidden, reveal, resize, openHeight } = useDrawerRows(
     children.length,
     arrival,
     limit,
     header,
   );
   const shut = any && rest === 'shut';
+  const open = any && !shut;
   return (
     <View
       testID="work-waits"
       role="region"
       accessibilityLabel={say('waiting')}
-      style={{ maxHeight: rest === 'full' ? height - 4 : openHeight }}
+      style={{ maxHeight: shut ? limit : openHeight }}
     >
       <Depth count={shut ? count : 0} />
       <View
@@ -192,7 +245,7 @@ export function Card({
           paddingHorizontal: side,
           flexShrink: 1,
           paddingBottom: 6,
-          paddingTop: any && !shut ? 14 : 6,
+          paddingTop: open ? 14 : 6,
         }}
       >
         {any && <Handle count={count} rest={rest} turn={turn} />}
@@ -200,7 +253,7 @@ export function Card({
           <Title count={count} fresh={fresh > 0} shut={!any || shut} />
           <View style={{ flex: 1 }}>
             {shut ? (
-              <ScreenProvider value={{ ...screen, shut: true }}>{children[0]}</ScreenProvider>
+              <ScreenProvider value={{ ...screen, shut: true }}>{children[first]}</ScreenProvider>
             ) : (
               !any && (
                 <Words as="note" tone="muted">
@@ -209,21 +262,9 @@ export function Card({
               )
             )}
           </View>
-          {fresh > 0 && !shut && hidden && (
-            <Press
-              testID="work-fresh"
-              onPress={reveal}
-              hover={colors.surface2}
-              style={{ minHeight: phone ? 44 : 32, justifyContent: 'center' }}
-            >
-              <Words as="note" tone="his">
-                {say('freshWait', { count: fresh })}
-              </Words>
-            </Press>
-          )}
           {later(shut)}
         </View>
-        {any && !shut && (
+        {open && (
           <ScrollView
             testID="work-drawer-scroll"
             ref={scroll}
@@ -248,6 +289,7 @@ export function Card({
             ))}
           </ScrollView>
         )}
+        {open && <Edge remaining={remaining} fresh={hidden ? fresh : 0} reveal={reveal} height={edge} />}
         {count > 0 && <CallingFrame />}
       </View>
     </View>

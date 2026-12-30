@@ -451,7 +451,7 @@ function useWaitingCount(rows: Question[]) {
 
 export function WaitingCard({ height = 900 }: { height?: number } = {}) {
   const { say, place, incomplete } = useScreen();
-  const { waits, resting, leaving, over } = useRound();
+  const { waits, resting, leaving, over, counted } = useRound();
   const lead = useLead();
   const { agents } = useStuck();
   const went = useWent(over, agents);
@@ -465,11 +465,16 @@ export function WaitingCard({ height = 900 }: { height?: number } = {}) {
   const later = resting.filter(({ question }) => here(question));
   const empty = say(incomplete ? 'waitingUnknown' : place.kind === 'mine' ? 'waitingNone' : 'waitingEmpty');
   const rows = useFolding(waits);
+  const indexOf = (keys: Set<string>) => rows.findIndex(({ question }) => keys.has(question.key));
+  const arrival = indexOf(fresh);
+  const undo = indexOf(counted);
+  const first = undo < 0 ? arrival : undo;
   return (
     <Card
       count={count}
       fresh={fresh.size}
-      arrival={agents.length + rows.findIndex(({ question }) => fresh.has(question.key))}
+      arrival={arrival < 0 ? -1 : agents.length + arrival}
+      first={first < 0 ? 0 : agents.length + first}
       height={height}
       empty={empty}
       later={shut => later.length > 0 && <RestLine rows={later} shut={shut} />}

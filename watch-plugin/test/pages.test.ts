@@ -87,6 +87,15 @@ test('what counts down stands at the foot only while less than half of its row i
   assert.equal(isSeen({ top: 0, bottom: 0 }, { top: 0, bottom: 0 }), false, 'a row that is not drawn');
 });
 
+test('the drawer edge reveals the first hidden row or the new question farther down', async () => {
+  const { nextRows } = (await compiled('card.tsx', {})) as typeof import('../client/work/card.tsx');
+  const ends = [47, 94, 141, 188, 235];
+  assert.deepEqual(nextRows(ends, 0, 141, -1), { remaining: 2, hidden: false, top: 141 });
+  assert.deepEqual(nextRows(ends, 0, 141, 4), { remaining: 2, hidden: true, top: 188 });
+  assert.deepEqual(nextRows(ends, 94, 141, 4), { remaining: 0, hidden: false, top: 0 });
+  assert.deepEqual(nextRows(ends, 94, 141, 1), { remaining: 0, hidden: true, top: 47 });
+});
+
 test('the handle pulls in either direction and skips the high rest for a short list', async () => {
   const { restAfter, wholeRows } = (await compiled('card.tsx', {})) as typeof import('../client/work/card.tsx');
   assert.equal(wholeRows([48, 102, 150], 127), 102);
