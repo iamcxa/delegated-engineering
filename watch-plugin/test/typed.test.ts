@@ -603,7 +603,10 @@ test('after he sent an answer the next question comes by itself, and with none l
         useRound: () => ({ waits: [...rows], others: [], sent: [] }),
       },
     })) as { WaitingView: (props: object) => { props: { foot: { act: Pressable } } } };
-    WaitingView({ question: first }).props.foot.act.props.onPress();
+    const buttons = questionActions(WaitingView({ question: first }).props.foot.act);
+    buttons.ask();
+    assert.deepEqual(opened, []);
+    buttons.answer();
     assert.deepEqual(opened, then);
   }
 });
@@ -658,7 +661,7 @@ test('the next question is the first that still waits by the newest read, in the
       ...shared,
       './waiting-list.tsx': { useAsker: () => nothing, useRound: () => round },
     })) as { WaitingView: (props: object) => { props: { foot: { act: Pressable } } } };
-    WaitingView({ question: from }).props.foot.act.props.onPress();
+    questionActions(WaitingView({ question: from }).props.foot.act).answer();
     return opened.map(pop => pop.question.id);
   };
   const seen = [first, second, third, idle];
@@ -669,7 +672,15 @@ test('the next question is the first that still waits by the newest read, in the
   assert.deepEqual(await after(third, seen, [over(first), over(second), third, idle]), ['Q5'], 'the oldest too');
   assert.deepEqual(await after(third, seen, [over(first), over(second), third, over(idle)]), []);
 });
-type Pressable = { props: { onPress: () => void } };
+type Pressable = { props: { children: { props: { testID: string; onPress: () => void } }[] } };
+function questionActions(foot: Pressable) {
+  const press = (id: string) => {
+    const action = foot.props.children.find(child => child.props.testID === id);
+    assert.ok(action);
+    action.props.onPress();
+  };
+  return { ask: () => press('watch-ask'), answer: () => press('work-send') };
+}
 
 test('what he writes with nothing chosen is his own answer, and a letter he chose keeps it as an addition', () => {
   const { choiceOf, sayings, sending } = model;

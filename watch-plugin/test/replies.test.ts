@@ -84,5 +84,6 @@ test('the question reply command works without a work talk and rejects a duplica
   send();
   assert.equal(collectReply(pane, row)?.answer, 'At dusk.');
   save('work-talks.json');
-  assert.throws(send, /no outstanding question/);
+  assert.throws(send, { status: 1 });
+  assert.equal(collectReply(pane, row)?.answer, 'At dusk.');
 });

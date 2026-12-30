@@ -114,8 +114,9 @@ test('the last held answer becomes one quiet row until a new conversation messag
   assert.ok(held.includes('counting') && !held.includes('input'));
   const sent = { ...given, state: 'sent' as const };
   const page = draw({ sent, waits: [child] });
-  assert.ok(page.includes('你選了 A') && page.includes('input'));
-  assert.ok(!draw({ message: at(5) }).includes('你選了 A'));
+  const receipt = sayIn(true)('youChose', { letter: given.choice ?? '' });
+  assert.ok(page.includes(receipt) && page.includes('input'));
+  assert.ok(!draw({ message: at(5) }).includes(receipt));
   const reopen = await onScreen();
   assert.deepEqual(reopen({ sent, waits: [] }), []);
 });
