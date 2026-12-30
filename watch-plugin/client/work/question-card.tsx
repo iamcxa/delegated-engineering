@@ -1,8 +1,8 @@
 import { type ReactNode, useState, useLayoutEffect, useSyncExternalStore } from 'react';
 import { View, useWindowDimensions } from 'react-native';
 import { ScrollView } from '@getpaseo/plugin/client/ui';
-import { useAgent } from '@getpaseo/plugin/client';
-import { boxOf, currentAnswer, holdFor, type Given, type Prior } from '../../shared/answer.ts';
+import { useRpc, useAgent } from '@getpaseo/plugin/client';
+import { spokeAfter, boxOf, currentAnswer, holdFor, type Given, type Prior } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
 import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
@@ -123,13 +123,23 @@ function Body({ children }: { children: ReactNode }) {
     </ScrollView>
   );
 }
-function Expanded({ question, prior, fold }: { question: Question; prior?: Prior; fold: () => void }) {
+function Expanded({
+  question,
+  prior,
+  pending,
+  fold,
+}: {
+  pending?: ReactNode;
+  question: Question;
+  prior?: Prior;
+  fold: () => void;
+}) {
   const { say, work, open, conversation } = useScreen();
   const [later, setLater] = useState(false);
   const { lostOf, historyOf } = useAnswering();
   const exchanged = historyOf(question).length > 0;
   const { reach, given } = useReach()(question);
-  const { buttons, enter } = useSending(question, false, prior ? fold : undefined, prior);
+  const { buttons, enter } = useSending(question, !!pending, prior ? fold : undefined, prior);
   const worker = question.by !== conversation && calledOf(work, question.by, say);
   return (
     <View testID="watch-open" style={{ flexShrink: 1, minHeight: 145 }}>
@@ -160,6 +170,7 @@ function Expanded({ question, prior, fold }: { question: Question; prior?: Prior
           )}
         />
       )}
+      {pending}
       {!later && (
         <View style={{ ...line, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           {prior ? (
@@ -215,10 +226,10 @@ function Folded({ question, show }: { question: Question; show: () => void }) {
     </Press>
   );
 }
-function CompactRows({ rows, show }: { rows: Question[]; show: (q: Question) => void }) {
-  const { say, open, phone } = useScreen();
-  const visible = rows.length > 3 ? rows.slice(0, phone ? 2 : 3) : rows;
-  const count = rows.length - visible.length;
+function CompactRows({ rows, show, count }: { rows: Question[]; count: number; show: (q: Question) => void }) {
+  const { say, open } = useScreen();
+  const visible = rows;
+
   const word = say('moreQuestions', { count });
   return (
     <>
@@ -272,12 +283,31 @@ function Pending({ question, given, undo }: { question: Question; given: Given; 
     />
   );
 }
-function Quiet({ question, change }: { question: Question; change: (prior: Prior) => void }) {
+function BoardRecord({ question }: { question: Question }) {
+  const { say } = useScreen();
+  const { reach } = useReach()(question);
+  if (reach === 'received') return null;
+  const answer = question.answer;
+  return (
+    <Words as="small" tone="muted" lines={1}>
+      {answer ? say('boardStill', { answer: answer.choice ?? answer.words ?? '' }) : say('notRecorded')}
+    </Words>
+  );
+}
+function Quiet({
+  question,
+  dismiss,
+  change,
+}: {
+  question: Question;
+  dismiss: () => void;
+  change: (prior: Prior) => void;
+}) {
   const { say, open } = useScreen();
   const { of, lostOf } = useAnswering();
   const given = of(question);
-  const current = currentAnswer(question, given);
-  const pending = given?.from && !given.linked && given.state === 'sent';
+  const current = given ?? currentAnswer(question);
+  const pending = given?.from && !given.to && !given.linked && given.state === 'sent';
   const label = current?.choice
     ? say('youChose', { letter: current.choice })
     : current
@@ -287,38 +317,83 @@ function Quiet({ question, change }: { question: Question; change: (prior: Prior
     given?.state === 'gone' ? say('nobody') : lostOf(question) || given?.state === 'failed' ? say('notSent') : label;
   return (
     <View testID="watch-quiet" style={{ ...line, height: 56 }}>
-      <Press style={{ flex: 1 }} onPress={() => open({ kind: 'question', question })}>
+      <Press
+        testID="watch-receipt"
+        style={{ flex: 1 }}
+        onPress={() => {
+          dismiss();
+          open({ kind: 'question', question });
+        }}
+      >
         <Words bold lines={1}>
           {question.id} · {question.title ?? question.question}
         </Words>
         <Words lines={1} as="note" tone="muted">
           {pending ? say('waitChange', { letter: given.choice ?? say('wordsAnswer') }) : text}
         </Words>
+        {given?.from && given.linked && <BoardRecord question={question} />}
       </Press>
       <ChangeButton question={question} change={change} />
     </View>
   );
 }
 
-type Last = { question: Question; message?: string };
-// Remember only a send seen in this open conversation. Reopening starts with no receipt.
-function useLast(rows: Question[], message?: string) {
-  const { work } = useScreen();
-  const { of, pressedOf } = useAnswering();
-  const [last, setLast] = useState<Last>();
-  const live = work.boards.questions.find(q => last && boxOf(q) === boxOf(last.question));
-  const observed = live ?? last?.question;
-  const waiting = (q: Question) => pressedOf(q) ?? of(q);
-  const pending = (q: Question) => ['held', 'sending'].includes(waiting(q)?.state ?? '');
-  const held = rows.find(pending) ?? (observed && pending(observed) ? observed : undefined);
-  const completed = observed && of(observed);
-  const sent = completed?.kind === 'answer' && completed.state === 'sent';
+// A tab can unmount between a delivery and the person's next message.
+const judged = new Map<string, { key: string; through: number; dismissed: boolean }>();
+function useReceipt(agent: string, candidate?: Given) {
+  const check = useRpc(spokeAfter);
+  const key = candidate && (candidate.press ?? candidate.at);
+  const message = useSyncExternalStore(watch.hear, () => watch.message(agent));
+  const hidden = useSyncExternalStore(listen, () => judged.get(agent)?.key === key && !!judged.get(agent)?.dismissed);
+  const due = candidate?.due;
   useLayoutEffect(() => {
-    if (held) setLast({ question: held, message });
-    else setLast(before => (before?.message === message ? before : undefined));
-  }, [held, message]);
-  const quiet = !held && observed && message === last?.message && (sent || completed?.from) ? observed : undefined;
-  return { held, quiet, given: held && waiting(held) };
+    if (!key || due === undefined || hidden) return;
+    const last = judged.get(agent);
+    const state = last?.key === key ? last : { key, through: due, dismissed: false };
+    judged.set(agent, state);
+    const time = Date.parse(message ?? '');
+    if (!(time > state.through)) return;
+    const since = state.through;
+    state.through = time;
+    void check({ agent, since }).then(
+      wrote => {
+        if (wrote) {
+          state.dismissed = true;
+          announce();
+        }
+      },
+      () => {},
+    );
+  }, [agent, key, due, message, check, hidden]);
+  return {
+    hidden,
+    dismiss: () => {
+      const row = judged.get(agent);
+      if (row) {
+        row.dismissed = true;
+        announce();
+      }
+    },
+  };
+}
+
+function useLast(rows: Question[], agent: string) {
+  const { work, stopped } = useScreen();
+  const { of, pressedOf } = useAnswering();
+  const family = workersOf(work, agent, stopped ?? []);
+  const questions = work.boards.questions.filter(q => q.by && family.has(q.by));
+  const waiting = (q: Question) => pressedOf(q) ?? of(q);
+  const held = [...rows, ...questions].find(q => ['held', 'sending'].includes(waiting(q)?.state ?? ''));
+  const given = held && waiting(held);
+  const newest = questions
+    .flatMap(q => {
+      const row = of(q);
+      return row?.kind === 'answer' && !row.unsure && (row.state === 'sent' || (row.from && row.state === 'gone'))
+        ? [{ q, row }]
+        : [];
+    })
+    .sort((a, b) => b.row.due - a.row.due)[0];
+  return { held, given, newest };
 }
 
 function useFocus(rows: Question[], agentId: string) {
@@ -341,20 +416,55 @@ function useFocus(rows: Question[], agentId: string) {
   return { focus: folded ? undefined : focus, select, allow: () => allow(permission) };
 }
 
+function usePlacement(rows: Question[], visible?: Question, held?: Question) {
+  const read = useReach();
+  const rest = rows.filter(q => q !== visible && q !== held);
+  const keep = rest.length > (visible || held ? 3 : 4) ? 2 : rest.length;
+  const shown = rest.filter((q, i) => i < keep || read(q).rest?.state === 'putOff');
+  const index = rows.indexOf(visible ?? held ?? rows[0]);
+  const above = shown.filter(q => rows.indexOf(q) < index);
+  const below = shown.filter(q => !above.includes(q));
+  return { above, below, count: rest.length - shown.length };
+}
+function useCard(agentId: string, rows: Question[]) {
+  const { open } = useScreen();
+  const [edit, setEdit] = useState<Edit>();
+  const { held, given, newest } = useLast(rows, agentId);
+  const ask = given?.kind === 'ask';
+  const { focus, select, allow } = useFocus(rows, agentId);
+  const read = useReach();
+  const changing = edit && !held ? edit : undefined;
+  const candidate = changing || held ? undefined : newest;
+  const { hidden, dismiss } = useReceipt(agentId, candidate?.row);
+  const quiet = !hidden ? candidate?.q : undefined;
+  const barred = (q: Question) => {
+    const check = read(q);
+    return check.reach === 'nobody' || check.given?.state === 'gone' || !!check.given?.unsure;
+  };
+  const current = held ?? focus;
+  const active = current && !barred(current) && read(current).rest?.state !== 'putOff' ? current : undefined;
+  const visible = changing?.question ?? (held && !ask ? undefined : active);
+  const needed = rows.some(q => isHis(standingOf(q, read(q))));
+  const show = (q: Question) => {
+    if (barred(q)) {
+      open({ kind: 'question', question: q });
+      return;
+    }
+    setEdit(undefined);
+    allow();
+    select(boxOf(q));
+  };
+
+  const { above, below, count } = usePlacement(rows, visible, held);
+  return { above, below, count, visible, held, given, quiet, dismiss, needed, changing, setEdit, ask, show, select };
+}
 function Card({ agentId, rows }: { agentId: string; rows: Question[] }) {
   const { colors, phone } = useScreen();
   const { height } = useWindowDimensions();
-  const message = useSyncExternalStore(watch.hear, () => watch.message(agentId));
-  const [edit, setEdit] = useState<Edit>();
-  const { held, quiet, given } = useLast(rows, message);
-  const { focus, select, allow } = useFocus(rows, agentId);
-  const read = useReach();
-  const active = held || (focus && read(focus).rest?.state === 'putOff') ? undefined : focus;
-  const changing = edit && !held ? edit : undefined;
-  const visible = changing?.question ?? active;
-  const rest = rows.filter(q => q !== visible && q !== held);
-  const needed = rows.some(q => isHis(standingOf(q, read(q))));
-  if (![visible, held, quiet, rows.length].some(Boolean)) return null;
+
+  const { above, below, count, visible, held, given, quiet, dismiss, needed, changing, setEdit, ask, show, select } =
+    useCard(agentId, rows);
+  if (!visible && !held && !quiet && !rows.length) return null;
   const limit = Math.max(360, height - (phone ? 334 : 270));
   return (
     <View
@@ -369,24 +479,31 @@ function Card({ agentId, rows }: { agentId: string; rows: Question[] }) {
       }}
     >
       <View style={{ maxHeight: limit, paddingHorizontal: 12, paddingVertical: 4 }}>
-        {held && given && <Pending question={held} given={given} undo={() => select(boxOf(held))} />}
-        {quiet && !changing && <Quiet question={quiet} change={prior => setEdit({ question: quiet, prior })} />}
+        <CompactRows rows={above} count={0} show={show} />
+        {held && given && !ask && (
+          <Pending
+            question={held}
+            given={given}
+            undo={() => (given.from ? setEdit({ question: held, prior: given.from }) : select(boxOf(held)))}
+          />
+        )}
+        {quiet && !changing && (
+          <Quiet question={quiet} dismiss={dismiss} change={prior => setEdit({ question: quiet, prior })} />
+        )}
         {visible && (
           <Expanded
             key={boxOf(visible)}
             question={visible}
+            pending={
+              held && given && ask ? (
+                <Pending question={held} given={given} undo={() => select(boxOf(held))} />
+              ) : undefined
+            }
             prior={changing?.prior}
             fold={() => (changing ? setEdit(undefined) : select(''))}
           />
         )}
-        <CompactRows
-          rows={rest}
-          show={q => {
-            setEdit(undefined);
-            allow();
-            select(boxOf(q));
-          }}
-        />
+        <CompactRows rows={below} count={count} show={show} />
       </View>
     </View>
   );

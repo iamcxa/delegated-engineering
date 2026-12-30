@@ -19,7 +19,8 @@ import {
 } from '../../shared/answer.ts';
 import type { Question, Step } from '../../shared/work.ts';
 import { whoOf } from './model.ts';
-import { isBack, reachIn, takenUp } from './reach.ts';
+import { watch } from './stopped.ts';
+import { awaitingReply, isBack, reachIn, takenUp, lateReply } from './reach.ts';
 import { useAway, useScreen } from './parts.tsx';
 
 // An option, his own words, or both.
@@ -157,6 +158,12 @@ type Press<Data> = {
 };
 // What he pressed, by its box, until it is known what became of it; and what is known not to have gone out, until
 // another one stands there. `standing`: the last one that stands there.
+export function replyPress(source: Pick<Crypto, 'getRandomValues'> | null = globalThis.crypto) {
+  const bytes = new Uint8Array(16);
+  if (source?.getRandomValues) source.getRandomValues(bytes);
+  else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
 export function usePresses<Shown, Data>(
   hosted: Data | undefined,
   standing: (data: Data, key: string) => string | undefined,
@@ -164,9 +171,7 @@ export function usePresses<Shown, Data>(
   const [going, setGoing] = useState<Record<string, Shown & Pressed>>({});
   const [lost, setLost] = useState<Record<string, string | undefined>>({});
   const follow = async (key: string, { send, look, take, back, linked }: Press<Data>) => {
-    const press = linked
-      ? Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
-      : String(Date.now()) + ' ' + Math.random();
+    const press = linked ? replyPress() : String(Date.now()) + ' ' + Math.random();
     const answered = await send(press).catch(() => undefined);
     let known = answered;
     if (!known) setGoing(before => ({ ...before, [key]: { ...before[key], unheard: true } }));
@@ -360,14 +365,18 @@ export function AnsweringProvider({
 
 export function useReach() {
   const { work } = useScreen();
-  const { isAtWork, of, pressedOf, resting } = useAnswering();
+  const { isAtWork, of, pressedOf, resting, historyOf, leftOf } = useAnswering();
   return (question: Question) => {
     const pressed = pressedOf(question);
     if (pressed)
       return { rest: undefined, given: pressed, reach: pressed.unheard ? ('unheard' as const) : ('taking' as const) };
     const given = of(question);
-    const activity = isAtWork(question);
-    return { rest: resting.of(question), given, activity, reach: reachIn(work, question, given, !!activity) };
+    const asking = given?.kind === 'ask';
+    const late = asking && lateReply(given, historyOf(question));
+    const activity = asking
+      ? !late && !!question.by && awaitingReply(watch.isRunning(question.by), leftOf(given.due))
+      : isAtWork(question);
+    return { rest: resting.of(question), given, activity, late, reach: reachIn(work, question, given, !!activity) };
   };
 }
 

@@ -548,6 +548,9 @@ test('only an agent question takes an ask or a change, and a simultaneous press 
   };
   const press = async (n: string, more = {}) =>
     (await call(giveAnswer, { ...input, ...more, press: n.repeat(32) })) as answers.Kept & { refused: boolean };
+  const other = await press('d', { to: 'other' });
+  assert.ok(other.refused);
+  assert.equal(other.drafts[boxOf(row)], input.answer.words);
   const by = row.by;
   row.by = null;
   assert.equal((await press('a')).refused, true);

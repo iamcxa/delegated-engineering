@@ -770,3 +770,88 @@ test('a legacy answer and future fields survive an ask, a second window and a re
   );
   restored.stop();
 });
+
+for (const end of ['gone', 'closed'] as const)
+  test('an ask is restored when ' + end, async t => {
+    const { answers } = await answersAt(t, async () => end);
+    await answers.give(target, { kind: 'ask', said: words });
+    t.mock.timers.tick(holdFor);
+    await settle(async () => (await stateOf(answers)) === end);
+    assert.equal((await answers.read()).drafts[k], words);
+  });
+
+for (const kind of ['ask', 'answer'] as const)
+  test('a stale second ' + kind + ' cannot repeat an outstanding round', async t => {
+    const { answers } = await recording(t);
+    const change = { choice: 'B', words, from: { choice: 'A', said: 'Red', words: null, at: at(-1) } };
+    const entry = { kind, said: 'Blue', ...(kind === 'answer' ? change : {}) };
+    await answers.give(target, entry);
+    t.mock.timers.tick(holdFor);
+    await settle(async () => (await stateOf(answers)) === 'sent');
+    const repeat = await answers.give(target, entry, () => true);
+    assert.ok(repeat.refused);
+    assert.equal(repeat.drafts[k], kind === 'ask' ? entry.said : words);
+    const different = kind === 'ask' ? { ...entry, said: words } : { ...entry, words: 'Two coats' };
+    assert.ok(!(await answers.give(target, different, () => true)).refused);
+  });
+test('an unsure ask does not bar an answer with the same words', async t => {
+  const { answers, path } = await recording(t);
+  await mkdir(join(path, '..'), { recursive: true });
+  const old = {
+    target,
+    key: target.key,
+    asked: target.asked,
+    kind: 'ask',
+    at: at(0),
+    due: 1,
+    state: 'sent',
+    unsure: true,
+    choice: null,
+    to: null,
+    said: words,
+  };
+  await writeFile(path, JSON.stringify({ version: 1, given: [old], drafts: {} }));
+  const press = (kind: 'ask' | 'answer') => answers.give(target, { kind, said: words }, () => true);
+  assert.ok((await press('ask')).refused);
+  assert.ok(!(await press('answer')).refused);
+});
+
+test('a queued delivery is not the next message written by the person', async () => {
+  const { wroteSince } = await import('../server/send-answer.ts');
+  const { send, sent } = paseoWith({ status: 'running' });
+  await send({ ...answer, kind: 'answer', press: 'abc' });
+  const id = (sent[0][2] as { messageId?: string }).messageId;
+  assert.ok(id);
+  const entries = [
+    { timestamp: at(3), item: { type: 'user_message', clientMessageId: id } },
+    { timestamp: at(4), item: { type: 'tool_call', clientMessageId: '' } },
+  ];
+  const timeline = { refetch: async () => ({ entries }) };
+  const since = () => wroteSince(timeline as never, Date.parse(at(2)));
+  assert.equal(await since(), false);
+  entries.push({ timestamp: at(5), item: { type: 'user_message', clientMessageId: 'new' } });
+  assert.equal(await since(), true);
+});
+
+test('a delivery behind tool calls stays, but an older receipt beyond two pages expires', async () => {
+  const { wroteSince } = await import('../server/send-answer.ts');
+  const recent = { timestamp: at(1), item: { type: 'user_message', clientMessageId: 'watch-one' } };
+  const tool = { timestamp: at(2), item: { type: 'tool_call' } };
+  for (const [count, expire] of [
+    [75, false],
+    [280, true],
+  ] as const) {
+    const entries = [recent, ...Array(count).fill(tool)];
+    let calls = 0;
+    const refetch = async ({ limit }: { limit: number }) => {
+      calls++;
+      const page = entries.splice(-limit);
+      return { entries: page, hasOlder: !!entries.length, startCursor: { seq: entries.length } };
+    };
+    assert.equal(await wroteSince({ refetch } as never, Date.parse(at(0))), expire);
+    assert.ok(calls <= 2);
+  }
+  for (const result of [{ error: 'not read' }, { entries: [{ timestamp: at(2), item: { type: 'user_message' } }] }]) {
+    assert.equal(await wroteSince({ refetch: async () => result } as never, Date.parse(at(0))), false);
+  }
+});

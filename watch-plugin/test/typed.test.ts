@@ -192,7 +192,10 @@ async function popUpOf(
   pressed?: reaches.Reach,
   lost = false,
 ) {
-  const work = workOf({ questions: [row], people: { [agent]: { name: null, seat: null } } });
+  const work = workOf({
+    questions: [row],
+    people: { [agent]: { name: null, seat: null }, other: { name: 'Other', seat: 'paint' } },
+  });
   const reach = pressed ?? reachIn(work, row, given);
   const nothing = () => null;
   const shared = {
@@ -224,7 +227,7 @@ async function popUpOf(
       IconButton: 'IconButton',
     },
     './writing.tsx': { OwnBox: 'OwnBox', NotSaved: nothing },
-    ...{ './options.tsx': { Options: nothing } },
+    ...{ './options.tsx': { Options: ({ chosen }: { chosen: string }) => chosen } },
     './grounds.tsx': { Asking: nothing, Background: nothing, Holds: nothing, QuestionQuiet: nothing },
     ...{ './earlier.tsx': { Earlier: nothing } },
     '../../shared/away.ts': away,
@@ -1306,4 +1309,37 @@ test('a failed preset stops showing on the page and progress row when the stop o
   ticket.state_since = at(1);
   ticket.by = 'other';
   assert.ok(!ask(row.said).failed);
+});
+
+test('a lost clarification can only be copied, a lost answer can be handed over', async () => {
+  const lost = sentHere('gone');
+  const shown = await popUpOf('WaitingView', question(), { ...lost, kind: 'ask' });
+  assert.ok(shown.includes('work-copy'));
+  assert.ok(!shown.includes('work-hand'));
+  assert.ok((await popUpOf('WaitingView', question(), { ...lost, kind: 'answer' })).includes('work-hand'));
+  const done = question({ waits: false, answer: { at: at(1), choice: 'A', by: agent, words: null } });
+  assert.ok(
+    (await popUpOf('AskedView', done, { ...lost, kind: 'answer', from: shapes.currentAnswer(done) })).includes(
+      'work-hand',
+    ),
+  );
+});
+test('the last correction is selected separately from the earlier board record', async () => {
+  const q = question({ answer: { at: at(1), by: agent, choice: 'A', words: null }, waits: false });
+  const changed = sentHere('sent', {
+    kind: 'answer',
+    choice: 'B',
+    from: shapes.currentAnswer(q),
+    linked: { answer: 'ok', at: at(4) },
+  });
+  const page = await popUpOf('AskedView', q, changed);
+  assert.ok(page.includes('B') && page.includes('boardStill'));
+});
+test('a reply press also works on hosts without Web Crypto', async () => {
+  const { replyPress } = (await compiled('answering.tsx', {
+    react: { createContext: () => ({}) },
+  })) as typeof import('../client/work/answering.tsx');
+  const ids = Array.from({ length: 10 }, () => replyPress(null));
+  assert.equal(new Set(ids).size, ids.length);
+  for (const id of ids) assert.match(id, /^[a-f0-9]{32}$/);
 });

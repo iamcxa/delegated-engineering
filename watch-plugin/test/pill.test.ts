@@ -223,7 +223,7 @@ test('the pill takes back the answer it counts down, not an older one to a quest
   const given = (minute: number, due: number) => ({ key: 'shed#Q1', asked: at(minute), at: at(minute), due });
   const [older, newer] = [given(1, 1000), given(9, 4000)];
   const back: object[] = [];
-  const held = [older, newer];
+  const held = [older, Object.assign(newer, { kind: 'answer' })];
   const current = question({ id: 'Q1', key: newer.key, asked: newer.asked });
   const reminder = { ...current, until: 8000, due: 3000 };
   let notice: string | undefined;

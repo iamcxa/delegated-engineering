@@ -1082,7 +1082,7 @@ test('an explicit ask stays on its row, is never told and calls again on its own
   };
   const shown = await rowsOf([row]);
   for (const given of [{ ...base, state: 'held' as const }, base, { ...base, linked: { at: at(2), answer: 'Red' } }]) {
-    const reach = reaches.reachOf(row, given, true);
+    const reach = reaches.reachOf(row, given, true, true);
     shown.become({ questions: [row] }, () => ({ given, reach }));
     const page = shown.page();
     assert.ok(page.includes(row.id));
@@ -1131,4 +1131,61 @@ test('two explicit buttons share the text but only the answer sends the picked l
     { words: 'Which lasts?', choice: 'A', change: undefined },
   ]);
   assert.ok(useSending({ ...row, by: null }, false).enter);
+  const prior = { at: at(0), choice: 'A', said: 'Red', words: null };
+  assert.equal(useSending(row, false, undefined, prior).enter, undefined);
+});
+
+test('a stopped clarification counts again, as does a later response to a previous round', async () => {
+  const ask: Given = {
+    key: row.key,
+    asked: row.asked,
+    kind: 'ask',
+    choice: null,
+    words: null,
+    to: null,
+    said: 'How much?',
+    at: at(2),
+    due: Date.parse(at(2)),
+    state: 'sent',
+  };
+  const stopped = reaches.reachOf(row, ask, true, false);
+  const shown = await rowsOf([row], everywhere, { given: ask, reach: stopped });
+  assert.ok(shown.asked().asks.has(row.key));
+  const reply = { ...ask, at: at(1), linked: { at: at(3), answer: 'One' } };
+  const later = reaches.lateReply(ask, [reply, ask]);
+  assert.equal(later, reply);
+  assert.equal(reaches.lateReply(ask, [{ ...reply, linked: { at: at(1), answer: 'Two' } }, ask]), undefined);
+  shown.become({ questions: [row] }, () => ({ given: ask, reach: 'back', late: later }));
+  assert.ok(shown.page().includes('agentReplied'));
+});
+test('a correction without a step makes no claim about work', async () => {
+  const { ChangeNote } = (await compiled('question-talk.tsx', {
+    'react/jsx-runtime': jsx,
+    './parts.tsx': { useScreen: () => ({ work: workOf(), say: (key: string) => key }) },
+    './model.ts': model,
+  })) as typeof import('../client/work/question-talk.tsx');
+  assert.equal(ChangeNote({ question: row, prior: { at: at(0), choice: 'A', said: 'Red', words: null } }), null);
+});
+
+test('an idle interval before a slow start never calls the person back', () => {
+  const ask: Given = {
+    kind: 'ask',
+    key: row.key,
+    asked: row.asked,
+    at: at(0),
+    due: 0,
+    said: 'Soon?',
+    to: null,
+    choice: null,
+    words: null,
+    state: 'sent',
+  };
+  for (const [running, elapsed, his] of [
+    [false, 3000, false],
+    [true, 12000, false],
+    [false, 12000, true],
+  ] as const) {
+    const reach = reaches.reachOf(row, ask, true, reaches.awaitingReply(running, -elapsed));
+    assert.equal(reaches.isHis(reaches.standingOf(row, { reach, given: ask, rest: undefined })), his);
+  }
 });

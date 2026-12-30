@@ -26,7 +26,7 @@ const given: answers.Given = {
   words: null,
 };
 
-async function onScreen() {
+async function onScreen(actions: Record<string, () => void> = {}, check = async () => true) {
   const hooks = paneHooks();
   const { begin, react } = hooks;
   let waits = [mine, child, other];
@@ -59,21 +59,30 @@ async function onScreen() {
     },
     'react-native': { View: 'View', useWindowDimensions: () => ({ height: 844 }) },
     '@getpaseo/plugin/client/ui': { ScrollView: 'Scroll' },
-    '@getpaseo/plugin/client': { useAgent: () => permission },
+    '@getpaseo/plugin/client': { useAgent: () => permission, useRpc: () => check },
+
+    './later.tsx': { RestCount: () => 'rest-count' },
     '../../shared/answer.ts': answers,
     './whose.ts': whose,
     './model.ts': model,
     './reach.ts': reach,
-    './waiting-list.tsx': { useRound: () => ({ waits, others: [] }) },
+    './waiting-list.tsx': { useWaitBit: () => () => [], useRound: () => ({ waits, others: [] }) },
     './answering.tsx': {
       useAnswering: () => answering,
-      useReach: () => (q: Question) => ({ given: of(q), reach: reach.reachOf(q, of(q), true) }),
+      useReach: () => (q: Question) => ({
+        rest: q.key === 'rest' ? { state: 'putOff' } : undefined,
+        given: of(q),
+        reach: reach.reachOf(q, of(q), true),
+      }),
     },
     './parts.tsx': {
-      useScreen: () => ({ work, say, phone: true, colors: {} }),
+      useScreen: () => ({ work, say, phone: true, colors: {}, open: () => {} }),
       his: {},
       Words: 'Words',
-      Press: 'Press',
+      Press: ({ testID, onPress, children }: { testID: string; onPress: () => void; children: unknown }) => {
+        actions[testID] = onPress;
+        return children;
+      },
     },
     './waiting.tsx': { useSending: () => ({ buttons: 'controls' }), Ask: () => 'input' },
     './stopped.ts': { watch: { message: () => message } },
@@ -102,7 +111,7 @@ test('the footer stays in the family, keeps the open question, and folds for per
   const page = draw();
   assert.ok(page.includes('Child') && !page.includes('Outside') && page.includes('input'));
   const next = draw({ waits: [child, mine] });
-  assert.ok(next.indexOf('Open') < next.indexOf('Child'));
+  assert.ok(next.indexOf('Open') > next.indexOf('Child'));
   assert.ok(!draw({ permission: true }).includes('input'));
   assert.ok(draw({ draft: 'Which one?' }).includes('input'));
   assert.deepEqual(draw({ waits: [other] }), []);
@@ -116,7 +125,64 @@ test('the last held answer becomes one quiet row until a new conversation messag
   const page = draw({ sent, waits: [child] });
   const receipt = sayIn(true)('youChose', { letter: given.choice ?? '' });
   assert.ok(page.includes(receipt) && page.includes('input'));
-  assert.ok(!draw({ message: at(5) }).includes(receipt));
   const reopen = await onScreen();
-  assert.deepEqual(reopen({ sent, waits: [] }), []);
+  assert.ok(reopen({ sent, waits: [] }).includes(receipt));
+  draw({ message: at(5) });
+  await Promise.resolve();
+  assert.ok(!draw().includes(receipt));
+});
+
+test('the quiet row goes when the page is opened and it shows the sent change before that', async () => {
+  const actions: Record<string, () => void> = {};
+  const draw = await onScreen(actions);
+  const sent = {
+    ...given,
+    state: 'sent' as const,
+    choice: 'B',
+    from: { choice: 'A', at: at(1), said: 'Red', words: null },
+    linked: { at: at(3), answer: 'Done' },
+  };
+  const receipt = sayIn(true)('youChose', { letter: 'B' });
+  const waits: Question[] = [];
+  assert.ok(draw({ sent, waits }).includes(receipt));
+  actions['watch-receipt']();
+  assert.deepEqual(draw({ sent, waits }), []);
+});
+test('a countdown cannot hide behind more questions', async () => {
+  const draw = await onScreen();
+  const waits = [mine, child, ...['first', 'second', 'rest'].map(key => question({ key }))];
+  assert.ok(draw({ waits }).includes('rest-count'));
+});
+test('unreachable and uncertain answers have no send control in chat', async () => {
+  for (const sent of [
+    { ...given, state: 'gone' as const },
+    { ...given, state: 'sent' as const, unsure: true as const },
+  ]) {
+    const draw = await onScreen();
+    assert.ok(!draw({ sent, waits: [mine] }).includes('controls'));
+  }
+});
+test('an ask counts down without taking the options away', async () => {
+  const draw = await onScreen();
+  const shown = draw({ sent: { ...given, kind: 'ask', choice: null } });
+  assert.ok(shown.includes('counting') && shown.includes('input'));
+});
+
+test('the conversation is read only once per later timestamp with a visible receipt', async () => {
+  let calls = 0;
+  const draw = await onScreen({}, async () => {
+    calls++;
+    throw new Error('offline');
+  });
+  const sent = { ...given, state: 'sent' as const };
+  draw({ message: at(3), waits: [] });
+  assert.equal(calls, 0);
+  draw({ sent, message: at(1) });
+  draw({ message: at(2) });
+  assert.equal(calls, 0);
+  draw({ message: at(4) });
+  draw();
+  draw({ message: at(3) });
+  assert.equal(calls, 1);
+  assert.ok(draw().includes(sayIn(true)('youChose', { letter: 'A' })));
 });

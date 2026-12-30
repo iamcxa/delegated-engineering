@@ -1,6 +1,6 @@
 // see docs/adr/0034-the-de-panel-asks-him-again-later.md
 import type { Rest } from '../../shared/resting.ts';
-import { sameWords, type Given } from '../../shared/answer.ts';
+import { settling, sameWords, type Given } from '../../shared/answer.ts';
 import { isAway, type Question, type Step, type Work } from '../../shared/work.ts';
 
 // Whether the record on the board is this answer: noted by the agent it was sent to, after it went out, with the option
@@ -28,7 +28,7 @@ export type Reach =
 export function reachOf(question: Question, given: Given | undefined, there: boolean, atWork = false): Reach {
   if (!given) return 'open';
   const { state, unsure } = given;
-  if (given.kind === 'ask') return askReach(given, there);
+  if (given.kind === 'ask') return askReach(given, there, atWork);
   if (given.from && given.linked && !question.answer) return 'back';
   const kept = state === 'closed' && question.waits && !question.answer;
   if (kept) return 'back';
@@ -99,8 +99,21 @@ export const takenUp = <Row extends { reach: Reach; given?: Given }>(
     ? asked[0]
     : undefined;
 
-function askReach({ state, linked, unsure }: Given, there: boolean): Reach {
+// The agent list may still say idle while the host starts the turn.
+export const awaitingReply = (running: boolean, left: number) => running || left > -settling;
+function askReach({ state, linked, unsure }: Given, there: boolean, running: boolean): Reach {
   if (state === 'held' || state === 'failed') return state;
   if (state === 'gone' || state === 'closed' || linked || unsure || !there) return 'back';
-  return state === 'sending' ? 'going' : 'asking';
+  return state === 'sending' ? 'going' : running ? 'asking' : 'back';
+}
+
+export function lateReply(last: Given, history: Given[]) {
+  if (last.kind !== 'ask' || last.linked || last.state !== 'sent') return;
+  return history.find(
+    row =>
+      row.kind === 'ask' &&
+      row.linked &&
+      Date.parse(row.at) < Date.parse(last.at) &&
+      Date.parse(row.linked.at) >= Date.parse(last.at),
+  );
 }

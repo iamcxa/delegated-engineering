@@ -36,9 +36,12 @@ function maySteer(agent: Agent) {
 }
 // A steer can replace a turn on other providers or drop a pending permission. Use the last refreshed snapshot.
 // `asker`: it is the one that asked, whoever he named. `stops`: its turn ends here, and it goes on from these words.
-export async function tell(agent: Agent, text: string, asker = false, stops = false) {
+export async function tell(agent: Agent, text: string, asker = false, stops = false, press?: string) {
   try {
-    await agent.send(text, { activeTurnBehavior: stops ? 'interrupt' : maySteer(agent) ? 'steer' : 'queue' });
+    await agent.send(text, {
+      ...(press && { messageId: 'watch-' + press.replaceAll(' ', '-') }),
+      activeTurnBehavior: stops ? 'interrupt' : maySteer(agent) ? 'steer' : 'queue',
+    });
   } catch (cause) {
     throw new Unsure(asker, cause);
   }
@@ -86,17 +89,49 @@ export const sendAnswer =
     const asker = await reached(paseo, question.by, target.workspace);
     const agent = asker ?? (await reached(paseo, answer.to));
     if (!agent) return 'gone';
-    if (answer.kind === 'ask' || answer.from) {
+    if (answer.kind === 'ask' || (answer.from && asker)) {
       return linkedAnswer(asker, question.by, target, answer, openQuestion, de);
     }
-    if (!(await openQuestion(target))) return 'closed';
-    if (!asker) {
-      await tell(agent, handOverText(target, answer));
-      return 'sent';
-    }
-    if (!had) await tell(asker, answerText(target.id, answer), true);
-    return 'asker';
+    const fresh = await openQuestion(target, !!answer.from);
+    if (!fresh || conflict(fresh, answer)) return 'closed';
+    return deliverAnswer(agent, target, answer, !!asker, had);
   };
+
+async function deliverAnswer(
+  agent: Agent,
+  target: AnswerTarget,
+  answer: Answer,
+  asker: boolean,
+  had: boolean,
+): ReturnType<Deliver> {
+  if (!asker) {
+    await tell(agent, handOverText(target, answer), false, false, answer.press);
+    return 'sent';
+  }
+  if (!had) await tell(agent, answerText(target.id, answer), true, false, answer.press);
+  return 'asker';
+}
+
+// A queued send can advance lastUserMessageAt well after the host accepted it.
+// Only consult message IDs on a later timestamp. No message text is used as a reply.
+export async function wroteSince(timeline: Agent['timeline'], since: number) {
+  const limit = 64;
+  const first = await timeline.refetch({ direction: 'tail', limit });
+  const result = onPage(first, since);
+  if (result !== undefined || !first.startCursor) return result ?? false;
+  const earlier = await timeline.refetch({ direction: 'before', cursor: first.startCursor, limit });
+  return onPage(earlier, since) ?? true;
+}
+function onPage(page: Awaited<ReturnType<Agent['timeline']['refetch']>>, since: number) {
+  if (page.error || page.staleCursor || !page.entries.length) return false;
+  for (const { item, timestamp } of [...page.entries].reverse()) {
+    if (Date.parse(timestamp) <= since) return false;
+    if (item.type !== 'user_message') continue;
+    if (!item.clientMessageId) return false;
+    if (!item.clientMessageId.startsWith('watch-')) return true;
+  }
+  return page.hasOlder ? undefined : false;
+}
 
 function conflict({ answer: board }: Question, { from }: Answer) {
   if (!board || !from || board.at === from.at) return false;
@@ -138,6 +173,6 @@ async function linkedAnswer(
     answer.press,
   );
   makeDrop(drop);
-  await tell(agent, text, true);
+  await tell(agent, text, true, false, answer.press);
   return 'asker';
 }

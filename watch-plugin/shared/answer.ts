@@ -118,6 +118,11 @@ export const lookAtWork = defineRpc({
   input: z.object({ sent: z.array(z.object({ agent: z.string(), since: z.number() })) }),
   output: z.object({ at: z.array(z.union([z.boolean(), z.literal('queued')])) }),
 });
+export const spokeAfter = defineRpc({
+  name: 'work.answer.spoke',
+  input: z.object({ agent: z.string(), since: z.number() }),
+  output: z.boolean(),
+});
 export const readAnswers = defineRpc({ name: 'work.answer.read', input: z.object({}), output: kept });
 
 // A reply explains the change. Only the board can confirm that it was recorded.

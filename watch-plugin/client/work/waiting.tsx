@@ -87,12 +87,12 @@ export function Unsent({ question, held }: { question: Question; held?: Given })
 
 // Nobody has his words, or the one that got them is gone: he can copy them or, while the question waits, name another
 // agent. Nothing goes out by itself.
-function Nobody({ question, given, text }: { question: Question; given: Given; text: string }) {
+export function Nobody({ question, given, text }: { question: Question; given: Given; text: string }) {
   const { say, work } = useScreen();
   const { give } = useAnswering();
   const goOn = useGoOn(question);
   const [handing, setHanding] = useState(false);
-  const people = question.waits ? Object.entries(work.boards.people) : [];
+  const people = given.kind !== 'ask' && (question.waits || given.from) ? Object.entries(work.boards.people) : [];
   const others = people.filter(([id, agent]) => id !== question.by && agent.seat);
   const words = given.choice === null ? given.said : (given.words ?? '');
   const hand = handing && others.length > 0;
@@ -141,7 +141,7 @@ function Nobody({ question, given, text }: { question: Question; given: Given; t
                   word={say(what, { name, letter: given.choice ?? '' })}
                   short={say(given.choice ? 'sendLetter' : 'sendOwn', { letter: given.choice ?? '' })}
                   onPress={() => {
-                    give(question, { choice: given.choice, words }, id);
+                    give(question, { choice: given.choice, words, change: given.from?.at }, id);
                     goOn();
                   }}
                 />
@@ -339,7 +339,7 @@ export function useSending(question: Question, shut: boolean, after?: () => void
     if (prior && !off) return say(choice ? 'instead' : 'replaceWords', { letter: chosen });
     if (both && !choice) return say('asAnswer');
   })();
-  const disabled = shut || !!off;
+  const disabled = shut || !!off || (!!prior && !!choice && choice === prior.choice);
   const button = (
     <IconButton
       act="send"

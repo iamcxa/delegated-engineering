@@ -45,7 +45,7 @@ const idOf = (given: Given) => idIn(boxOf(given), given);
 const restId = ({ question, rest }: ReturnType<typeof useRound>['putting'][number]) =>
   `later ${boxOf(question)} ${rest.until} ${rest.due}`;
 // The same rows as the pane, including the conversation he has open.
-function useWaits() {
+function useWaits(footer: boolean) {
   const { say } = useScreen();
   const round = useRound();
   const { asks } = useAsked();
@@ -69,7 +69,7 @@ function useWaits() {
   );
   const [taking] = here.flatMap(row =>
     held
-      .filter(given => !given.kind && boxOf(given) === boxOf(row))
+      .filter(given => (!footer || !given.kind) && boxOf(given) === boxOf(row))
       .map(given => ({ id: row.id, action: idOf(given) })),
   );
   const needs = all.his.flatMap(piece => {
@@ -164,10 +164,10 @@ function Does({ left, children }: { left: number; children: ReactNode }) {
   );
 }
 type Named = { setAttribute?: (name: string, value: string) => void };
-function Face() {
+function Face({ footer }: { footer: boolean }) {
   const { colors, phone, say } = useScreen();
   const { width } = useWindowDimensions();
-  const { waits, needs } = useWaits();
+  const { waits, needs } = useWaits(footer);
   const press = usePress();
   const leftOf = useLeft();
   const { mine, others } = waits.questions;
@@ -311,7 +311,7 @@ function Loaded({
   return (
     <Held screen={screen} hostId={host.id} openAgent={openAgent} stacked={stacked} scrolled={scrolled} over={still}>
       {(client as Newer).addChatFooterItem && <ForCard agentId={agentId} />}
-      <Face />
+      <Face footer={!!(client as Newer).addChatFooterItem} />
     </Held>
   );
 }

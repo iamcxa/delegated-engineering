@@ -6,13 +6,15 @@ import { IconButton } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
 import { clock, stepAt } from './model.ts';
 import { Words, softGround, useScreen } from './parts.tsx';
+import { awaitingReply } from './reach.ts';
 import { watch } from './stopped.ts';
 import { ChatButton } from './who.tsx';
 
 export function ChangeNote({ question, prior }: { question: Question; prior: Prior }) {
   const { say, work } = useScreen();
   const found = stepAt(work, question.board, question.ticket);
-  const began = found && Date.parse(found.step.updated) > Date.parse(prior.at);
+  if (!found) return null;
+  const began = Date.parse(found.step.updated) > Date.parse(prior.at);
   return (
     <Words as="note" tone="soft" style={{ marginVertical: 8 }}>
       {began
@@ -41,8 +43,9 @@ export function ChangeButton({ question, change }: { question: Question; change?
 }
 
 type Round = { question: Question; row: Given; compact?: boolean };
-function Explanation({ question: { by }, row: { linked, due, from, choice, at }, compact }: Round) {
-  const { say, conversation, work } = useScreen();
+function Explanation({ question: { by }, row: { linked, from, choice, due }, compact }: Round) {
+  const { leftOf } = useAnswering();
+  const { say, conversation } = useScreen();
   if (linked)
     return (
       <>
@@ -52,8 +55,7 @@ function Explanation({ question: { by }, row: { linked, due, from, choice, at },
         <Words lines={compact ? 3 : undefined}>{linked.answer}</Words>
       </>
     );
-  const updated = by && Date.parse(watch.message(by) ?? '') >= Date.parse(at);
-  const stopped = by && (updated || Date.parse(work.at) > due) && !watch.isRunning(by);
+  const stopped = by && !awaitingReply(watch.isRunning(by), leftOf(due));
   if (!stopped)
     return (
       <Words tone="muted" as="note">
@@ -66,9 +68,11 @@ function Explanation({ question: { by }, row: { linked, due, from, choice, at },
         {say('noLinkedReply')}
       </Words>
       {by === conversation ? (
-        <Words as="note" tone="soft">
-          {say('thisChat')}
-        </Words>
+        !compact && (
+          <Words as="note" tone="soft">
+            {say('thisChat')}
+          </Words>
+        )
       ) : (
         <ChatButton testID="watch-open-chat" by={by} word={say('goToShort')} />
       )}

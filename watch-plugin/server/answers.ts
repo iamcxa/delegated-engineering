@@ -285,6 +285,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
       if (end === 'asker') Object.assign(row, { to: null, unsure: unsure ?? (had ? had.unsure : undefined) });
       else if (unsure) row.unsure = unsure;
       if (end === 'failed') this.lost(file, row);
+      if (row.kind === 'ask' && ['gone', 'closed'].includes(end)) this.restore(file, row);
     });
   }
 
@@ -339,16 +340,19 @@ export class Answers extends Kept<AnswerTarget> {
   }
 
   private pane: string;
+  private linked(row: Entry<AnswerTarget>) {
+    const { project, agent, drop } = row.target;
+    if (project && agent && drop && row.press)
+      return collectReply(this.pane, { press: row.press, state: row.state, target: { project, agent, drop } });
+  }
+
   override async read(): Promise<Shown> {
     const kept = await super.read();
     const history = this.file.given.map(row => {
       const shown = given.parse(row);
       delete shown.linked;
-      const { project, agent, drop } = row.target;
-      if (project && agent && drop && row.press) {
-        const reply = collectReply(this.pane, { press: row.press, state: row.state, target: { project, agent, drop } });
-        if (reply) shown.linked = reply;
-      }
+      const reply = this.linked(row);
+      if (reply) shown.linked = reply;
       return shown;
     });
     const latest = new Map(history.map(row => [boxOf(row), row]));
@@ -364,8 +368,26 @@ export class Answers extends Kept<AnswerTarget> {
   async give(...[target, answer, again, { press, still = () => true } = {}]: Parameters<Kept<AnswerTarget>['give']>) {
     const { said, choice = null } = answer;
     const isUnknown = (row: Entry<AnswerTarget>) =>
-      row.unsure && row.key === target.key && row.asked === target.asked && row.choice === null;
+      row.unsure &&
+      (row.kind === 'ask') === (answer.kind === 'ask') &&
+      row.key === target.key &&
+      row.asked === target.asked &&
+      row.choice === null;
     const known = () => choice !== null || !this.file.given.some(row => isUnknown(row) && sameWords(row.said, said));
-    return super.give(target, answer, again, { press, still: () => still() && known() });
+    const repeated = () =>
+      (answer.kind === 'ask' || !!answer.from) &&
+      this.file.given.some(
+        row =>
+          boxOf(row) === boxOf(target) &&
+          row.state === 'sent' &&
+          !row.unsure &&
+          row.kind === answer.kind &&
+          row.from?.at === answer.from?.at &&
+          row.choice === choice &&
+          sameWords(row.said, said) &&
+          sameWords(row.words, answer.words ?? null) &&
+          !this.linked(row),
+      );
+    return super.give(target, answer, again, { press, still: () => still() && known() && !repeated() });
   }
 }

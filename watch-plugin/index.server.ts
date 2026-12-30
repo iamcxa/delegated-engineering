@@ -10,8 +10,9 @@ import { DeTool } from './server/de.ts';
 import { homedir } from 'node:os';
 import { dropFor } from './server/replies.ts';
 import { Answers } from './server/answers.ts';
-import { isAtWork, mayFollow, sendAnswer } from './server/send-answer.ts';
+import { wroteSince, isAtWork, mayFollow, sendAnswer } from './server/send-answer.ts';
 import {
+  spokeAfter,
   currentAnswer,
   boxOf,
   draftAnswer,
@@ -20,6 +21,7 @@ import {
   lookForAnswer,
   readAnswers,
   takeAnswerBack,
+  type Given,
   type PressedOn,
 } from './shared/answer.ts';
 import { WorkCommand, answerTo, forScreen } from './server/work.ts';
@@ -47,6 +49,21 @@ import { pictureRead } from './shared/picture.ts';
 import { pictureOf, withPictures } from './server/pictures.ts';
 import { askedOf } from './server/asked.ts';
 import { askedRead } from './shared/asked.ts';
+
+function validPress(input: PressedOn, waits: boolean, previous?: string) {
+  if (input.kind === 'ask') return !input.change && waits && !('choice' in input.answer);
+  return input.kind === 'answer' && !!previous && previous === input.change;
+}
+function handingOver(last: Given | undefined, answer: Pick<Given, 'choice' | 'words' | 'said'>, change?: string) {
+  return (
+    !!change &&
+    last?.state === 'gone' &&
+    last.from?.at === change &&
+    last.choice === answer.choice &&
+    last.said === answer.said &&
+    last.words === answer.words
+  );
+}
 
 export default function contribute(server: PluginServerContext) {
   const pane = join(homedir(), '.local', 'state', 'delegated-engineering', 'pane');
@@ -90,6 +107,7 @@ export default function contribute(server: PluginServerContext) {
     keptAnswers ??= new Answers(path, deliver, Date.now, target => rests.answered(target));
     return keptAnswers;
   };
+  server.handle(spokeAfter, ({ agent, since }, { paseo }) => wroteSince(paseo.agents.ref(agent).timeline, since));
   server.handle(readAnswers, (_, context) => answers(context).read());
   server.handle(lookAtWork, async ({ sent }, { paseo }) => ({
     at: await Promise.all(sent.map(({ agent, since }) => isAtWork(paseo, agent, since).catch(() => false))),
@@ -105,6 +123,8 @@ export default function contribute(server: PluginServerContext) {
   };
   server.handle(giveAnswer, async (input, context) => {
     const { press } = input;
+    if (input.kind === 'ask' && input.to !== null)
+      return answers(context).look(press, { ...input, choice: null, words: null, said: input.answer.words ?? '' });
     const still = answers(context).asItStood(input);
     const { question, target, answer, boards, project } = await pressedOn(input, context);
     const store = answers(context);
@@ -112,11 +132,9 @@ export default function contribute(server: PluginServerContext) {
     const last = (await store.read()).given.find(row => boxOf(row) === boxOf(question));
     if (kind === 'ask' || change) {
       const from = change ? currentAnswer(question, last) : undefined;
-      const valid =
-        kind === 'ask'
-          ? !change && question.waits && !answer.choice
-          : kind === 'answer' && !!from && from.at === change;
-      if (!question.by || input.to || !/^[0-9a-f]{32}$/.test(press) || !valid) {
+      const valid = validPress(input, question.waits, from?.at);
+      const hand = handingOver(last, answer, change);
+      if (!question.by || (input.to && !hand) || !/^[0-9a-f]{32}$/.test(press) || !valid) {
         return store.look(press, { ...answer, ...target, kind });
       }
       return store.give(

@@ -219,7 +219,8 @@ function useReachBit() {
     if (reach === 'asking') return say('waitingReply');
     return false;
   };
-  return ({ reach, given, activity }: ReturnType<ReturnType<typeof useReach>>): Bit => {
+  return ({ reach, given, activity, late }: ReturnType<ReturnType<typeof useReach>>): Bit => {
+    if (late) return { text: say('agentReplied'), tone: 'his' };
     const clarification = asked(given, reach);
     if (clarification) return clarification;
     if (reach === 'back') return { text: say('stillWaits'), tone: 'his' };

@@ -20,7 +20,7 @@ import { QuestionRow } from './rows.tsx';
 import { Section } from './section.tsx';
 import { useKept } from './stack.tsx';
 import { useAsker, useMissedBit, useWaitBit } from './waiting-list.tsx';
-import { NotKnown, Unsent, Unsure, asPop } from './waiting.tsx';
+import { Nobody, NotKnown, Unsent, Unsure, asPop } from './waiting.tsx';
 import { isGone, type Turn } from './whose.ts';
 import type { Word } from './words.ts';
 
@@ -152,6 +152,28 @@ export function TakenView({ question }: { question: Question }) {
 }
 
 const neverOut: Given['state'][] = ['closed', 'gone', 'failed'];
+function Chosen({ question }: { question: Question }) {
+  const { say } = useScreen();
+  const { given, reach } = useReach()(question);
+  const { answer } = question;
+  const replacement = given?.from && given.state === 'sent' && !given.unsure ? given : undefined;
+  return (
+    <>
+      <OwnWords question={question} />
+      {given?.from && given.state === 'gone' ? (
+        <Nobody question={question} given={given} text={say('nobody')} />
+      ) : (
+        <Unsent question={question} held={given && neverOut.includes(given.state) ? given : undefined} />
+      )}
+      {replacement && reach === 'otherwise' && (
+        <Words tone="soft" as="note">
+          {say('boardStill', { answer: answer?.choice ?? answer?.words ?? '' })}
+        </Words>
+      )}
+      <Options question={question} chosen={replacement ? replacement.choice : (answer?.choice ?? null)} />
+    </>
+  );
+}
 // A question that does not wait for him: as he was asked it, and what he answered, if anything.
 export function AskedView({
   question,
@@ -165,7 +187,6 @@ export function AskedView({
   among?: AskedOf;
 }) {
   const { open, say, work } = useScreen();
-  const { given } = useReach()(question);
   const beside = useAmong(question, turn, among);
   const { answer, by, title, id } = question;
   // The records may hold an answer that this read did not bring.
@@ -201,10 +222,7 @@ export function AskedView({
             {say(never ? 'endedUnanswered' : 'waitsNoMore')}
           </Words>
         )}
-        <OwnWords question={question} />
-        {given?.from && given.state === 'gone' && <Words tone="danger">{say('nobody')}</Words>}
-        <Unsent question={question} held={given && neverOut.includes(given.state) ? given : undefined} />
-        <Options question={question} chosen={answer?.choice ?? null} />
+        <Chosen question={question} />
       </Section>
       <QuestionTalk question={question} />
       <Background question={question} />
