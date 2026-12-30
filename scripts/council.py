@@ -23,21 +23,23 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Iterator, Literal, Optional, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from workflow_check import frontmatter  # noqa: E402  (one reader for every page and card; no YAML library)
+from workflow_check import FrontmatterValue, frontmatter  # noqa: E402  (one reader for every page and card; no YAML library)
 
 PLUGIN = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN / "bin"))
-from de_dispatch import Models, PROVIDERS, effective_level  # noqa: E402
-from de_pages import project_cost  # noqa: E402
+from de_dispatch import Level, Models, PROVIDERS, Seat, effective_level  # noqa: E402
+from de_pages import Cost, project_cost  # noqa: E402
 
 TABLE = PLUGIN / "MODELS.md"
-CLASS_LEVEL = {"simple": "simple", "complex": "complex"}
+CouncilClass = Literal["simple", "complex"]
+CLASS_LEVEL: dict[CouncilClass, Level] = {"simple": "simple", "complex": "complex"}
 
 
 # see docs/adr/0005-per-project-cost-level.md
-def seated(kind, cost="standard"):
+def seated(kind: CouncilClass, cost: Cost = "standard") -> list[Seat]:
     models = Models(TABLE)
     return [models.resolve(CLASS_LEVEL[kind], family, "council", cost=cost) for family in PROVIDERS]
 
@@ -54,11 +56,11 @@ ANSWER = re.compile(rf"^(?:his[ \t]+{ITEM}[ \t]*:[ \t]*([A-Z])|([A-Z]))\b[ \t]*(
 OPTION = re.compile(r"^[ \t]*[-*][ \t]+(?:\*\*)?([A-Z])[.)]", re.M)
 
 
-def fields(text):
+def fields(text: str) -> dict[str, FrontmatterValue]:
     return frontmatter(text) or {}
 
 
-def classify(text):
+def classify(text: str) -> Optional[CouncilClass]:
     """`complex` when any holds: a risk surface or an ADR in force is touched; two or more places; hard to undo;
     three or more options. `simple` otherwise. None when a field is missing or unreadable."""
     f = fields(text)
@@ -67,7 +69,7 @@ def classify(text):
     risk = {"true": "yes", "false": "no"}.get(risk, risk)
     if risk not in ("yes", "no") or undo not in ("easy", "hard"):
         return None
-    if any(isinstance(n, bool) or not isinstance(n, int) for n in (places, options)) or places < 1 or options < 2:
+    if type(places) is not int or type(options) is not int or places < 1 or options < 2:
         return None
     return "complex" if risk == "yes" or places >= 2 or undo == "hard" or options >= 3 else "simple"
 
@@ -76,7 +78,7 @@ def classify(text):
 FENCE = r"^[ \t]*((`|~)\2{2,}).*?^[ \t]*\1\2*[ \t]*$"
 
 
-def section(text, name, fences=False):
+def section(text: str, name: str, fences: bool = False) -> str:
     """A section's text; headings inside a fenced block never count. With `fences`, the fenced blocks are kept."""
     if not fences:
         match = re.search(rf"^## {name}\n(.*?)(?=^## |\Z)", unfenced(text), re.S | re.M)
@@ -86,11 +88,11 @@ def section(text, name, fences=False):
     return text[match.start(1):match.end(1)] if match else ""
 
 
-def unfenced(text):
+def unfenced(text: str) -> str:
     return re.sub(FENCE, "", text, flags=re.S | re.M)
 
 
-def tally(text, cost="standard"):
+def tally(text: str, cost: Cost = "standard") -> tuple[Optional[str], str]:
     """(result, why it cannot be read). Each member answers an option of the card, or `his <item>: <option>`, the
     option it would recommend to him. An `out — <why>` seat does not vote; its replacement may vote instead.
     Votes must come from at least two model families. Any `his` hands the question to him with the
@@ -102,9 +104,10 @@ def tally(text, cost="standard"):
         sitting = seated(kind, cost)
     except ValueError as error:
         return None, str(error)
-    options = set(OPTION.findall(section(text, "Question")))
+    options = set(cast(list[str], OPTION.findall(section(text, "Question"))))
     want = {model: (family, reasoning) for family, model, reasoning in sitting}
-    answers, key_seat = [], None
+    answers: list[tuple[str, str, str, str]] = []
+    key_seat: Optional[tuple[str, Optional[str], Optional[str], str]] = None
     for line in section(text, "Members").splitlines():
         if not BULLET.match(line):
             continue
@@ -120,13 +123,13 @@ def tally(text, cost="standard"):
         member = MEMBER.fullmatch(line)
         if not member:
             return None, f"invalid ## Members line: {line.strip()}"
-        answers.append(member.groups(default=""))
+        answers.append(cast(tuple[str, str, str, str], member.groups(default="")))
     if sorted(m for m, _, replaced, _ in answers if not replaced) != sorted(want):
         return None, f"the members must be exactly {', '.join(sorted(want))}, once each"
     unfilled = {model for model, _, replaced, answer in answers if not replaced and OUT.match(answer)}
     used = set(want)
     if any(replaced for _, _, replaced, _ in answers):
-        other = "complex" if kind == "simple" else "simple"
+        other: CouncilClass = "complex" if kind == "simple" else "simple"
         level = effective_level(CLASS_LEVEL[other], "council", cost)
         try:
             alternates = {model: (family, reasoning) for family, model, reasoning in seated(other, cost)}
@@ -172,6 +175,7 @@ def tally(text, cost="standard"):
     if len(voting_families) < 2:
         return None, "a council needs votes from at least two model families"
     best = max(sorted(set(choices)), key=choices.count)
+    verdict: Literal["his", "ruled"]
     if his:
         verdict, detail = "his", "; ".join(his)
     elif choices.count(best) >= 2:
@@ -182,14 +186,14 @@ def tally(text, cost="standard"):
         detail = ("the two members chose different options" if len(choices) == 2
                   else "the three members chose three different options")
     if key_seat:
-        agent_type, item, option, reason = key_seat
+        agent_type, item, key_option, reason = key_seat
         note = ""
-        if option is None:
+        if key_option is None:
             note = f"key seat {agent_type} is out — {reason}"
         elif item:
-            verdict, note = "his", f"key seat {agent_type} names PROTOCOL {item} and answers {option} — {reason}"
-        elif option != best:
-            verdict, note = "his", f"key seat {agent_type} answers {option} — {reason}"
+            verdict, note = "his", f"key seat {agent_type} names PROTOCOL {item} and answers {key_option} — {reason}"
+        elif key_option != best:
+            verdict, note = "his", f"key seat {agent_type} answers {key_option} — {reason}"
         if note:
             detail = f"{detail}; {note}" if detail else note
     return f"{verdict} {best}" + (f": {detail}" if detail else ""), ""
@@ -198,14 +202,14 @@ def tally(text, cost="standard"):
 PREMISE = re.compile(r"^[ \t]*((`|~)\2{2,})[ \t]*premise[ \t]*\n(.*?)^[ \t]*\1\2*[ \t]*$", re.S | re.M)
 
 
-def project_root(card):
+def project_root(card: Path) -> Path:
     root = card.resolve().parent
     while root != root.parent and not (root / "docs/council/README.md").is_file():
         root = root.parent
     return root
 
 
-def premises(text):
+def premises(text: str) -> Optional[list[tuple[str, str]]]:
     """(command, output) per `premise` block: its first line is `$ <command>`, the rest what it printed."""
     found = []
     for match in PREMISE.finditer(section(text, "Premises tried", fences=True)):
@@ -216,12 +220,12 @@ def premises(text):
     return found
 
 
-def printed(output):
+def printed(output: bytes) -> bytes:
     """A fenced block cannot hold a final newline, so only those are ignored; every other byte must match."""
     return output.rstrip(b"\n")
 
 
-def facts(card):
+def facts(card: Path) -> Optional[tuple[str, int]]:
     """Runs every premise again; returns (the `## Facts` body, how many contradicted), or None when unreadable."""
     text = card.read_bytes().decode()  # not read_text: it would turn a recorded CRLF into LF
     found = premises(text)
@@ -243,7 +247,7 @@ def facts(card):
     return "\n".join(lines) + "\n", contradicted
 
 
-def write_facts(card, body):
+def write_facts(card: Path, body: str) -> None:
     text = card.read_text()
     masked = re.sub(FENCE, lambda block: re.sub(r"[^\n]", " ", block.group(0)), text, flags=re.S | re.M)
     match = re.search(r"^## Facts\n(.*?)(?=^## |\Z)", masked, re.S | re.M)
@@ -254,7 +258,7 @@ def write_facts(card, body):
     card.write_text(text)
 
 
-def progress_files(root):
+def progress_files(root: Path) -> Iterator[tuple[str, Path]]:
     """The Progress plugin's record of each worktree of this repository: one folder per worktree, named for the
     worktree's real path (`<name>-<first 8 of its sha1>`) under ~/.local/state/paseo-progress."""
     listed = subprocess.run(["git", "-C", str(root), "worktree", "list", "--porcelain"], capture_output=True, text=True)
@@ -265,7 +269,7 @@ def progress_files(root):
         yield Path(real).name, Path.home() / ".local/state/paseo-progress" / folder / "progress.jsonl"
 
 
-def answered(root):
+def answered(root: Path) -> str:
     """Every question he answered in Progress in this repository, in his words, none selected out."""
     lines = []
     for name, path in progress_files(root):
@@ -273,15 +277,16 @@ def answered(root):
             raw = path.read_text().splitlines()
         except OSError:
             continue
-        events = []
+        events: list[dict[str, object]] = []
         for line in raw:
             try:
-                event = json.loads(line)
+                decoded: object = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(event, dict):
-                events.append(event)
-        asked, answers = {}, {}
+            if isinstance(decoded, dict):
+                events.append(cast(dict[str, object], decoded))
+        asked: dict[tuple[Optional[str], str], dict[str, object]] = {}
+        answers: dict[tuple[Optional[str], str], tuple[dict[str, object], dict[str, object]]] = {}
         for event in events:  # in order, so an answer pairs with the wording it was given to
             ws, qid = event.get("ws"), event.get("id")
             if not isinstance(qid, str):
@@ -298,15 +303,16 @@ def answered(root):
                 answers[key] = (event, dict(asked.get(known, {})))
         for (_, qid), (answer, ask) in answers.items():
             choice = str(answer.get("choice", ""))
-            options = ask.get("options") if isinstance(ask.get("options"), list) else []
-            option = next((o for o in options if isinstance(o, dict) and o.get("letter") == choice), None)
+            options = cast(list[object], value) if isinstance(value := ask.get("options"), list) else []
+            option = cast(Optional[dict[str, object]],
+                          next((o for o in options if isinstance(o, dict) and o.get("letter") == choice), None))
             picked = f"{choice} ({option.get('label')}: {option.get('consequence')})" if option else choice
             words = f' His words: "{answer["words"]}"' if answer.get("words") else ""
             lines.append(f"- {name} {qid} {ask.get('title', '')}: {ask.get('question', '')} He chose {picked}.{words}")
     return "\n".join(lines) or "(no answered question found)"
 
 
-def brief(card):
+def brief(card: Path) -> Optional[str]:
     """The one prompt a member answers from, so it needs no file, command or tool."""
     text = card.read_text()
     question = section(text, "Question", fences=True).strip()
@@ -330,7 +336,7 @@ def brief(card):
     return "\n\n".join(parts) + "\n"
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
     if argv[1:] == ["guard"]:  # hooks loaded from an older version still call this; exit 2 would refuse their call
         return 0
     if len(argv) != 3 or argv[1] not in ("classify", "tally", "brief", "facts"):
@@ -342,13 +348,13 @@ def main(argv):
         print(f"cannot read {argv[2]}: {error}")
         return 2
     if argv[1] == "facts":
-        result = facts(Path(argv[2]))
-        if result is None:
+        fact_result = facts(Path(argv[2]))
+        if fact_result is None:
             print("the card has no `## Question`, or a `premise` block does not start with `$ <command>`")
             return 2
-        write_facts(Path(argv[2]), result[0])
-        print(result[0].splitlines()[-1])
-        return 1 if result[1] else 0
+        write_facts(Path(argv[2]), fact_result[0])
+        print(fact_result[0].splitlines()[-1])
+        return 1 if fact_result[1] else 0
     if argv[1] == "brief":
         prompt = brief(Path(argv[2]))
         if prompt is None:

@@ -4,7 +4,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Literal, Optional, TypedDict, cast
+from typing import Literal, Optional, TypedDict, Union, cast
 
 from de_pages import Cost, project_cost
 from de_spacedock import binary as spacedock_binary
@@ -18,7 +18,7 @@ LEVELS: tuple[Level, ...] = ('simple', 'medium', 'complex')
 PROVIDERS: dict[Family, str] = {'claude': 'claude', 'codex': 'codex', 'gemini': 'antigravity'}
 
 
-class DispatchOptions(argparse.Namespace):
+class DispatchOptions:
     task: Optional[str]
     project: Optional[Path]
     small_fix: bool
@@ -32,13 +32,14 @@ class DispatchOptions(argparse.Namespace):
     reasoning: Optional[str]
 
 
-DispatchSettings = TypedDict(
-    'DispatchSettings', {'thinkingOptionId': Optional[str], 'modeId': str}, total=False)
+DispatchSettings = TypedDict('DispatchSettings', {'modeId': str})
+DispatchSettingsWithReasoning = TypedDict(
+    'DispatchSettingsWithReasoning', {'thinkingOptionId': str, 'modeId': str})
 
 
 class _DispatchResult(TypedDict):
     provider: str
-    settings: DispatchSettings
+    settings: Union[DispatchSettings, DispatchSettingsWithReasoning]
 
 
 class DispatchResult(_DispatchResult, total=False):
@@ -200,9 +201,9 @@ def command(plugin_root: Path, args: list[str]) -> int:
     provider, model, reasoning = models.resolve(
         options.level, options.family, options.role, cost=cost, small_fix=options.small_fix,
         loose=options.loose, model=options.model, reasoning=options.reasoning, special=options.special)
-    output: DispatchResult = {'provider': f'{provider}/{model}', 'settings': {'thinkingOptionId': reasoning, 'modeId': 'auto'}}
-    if reasoning is None:
-        del output['settings']['thinkingOptionId']
+    settings = (DispatchSettings(modeId='auto') if reasoning is None
+                else DispatchSettingsWithReasoning(thinkingOptionId=reasoning, modeId='auto'))
+    output: DispatchResult = {'provider': f'{provider}/{model}', 'settings': settings}
     if worker:
         state_project = workflow_root(project)
         for name in ('dev', 'review', 'plan'):

@@ -50,7 +50,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha }}
-      - name: Type-check the dispatch modules
+      - name: Type-check the Python files listed in mypy.ini
         if: github.event_name == 'pull_request'
         run: |
           python3 -m venv "$RUNNER_TEMP/mypy"
