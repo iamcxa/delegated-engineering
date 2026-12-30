@@ -73,6 +73,9 @@ export default function contribute(client: PluginClientContext) {
     const canvas = light ? colors.surface2 : colors.surface0;
     const groupGround = light ? colors.surface0 : colors.surface1;
     const cardGround = light ? colors.surface1 : colors.surface2;
+    const softAction = /^#[0-9a-f]{6}$/i.test(colors.foreground)
+      ? colors.foreground + '12'
+      : groupGround === cardGround ? canvas : groupGround;
     const wait = '#bc815f';
     const waitInk = light ? '#8a5231' : '#cf9674';
     const body = { color: colors.foreground, fontSize: 14, lineHeight: 21 } as const;
@@ -151,7 +154,7 @@ export default function contribute(client: PluginClientContext) {
             <View style={{ alignItems: 'center', maxWidth: 128 }}>
               <Text style={[body, {
                 paddingHorizontal: 12, lineHeight: compact ? 44 : 32, borderRadius: 8,
-                backgroundColor: filled ? wait : unverified ? 'transparent' : groupGround,
+                backgroundColor: filled ? wait : unverified ? 'transparent' : softAction,
                 color: filled ? '#1b1410' : unverified ? mutedOn(cardGround) : colors.foreground,
               }]}>{'↗ ' + label}</Text>
               {unverified && <Text style={small}>還沒試過能不能開</Text>}
