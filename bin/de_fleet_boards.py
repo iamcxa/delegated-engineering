@@ -219,14 +219,20 @@ def answer_in(event):
     return {"at": event["ts"], **{key: event.get(key) for key in ("choice", "words", "by")}}
 
 
+def receipt(answer, since):
+    return {**answer, "since": since} if answer and since else None
+
+
 class Told:
     """What a board's events tell: its runs, oldest first, and all its questions by ID, each with the run it was asked in.
 
     `lost`: the questions of this run whose own line could not be used -> what is wrong with it. `closed`: those that were
-    answered or taken back while no line that asks them is there -> the answer, or None."""
+    answered or taken back while no line that asks them is there -> the answer, or None. A number may be given again, so an
+    answer says since when its question can have been asked (`since`); one without that is not kept. `freed`: when a
+    number was given back in this run."""
 
     def __init__(self):
-        self.runs, self.questions, self.lost, self.closed = [], {}, {}, {}
+        self.runs, self.questions, self.lost, self.closed, self.freed = [], {}, {}, {}, {}
 
     def lose(self, asked, why):
         if self.runs and self.questions.get(asked, {}).get("run") is not self.runs[-1]:
@@ -239,15 +245,17 @@ class Told:
         kind, asked = event["type"], event.get("id")
         if kind == "run.start":
             self.lost.clear()
+            self.freed.clear()
         elif kind in ("question.ask", "question.answer", "question.remove"):
             self.lost.pop(asked, None)
             known = self.questions.get(asked)
             if kind == "question.ask":
                 self.closed.pop(asked, None)
             elif kind == "question.remove":
-                self.closed[asked] = known["answer"] if known else self.closed.get(asked)
+                self.closed[asked] = receipt(known["answer"], known["ts"]) if known else self.closed.get(asked)
+                self.freed[asked] = event["ts"]
             elif not known:
-                self.closed[asked] = answer_in(event)
+                self.closed[asked] = receipt(answer_in(event), self.freed.get(asked) or (self.runs[-1].started if self.runs else None))
 
     def add(self, event):
         kind, questions = event["type"], self.questions

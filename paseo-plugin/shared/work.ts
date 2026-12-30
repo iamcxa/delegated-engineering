@@ -153,7 +153,7 @@ export const work = z.object({
     // that its record settles without holding the line that asks them, with the answer of those that got one.
     runs: z.record(z.string(), time).default({}),
     closed: z.array(z.string()).default([]),
-    answered: z.record(z.string(), answer).default({}),
+    answered: z.record(z.string(), answer.extend({ since: time })).default({}),
     // Of the open agents only those that a row of a board names.
     people: z.record(z.string(), person),
     // Whether `agents` was read whole. If not, or if nothing says so, one that is not in it may still be there.
@@ -182,6 +182,18 @@ export const workRead = defineRpc({
   input: workRequest,
   output: z.object({ work: work.nullable(), why: z.string().nullable() }),
 });
+
+// The answer that the record holds for a question while no line asks it. A board may give its number to another one, so
+// only an answer that came after this one was asked is meant, and only while the number was not given again.
+export function receiptOf(
+  { answered }: Pick<Work['boards'], 'answered'>,
+  { key, asked }: Pick<Question, 'key' | 'asked'>,
+) {
+  if (!answered[key]) return undefined;
+  const { since, ...answer } = answered[key];
+  const [from, on, to] = [since, asked, answer.at].map(Date.parse);
+  return from <= on && on <= to ? answer : undefined;
+}
 
 type There = { workspaceId?: string | null; archivedAt?: string | null };
 // Whether an agent is there to read an answer: open, and where a workspace is asked for, not known to be in another.
