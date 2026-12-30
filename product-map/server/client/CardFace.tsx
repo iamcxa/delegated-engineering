@@ -45,7 +45,7 @@ export function CardFace({ card, doors, title, face, offer, parts, says, workloa
  const minutes = workload.hasValue && <span className="product-map-card-plan" data-over-appetite={workload.over ? 'true' : undefined} role={workload.over ? 'status' : undefined}
   title={workload.full} aria-label={workload.full}>{workload.text}</span>
  const door = (key: 'card.agreed' | 'card.days' | 'card.undo' | 'card.half', open: (by: HTMLElement) => void) => <button type="button" className="card-door" data-open-bet={key === 'card.agreed' ? card : undefined}
-  onPointerDown={event => event.stopPropagation()} onClick={event => open(event.currentTarget)}>{t(key, undefined, locale)}</button>
+  onPointerDown={event => event.stopPropagation()} onTouchEnd={event => event.stopPropagation()} onClick={event => open(event.currentTarget)}>{t(key, undefined, locale)}</button>
  const offered = offer && door(`card.${offer}`, () => doors.current?.[offer](card))
  const doorOf = (row: number) => face?.look !== 'taken' ? row === 0 && offered : row === 0 ? door('card.agreed', by => doors.current?.agreed(card, by)) : door('card.days', () => doors.current?.days(card))
  return <>
