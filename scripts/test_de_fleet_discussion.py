@@ -7,9 +7,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bin"))
+import de_fleet_boards
+import de_fleet_discussion
+
 DE = ROOT / "bin" / "de"
 PAINTER, CLOSED, OTHER = "painter", "closed one", "elsewhere"
 
@@ -86,6 +92,18 @@ class FleetDiscussion(unittest.TestCase):
         read = self.read()
         self.assertEqual([(row["id"], row["about"]) for row in read["entries"]], [("four", "A card"), ("three", None), ("two", "A card"), ("one", None)])
         self.assertEqual((read["entries"][2]["answer"], len(read["failed"])), ("# Whole\n\nanswer", 2))
+
+    def test_an_older_python_reads_the_times_too(self):
+        class Older(datetime):
+            @classmethod
+            def fromisoformat(cls, text):
+                if text.endswith("Z"):
+                    raise ValueError("Invalid isoformat string: %r" % text)
+                return super().fromisoformat(text)
+
+        with mock.patch.object(de_fleet_boards, "datetime", Older):
+            self.assertEqual(de_fleet_discussion.board_entry(board("one", 1))["asked"], "2026-01-02T03:01:00.000Z")
+            self.assertEqual(de_fleet_discussion.entry(entry("two", 2))["asked"], "2026-01-02T03:02:00.000Z")
 
     def test_the_board_is_read_without_the_other_record_which_is_then_named(self):
         self.keep_board("a", board("one", 1))

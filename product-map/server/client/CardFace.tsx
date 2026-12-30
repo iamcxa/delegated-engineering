@@ -1,5 +1,5 @@
 import { useRef, useState, type HTMLAttributes, type ReactNode } from 'react'
-import type { Editor } from 'tldraw'
+import type { Editor, TLShapeId } from 'tldraw'
 import type { Face, FaceLine, Says } from '../../lib/timeline.mjs'
 import type { LabelKey } from '../../lib/product-map-labels.mjs'
 import { t } from '../../lib/product-map-labels.mjs'
@@ -21,7 +21,7 @@ export function CardBox({ width, height, scale, children, ...card }: { width: nu
  </div>
 }
 
-type Doors = { agreed: (bet: string, by: HTMLElement) => void; days: (bet: string) => void; undo: (card: string) => void; half: (goal: string) => void }
+type Doors = { agreed: (bet: string, by: HTMLElement) => void; days: (bet: string) => void; undo: (card: string) => void; half: (goal: string) => void; asked: (shape: TLShapeId) => void }
 const doorsByEditor = new WeakMap<Editor, { current?: Doors }>()
 export function cardDoors(editor: Editor) {
  let doors = doorsByEditor.get(editor)

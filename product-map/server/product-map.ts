@@ -15,7 +15,7 @@ import { applyChange, heldBy, today } from '../lib/goals.mjs'
 import { bringBack, takeAway } from '../lib/take-away.mjs'
 import { clearOut, drawnOn, managed, putBack, requireUndrawn } from './taken-card'
 import { workedOn } from '../cli/blueprint.mjs'
-import { ask, whoAnswers } from './asking'
+import { ask, askedAgents, openAnswers, questionsOf, whoAnswers } from './asking'
 import { readRecord } from '../lib/timeline.mjs'
 import { t } from '../lib/product-map-labels.mjs'
 import { MAP_HEADER, mapName, readProductMap, recordRoomDir, withMapLock, writeProductMap } from '../lib/product-map-file.mjs'
@@ -89,6 +89,7 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
  const joined = new Map<string, number>(), asking = new Map<string, { left: Set<string>; done: () => void }>()
  // The one picture that is being made now, and the page that was asked for it.
  let asked: { key: string; tab: string; done: (made: { png: unknown; look?: unknown }) => void } | undefined
+ const ASKING = ['asks', 'ask', 'questions', 'asked-agents', 'opened']
  const LOOK_LIMIT = 256 * 1024, ANSWER_MS = 2000
  // A page of another address that points its name at this computer reaches this service too, under that name.
  const here = (request: FastifyRequest) => [`127.0.0.1:${request.socket.localPort}`, `localhost:${request.socket.localPort}`, new URL(host.origin).host].includes(request.headers.host ?? '')
@@ -116,21 +117,25 @@ export function registerProductMap(app: FastifyInstance, host: NodeHost) {
    return response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
   }
   const action = request.params.action ?? 'look'
-  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record', 'goals', 'take-away', 'bring-back', 'forget', 'look', 'looks', 'picture', 'pictured', 'asks', 'ask'].includes(action)) {
+  if (!['identity', 'load', 'save', 'publish', 'discard', 'create', 'reorder', 'project-parent', 'batch-settings', 'cycle-settings', 'depend', 'undepend', 'record', 'goals', 'take-away', 'bring-back', 'forget', 'look', 'looks', 'picture', 'pictured', ...ASKING].includes(action)) {
    return response.code(404).send()
   }
   // Only a browser names this page as its origin; the command says so itself after a person typed yes in a terminal.
   const page = origin ? 'page' : undefined
   if (action === 'identity') return { file, page: host.origin }
-  if (['look', 'looks', 'picture', 'pictured', 'asks', 'ask'].includes(action)) {
+  if (['look', 'looks', 'picture', 'pictured', ...ASKING].includes(action)) {
    const refused = () => response.code(403).send({ code: 'origin-forbidden', messageCode: 'origin-forbidden', error: t('error.origin-forbidden') })
    // Only the page itself says what is on it: these words go to an agent.
    if (!here(request) || (!page && !['looks', 'picture'].includes(action))) return refused()
    // The page names the map it has loaded: what it shows may be of another one than this service holds by now.
-   if (['asks', 'ask'].includes(action) && !request.headers[MAP_HEADER]) return response.code(409).send({ code: 'other-map', messageCode: 'unavailable', error: 'The page does not say which map it has loaded.' })
+   if (ASKING.includes(action) && !request.headers[MAP_HEADER]) return response.code(409).send({ code: 'other-map', messageCode: 'unavailable', error: 'The page does not say which map it has loaded.' })
    if (action === 'asks') return whoAnswers(file)
    if (action === 'ask') return ask(file, JSON.parse(String(request.body)))
-   const said = request.body ? JSON.parse(String(request.body)) : {}, canvas = await host.openRoom(room)
+   if (action === 'questions') return questionsOf(file)
+   const said = request.body ? JSON.parse(String(request.body)) : {}
+   if (action === 'asked-agents') return askedAgents(file, said)
+   if (action === 'opened') { await openAnswers(file, said); return {} }
+   const canvas = await host.openRoom(room)
    const connected = () => new Set(canvas.getSessions().flatMap(({ sessionId, isConnected }) => isConnected ? [sessionId] : []))
    let open = connected()
    if (action === 'looks') {
