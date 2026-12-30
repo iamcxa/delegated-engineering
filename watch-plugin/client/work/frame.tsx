@@ -36,10 +36,6 @@ export function useShow() {
   return at === 'question' ? turnTo : open;
 }
 
-function toolPosition(inline: boolean, phone: boolean, wide: boolean, at?: Pop['kind']) {
-  if (!inline) return phone ? 'side' : 'bar';
-  return wide && at !== 'question' ? 'bar' : 'below';
-}
 function titleSize(quiet: boolean, long: boolean) {
   if (!quiet) return { fontSize: 18, lineHeight: 26 };
   return long ? { fontSize: 16, lineHeight: 24 } : { fontSize: 19, lineHeight: 27 };
@@ -101,7 +97,7 @@ export function PopView({
     // The one before it stays in sight.
     scroll.current?.scrollTo({ y: Math.max(0, start - 64), animated: false });
   }, [start]);
-  const toolsAt = toolPosition(inline, phone, wide, at);
+  const toolsInHead = !inline && phone;
   const size = titleSize(!!quiet, title.length > 60);
   const head = (
     <View
@@ -118,9 +114,8 @@ export function PopView({
             {at === 'question' ? withAddresses(title) : title}
           </Words>
         </View>
-        {toolsAt === 'side' && tools && <View style={{ marginVertical: -8, marginRight: -6 }}>{tools}</View>}
+        {toolsInHead && tools && <View style={{ marginVertical: -8, marginRight: -6 }}>{tools}</View>}
       </View>
-      {toolsAt === 'below' && tools && <View style={{ alignSelf: 'flex-end', maxWidth: '100%' }}>{tools}</View>}
       {under}
       {quiet ?? <Small as="note" bits={bits ?? []} />}
     </View>
@@ -167,7 +162,7 @@ export function PopView({
           {children}
         </ScrollView>
       </Sight>
-      {toolsAt === 'bar' && tools && <View style={inline ? { ...inBar, top: -42 } : inBar}>{tools}</View>}
+      {!toolsInHead && tools && <View style={toolsStyle(inline, phone)}>{tools}</View>}
     </>
   );
 }
@@ -176,6 +171,10 @@ export function PopView({
 // this part, with its cross at the right end.
 const inBar = { position: 'absolute', top: -49, right: 52, height: 32, justifyContent: 'center' } as const;
 
+function toolsStyle(inline: boolean, phone: boolean) {
+  if (!inline) return inBar;
+  return { ...inBar, top: phone ? -48 : -42, right: phone ? 64 : 52 };
+}
 function Turn({ to, unit, pop, testID }: { to: 'previous' | 'next'; unit: Word; pop?: Pop; testID: string }) {
   const { say } = useScreen();
   const { brief, turnTo } = useContext(FrameContext);

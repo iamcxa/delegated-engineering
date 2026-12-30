@@ -47,10 +47,9 @@ function useCame() {
 }
 // A move of a step. On the page of that step it opens nothing, and the notes the agent wrote with it stand under it.
 function MoveRow({ move, own }: { move: Move; own: boolean }) {
-  const { say, work } = useScreen();
+  const { say, work, popped } = useScreen();
   const came = useCame()(move);
   const called = useCalled();
-  const { popped } = useScreen();
   const { at, by, first, notes, step, unit, until } = move;
   const time = [
     until && say('stageTook', { time: lasted(at, until, say) }),
@@ -75,7 +74,7 @@ function MoveRow({ move, own }: { move: Move; own: boolean }) {
     );
   }
   return (
-    <View testID="work-move" style={rowStyle}>
+    <View testID="work-move" style={[rowStyle, { paddingRight: 80 }]}>
       <Words as="small" tone="muted">
         {step.id}
       </Words>

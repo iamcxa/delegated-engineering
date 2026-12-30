@@ -38,16 +38,18 @@ const states: Partial<Record<NonNullable<Said['state']>, Word>> = {
 // The small line of a talk: how far the answer to his last word is, whom he asked, when it last went on, how many
 // rounds, and whether he began to write.
 export function useTalkBits() {
-  const { say, work } = useScreen();
+  const { say, work, timeline, place } = useScreen();
   const { of, draftOf } = useFollowing();
+  const showName = !timeline || place.kind !== 'mine';
+  const name = (talk: Said) => (talk.closed ? say('awayNow', { name: talk.name }) : showName && talk.name);
   return (talk: Said): Bit[] => {
     const rows = of(talk.key);
     const { open, answer } = newestOf(talk.answer, rows);
     const word = answer ? 'talkAnswered' : ((open ? far[open] : talk.state && states[talk.state]) ?? 'talkAsking');
     return [
       word === 'talkFailed' ? { text: say(word), tone: 'danger' } : say(word),
-      talk.closed ? say('awayNow', { name: talk.name }) : talk.name,
-      dayTime(rows.at(-1)?.sent ?? talk.at, work.at, say),
+      name(talk),
+      !timeline && dayTime(rows.at(-1)?.sent ?? talk.at, work.at, say),
       rows.length > 0 && say('rounds', { count: rows.length + 1 }),
       draftOf(talk.key).trim() !== '' && { text: say('halfWritten'), tone: 'his' },
     ];

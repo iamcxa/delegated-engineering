@@ -265,7 +265,7 @@ export function Ask({
   beside: boolean;
   send?: () => void;
 }) {
-  const { say, work, conversation } = useScreen();
+  const { say, work } = useScreen();
   const { boxOf, draftOf, pickOf, pick, unsavedOf } = useAnswering();
   const [asked, setAsked] = useState(0);
   const chosen = choiceOf(pickOf(question), draftOf(question));
@@ -332,7 +332,7 @@ export function Ask({
         {controls}
       </Section>
     );
-  const worker = question.by !== conversation && calledOf(work, question.by, say);
+  const worker = calledOf(work, question.by, say);
   return (
     <>
       <Background question={question} />
@@ -523,7 +523,7 @@ function useQuestionAway() {
 }
 
 function useQuestionTools(question: Question, read: ReturnType<ReturnType<typeof useReach>>, sent: boolean) {
-  const { phone } = useScreen();
+  const { phone, wide } = useScreen();
   const { rest } = read;
   const standing = standingOf(question, read);
   const { resting } = useAnswering();
@@ -537,7 +537,7 @@ function useQuestionTools(question: Question, read: ReturnType<ReturnType<typeof
     },
     {
       list: standing === 'rests' ? null : list,
-      menu: phone || (!!back && back !== 'asks'),
+      menu: phone || !wide || !!back,
       question: standing === 'open' || standing === 'rests' || standing === 'noted' ? question : undefined,
       wake: standing === 'rests' && rest ? () => void resting.end(question, rest.until) : undefined,
     },
@@ -580,6 +580,7 @@ export function WaitingView({ question, change }: { question: Question; change?:
       }}
     >
       {note}
+      <Earlier question={question} />
       {given && sent ? (
         <>
           <Sent question={question} given={given} reach={reach} />
@@ -598,7 +599,6 @@ export function WaitingView({ question, change }: { question: Question; change?:
           <Ask question={question} failed={lost || reach === 'failed'} beside={away} send={enter} />
         </>
       )}
-      <Earlier question={question} />
       <Holds question={question} />
     </PopView>
   );

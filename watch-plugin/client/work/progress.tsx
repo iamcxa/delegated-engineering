@@ -162,16 +162,28 @@ function Reason({ piece }: { piece: Piece }) {
       hint={{ word: text, side: 'above' }}
       hover={colors.surface2}
       onPress={() => open({ kind: 'outcome', id: outcome.id })}
-      style={{ minHeight: phone ? 44 : 32, justifyContent: 'center' }}
+      style={{
+        minHeight: phone ? 44 : 32,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginVertical: phone ? -4 : -2,
+      }}
     >
-      <Words as="small" tone="muted" lines={1}>
-        {text}
+      <Words as="small" tone="muted" lines={1} style={{ flexShrink: 2 }}>
+        {say('goalPrefix', { goal: nameOf(outcome) })}
+      </Words>
+      <Words as="small" tone="muted">
+        ›
+      </Words>
+      <Words as="small" tone="soft" lines={1} style={{ flexShrink: 1 }}>
+        {nameOf(bet)}
       </Words>
     </Press>
   );
 }
 function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<string | undefined> }) {
-  const { say, phone, colors } = useScreen();
+  const { say, phone, colors, wide } = useScreen();
   const [open, set] = useState(false);
   const goal = useGoal();
   const stands = usePieceStands();
@@ -188,7 +200,13 @@ function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<strin
         open={open}
         hover={colors.surface2}
         onPress={() => set(!open)}
-        style={{ flexDirection: 'row', alignItems: 'center', minHeight: phone ? 48 : 36, gap: 8 }}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          minHeight: phone ? 48 : 36,
+          gap: 8,
+          paddingVertical: wide ? 0 : 6,
+        }}
       >
         <Words as="note" bold>
           {say(lineNames[line])}
@@ -196,7 +214,7 @@ function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<strin
         <Words as="note" tone="muted">
           {say('pieceCount', { count: rows.length })}
         </Words>
-        <Words as="note" tone="soft" lines={1} style={{ flex: 1, marginLeft: 10 }}>
+        <Words as="note" tone="soft" lines={wide ? 1 : 2} style={{ flex: 1, marginLeft: 10 }}>
           {!open && preview}
         </Words>
         <Arrow to={open ? 'up' : 'down'} />

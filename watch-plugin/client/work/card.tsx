@@ -95,6 +95,9 @@ function Depth({ count }: { count: number }) {
     </View>
   );
 }
+export function wholeRows(ends: number[], limit: number) {
+  return ends.filter(end => end > 0 && end <= limit).at(-1) ?? limit;
+}
 function drawerStyle(
   { phone, width = 0, colors, wide }: ReturnType<typeof useScreen>,
   choice: Rest | undefined,
@@ -109,11 +112,33 @@ function drawerStyle(
   const turn = (d: number) => set(restAfter(rest, more, d));
   return {
     limit,
+    header,
     rest,
     turn,
-    side: wide ? 28 : phone ? 20 : 14,
-    surface: isDark(colors.surface0) ? colors.surface2 : '#ffffff',
+    side: wide ? 28 : 20,
+    surface: isDark(colors.surface0) ? '#292f2d' : '#ffffff',
   };
+}
+function rowKey(child: ReactNode, i: number) {
+  return typeof child === 'object' && child && 'key' in child ? child.key : String(i);
+}
+function useDrawerRows(length: number, arrival: number, limit: number, header: number) {
+  const scroll = useRef<ScrollView>(null);
+  const [offset, move] = useState(0);
+  const [ends, measureRow] = useState<number[]>([]);
+  const [visible, resize] = useState(0);
+  const locate = (i: number, end: number) =>
+    measureRow(old => {
+      if (old[i] === end) return old;
+      const next = old.slice(0, length);
+      next[i] = end;
+      return next;
+    });
+  const top = ends[arrival - 1] ?? 0;
+  const hidden = top < offset || ends[arrival] > offset + visible;
+  const reveal = () => scroll.current?.scrollTo({ y: top, animated: false });
+  const openHeight = header + wholeRows(ends.slice(0, length), limit - header);
+  return { scroll, move, locate, hidden, reveal, resize, openHeight };
 }
 export function Card({
   count,
@@ -136,21 +161,21 @@ export function Card({
   const { colors, phone, say } = screen;
   const [choice, set] = useState<Rest>();
   const [content, measure] = useState(0);
-  const { limit, rest, turn, side, surface } = drawerStyle(screen, choice, set, content, height);
+  const { limit, header, rest, turn, side, surface } = drawerStyle(screen, choice, set, content, height);
   const any = children.length > 0;
-  const scroll = useRef<ScrollView>(null);
-  const [offset, move] = useState(0);
-  const [row, locate] = useState({ y: 0, height: 0 });
-  const [visible, resize] = useState(0);
-  const hidden = row.y < offset || row.y + row.height > offset + visible;
-  const reveal = () => scroll.current?.scrollTo({ y: row.y, animated: false });
+  const { scroll, move, locate, hidden, reveal, resize, openHeight } = useDrawerRows(
+    children.length,
+    arrival,
+    limit,
+    header,
+  );
   const shut = any && rest === 'shut';
   return (
     <View
       testID="work-waits"
       role="region"
       accessibilityLabel={say('waiting')}
-      style={{ maxHeight: rest === 'full' ? height - 4 : limit }}
+      style={{ maxHeight: rest === 'full' ? height - 4 : openHeight }}
     >
       <Depth count={shut ? count : 0} />
       <View
@@ -164,7 +189,7 @@ export function Card({
           paddingHorizontal: side,
           flexShrink: 1,
           paddingBottom: 6,
-          paddingTop: any ? 14 : 6,
+          paddingTop: any && !shut ? 14 : 6,
         }}
       >
         {any && <Handle count={count} rest={rest} turn={turn} />}
@@ -209,8 +234,11 @@ export function Card({
           >
             {children.map((child, i) => (
               <View
-                key={typeof child === 'object' && child && 'key' in child ? child.key : String(i)}
-                onLayout={fresh && i === arrival ? e => locate(e.nativeEvent.layout) : undefined}
+                key={rowKey(child, i)}
+                onLayout={e => {
+                  const { y, height } = e.nativeEvent.layout;
+                  locate(i, y + height);
+                }}
               >
                 {child}
               </View>

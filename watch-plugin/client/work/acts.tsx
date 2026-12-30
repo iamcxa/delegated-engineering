@@ -84,7 +84,7 @@ function useGround(look: Look, off?: boolean): ViewStyle {
     ...(phone ? onPhone : wide)[look],
     ...(isHis(look) && { backgroundColor: off ? softGround(colors) : his.fill }),
     ...(look === 'row' && { backgroundColor: colors.surface0 }),
-    ...(look === 'end' && { backgroundColor: colors.surface2 }),
+    ...(look === 'end' && { backgroundColor: softGround(colors) }),
   };
 }
 

@@ -133,7 +133,7 @@ export function WorkView({
     <PopView
       title={nameOf(row)}
       quiet={
-        <Quiet>
+        <Quiet wrap>
           <HolderOf unit={unit} />
           <Took since from={row.started} to={over ? (doneAt(unit) ?? row.finished) : null} over={over} />
         </Quiet>

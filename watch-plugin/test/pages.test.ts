@@ -88,7 +88,9 @@ test('what counts down stands at the foot only while less than half of its row i
 });
 
 test('the handle pulls in either direction and skips the high rest for a short list', async () => {
-  const { restAfter } = (await compiled('card.tsx', {})) as typeof import('../client/work/card.tsx');
+  const { restAfter, wholeRows } = (await compiled('card.tsx', {})) as typeof import('../client/work/card.tsx');
+  assert.equal(wholeRows([48, 102, 150], 127), 102);
+  assert.equal(wholeRows([120], 100), 100);
   assert.equal(restAfter('shut', true, 1), 'open');
   assert.equal(restAfter('open', true, 1), 'full');
   assert.equal(restAfter('full', true, -1), 'open');

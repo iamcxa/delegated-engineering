@@ -134,7 +134,7 @@ export function Who({ by, gone, as, style }: { by: string | null; gone: string; 
   const words = { before: kept(before), name, after: kept(after) };
   // Let the whole attribution yield space to the longer sentence, including in English.
   if (as === 'askedByName' && by === conversation)
-    return <Mild mark="agent" name={name} after={` · ${say('thisChat')}`} />;
+    return <Mild mark="agent" name={words.before + name + words.after} after={` · ${say('thisChat')}`} />;
   if (here) return <Mild mark="agent" name={words.before + name + words.after} after={`\u00a0· ${here}`} />;
   if (!press) return <Mild mark="agent" {...words} style={style} />;
   const go = {
@@ -146,14 +146,14 @@ export function Who({ by, gone, as, style }: { by: string | null; gone: string; 
 }
 
 export function Quiet({ children, wrap }: { children: ReactNode; wrap?: boolean }) {
-  const { phone } = useScreen();
+  const { phone, wide } = useScreen();
   return (
     <View
       testID="work-quiet"
       style={{
         flexDirection: 'row',
         alignItems: 'center',
-        flexWrap: phone && wrap ? 'wrap' : 'nowrap',
+        flexWrap: (!wide || phone) && wrap ? 'wrap' : 'nowrap',
         gap: phone ? 6 : 8,
         marginTop: 8,
         marginLeft: -2,

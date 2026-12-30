@@ -1,3 +1,4 @@
+import { Icon } from '@getpaseo/plugin/client/ui';
 import { View } from 'react-native';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
@@ -41,9 +42,11 @@ export function Find({ value, onChange, talk }: { talk?: boolean; value: string;
         borderRadius: 9,
         borderWidth: 1,
         borderColor: colors.border,
-        backgroundColor: colors.surface0,
+        backgroundColor: colors.surface2,
+        gap: 8,
       }}
     >
+      <Icon name="Search" size={16} color={colors.foregroundMuted} />
       <TextInput
         testID="work-find"
         accessibilityLabel={say(talk ? 'lineFind' : 'find')}

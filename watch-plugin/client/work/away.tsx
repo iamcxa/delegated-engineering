@@ -99,7 +99,6 @@ export function useRemoval(
   const word = say(extra?.wake ? 'askNow' : 'askLater');
   const actions = extra && (
     <>
-      {extra.list}
       {extra.question && (
         <IconButton
           act={extra.wake ? 'wake' : 'later'}
@@ -113,6 +112,7 @@ export function useRemoval(
           }}
         />
       )}
+      {extra.list}
     </>
   );
   const tool = (

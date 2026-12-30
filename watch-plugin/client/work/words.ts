@@ -1,6 +1,7 @@
 import { defineTranslations } from '@getpaseo/plugin/client';
 
 const chinese = {
+  goalPrefix: '為了 {{goal}}',
   flowBuild: '製作',
   flowVerify: '檢查',
   workflowLine: '流程',
@@ -623,6 +624,7 @@ const chinese = {
 };
 type Words = Record<keyof typeof chinese, string>;
 const english: Words = {
+  goalPrefix: 'For {{goal}}',
   flowBuild: 'Build',
   flowVerify: 'Check',
   workflowLine: 'Workflow',

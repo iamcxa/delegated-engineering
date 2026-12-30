@@ -161,7 +161,7 @@ function Pages({
   children: ReactNode;
   retry?: () => void;
 }) {
-  const { place, say, wide, line, off, phone } = useScreen();
+  const { place, say, wide, line, off } = useScreen();
   const [height, set] = useState(800);
   const all = useCounts();
   const counts = alone ? all : [];
@@ -193,7 +193,7 @@ function Pages({
             tabIndex={0}
             style={{ flex: 1 }}
             contentContainerStyle={{
-              paddingHorizontal: wide ? 28 : phone ? 20 : 14,
+              paddingHorizontal: wide ? 28 : 20,
               paddingTop: 10,
               paddingBottom: 38,
             }}

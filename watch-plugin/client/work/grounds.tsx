@@ -78,6 +78,7 @@ export function QuestionQuiet({
       {whole?.whole ? (
         <Mild
           mark="step"
+          before={`${say('ofWhole')} `}
           name={pieceTitle(whole.row)}
           go={{
             testID: 'work-of-piece',

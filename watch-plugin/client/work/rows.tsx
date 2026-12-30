@@ -46,12 +46,13 @@ export function Small({
 const column = { width: 40, flexShrink: 0, alignSelf: 'flex-start' } as const;
 // `broad`: a word stands before it.
 export function Numeral({ id, tone = 'muted', broad }: { id: string; tone?: Tone; broad?: boolean }) {
+  const { shut } = useScreen();
   return (
     <Words
       as="note"
       bold
       tone={tone}
-      style={{ ...column, width: broad ? 66 : column.width, lineHeight: 21, fontVariant: ['tabular-nums'] }}
+      style={{ ...column, width: broad ? 66 : shut ? 28 : column.width, lineHeight: 21, fontVariant: ['tabular-nums'] }}
     >
       {id}
     </Words>
@@ -76,20 +77,8 @@ export function Name({ quiet, lines, children }: { quiet?: boolean; lines?: numb
   );
 }
 
-function endBelow({
-  timeline,
-  drawer,
-  popped,
-  wide,
-  phone,
-}: {
-  timeline?: boolean;
-  drawer?: number;
-  popped?: boolean;
-  wide: boolean;
-  phone: boolean;
-}) {
-  return !(timeline || drawer !== undefined || popped || wide || phone);
+function endBelow(screen: ReturnType<typeof useScreen>, drawer?: number) {
+  return !(screen.timeline || drawer !== undefined || screen.popped || screen.wide || screen.phone);
 }
 function timelineStyle(wide: boolean) {
   return { minHeight: 54, paddingRight: wide ? 92 : 76 };
@@ -160,13 +149,14 @@ export function Row({
   lit?: ViewStyle | false;
   testID?: string;
 }) {
-  const { open, phone, popped, wide, shut, timeline } = useScreen();
+  const screen = useScreen();
+  const { open, phone, popped, wide, shut, timeline } = screen;
   const left = useLeft();
   const see = useSight(left !== null && left === (pop ? keyOf(pop) : mark));
   const press = onPress ?? (pop && (() => open(pop)));
   const end = act || (press && !beside && <Goes does={does} to={to} />);
   // Words at the end take the room of the title in a narrow pane, so they stand under it there.
-  const below = endBelow({ timeline, drawer, popped, wide, phone }) && Boolean(act ?? does);
+  const below = endBelow(screen, drawer) && Boolean(act ?? does);
   const body = (
     <>
       {lead ?? (id !== undefined && <Numeral id={id} tone={tone} broad={broad} />)}
