@@ -7,6 +7,7 @@ import {
   type PluginClientContext,
   type PluginWorkspacePanelProps,
 } from '@getpaseo/plugin/client';
+import { boxOf } from '../../shared/answer.ts';
 import type { Work } from '../../shared/work.ts';
 import { icons } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
@@ -27,7 +28,7 @@ import { haltWord } from './stands.tsx';
 import { useStopped } from './stopped.ts';
 import { useStoppedName, useStuck } from './stuck.tsx';
 import { placeOf, type Piece } from './view.ts';
-import { useAsked, useRound } from './waiting-list.tsx';
+import { arrivalOf, useAsked, useRound } from './waiting-list.tsx';
 import { lineOf, whoseOf } from './whose.ts';
 import { isChinese, sayIn, words } from './words.ts';
 
@@ -45,7 +46,7 @@ function useWaits(agentId: string) {
   const { say } = useScreen();
   const round = useRound();
   const { asks } = useAsked();
-  const { held, here } = useAnswering();
+  const { held, here, resting } = useAnswering();
   const needing = useNeeding();
   const inNeed = useNeedIn();
   const nameOfStopped = useStoppedName();
@@ -57,8 +58,14 @@ function useWaits(agentId: string) {
       .filter(({ id }) => id !== agentId)
       .map(row => ({ id: row.id, name: nameOfStopped(row), halt: say(haltWord[row.why]) }));
   const asked = (rows: typeof round.waits) =>
-    rows.filter(({ key }) => asks.has(key)).map(({ id, key, title }) => ({ id, key, title: title ?? '' }));
-  const taking = here.find(row => held.some(({ key, asked }) => key === row.key && asked === row.asked));
+    rows
+      .filter(({ key }) => asks.has(key))
+      .map(row => ({ id: row.id, key: row.key, title: row.title ?? '', arrival: arrivalOf(row, resting.of(row)) }));
+  const undo = round.putting.find(({ question, rest }) =>
+    resting.here.some(row => boxOf(row) === boxOf(question) && row.until === rest.until),
+  );
+  const taking =
+    here.find(row => held.some(({ key, asked }) => key === row.key && asked === row.asked)) ?? undo?.question;
   const needs = all.his.flatMap(piece => {
     const found = piece.state === 'needs' && inNeed(piece);
     if (!found || (found.away && !needing.of(found.need))) return [];
@@ -81,11 +88,14 @@ function useWaits(agentId: string) {
 // How long he can take back what the pill offers to; nothing where it offers something else.
 function useLeft() {
   const answering = useAnswering();
+  const { putting } = useRound();
   const needing = useNeeding();
   return ({ kind, id }: To, needs: ReturnType<typeof useWaits>['needs']) => {
     if (kind !== 'back') return undefined;
     const given = answering.held.find(({ key }) => key === id);
     if (given) return answering.leftOf(given.due);
+    const later = putting.find(({ question }) => question.key === id);
+    if (later?.rest.due) return answering.resting.left(later.rest.due);
     const need = needs.find(row => row.id === id)?.found.need;
     const told = need && needing.of(need);
     return told && needing.leftOf(told.due);
@@ -94,8 +104,8 @@ function useLeft() {
 
 function usePress() {
   const { open } = useScreen();
-  const { waits, others } = useRound();
-  const { held, openAgent, takeBack } = useAnswering();
+  const { waits, others, putting } = useRound();
+  const { held, openAgent, takeBack, resting } = useAnswering();
   const { of, takeBack: untell, tell } = useNeeding();
   return (to: To, needs: ReturnType<typeof useWaits>['needs']) => {
     const { id } = to;
@@ -103,7 +113,9 @@ function usePress() {
     const back = () => {
       const given = held.find(({ key }) => key === id);
       const told = need && of(need.need);
+      const later = putting.find(({ question }) => question.key === id);
       if (given) takeBack(given);
+      else if (later) void resting.end(later.question, later.rest.until, later.rest.due);
       else if (told) untell(told.id);
     };
     const ways: Record<To['kind'], () => void> = {
@@ -157,7 +169,7 @@ function Face({ agentId }: { agentId: string }) {
   const press = usePress();
   const leftOf = useLeft();
   const { mine, others } = waits.questions;
-  const fresh = useNew([...mine, ...others].map(({ key }) => key)).length > 0;
+  const fresh = useNew([...mine, ...others].map(({ key, arrival }) => arrival ?? key)).length > 0;
   const pill = pillOf(say, waits);
   if (!pill) return null;
   const { count, does, says, sign, to, whole } = pill;

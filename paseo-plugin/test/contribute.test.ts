@@ -293,3 +293,22 @@ test('a picture the question no longer attaches is not read, also right after a 
   files = [];
   await assert.rejects(read());
 });
+
+test('a resting question accepts an answer, rests again on undo and loses its reminder only when sending', async t => {
+  const { restRead, restPut } = await import('../shared/resting.ts');
+  const { call, cleanup, give, row, sentLater } = await pluginAt(t);
+  t.after(cleanup);
+  const until = Date.now() + 3600000;
+  const read = async () => (await call(restRead, {})) as { rows: { until: number }[] };
+  await call(restPut, { workspaceId: workspace, key: row.key, asked: row.asked, until });
+  t.mock.timers.tick(holdFor);
+  const { given } = (await give('first')) as answers.Kept;
+  assert.equal(given[0].state, 'held');
+  t.mock.timers.tick(holdFor - 1);
+  await call(answers.takeAnswerBack, { id: answers.idIn(boxOf(row), given[0]) });
+  assert.equal(await sentLater(), 0);
+  assert.equal((await read()).rows[0].until, until);
+  await give('second');
+  assert.equal(await sentLater(), 1);
+  assert.deepEqual((await read()).rows, []);
+});

@@ -21,17 +21,26 @@ const line = [
 ];
 
 // How a step says that it stands. `answer`: how far his answer to the one question there is came.
-async function standsOf(step: Step, answer?: 'told' | 'taking', told = new Set<string>(), ahead: Step[] = []) {
+async function standsOf(
+  step: Step,
+  answer?: 'told' | 'taking' | 'later',
+  told = new Set<string>(),
+  ahead: Step[] = [],
+) {
   const work = workOf({ purposes: [purposeOf('shed', [step, ...ahead])], questions: [question()], people });
   const { asBits, useStepStands: standsIn } = (await compiled('stands.tsx', {
     ...{ 'react/jsx-runtime': jsx, './model.ts': model, './view.ts': view },
     './parts.tsx': { useScreen: () => ({ say, work, chinese: false }) },
     '../../shared/need.ts': shapes,
     './needing.tsx': { useNeeding: () => ({ of: nothing, told }) },
-    './answering.tsx': { useNext: () => () => answer === 'told' && 'painter' },
+    './answering.tsx': {
+      useAnswering: () => ({ resting: { now: Date.parse(at(60)) } }),
+      useNext: () => () => answer === 'told' && 'painter',
+    },
     './waiting-list.tsx': {
       useAsked: () => ({
         asks: new Set(answer ? [] : [question().key]),
+        restIn: () => (answer === 'later' ? { question: question(), rest: { until: Date.parse(at(120)) } } : undefined),
         isDropped: () => false,
         isTold: () => answer === 'told',
         notedIn: () => (answer === 'taking' ? answer : undefined),
@@ -46,12 +55,13 @@ test('a step says its state, who has it, since when and what it waits for, alway
   const more = { line, started: at(-180), state_since: at(-60), stage: 'paint' };
   const asks = { ...more, questions: [question().key] };
   const ladder = { ...more, waits_for: 'the ladder', waits_for_id: 'T09', waits_for_stuck: true };
-  const cases: [Step, string[], ('told' | 'taking')?][] = [
+  const cases: [Step, string[], ('told' | 'taking' | 'later')?][] = [
     [stepOf('working', more), ['working', 'painter', 'paint']],
     [stepOf('stuck', more), ['stuck', 'painter', 'hours 2', 'paint']],
     [stepOf('waiting', asks), ['waitsForAnswer Q1', 'painter', 'hours 2']],
     [stepOf('waiting', asks), ['youAnswered', 'painter', 'goesOn'], 'told'],
     [stepOf('waiting', asks), ['taking', 'painter'], 'taking'],
+    [stepOf('waiting', asks), ['waitUntil today 13:00', 'painter', 'thenAsk Q1'], 'later'],
     [stepOf('paused', ladder), ['stopped', 'painter', 'hours 2', 'waitsFor step T09', 'thatIsStuck']],
     [stepOf('queued', { ...ladder, by: null }), ['todo', 'waitsFor step T09', 'thatIsStuck']],
     [stepOf('todo', { by: 'nobody here' }), ['todo', 'moverGone']],

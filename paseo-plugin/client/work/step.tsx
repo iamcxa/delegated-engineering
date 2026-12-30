@@ -19,7 +19,7 @@ export function StepView({ found }: { found: Found }) {
   const { open, phone, say } = useScreen();
   const { step, at } = found;
   const { row } = at;
-  const { halted, rowsOf } = useAsked();
+  const { restIn, halted, rowsOf } = useAsked();
   const waits = rowsOf([step]);
   const stands = useStepStands()(row.board, step);
   const flow = useFlow();
@@ -54,7 +54,7 @@ export function StepView({ found }: { found: Found }) {
     >
       <NowPart
         stands={stands}
-        sign={signOf(shown, 14)}
+        sign={signOf(shown === 'waiting' && restIn([step]) ? 'resting' : shown, 14)}
         done={step.state === 'done'}
         more={[reportOf(step), flow(step)]}
       >

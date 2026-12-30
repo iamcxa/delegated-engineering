@@ -22,9 +22,9 @@ export function Why({ why }: { why: NonNullable<Purpose['why']> }) {
 
 export const stepAsPop = (board: string, { id }: Step) => ({ kind: 'step', board, id }) as const;
 export function StepRow({ board, step }: { board: string; step: Step }) {
-  const { halted, isDropped, isTold, notedIn } = useAsked();
+  const { restIn, halted, isDropped, isTold, notedIn } = useAsked();
   const state = useShownState(halted)(board, step);
-  const settled = state === 'waiting' && (isTold(step) || isDropped(step) || !!notedIn([step]));
+  const settled = state === 'waiting' && (!!restIn([step]) || isTold(step) || isDropped(step) || !!notedIn([step]));
   return (
     <Row
       testID={`work-step-${step.id}`}
@@ -32,7 +32,7 @@ export function StepRow({ board, step }: { board: string; step: Step }) {
       tone={state === 'needs' || (state === 'waiting' && !settled) ? 'his' : 'muted'}
       title={nameOf(step)}
       bits={asBits(useStepStands()(board, step))}
-      sign={!settled && signOf(state)}
+      sign={restIn([step]) ? signOf('resting') : !settled && signOf(state)}
       pop={stepAsPop(board, step)}
     />
   );

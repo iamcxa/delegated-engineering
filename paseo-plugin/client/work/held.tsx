@@ -1,3 +1,4 @@
+import { useResting } from './resting.ts';
 import type { ReactNode, RefObject } from 'react';
 import { AnsweringProvider } from './answering.tsx';
 import { FilesProvider } from './files.tsx';
@@ -29,10 +30,11 @@ export function Held({
   children: ReactNode;
 }) {
   const { workspaceId } = screen;
+  const resting = useResting(hostId, workspaceId);
   const { stack, turnTo, back, goOn, keep } = stacked;
   return (
     <ScreenProvider value={screen}>
-      <AnsweringProvider hostId={hostId} workspaceId={workspaceId} openAgent={openAgent}>
+      <AnsweringProvider resting={resting} hostId={hostId} workspaceId={workspaceId} openAgent={openAgent}>
         <FollowingProvider hostId={hostId} workspaceId={workspaceId}>
           <TakingProvider hostId={hostId} workspaceId={workspaceId}>
             <NeedingProvider hostId={hostId} workspaceId={workspaceId}>

@@ -1,3 +1,5 @@
+import { Resting } from './server/resting.ts';
+import { restRead, restPut, restEnd } from './shared/resting.ts';
 import { skillCatalog } from './server/skill-catalog.ts';
 import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server';
 import { readFile } from 'node:fs/promises';
@@ -193,14 +195,29 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
   const mustRun = () => {
     if (stopped) throw new Error('The panel has stopped');
   };
+  const rests = new Resting(join(homedir(), FIXED_STATE, '..', 'pane', 'resting.json'));
+  server.handle(restRead, () => rests.all());
+  server.handle(restEnd, row => {
+    mustRun();
+    return rests.end(row);
+  });
+  server.handle(restPut, async (row, context) => {
+    const [project] = await rootsOf(context, row.workspaceId, false);
+    const read = project && (await work.boards(project.root));
+    mustRun();
+    if (!read?.ok || !read.data.boards.questions.some(q => q.waits && boxOf(q) === boxOf(row)))
+      throw new Error('No open question');
+    return rests.put(row, row.until);
+  });
   let keptAnswers: Answers | undefined;
   const answers = ({ paseo }: PluginHandlerContext) => {
     mustRun();
     const path = join(homedir(), FIXED_STATE, '..', 'pane', 'answers.json');
-    keptAnswers ??= new Answers(
-      path,
-      sendAnswer(paseo, target => work.openQuestion(target)),
-    );
+    const deliver = sendAnswer(paseo, target => work.openQuestion(target));
+    keptAnswers ??= new Answers(path, (...args) => {
+      rests.answered(args[0]);
+      return deliver(...args);
+    });
     return keptAnswers;
   };
   server.handle(readAnswers, (_, context) => answers(context).read());
@@ -244,6 +261,7 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     if (given.some(row => row.state === 'sent' && Date.now() - row.due < 5 * 60_000)) work.lookAgain(project.root);
     const read = await work.read(project.root, agents);
     if (!read.ok) return { work: null, why: read.why };
+    if (!stopped) rests.settle(read.data.boards);
     const data = forScreen(read.data, [...open, ...given.map(row => row.key)]);
     const questions = await withPictures(data.boards.questions);
     return { work: { ...data, boards: { ...data.boards, questions } }, why: null };

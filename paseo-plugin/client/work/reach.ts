@@ -1,3 +1,4 @@
+import type { Rest } from '../../shared/resting.ts';
 import { sameWords, type Given } from '../../shared/answer.ts';
 import { isAway, type Question, type Step, type Work } from '../../shared/work.ts';
 
@@ -57,16 +58,21 @@ export const isAnswered = (reach: Reach) => !['open', 'failed', 'back'].includes
 // How a question stands, for every part that asks whether it still waits for him. `open`: his to answer. `unsure`: his
 // too, but he sent an option and nobody knows whether it arrived, so nothing can be sent. `noted`: it moves without him.
 // `held`: he can take his answer back. `told`: his answer went out. `over`: the board no longer has it open.
-export type Standing = 'open' | 'unsure' | 'noted' | 'held' | 'told' | 'over';
-export function standingOf({ waits }: Question, { given, reach }: { given?: Given; reach: Reach }): Standing {
+// `putOff`: the choice can be undone. `rests`: listed separately until its deadline.
+export type Standing = 'open' | 'unsure' | 'noted' | 'held' | 'told' | 'over' | 'putOff' | 'rests';
+export function standingOf(
+  { waits }: Question,
+  { given, reach, rest }: { given?: Given; reach: Reach; rest: Rest | undefined },
+): Standing {
   if (!waits) return 'over';
   if (isNoted(reach)) return 'noted';
   if (reach === 'held') return 'held';
   if (reach === 'sent' && given?.unsure) return 'unsure';
-  return isAnswered(reach) && reach !== 'nobody' ? 'told' : 'open';
+  if (isAnswered(reach) && reach !== 'nobody') return 'told';
+  return rest && rest.state !== 'back' ? rest.state : 'open';
 }
 // Whether it stands in the lists, and in their numbers.
-export const isListed = (standing: Standing) => standing !== 'told' && standing !== 'over';
+export const isListed = (standing: Standing) => standing !== 'told' && standing !== 'over' && standing !== 'rests';
 export const isHis = (standing: Standing) => standing === 'open' || standing === 'unsure';
 // What stands over his answer: that he sent it neither while the host has it nor when nobody was there to get it. One that
 // went out was sent, also when the one it went to is gone since.

@@ -23,6 +23,8 @@ export const icons = {
   keep: 'Bookmark',
   large: 'Maximize2',
   list: 'List',
+  later: 'AlarmClock',
+  wake: 'ArrowUpToLine',
   map: 'Map',
   more: 'Ellipsis',
   near: 'ZoomIn',

@@ -36,8 +36,8 @@ export function useNew(keys: string[]) {
     const now = all ? all.split('\n') : [];
     const come = known.current ? now.filter(key => !known.current?.has(key)) : [];
     known.current = new Set([...(known.current ?? []), ...now]);
-    if (!come.length) return;
     setFresh(come);
+    if (!come.length) return;
     const timer = setTimeout(() => setFresh([]), lasts);
     return () => clearTimeout(timer);
   }, [all]);

@@ -1,3 +1,4 @@
+import type { useResting } from './resting.ts';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
@@ -25,6 +26,7 @@ import { useAway, useScreen } from './parts.tsx';
 type Own = { choice: string | null; words: string };
 type Asked = Pick<Question, 'key' | 'asked'>;
 type Answering = {
+  resting: ReturnType<typeof useResting>;
   of: (question: Question) => Given | undefined;
   // What he wrote and the option he chose, not sent yet.
   draftOf: (question: Asked) => string;
@@ -238,6 +240,7 @@ function useAtWork(hostId: string, given: Given[], leftOf: (due: number) => numb
 }
 
 export function AnsweringProvider({
+  resting,
   hostId,
   workspaceId,
   openAgent,
@@ -245,6 +248,7 @@ export function AnsweringProvider({
 }: {
   hostId: string;
   workspaceId: string;
+  resting: Answering['resting'];
   openAgent?: Answering['openAgent'];
   children: ReactNode;
 }) {
@@ -287,6 +291,7 @@ export function AnsweringProvider({
   const givenTo = (question: Question) =>
     kept?.given.find(row => row.key === question.key && row.asked === question.asked);
   const answering: Answering = {
+    resting,
     of: givenTo,
     isAtWork: question => {
       const due = givenTo(question)?.due;
@@ -343,12 +348,13 @@ export function AnsweringProvider({
 
 export function useReach() {
   const { work } = useScreen();
-  const { isAtWork, of, pressedOf } = useAnswering();
+  const { isAtWork, of, pressedOf, resting } = useAnswering();
   return (question: Question) => {
     const pressed = pressedOf(question);
-    if (pressed) return { given: pressed, reach: pressed.unheard ? ('unheard' as const) : ('taking' as const) };
+    if (pressed)
+      return { rest: undefined, given: pressed, reach: pressed.unheard ? ('unheard' as const) : ('taking' as const) };
     const given = of(question);
-    return { given, reach: reachIn(work, question, given, isAtWork(question)) };
+    return { rest: resting.of(question), given, reach: reachIn(work, question, given, isAtWork(question)) };
   };
 }
 

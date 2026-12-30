@@ -1,3 +1,5 @@
+import type { Rest } from '../../shared/resting.ts';
+import { RestCount, RestLine } from './later.tsx';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { View } from 'react-native';
 import type { Given } from '../../shared/answer.ts';
@@ -9,7 +11,7 @@ import { Card } from './card.tsx';
 import { AnswerRow, useWays } from './counting.tsx';
 import { Folds, foldTime } from './drain.tsx';
 import { PopView } from './frame.tsx';
-import { ago, calledOf, recordIn } from './model.ts';
+import { ago, calledOf, dayTime, recordIn } from './model.ts';
 import { Words, useScreen } from './parts.tsx';
 import { isAnswered, isBack, isHis, isListed, isNoted, standingOf, type Noted, type Reach } from './reach.ts';
 import { AllLine, Empty, QuestionRow, type Bit } from './rows.tsx';
@@ -26,7 +28,15 @@ import type { Say, Word } from './words.ts';
 
 // `counted`, `leaving`: see below. `over`: the pointer is over the pane. `unread`: those that waited when their board was
 // last read, and it cannot be read now.
-type Held = Round & { counted: Set<string>; leaving: Set<string>; over: RefObject<boolean>; unread: Question[] };
+type Later = { question: Question; rest: Rest };
+type Held = Round & {
+  resting: Later[];
+  putting: Later[];
+  counted: Set<string>;
+  leaving: Set<string>;
+  over: RefObject<boolean>;
+  unread: Question[];
+};
 const RoundContext = createContext<Held | null>(null);
 export const RoundCarrier = RoundContext.Provider;
 export function useRound() {
@@ -62,6 +72,22 @@ function useStays(running: boolean, over: RefObject<boolean>) {
   }, [running, over]);
   return stays.current;
 }
+// Resting questions stay among the timeline entries, beside answered ones.
+function groupsOf(rows: Question[], reach: ReturnType<typeof useReach>) {
+  const sent = new Set<string>();
+  const resting: Later[] = [];
+  const putting: Later[] = [];
+  for (const question of rows) {
+    const read = reach(question);
+    const state = standingOf(question, read);
+    if (!isListed(state)) sent.add(question.key);
+    if (read.rest && state === 'rests') resting.push({ question, rest: read.rest });
+    if (read.rest && state === 'putOff') putting.push({ question, rest: read.rest });
+  }
+  resting.sort((a, b) => a.rest.until - b.rest.until);
+  return { sent, resting, putting };
+}
+
 // What waits for him now. While a pop-up is open, or something he sent can be taken back, the rows keep their places,
 // so that the order does not change under his hands. `counted`: the questions whose answers counted down since the rows
 // last folded; those stay until all of them do. `over`: the pointer is over the pane.
@@ -84,7 +110,7 @@ export function RoundProvider({
   known.current = [...read.map(question => ({ question, failed: work.failed })), ...gaps];
   const unread = gaps.map(({ question }) => question);
   const rows = [...read, ...unread].filter(row => !isTaken(row));
-  const sent = new Set(rows.filter(row => !isListed(standingOf(row, reach(row)))).map(row => row.key));
+  const { sent, resting, putting } = groupsOf(rows, reach);
   const shown = belongsTo(place);
   const wrote = new Set(rows.filter(row => isBack(row, reach(row).given)).map(row => row.key));
   const now = roundOf(work, rows, sent, shown, wrote);
@@ -92,13 +118,23 @@ export function RoundProvider({
   const stays = useStays(counting.length > 0, over);
   const counted = useRef(new Set<string>());
   counted.current = new Set(stays ? [...counted.current, ...counting.map(({ question }) => question.key)] : []);
-  const busy = still || stays;
+  // Undoing an answer from rest moves its row straight back into the separate group.
+  for (const { question } of resting) counted.current.delete(question.key);
+  const busy = still || stays || putting.length > 0;
   const round = placed(now, busy ? kept.current : undefined, counted.current, row => asItIs(work, row));
   kept.current = busy ? round : undefined;
   const left = new Set([...now.waits, ...now.others].map(({ key }) => key));
   const folds = stays === 'fold' && !still;
   const leaving = new Set(folds ? [...counted.current].filter(key => !left.has(key)) : []);
-  const held = { ...round, counted: counted.current, leaving, over, unread };
+  const held = {
+    ...round,
+    resting,
+    putting,
+    counted: new Set([...counted.current, ...putting.map(({ question }) => question.key)]),
+    leaving,
+    over,
+    unread,
+  };
   return <RoundContext.Provider value={held}>{children}</RoundContext.Provider>;
 }
 
@@ -117,16 +153,27 @@ export function useAsked() {
   const told = new Set<string>();
   const asks = new Set<string>();
   const gone = new Set<string>();
+  const rests = new Map<string, Later>();
   const halted = new Map(stopped.map(row => [row.id, row] as const));
   for (const row of waits) {
-    const { given, reach } = reachOf(row);
+    const read = reachOf(row);
+    const { given, reach, rest } = read;
+    const state = standingOf(row, read);
     if (isGone(work, row) && !isBack(row, given)) gone.add(row.key);
     if (isNoted(reach)) noted.set(row.key, reach);
-    else (isHis(standingOf(row, { given, reach })) ? asks : told).add(row.key);
+    else if (rest && (state === 'rests' || state === 'putOff')) rests.set(row.key, { question: row, rest });
+    else (isHis(state) ? asks : told).add(row.key);
   }
   const has = ({ questions }: Of, of: { has: (key: string) => boolean }) => questions.some(key => of.has(key));
   return {
     asks,
+    rests,
+    restIn: (steps: Of[]) =>
+      steps.some(step => has(step, asks) || has(step, noted))
+        ? undefined
+        : [...rests.values()]
+            .filter(({ question }) => steps.some(step => step.questions.includes(question.key)))
+            .sort((a, b) => a.rest.until - b.rest.until)[0],
     told,
     noted,
     gone,
@@ -138,7 +185,7 @@ export function useAsked() {
     dropped: new Set(all.filter(isTaken).map(({ key }) => key)),
     // Whether he took away what it asked him; and whether he answered all of it.
     isDropped: (step: Of) => all.some(row => step.questions.includes(row.key) && isTaken(row)),
-    isTold: (step: Of) => has(step, told) && !has(step, asks) && !has(step, noted),
+    isTold: (step: Of) => has(step, told) && !has(step, rests) && !has(step, asks) && !has(step, noted),
     // How the last of his answers for these steps stands with the host, once nothing of theirs waits for him.
     notedIn: (steps: Of[]) => (steps.some(step => has(step, asks)) ? undefined : notedOf(steps, noted)),
   };
@@ -195,11 +242,12 @@ export function useMissedBit() {
 }
 // The same, else whether he began to write; nothing while it just waits. Of a question that is over it says what the
 // record holds, beside what became of an answer that is not that one.
+
 export function useWaitBit() {
   const { say } = useScreen();
   const reachOf = useReach();
   const bitOf = useReachBit();
-  const { draftOf, pickOf } = useAnswering();
+  const { draftOf, pickOf, resting } = useAnswering();
   const missed = useMissedBit();
   const over = (question: Question, lost: Bit): Bit[] => {
     const { given, reach } = reachOf(question);
@@ -207,10 +255,19 @@ export function useWaitBit() {
     const other = !!given?.unsure || (isAnswered(reach) && reach !== 'otherwise');
     return [lost || (other && bitOf(reach, given)), recordIn(say, question)];
   };
+  const later = (question: Question, read: ReturnType<typeof reachOf>) => {
+    const state = standingOf(question, read);
+    if (!read.rest || !['open', 'rests', 'putOff'].includes(state)) return;
+    const time = dayTime(new Date(read.rest.until).toISOString(), new Date(resting.now).toISOString(), say);
+    return say(state === 'open' ? 'backSince' : 'asksAgain', { time });
+  };
   return (question: Question): Bit[] => {
-    const { given, reach } = reachOf(question);
+    const read = reachOf(question);
+    const { given, reach } = read;
     const lost = missed(question);
     if (!question.waits) return over(question, lost);
+    const when = later(question, read);
+    if (when) return [when, lost];
     if (lost) return [lost];
     const begun = !!pickOf(question) || !!draftOf(question).trim();
     if (isAnswered(reach) || (reach === 'back' && !begun)) return [bitOf(reach, given)];
@@ -232,25 +289,29 @@ export function useAsker() {
 // A question that waits for him, by its number in his colour until he has answered it. `lead`: the one to begin with.
 export function WaitingRow({ question, lead }: { question: Question; lead?: boolean }) {
   const { say, work } = useScreen();
-  const standing = standingOf(question, useReach()(question));
+  const read = useReach()(question);
+  const standing = standingOf(question, read);
   const states = useWaitBit()(question);
   const under = useWordsUnder()(question);
   const asker = useAsker()(question);
   const counts = useWays().some(row => row.question.key === question.key);
   const over = !isHis(standing);
   const waiting: Bit = { text: say('waiting'), tone: 'his' };
+  const returned = standing === 'open' && read.rest?.state === 'back';
+  const status = returned || !states.some(Boolean) ? [waiting] : states;
   const going = useTaking().of(questionThing(question));
   if (going?.state === 'held') return <AwayCount last={going} id={question.id} out="away" />;
+  if (standing === 'putOff' && read.rest) return <RestCount question={question} rest={read.rest} />;
   if (counts) return <AnswerRow question={question} />;
   return (
     <QuestionRow
       question={question}
       tone={over ? 'muted' : 'his'}
       quiet={over}
-      bits={[...(states.some(Boolean) ? states : [waiting]), asker, !over && ago(question.asked, work.at, say)]}
+      bits={[...status, asker, !over && ago(question.asked, work.at, say), ...(returned ? states : [])]}
       under={[under]}
       act={
-        standing === 'open' && (
+        (standing === 'open' || standing === 'rests') && (
           <IconSign
             act="reply"
             look={lead ? 'lead' : 'end'}
@@ -315,6 +376,37 @@ function useOthersWords() {
   };
 }
 
+// A timed return is a new arrival even if this question has already been on screen.
+export const arrivalOf = (row: Question, rest?: Rest) =>
+  rest?.state === 'back' ? `${row.key} ${rest.until}` : row.key;
+
+// Keep just the outgoing row for its closing animation. Its number and the list have already changed.
+function useFolding(rows: Question[]) {
+  const { putting, resting } = useRound();
+  const last = useRef<{ row: Later; at: number }[]>([]);
+  const [, redraw] = useState(0);
+  const leaving = last.current.filter(({ row }) =>
+    resting.some(other => other.question.key === row.question.key && other.rest.until === row.rest.until),
+  );
+  const current = putting.flatMap(row => {
+    const at = rows.findIndex(question => question.key === row.question.key);
+    return at < 0 ? [] : [{ row, at }];
+  });
+  last.current = [...leaving, ...current];
+  const keys = leaving.map(({ row }) => row.question.key).join('\n');
+  useEffect(() => {
+    if (!keys) return;
+    const timer = setTimeout(() => {
+      last.current = last.current.filter(({ row }) => !keys.split('\n').includes(row.question.key));
+      redraw(n => n + 1);
+    }, foldTime);
+    return () => clearTimeout(timer);
+  }, [keys]);
+  const shown: { question: Question; out?: Later }[] = rows.map(question => ({ question }));
+  for (const { row, at } of leaving) shown.splice(at, 0, { question: row.question, out: row });
+  return shown;
+}
+
 // Some of the questions, on a ground of their own, with the way to all where not all of them stand there.
 function Asks({
   rows,
@@ -337,14 +429,14 @@ function Asks({
   const { say } = useScreen();
   const { counted, leaving, waits, others } = useRound();
   const counting = new Set([...counted, ...useWays().map(({ question }) => question.key)]);
-  const shown = firstRows(rows, row => row === lead || counting.has(row.key));
+  const shown = firstRows(rows, row => row === lead || counting.has(row.key) || fresh.includes(row.key));
   return (
     <Card testID={testID} calls={calls}>
       {children}
-      {shown.map(row => (
-        <Folds key={row.key} away={leaving.has(row.key)}>
+      {useFolding(shown).map(({ question: row, out }) => (
+        <Folds key={row.key} away={!!out || leaving.has(row.key)}>
           <Arrives fresh={fresh.includes(row.key)}>
-            <WaitingRow question={row} lead={row === lead} />
+            {out ? <RestCount {...out} /> : <WaitingRow question={row} lead={row === lead} />}
           </Arrives>
         </Folds>
       ))}
@@ -363,16 +455,18 @@ function Asks({
 // in one of the two, however old it is and whether its asker is still there or not.
 export function WaitingCard() {
   const { say } = useScreen();
-  const { waits, others } = useRound();
+  const { waits, others, resting } = useRound();
   const lead = useLead();
   const words = useOthersWords();
   const stuck = useStuck().others;
   const lacking = useOthersNeed();
   const needs = usePieces().his.filter(({ state }) => state === 'needs').length;
-  const fresh = useNew([...waits, ...others].map(({ key }) => key));
-  // A row that he answered may still stand there; it does not call him.
   const reach = useReach();
-  const calls = waits.some(row => !['held', 'told', 'over'].includes(standingOf(row, reach(row))));
+  const arrivals = [...waits, ...others].map(row => arrivalOf(row, reach(row).rest));
+  const arrived = useNew(arrivals);
+  const fresh = [...waits, ...others].filter((_, i) => arrived.includes(arrivals[i])).map(row => row.key);
+  // A row that he answered may still stand there; it does not call him.
+  const calls = waits.some(row => !['held', 'told', 'over', 'putOff', 'rests'].includes(standingOf(row, reach(row))));
   return (
     <View style={{ gap: 12 }}>
       <StuckCard />
@@ -383,11 +477,14 @@ export function WaitingCard() {
         calls={calls}
         fresh={fresh}
         foot={
-          needs > 0 && (
-            <Words testID="work-needs" as="note" tone="muted" style={{ paddingVertical: 6 }}>
-              {say('needsNotAsked', { count: needs })}
-            </Words>
-          )
+          <>
+            {resting.length > 0 && <RestLine rows={resting} />}
+            {needs > 0 && (
+              <Words testID="work-needs" as="note" tone="muted" style={{ paddingVertical: 6 }}>
+                {say('needsNotAsked', { count: needs })}
+              </Words>
+            )}
+          </>
         }
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
@@ -403,7 +500,7 @@ export function WaitingCard() {
         )}
       </Asks>
       {others.length + stuck.length + lacking.length > 0 && (
-        <Asks testID="work-others" rows={others} lead={lead} foot={<OthersNeed pieces={lacking} />}>
+        <Asks testID="work-others" rows={others} fresh={fresh} lead={lead} foot={<OthersNeed pieces={lacking} />}>
           <View style={{ marginBottom: 4 }}>
             <Heading name={words.head} count={others.length} />
           </View>
@@ -419,7 +516,7 @@ export function WaitingCard() {
 // All of them, in the same two groups and the same order.
 export function AsksView() {
   const { place, say, work } = useScreen();
-  const { waits, others } = useRound();
+  const { waits, others, resting } = useRound();
   const lead = useLead();
   const words = useOthersWords();
   const by = place.kind === 'mine' ? place.whose.id : undefined;
@@ -442,6 +539,11 @@ export function AsksView() {
       {others.length > 0 && (
         <Section name={words.head} count={others.length}>
           {rows(others)}
+        </Section>
+      )}
+      {resting.length > 0 && (
+        <Section name={say('putOffList')} count={resting.length}>
+          {rows(resting.map(row => row.question))}
         </Section>
       )}
     </PopView>

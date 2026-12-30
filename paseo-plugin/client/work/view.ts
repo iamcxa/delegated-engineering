@@ -81,7 +81,8 @@ export type State =
   // It needs him and nobody asked him; or he told its agent to ask, and it has not yet.
   | ('needs' | 'asking')
   // He took away what it asked him, and its agent has not gone on yet.
-  | 'dropped';
+  | 'dropped'
+  | 'resting';
 export type Piece = { unit: Unit; state: State; steps: Step[] };
 // The questions a step can wait for, by their keys: those without his answer, those of them whose asker is gone, those
 // he answered while the records still say that they wait, and those whose answer is still being noted.
@@ -90,6 +91,7 @@ export type Asked = { asks: Set<string>; gone?: Set<string>; told?: Set<string>;
   pressed?: Set<string>;
   // The questions he took away.
   dropped?: Set<string>;
+  rests?: Map<string, unknown>;
   // The agents that cannot go on.
   halted?: Map<string, unknown>;
 };
@@ -108,17 +110,15 @@ function behindHim(open: Step[], asks: Set<string>) {
     asked.includes(step) || (['queued', 'todo', 'paused'].includes(step.state) && leads(step, [step]));
 }
 // Of work that nothing but his answers moves: whether it waits for one, or how far those he gave are.
-function byHim(open: Step[], { asks, dropped = none, gone = none, noted }: Asked): State {
+function byHim(open: Step[], { asks, dropped = none, gone = none, noted, rests }: Asked): State {
   const left = askedBy(open, asks);
   if (left.length) return left.every(key => gone.has(key)) ? 'lost' : 'his';
-  return open.some(step => step.questions.some(key => noted?.has(key)))
-    ? 'noting'
-    : askedBy(open, dropped).length
-      ? 'dropped'
-      : 'told';
+  if (open.some(step => step.questions.some(key => noted?.has(key)))) return 'noting';
+  if (open.some(step => step.questions.some(key => rests?.has(key)))) return 'resting';
+  return askedBy(open, dropped).length ? 'dropped' : 'told';
 }
-const everyKeyOf = ({ asks, dropped = none, noted, told = none }: Asked) =>
-  new Set([...asks, ...told, ...dropped, ...(noted?.keys() ?? [])]);
+const everyKeyOf = ({ asks, dropped = none, noted, rests, told = none }: Asked) =>
+  new Set([...asks, ...told, ...dropped, ...(rests?.keys() ?? []), ...(noted?.keys() ?? [])]);
 // Of work with a step that needs him while nobody has asked him.
 function byNeed(unit: Unit, open: Step[], asked: Asked): State | undefined {
   const { asks, pressed = none } = asked;
@@ -198,7 +198,7 @@ export type Stand = (typeof bar)[number];
 // Only where an agent is at it does work move: what is silent until a time it gave waits for that.
 const stands: Record<Exclude<State, 'done'>, Exclude<Stand, 'today'>> = {
   ...({ moving: 'moving', stuck: 'stuck', halted: 'stuck', his: 'his', lost: 'his', needs: 'his' } as const),
-  ...({ asking: 'waits', dropped: 'waits' } as const),
+  ...({ resting: 'waits', asking: 'waits', dropped: 'waits' } as const),
   ...({ announced: 'waits', paused: 'waits', noting: 'waits', told: 'waits', next: 'waits', old: 'waits' } as const),
 };
 export function standOf(work: Work, { unit, state }: Piece): Stand | undefined {

@@ -1,3 +1,4 @@
+import { LaterNote } from './later.tsx';
 import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import type { Given } from '../../shared/answer.ts';
@@ -364,18 +365,44 @@ function useQuestionAway() {
   };
 }
 
+function useQuestionTools(question: Question, read: ReturnType<ReturnType<typeof useReach>>, sent: boolean) {
+  const { phone } = useScreen();
+  const { rest } = read;
+  const standing = standingOf(question, read);
+  const { resting } = useAnswering();
+  const back = useStoodOn();
+  const list = <ToList question={question} />;
+  const { tool, box } = useAwayTool(
+    questionThing(question),
+    {
+      number: question.id,
+      first: useQuestionAway()(question),
+    },
+    {
+      list: standing === 'rests' ? null : list,
+      menu: phone || (!!back && back !== 'asks'),
+      question: standing === 'open' || standing === 'rests' ? question : undefined,
+      wake: standing === 'rests' && rest ? () => void resting.end(question, rest.until) : undefined,
+    },
+  );
+  const later = standing === 'rests' || standing === 'putOff';
+  return {
+    tools: sent ? list : tool,
+    box: !sent && box,
+    note: !sent && <LaterNote question={question} rest={later ? rest : undefined} />,
+  };
+}
+
 // A question he can answer, one at a time, in the order of the list; or one he answered, and how far that is.
 export function WaitingView({ question }: { question: Question }) {
   const { phone, say, work } = useScreen();
   const lost = useAnswering().lostOf(question);
-  const { given, reach } = useReach()(question);
+  const read = useReach()(question);
+  const { given, reach } = read;
   const turn = useTurn(question);
   const { away, sent, shut } = standOf(question, lost, given, reach);
   const { go, ...button } = useSending(question, shut);
-  const { tool, box } = useAwayTool(questionThing(question), {
-    number: question.id,
-    first: useQuestionAway()(question),
-  });
+  const { tools, box, note } = useQuestionTools(question, read, sent);
   const when = (answered: boolean) => {
     const time = ago(question.asked, work.at, say);
     if (!answered || !given) return phone ? time : say('waited', { time });
@@ -386,19 +413,15 @@ export function WaitingView({ question }: { question: Question }) {
       title={question.title ?? question.question ?? question.id}
       under={<Asking question={question} />}
       quiet={<QuestionQuiet question={question} when={when(sent && reach !== 'nobody')} />}
-      tools={
-        <View style={{ flexDirection: 'row' }}>
-          <ToList question={question} />
-          {!sent && tool}
-        </View>
-      }
-      above={!sent && box}
+      tools={<View style={{ flexDirection: 'row' }}>{tools}</View>}
+      above={box}
       foot={{
         unit: 'unitQuestion',
         beside: turn && besideOf(turn.rows, turn.at, asPop),
         act: !sent && <IconButton act="send" look="main" testID="work-send" {...button} onPress={go} />,
       }}
     >
+      {note}
       {given && sent ? (
         <Sent question={question} given={given} reach={reach} />
       ) : (

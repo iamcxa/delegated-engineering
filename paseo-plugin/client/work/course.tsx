@@ -29,14 +29,14 @@ export function stepTo(key: string, at: number, count: number) {
 // What a step looks like. What he answered for, and what is paused, holds the work and nobody is at it.
 function useLookOf(board: string) {
   const { old } = useScreen();
-  const { halted, isDropped, isTold, notedIn } = useAsked();
+  const { restIn, halted, isDropped, isTold, notedIn } = useAsked();
   const shown = useShownState(halted);
   const atWork = old ? 'rest' : 'moving';
   const waiting = (step: Step): Look => {
     const noted = notedIn([step]);
     // He wrote back, and the agent is at it.
     if (noted === 'asking') return atWork;
-    return noted || isTold(step) || isDropped(step) ? 'rest' : 'his';
+    return noted || restIn([step]) || isTold(step) || isDropped(step) ? 'rest' : 'his';
   };
   return (step: Step): Look => {
     const state = shown(board, step);

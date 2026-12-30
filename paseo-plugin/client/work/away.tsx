@@ -1,3 +1,4 @@
+import { ActionBox, LaterBox } from './later.tsx';
 import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { nameOfThing, pieceOf, type Last, type Thing } from '../../shared/away.ts';
@@ -68,51 +69,75 @@ const after: Record<Last['kind'], Word> = { piece: 'backPiece', question: 'backQ
 
 // What stands in the bar of a page, and the box over its foot: 更多, then 拿掉, then what that means, before anything
 // happens. `first`: what is different for this thing.
-export function useAwayTool(thing: Thing, { number, first }: { number: string | null; first: string }) {
+export function useAwayTool(
+  thing: Thing,
+  { number, first }: { number: string | null; first: string },
+  extra?: { menu: boolean; list: ReactNode; question?: Question; wake?: () => void },
+) {
   const { colors, say } = useScreen();
   const { of, take } = useTaking();
   const goOnTo = useGoOnTo();
   const named = useNamed()({ kind: thing.kind, number });
-  const [stage, setStage] = useState<'menu' | 'box'>();
+  const [stage, setStage] = useState<'menu' | 'box' | 'later'>();
   if (of(thing)?.state === 'held') return { tool: null, box: null };
   const spaced = (word: Word) => say(word, { name: /^[A-Z]/.test(named) ? ` ${named}` : named });
-  const tool = (
-    <View style={{ zIndex: 3 }}>
-      <IconButton
-        act="more"
-        look="small"
-        testID="work-more-acts"
-        word={say('moreActs')}
-        short={say('moreActs')}
-        onPress={() => setStage(stage === 'menu' ? undefined : 'menu')}
-      />
-      {stage === 'menu' && (
-        <View
-          role="menu"
-          style={{
-            ...{ position: 'absolute', top: '100%', right: 0, marginTop: 4, borderRadius: 9 },
-            ...{ backgroundColor: colors.surface2, boxShadow: '0 4px 14px rgba(0,0,0,0.35)' },
+  const word = say(extra?.wake ? 'askNow' : 'askLater');
+  const actions = extra && (
+    <>
+      {extra.list}
+      {extra.question && (
+        <IconButton
+          act={extra.wake ? 'wake' : 'later'}
+          look="small"
+          testID="work-later"
+          word={word}
+          short={word}
+          onPress={() => {
+            setStage(extra.wake || stage === 'later' ? undefined : 'later');
+            extra.wake?.();
           }}
-        >
-          <IconButton
-            act="drop"
-            look="small"
-            testID="work-take-away"
-            word={say('takeAwayAsk')}
-            short={say('takeAwayAsk')}
-            onPress={() => setStage('box')}
-          />
-        </View>
+        />
       )}
-    </View>
+    </>
   );
+  const tool = (
+    <>
+      {!extra?.menu && actions}
+      <View style={{ zIndex: 3 }}>
+        <IconButton
+          act="more"
+          look="small"
+          testID="work-more-acts"
+          word={say('moreActs')}
+          short={say('moreActs')}
+          onPress={() => setStage(stage === 'menu' ? undefined : 'menu')}
+        />
+        {stage === 'menu' && (
+          <View
+            role="menu"
+            style={{
+              ...{ position: 'absolute', top: '100%', right: 0, marginTop: 4, borderRadius: 9 },
+              ...{ backgroundColor: colors.surface2, boxShadow: '0 4px 14px rgba(0,0,0,0.35)' },
+            }}
+          >
+            {extra?.menu && actions}
+            <IconButton
+              act="drop"
+              look="small"
+              testID="work-take-away"
+              word={say('takeAwayAsk')}
+              short={say('takeAwayAsk')}
+              onPress={() => setStage('box')}
+            />
+          </View>
+        )}
+      </View>
+    </>
+  );
+  if (stage === 'later' && extra?.question && !extra.wake)
+    return { tool, box: <LaterBox question={extra.question} cancel={() => setStage(undefined)} /> };
   const box = stage === 'box' && (
-    <View
-      testID="work-away-box"
-      role="alertdialog"
-      accessibilityLabel={spaced('takeAway')}
-      style={{ backgroundColor: colors.surface2, borderRadius: 12, padding: 16, marginBottom: 10 }}
-    >
+    <ActionBox testID="work-away-box" label={spaced('takeAway')}>
       <Words bold>{spaced('takeAwayHead')}</Words>
       <Words as="note" tone="soft">
         {first}
@@ -143,7 +168,7 @@ export function useAwayTool(thing: Thing, { number, first }: { number: string | 
           }}
         />
       </View>
-    </View>
+    </ActionBox>
   );
   return { tool, box };
 }

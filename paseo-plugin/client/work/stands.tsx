@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { nameOfNeed, needOf } from '../../shared/need.ts';
 import type { Step } from '../../shared/work.ts';
-import { useNext } from './answering.tsx';
+import { useAnswering, useNext } from './answering.tsx';
 import {
   ago,
   calledOf,
@@ -109,6 +109,7 @@ function useNeedStands() {
 }
 export function useStepStands() {
   const { chinese, say, work } = useScreen();
+  const resting = useRestStands();
   const { asks, halted, isDropped, isTold, notedIn } = useAsked();
   const [idsOf, called, behind, next] = [useIds(), useCalled(), useBehind(), useNext()];
   const loud = (text: string, tone: Tone): Bit => ({ text, tone });
@@ -145,7 +146,7 @@ export function useStepStands() {
       ],
     });
     return {
-      waiting,
+      waiting: () => resting([step], who) ?? waiting(),
       stuck: () =>
         stop ? haltStands(stop) : { state: loud(say('stuck'), 'danger'), who, when: long, more: [...held, doing] },
       working: () => (stop ? haltStands(stop) : { state: say('working'), who, more: [doing] }),
@@ -169,6 +170,7 @@ export function usePieceStands() {
   const { say, work } = useScreen();
   const { asks, halted, notedIn } = useAsked();
   const stepStands = useStepStands();
+  const resting = useRestStands();
   const [idsOf, signers, doing, next] = [useIds(), useSigners(), useDoing(), useNext()];
   const lead: Partial<Record<State, Step['state'][]>> = {
     ...{ stuck: ['stuck'], announced: ['announced'], paused: ['paused'], next: ['queued', 'todo'] },
@@ -177,6 +179,7 @@ export function usePieceStands() {
     const { state, steps, unit } = piece;
     const { board } = unit.row;
     const who = signers(unit);
+    if (state === 'resting') return resting(steps, who) ?? { state: say('waiting'), who, more: [] };
     const there = signersOf(unit.row).signers.some(by => work.boards.agents[by]);
     const step =
       state === 'needs' || state === 'asking'
@@ -222,7 +225,7 @@ export function signOf(state: State | Step['state'], size = 12): ReactNode {
   };
   const mark = marks[state];
   if (mark) return <Pulse state={mark} size={size} />;
-  return state === 'announced' && <Waits size={size} />;
+  return (state === 'announced' || state === 'resting') && <Waits size={size} />;
 }
 function Waits({ size }: { size: number }) {
   const { colors } = useScreen();
@@ -231,4 +234,16 @@ function Waits({ size }: { size: number }) {
       <Icon name="Clock" size={size} color={colors.foregroundMuted} />
     </View>
   );
+}
+
+function useRestStands() {
+  const { say } = useScreen();
+  const { restIn } = useAsked();
+  const { resting } = useAnswering();
+  return (steps: Step[], who: Stands['who']): Stands | undefined => {
+    const found = restIn(steps);
+    if (!found) return;
+    const time = dayTime(new Date(found.rest.until).toISOString(), new Date(resting.now).toISOString(), say);
+    return { state: say('waitUntil', { time }), who, more: [say('thenAsk', { id: found.question.id })] };
+  };
 }

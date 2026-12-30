@@ -66,7 +66,7 @@ test('the course says of each step who has it, and moves only while an agent is 
     stepOf('todo', { id: 'T7' }),
   ];
   type Way = { rows: { look: string }[]; there: boolean };
-  type Stands = { told?: boolean; noted?: string; old?: string; dropped?: boolean } & {
+  type Stands = { later?: boolean; told?: boolean; noted?: string; old?: string; dropped?: boolean } & {
     asked?: Step[];
     halted?: Map<string, unknown>;
   };
@@ -78,6 +78,7 @@ test('the course says of each step who has it, and moves only while an agent is 
       './waiting-list.tsx': {
         useAsked: () => ({
           ...{ halted: stands.halted, isTold: () => !!stands.told, isDropped: () => !!stands.dropped },
+          restIn: () => stands.later,
           notedIn: () => stands.noted,
         }),
       },
@@ -88,6 +89,7 @@ test('the course says of each step who has it, and moves only while an agent is 
   };
   assert.deepEqual(await wayOf(steps), ['done moving stuck his rest none', false]);
   const waits = steps.slice(4, 5);
+  assert.deepEqual(await wayOf(waits, { later: true }), ['rest', false]);
   assert.deepEqual(await wayOf(waits, { told: true }), ['rest', false]);
   assert.deepEqual(await wayOf(waits, { noted: 'going' }), ['rest', false]);
   assert.deepEqual(await wayOf(waits, { noted: 'asking' }), ['moving', false], 'he asked back');
@@ -112,7 +114,13 @@ test('a step that needs him has his sign on its row and on its page, whatever it
     './needing.tsx': await needing(...told),
     './parts.tsx': { useScreen: () => ({ say: (word: string) => word, work: workOf(), open: nothing }) },
     './waiting-list.tsx': {
-      useAsked: () => ({ isTold: () => false, isDropped: () => false, notedIn: nothing, rowsOf: () => [] }),
+      useAsked: () => ({
+        restIn: nothing,
+        isTold: () => false,
+        isDropped: () => false,
+        notedIn: nothing,
+        rowsOf: () => [],
+      }),
     },
     './stands.tsx': {
       ...{ asBits: nothing, useStepStands: () => nothing },

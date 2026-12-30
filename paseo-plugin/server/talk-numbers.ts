@@ -1,7 +1,6 @@
 // see docs/adr/0029-the-de-panel-is-called-bridge-and-numbers-his-talks.md
-import { randomUUID } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { alone } from './alone.ts';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import type { Talk } from '../shared/discussion.ts';
 
@@ -28,15 +27,6 @@ const save = (path: string, text: string) => {
   renameSync(`${path}.new`, path);
 };
 const wholeNumber = (text = '') => (/^\d+\n?$/.test(text) ? one.safeParse(Number(text)).data : undefined);
-// Whether a process of this computer still runs, also one of another user.
-const isRunning = (pid: number) => {
-  try {
-    return process.kill(pid, 0);
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
-  }
-};
-
 // Which number each talk has. One is given once and never again, also after the record dropped its talk. The highest one
 // stands in a file of its own, written first, so a list that is lost does not make the count begin again.
 // Whatever goes wrong here, a talk only stands without a number.
@@ -56,7 +46,7 @@ export class TalkNumbers {
     try {
       known = this.read(false)?.numbers ?? {};
       if (talks.every(({ id }) => Object.hasOwn(known, id))) return known;
-      return this.alone(() => this.give(talks)) ?? known;
+      return alone(this.path, () => this.give(talks)) ?? known;
     } catch (error) {
       this.tell('The numbers of the talks cannot be read or saved', error);
       return known;
@@ -108,27 +98,6 @@ export class TalkNumbers {
     const begun: List = { version: 1, numbers: {}, after: new Date(this.now()).toISOString() };
     save(this.path, JSON.stringify(begun));
     return begun;
-  }
-
-  // One at a time, also with another Paseo on this computer. Each puts down a file of its own before it looks for those
-  // of others, so of two at once at least one sees the other, and leaves the new ones for the next read. The file of one
-  // that still runs counts however old it is: it may write at any moment.
-  private alone<Result>(then: () => Result): Result | undefined {
-    const folder = dirname(this.path);
-    const lock = `${basename(this.path)}.lock-`;
-    const own = `${lock}${process.pid}-${randomUUID()}`;
-    mkdirSync(folder, { recursive: true });
-    try {
-      writeFileSync(join(folder, own), '');
-      const others = readdirSync(folder).filter(file => file.startsWith(lock) && file !== own);
-      const [left, busy] = [false, true].map(runs =>
-        others.filter(file => isRunning(Number.parseInt(file.slice(lock.length), 10)) === runs),
-      );
-      for (const file of left) rmSync(join(folder, file), { force: true });
-      return busy.length ? undefined : then();
-    } finally {
-      rmSync(join(folder, own), { force: true });
-    }
   }
 
   private tell(what: string, why: unknown) {

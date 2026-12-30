@@ -1,3 +1,4 @@
+import type { Rest } from '../shared/resting.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
@@ -33,7 +34,7 @@ const row = question({ id: 'Q41', key: 'shed#Q41' });
 const twin = question({ id: 'Q41', key: 'roof#Q41', board: 'roof', by: other, title: 'Which nail?' });
 const nothing = () => null;
 
-type Stands = { reach: reaches.Reach; given?: Given };
+type Stands = { rest?: Rest; reach: reaches.Reach; given?: Given };
 type StandsOf = (question: Question) => Stands;
 const everywhere: Place = { kind: 'all', missing: false };
 async function rowsOf(
@@ -46,7 +47,7 @@ async function rowsOf(
   const taken = new Set<string>();
   // What cannot go on.
   const stuck: Record<'agents' | 'others' | 'pieces', { id: string }[]> = { agents: [], others: [], pieces: [] };
-  let round: whose.Round = { waits: questions, others: [], sent: [] };
+  let round: whose.Round & { resting?: unknown[] } = { resting: [], waits: questions, others: [], sent: [] };
   // What the provider keeps between two drawings, and what it does after one.
   const refs: { current: unknown }[] = [];
   let nth = 0;
@@ -85,6 +86,7 @@ async function rowsOf(
       useReach: () => (question: Question) => standsOf(question),
       useOwnWords: () => nothing,
       useAnswering: () => ({
+        resting: { now: Date.parse(at(60)) },
         draftOf: () => '',
         pickOf: () => '',
         lostOf: () => lost,
@@ -130,7 +132,14 @@ async function rowsOf(
       useIsTaken: () => (question: Question) => taken.has(question.id),
     },
     '../../shared/away.ts': away,
-    './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
+    './away.tsx': {
+      useAwayTool: (_thing: unknown, _words: unknown, extra?: { list?: unknown }) => ({ tool: extra?.list, box: null }),
+      useAwayFoot: () => undefined,
+    },
+    './later.tsx': {
+      RestLine: ({ rows }: { rows: unknown[] }) => `later ${rows.length}`,
+      RestCount: () => 'counting down',
+    },
     './pieces.ts': { usePieces: () => ({ his: [] }) },
     './stuck.tsx': {
       ...{ useStuck: () => stuck, useOthersNeed: () => [], OthersNeed: nothing, StuckCard: nothing },
@@ -157,6 +166,7 @@ async function rowsOf(
     './grounds.tsx': { Asking: nothing, Background: nothing, Holds: nothing, QuestionQuiet: nothing },
     './writing.tsx': { OwnBox: nothing, NotSaved: nothing },
   });
+  const { arrivalOf } = waiting as typeof import('../client/work/waiting-list.tsx');
   const bar = await compiled('popups.tsx', { ...rows, './waiting-list.tsx': waiting });
   const views = {
     ...waiting,
@@ -184,7 +194,7 @@ async function rowsOf(
     standsOf = next;
   };
   return Object.assign(shown, {
-    ...{ page, answered, become },
+    ...{ page, answered, become, arrivalOf },
     lose: (is: boolean) => {
       lost = is;
     },
@@ -719,4 +729,39 @@ test('only what he can take back keeps the finished rows standing', async t => {
   shown.page();
   t.mock.timers.tick(350);
   assert.deepEqual(idsAfter('sent', 'unheard', 'Q2 unheard'), ['Q2']);
+});
+
+test('a resting question leaves the count, the pill and both turns, stays in its own section and returns on time', async t => {
+  const { restOf } = await import('../shared/resting.ts');
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(at(60)) });
+  const first = question({ key: 'shed#Q50', id: 'Q50', asked: at(-1) });
+  const last = question({ key: 'shed#Q52', id: 'Q52', asked: at(1) });
+  const purposes = [purposeOf('shed', [stepOf('waiting', { questions: [row.key] })])];
+  const shown = await rowsOf([]);
+  const until = Date.parse(at(120));
+  const due = Date.now() + answers.holdFor;
+  const state = () => restOf({ ...row, until, due }, moment => moment - Date.now());
+  shown.become({ questions: [first, row, last], purposes }, q => ({
+    reach: 'open',
+    rest: q === row ? state() : undefined,
+  }));
+  const initial = shown.arrivalOf(row);
+  assert.ok(shown.page().includes('counting down'));
+  t.mock.timers.tick(answers.holdFor);
+  const page = shown.page();
+  assert.ok(page.includes('waiting 2') && page.includes('later 1'));
+  assert.ok(!page.includes(row.id));
+  assert.deepEqual([...shown.asked().asks], [first.key, last.key]);
+  assert.deepEqual(shown.states(shown.asked()), ['resting']);
+  assert.deepEqual(shown.beside(last), [first.id, last.id]);
+  assert.equal(shown.after(first), last.id);
+  assert.ok(shown('AsksView').includes('putOffList 1'));
+  assert.ok(shown('AsksView').includes('answerOne Q41'));
+  assert.ok(shown.round().sent.includes(row), 'timeline');
+  t.mock.timers.setTime(until);
+  const returned = shown.page();
+  assert.notEqual(shown.arrivalOf(row, state()), initial);
+  assert.ok(returned.includes('waiting 3') && returned.includes('backSince today 13:00'));
+  assert.deepEqual(shown.states(shown.asked()), ['his']);
+  assert.equal(shown.after(first), row.id);
 });

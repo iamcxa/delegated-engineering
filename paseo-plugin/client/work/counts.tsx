@@ -1,3 +1,5 @@
+import { RestCount, restName } from './later.tsx';
+import { useRound } from './waiting-list.tsx';
 import { View, type ViewStyle } from 'react-native';
 import { AnswerRow, nameOfCount, useWays } from './counting.tsx';
 import { needsIn } from '../../shared/need.ts';
@@ -20,6 +22,7 @@ export function useCounts() {
     return found ? [{ told, ...found }] : [];
   });
   return [
+    ...useRound().putting.map(row => ({ name: restName(row.question), row: <RestCount {...row} /> })),
     ...useWays().map(({ question }) => ({ name: nameOfCount(question), row: <AnswerRow question={question} /> })),
     ...needs.map(({ told, board, step, whole }) => ({
       name: nameOfTold(told),

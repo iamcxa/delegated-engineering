@@ -4,7 +4,7 @@ import type { Say } from './words.ts';
 type Agent = { id: string; name: string; halt: string };
 // A piece of work: `number` where he knows it by one.
 type Work = { id: string; number?: string; name: string };
-type Asked = { key: string; id: string; title: string };
+type Asked = { arrival?: string; key: string; id: string; title: string };
 // Everything that may stand on the pill, what belongs to the open agent apart from what is of others. `takes`: what
 // he answered from here and can still take back; of the work that needs him and that nobody asked about, `told`: he just told its agent.
 export type Waits = {

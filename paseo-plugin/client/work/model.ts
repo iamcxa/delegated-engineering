@@ -58,7 +58,7 @@ const midnight = (value: string) => new Date(value).setHours(0, 0, 0, 0);
 // The day and the hour of something, the two nearest days by their names.
 export function dayTime(at: string, now: string, say: Say) {
   const days = Math.round((midnight(now) - midnight(at)) / 86_400_000);
-  const word = (['today', 'yesterday'] as const)[days];
+  const word = days === -1 ? 'tomorrow' : (['today', 'yesterday'] as const)[days];
   return word ? say(word, { time: timeOf(at) }) : clock(at);
 }
 export const lasted = (from: string, to: string, say: Say) => long(minutesBetween(from, to), say);
