@@ -135,11 +135,12 @@ class Practice(unittest.TestCase):
         self.failed_rewrite()
         with self.subTest("text list"):
             self.assertIn("untranslated", self.cli("list").stdout.split())
-        self.fake_model("Label the time.")
+        translated = "Label the time."
+        self.fake_model(translated)
         self.cli("rewrite", "P1", "--stdin", text="標示時間。")
         row, = self.rows()
         self.assertEqual(len(row["versions"]), 2)
-        self.assertEqual(practice.effective(row), "Label the time.")
+        self.assertEqual(practice.effective(row), translated)
         self.assertNotIn("untranslated", self.cli("list").stdout.split())
 
     def test_interrupted_backfill(self):
@@ -159,26 +160,29 @@ class Practice(unittest.TestCase):
         practice.append_line(theirs, "test", "Count trays.")
         before = self.rows(theirs)
         result = self.failed_rewrite()
-        self.fake_model("Label the time.")
+        translated = "Label the time."
+        self.fake_model(translated)
         os.environ["PATH"] = str(Path(practice.__file__).parents[1] / "bin") + os.pathsep + os.environ["PATH"]
         command = shlex.split(result.stderr.split("Retry with ")[-1])
         subprocess.run(command, cwd=other, check=True)
         self.assertEqual(self.rows(theirs), before)
-        self.assertEqual(practice.effective(self.rows()[0]), "Label the time.")
+        self.assertEqual(practice.effective(self.rows()[0]), translated)
 
     def test_duplicate_translations(self):
         d = self.directory
         practice.append_line(d, "test", "Label trays.")
         practice.edit(d, "rewrite", "P1", text="標示時間。")
 
+        translated = "Label the time."
+
         def finish_first(*_):
-            with patch("practice.model", return_value="Label the time."):
+            with patch("practice.model", return_value=translated):
                 self.assertTrue(practice.translate(d, "P1"))
             return "Add a timestamp."
 
         with patch("practice.model", side_effect=finish_first):
             self.assertTrue(practice.translate(d, "P1"))
-        self.assertEqual(practice.effective(self.rows()[0]), "Label the time.")
+        self.assertEqual(practice.effective(self.rows()[0]), translated)
 
     def test_no_english_record(self):
         practice.append_line(self.directory, "test", "Label trays.")
@@ -207,11 +211,12 @@ class Practice(unittest.TestCase):
     def test_judge_without_zh(self):
         self.transcript_with_reply()
         job = {**self.call, "transcript_size": self.transcript.stat().st_size}
-        reply = json.dumps({"en": "Label trays.", "quote": self.call["prompt"]})
+        correction = "Label trays."
+        reply = json.dumps({"en": correction, "quote": self.call["prompt"]})
         with patch("practice.model", return_value=reply):
             practice.worker(job)
         row, = self.rows()
-        self.assertEqual(practice.effective(row), "Label trays.")
+        self.assertEqual(practice.effective(row), correction)
         self.assertIsNone(row["versions"][0]["zh"])
         self.assertEqual(row["source"]["quote"], self.call["prompt"])
 
@@ -464,7 +469,8 @@ class Practice(unittest.TestCase):
         self.assertFalse(row["seen"])
 
     def test_commands_seen_restore_and_rewrite(self):
-        self.fake_model("Label every loaf.")
+        translated = "Label every loaf."
+        self.fake_model(translated)
         d = self.directory
         practice.append_line(d, "close:bread", "Label trays.", from_close=True)
         practice.append_line(d, "other", "Count trays.")
@@ -480,10 +486,10 @@ class Practice(unittest.TestCase):
         self.cli("rewrite", "P1", "--stdin", text="每條麵包都要標示。")
         row = self.rows()[0]
         self.assertEqual(row["versions"][-1]["zh"], "每條麵包都要標示。")
-        self.assertEqual(practice.effective(row), "Label every loaf.")
+        self.assertEqual(practice.effective(row), translated)
         self.assertFalse(practice.append_line(d, "close:bread", "Label trays.", from_close=True))
         practice.undo(d)
-        self.assertEqual((d / "lines.md").read_text().splitlines(), ['Label every loaf.'])
+        self.assertEqual((d / "lines.md").read_text().splitlines(), [translated])
         self.assertEqual((d / "undone.md").read_text().splitlines(), ['Count trays.'])
 
     def test_translation_failure_retry_collision_and_superseded_result(self):
