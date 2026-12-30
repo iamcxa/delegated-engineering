@@ -138,7 +138,7 @@ export function useStepStands() {
         state: loud(say(haltWord[stop.why]), 'his'),
         who: called(stop.id),
         when: ago(stop.since, work.at, say),
-        more: [whyOf(stop, say), stop.parent?.command],
+        more: [whyOf(stop, say), stop.command ?? stop.parent?.command],
       };
     const waiting = (): Stands => {
       const taken = next(step);
@@ -244,7 +244,7 @@ export function usePieceStands() {
   };
   return (piece: Piece): Stands => {
     const record = piece.unit.record;
-    const words = record && recordedWords(work, record, say, wide);
+    const words = record && !(record.quiet && piece.state === 'stuck') && recordedWords(work, record, say, wide);
     if (words) return { state: words[0], more: words.slice(1) };
     const result = standing(piece);
     if (record?.requested) result.more.push(say('askedHand'));
@@ -253,7 +253,7 @@ export function usePieceStands() {
     // Other steps can still be moving while one or more agents need the conversation.
     for (const agent of agents) {
       if (agent.unit?.id !== piece.unit.id) continue;
-      const details = [whyOf(agent, say), agent.parent?.command];
+      const details = [whyOf(agent, say), agent.command ?? agent.parent?.command];
       result.more.push(...details.filter(detail => detail && !result.more.includes(detail)));
     }
     return result;

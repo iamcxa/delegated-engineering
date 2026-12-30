@@ -92,7 +92,7 @@ export function useNames() {
       case 'work': {
         const unit = found.unit(pop.id);
         if (!unit) return undefined;
-        const id = pieceNumber(unit.row);
+        const id = pieceNumber(unit.row, unit.record);
         return { ...numbered('piece', id ?? say('whole')), id, name: nameOf(unit.row), work: true };
       }
       case 'outcome': {

@@ -54,13 +54,13 @@ function useStop(row: Halt, on?: boolean) {
   const name = useStoppedName()(row);
   const allow = row.why === 'permission' && conversation === row.id;
   const go = on ? undefined : allow ? reveal : press;
-  const piece = row.unit && pieceTitle(row.unit.row);
+  const piece = row.unit && pieceTitle(row.unit.row, row.unit.record);
   const title = on ? piece || name : whyOf(row, say);
   const bits = [
     piece || name,
     !!piece && row.why === 'error' && name,
     say('waited', { time: ago(row.since, work.at, say) }),
-    !row.parent?.detail && row.parent?.command,
+    row.command ?? row.parent?.command,
     row.parent?.failed && parentLine(row, say),
   ];
   return { here, go, name, allow, bits, title };
@@ -134,7 +134,7 @@ export function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
   return (
     <Row
       testID={`work-stuck-${piece.unit.id}`}
-      id={pieceNumber(row) ?? say('whole')}
+      id={pieceNumber(row, piece.unit.record) ?? say('whole')}
       lead={<PieceNumber unit={piece.unit} />}
       title={title}
       reason={(!program || reason !== title) && <Reason icon="TriangleAlert" text={reason} />}

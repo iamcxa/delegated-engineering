@@ -47,8 +47,8 @@ export function usePieceChanges(host: string, workspaceId: string) {
       const result = undo ? await status({ workspaceId, undo: move }) : await send(move);
       client.setQueryData(queryKey, result);
       set(undefined);
-    } catch (error) {
-      set({ ...move, until: undefined, why: error instanceof Error ? error.message : '' });
+    } catch {
+      set({ ...move, until: undefined, why: '' });
     }
   };
   const act = (row: Registered, action: PieceMove['act']) => {
@@ -79,14 +79,19 @@ export function usePendingPiece() {
     return now.until ? pendingText(work, now, say) : say('taking');
   };
 }
+function refusalText(work: Work, { id, why }: PendingPiece, say: Say) {
+  const shown = visibleId(work, id);
+  if (why === 'alreadyDone' || why === 'noLongerNext' || why === 'noChange') return say(why, { id: shown });
+  return [shown, say(why === 'recorded' ? 'recordedUnconfirmed' : 'moveFailed')].join(' · ');
+}
 export function Refusal() {
-  const { changes, say } = useScreen();
+  const { changes, say, work } = useScreen();
   const move = changes?.current;
   if (!changes || !move || move.why === undefined) return null;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 }}>
       <Words tone="danger" as="note" style={{ flex: 1 }}>
-        {move.id} · {move.why === 'recorded' ? say('recordedUnconfirmed') : move.why || say('moveFailed')}
+        {refusalText(work, move, say)}
       </Words>
       <IconButton
         act="close"

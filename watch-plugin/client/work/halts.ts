@@ -7,12 +7,14 @@ import type { Say } from './words.ts';
 
 export type Halt = Stopped & { unit?: Unit; step?: Step };
 export function whyOf(row: Stopped, say: Say) {
-  if (row.why === 'permission' && row.parent) {
-    if (row.parent.detail) return row.parent.detail;
-    return row.parent.command ? say('runCommand') : say('unexplained', { name: row.name || say('unnamed') });
+  const detail = row.detail ?? row.parent?.detail;
+  if (row.why === 'permission') {
+    if (detail) return detail;
+    if (row.command || row.parent?.command) return say('runCommand');
+    return row.parent ? say('unexplained', { name: row.name || say('unnamed') }) : say('permissionWhy');
   }
-  const why = say(row.why === 'permission' ? 'permissionWhy' : 'errorWhy');
-  return row.parent?.detail ? say('stopDetail', { why, detail: row.parent.detail }) : why;
+  const why = say('errorWhy');
+  return detail ? say('stopDetail', { why, detail }) : why;
 }
 export const moverOf = (row: Stopped, say: Say) => say(row.why === 'permission' ? 'permissionWho' : 'errorWho');
 
@@ -33,10 +35,16 @@ function findUnit(work: Work) {
       if (unit) return { unit, step: named.step };
     }
     const signed = (step: Step) => step.by === row.id && isActive(step) && !replaced(step);
-    const mine = units.filter(unit => stepsIn(unit).some(signed));
-    if (mine.length !== 1) return {};
-    const matched = stepsIn(mine[0]).filter(signed);
-    return { unit: mine[0], step: matched.length === 1 ? matched[0] : undefined };
+    const [latest] = units
+      .flatMap(unit =>
+        stepsIn(unit)
+          .filter(signed)
+          .map(step => ({ unit, step })),
+      )
+      .sort((a, b) => Date.parse(b.step.updated) - Date.parse(a.step.updated));
+    if (!latest) return {};
+    const { unit, step } = latest;
+    return { unit, step: stepsIn(unit).filter(signed).length === 1 ? step : undefined };
   };
 }
 

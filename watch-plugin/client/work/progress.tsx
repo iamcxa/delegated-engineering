@@ -41,7 +41,7 @@ export function PieceRow({ piece, active, bet }: PieceProps) {
   const record = unit.record;
   const pending = usePendingPiece();
   const stands = usePieceStands();
-  const id = pieceNumber(unit.row) ?? say('whole');
+  const id = pieceNumber(unit.row, unit.record) ?? say('whole');
   const pop = pieceAsPop(piece);
   if (record && ((!active && record.place !== 'done') || record.requested || canMove(work, record))) {
     const message = pending(record);
@@ -68,7 +68,7 @@ function BoardRow({ piece, active, bet, news, missed }: PieceProps & { news: Bit
   const stands = usePieceStands()(piece);
   const { unit, state } = piece;
 
-  const id = pieceNumber(unit.row) ?? say('whole');
+  const id = pieceNumber(unit.row, unit.record) ?? say('whole');
   const pop = pieceAsPop(piece);
   const inNeed = useNeedIn()(piece);
   const { held, mayTell } = useNeeding();
@@ -122,7 +122,7 @@ export function PieceNumber({ unit }: { unit: Piece['unit'] }) {
   return (
     <View style={{ width: 50 }}>
       <Words as="note" tone="muted" bold>
-        {pieceNumber(unit.row) ?? say('whole')}
+        {pieceNumber(unit.row, unit.record) ?? say('whole')}
       </Words>
       {since && (
         <Words as="small" tone="muted">
@@ -248,25 +248,58 @@ function Reason({ piece }: { piece: Piece }) {
     </Press>
   );
 }
-function previewOf(reason: Bit, unchecked: string | false) {
-  return (typeof reason === 'object' ? reason?.text : reason) || unchecked;
-}
-function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<string | undefined> }) {
-  const { say, phone, colors, wide } = useScreen();
-  const [open, set] = useState(false);
+function Preview({ piece, line }: { piece: Piece; line: Line }) {
+  const { say, wide, phone } = useScreen();
   const goal = useGoal();
   const stands = usePieceStands();
-  const first = rows[0]?.unit;
-  if (!first) return null;
-  const reason = ['waiting', 'paused'].includes(line) && stands(rows[0]).state;
-  const unchecked = line === 'today' && goal(rows[0]).untried && say('untried');
-  const side = [wide, phone].some(Boolean);
-  const preview = pieceTitle(first.row);
-  const note = previewOf(reason, unchecked);
+  const reason = ['waiting', 'paused'].includes(line) && stands(piece).state;
+  const unchecked = line === 'today' && goal(piece).untried && say('untried');
+  const text = (typeof reason === 'object' ? reason?.text : reason) || unchecked;
+  const tone = typeof reason === 'object' && reason?.tone === 'danger' ? 'danger' : 'muted';
+  const side = wide || phone;
+  return (
+    <View style={{ flexDirection: side ? 'row' : 'column', gap: side ? 10 : 0 }}>
+      <Words tone="soft" lines={wide ? 1 : 2} style={{ flexShrink: 1 }}>
+        {pieceTitle(piece.unit.row, piece.unit.record)}
+      </Words>
+      {!!text && (
+        <Words tone={tone} as={wide ? 'body' : 'small'} lines={1}>
+          {text}
+        </Words>
+      )}
+    </View>
+  );
+}
+function useBetLabel(bets: Set<string | undefined>, showFirst: boolean) {
+  const goal = useGoal();
+  const { say } = useScreen();
+  return (piece: Piece) => {
+    const { bet } = goal(piece);
+    if (!bet || bets.has(bet.id)) return;
+    return showFirst ? say('namedBet', { name: nameOf(bet) }) : nameOf(bet);
+  };
+}
+function Fold({
+  line,
+  rows,
+  bets,
+  showFirst,
+}: {
+  showFirst: boolean;
+  line: Line;
+  rows: Piece[];
+  bets: Set<string | undefined>;
+}) {
+  const { say, phone, colors, wide } = useScreen();
+  const [open, set] = useState(false);
+  const label = useBetLabel(bets, showFirst);
+  const visible = open ? rows : rows.slice(0, showFirst ? 1 : 0);
+  const single = showFirst && rows.length === 1;
   return (
     <View style={{ borderTopWidth: 1, borderColor: colors.border }}>
       <Press
         testID={`work-place-${line}`}
+        disabled={single}
         open={open}
         hover={colors.surface2}
         onPress={() => set(!open)}
@@ -282,27 +315,12 @@ function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<strin
           <Words bold>{say(lineNames[line])}</Words>
           <Words tone="muted">{say('pieceCount', { count: rows.length })}</Words>
         </View>
-        <View style={{ flex: 1, flexDirection: side ? 'row' : 'column', gap: side ? 10 : 0 }}>
-          {!open && (
-            <Words tone="soft" lines={wide ? 1 : 2} style={{ flexShrink: 1 }}>
-              {preview}
-            </Words>
-          )}
-          {!open && !!note && (
-            <Words tone="muted" as={wide ? 'body' : 'small'} lines={1}>
-              {note}
-            </Words>
-          )}
-        </View>
-        <Arrow to={open ? 'up' : 'down'} />
+        <View style={{ flex: 1 }}>{!visible.length && <Preview piece={rows[0]} line={line} />}</View>
+        {!single && <Arrow to={open ? 'up' : 'down'} />}
       </Press>
-      {open &&
-        rows.map(piece => {
-          const bet = goal(piece).bet;
-          return (
-            <PieceRow key={piece.unit.id} piece={piece} bet={bet && !bets.has(bet.id) ? nameOf(bet) : undefined} />
-          );
-        })}
+      {visible.map(piece => (
+        <PieceRow key={piece.unit.id} piece={piece} bet={label(piece)} />
+      ))}
     </View>
   );
 }
@@ -318,7 +336,10 @@ function Places({
   const { colors, say, phone } = useScreen();
   const [open, set] = useState(false);
   const rest = lines.slice(1).filter(line => groups.get(line)?.length);
-  const folds = rest.map(line => <Fold key={line} line={line} rows={groups.get(line) ?? []} bets={bets} />);
+  const idle = !combined && !groups.get('doing')?.length;
+  const folds = rest.map(line => (
+    <Fold showFirst={idle && line === 'next'} key={line} line={line} rows={groups.get(line) ?? []} bets={bets} />
+  ));
   if (!combined || !rest.length) return folds;
   const summary = rest
     .map(line => `${say(lineNames[line])} ${say('pieceCount', { count: groups.get(line)?.length ?? 0 })}`)
@@ -363,7 +384,7 @@ function Count({ agent, active }: { agent?: string; active: Piece[] }) {
       )}
       {registered && <Words tone="muted">{loadOf(rows, say)}</Words>}
       {registered && active.length > 2 && !(active.length === 3 && rows.some(r => r.allowed)) && (
-        <Words tone="his">
+        <Words tone="plain">
           {say('comma')}
           {say('overTwo', { n: active.length - 2 })}
         </Words>

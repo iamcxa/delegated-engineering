@@ -9,7 +9,7 @@ export async function movePiece(de: string, root: string, { act, id, owner }: Pi
   const result = await execute(de, ['piece', act, id, '--json'], root, env);
   if (!result.exit) return null;
   const reason = result.stdout && JSON.parse(result.stdout).error;
-  return typeof reason === 'string' ? reason : result.stderr.trim() || `exit ${result.exit}`;
+  return typeof reason === 'string' ? reason : '';
 }
 type Tool = () => Promise<{ de: string } | { why: string }>;
 type Part = 'boards' | 'work';

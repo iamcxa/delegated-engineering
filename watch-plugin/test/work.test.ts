@@ -9,6 +9,7 @@ import {
   byState,
   cardsOff,
   counted,
+  doneAt,
   everyUnit,
   openUnits,
   ring,
@@ -19,7 +20,7 @@ import {
   unitsOff,
   whoOf,
 } from '../client/work/model.ts';
-import { madeIn, lineOfPiece, piecesOf } from '../client/work/view.ts';
+import { standOf, madeIn, lineOfPiece, piecesOf } from '../client/work/view.ts';
 import { Answers } from '../server/answers.ts';
 import { dropFor, makeDrop, pressId } from '../server/replies.ts';
 import { forScreen, WorkCommand } from '../server/work.ts';
@@ -91,6 +92,34 @@ test('the reader changes a started step to waiting, while the register or anothe
     place: 'doing',
   };
   assert.equal(lineOfPiece(work, registered)?.line, 'doing');
+});
+
+test('registering other work never completes an ended run with an unfinished ticket', async t => {
+  const ts = new Date().toISOString();
+  const { root } = await projectWithBoard(t, [
+    { type: 'run.start', title: 'Paint the gate', ts },
+    { type: 'ticket.add', id: 'T1', title: 'Paint', status: 'working', ts },
+    { type: 'run.finish', ts },
+  ]);
+  await fleetTools(t, [{ id: agent, name: 'Painter', cwd: root, status: 'idle', labels: {} }]);
+  for (const registered of [false, true]) {
+    if (registered)
+      execFileSync(de, ['piece', 'add', 'Plant herbs', '--json'], {
+        cwd: root,
+        env: { ...process.env, PASEO_AGENT_ID: agent },
+      });
+    const { work } = await endpoint([root])(workRead);
+    assert.ok(work);
+    const gate = piecesOf(work, { kind: 'all', missing: false }, { asks: new Set() }).find(
+      p => p.unit.row.title === 'Paint the gate',
+    );
+    assert.ok(gate);
+    if (registered) assert.ok(gate.unit.record?.legacy);
+    assert.equal(gate.unit.state, 'unfinished');
+    assert.equal(doneAt(gate.unit), undefined);
+    assert.equal(standOf(work, gate), undefined);
+    assert.equal(lineOfPiece(work, gate), undefined);
+  }
 });
 
 function countedWork() {

@@ -4,7 +4,7 @@ import { day, daysBetween, everyUnit, pieceNumber } from './model.ts';
 export const shortQuestion = (key: string) => key.slice(key.lastIndexOf('#') + 1);
 export function visibleId(work: Work, id: string) {
   const known = everyUnit(work).find(u => u.record?.id === id);
-  return (known && pieceNumber(known.row)) || id;
+  return (known && pieceNumber(known.row, known.record)) || id;
 }
 export function loadOf(rows: Registered[], say: Say) {
   const permission = rows.find(r => r.allowed)?.allowed;

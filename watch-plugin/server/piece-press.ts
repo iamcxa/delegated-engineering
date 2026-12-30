@@ -39,9 +39,19 @@ export class PiecePresses {
     for (const press of this.presses.values()) press.undo();
   }
 }
+async function refusal(work: WorkCommand, root: string, id: string) {
+  const read = await work.fresh(root);
+  const register = read.ok && read.data.register;
+  if (!register || register.failed.length) return 'noChange';
+  const place = register.pieces.find(row => row.id === id)?.place;
+  if (place === 'done') return 'alreadyDone';
+  return place && place !== 'next' ? 'noLongerNext' : 'noChange';
+}
+
 export function changePiece(work: WorkCommand, root: string, paseo: Paseo, send: Sender, closed: boolean) {
   return async (move: PieceMove) => {
     const { why } = await work.move(root, move);
+    if (why) return refusal(work, root, move.id);
     if (why !== null || closed) return why;
     const { id, owner, act } = move;
     const text =

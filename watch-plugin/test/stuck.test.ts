@@ -4,7 +4,7 @@ import { dayTime } from '../client/work/model.ts';
 import type { Round } from '../shared/work-talks.ts';
 import { sayIn } from '../client/work/words.ts';
 import type { Stopped } from '../client/work/stopped.ts';
-import { type Place, groupedBy, inTurn, piecesOf } from '../client/work/view.ts';
+import { type Place, lineOfPiece, groupedBy, inTurn, piecesOf } from '../client/work/view.ts';
 import { blocksOf, reasonOf, stopsOf, quietOf } from '../client/work/halts.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
@@ -29,7 +29,7 @@ test('a quiet piece waits with the last event, on the page and in progress', () 
   assert.deepEqual(quietOf(row, work.at, en), ['no news for 3 hours', 'Last at today 09:00: ground flour']);
 });
 
-test('the ticket comes first, then a single signed piece under way, never a task or a guess', () => {
+test('the ticket comes first, then the last active piece signed, never a task or a guess', () => {
   const one = loneOf('T8', 'working', { by: 'b', card: 'dev/pie' });
   const other = loneOf('T9', 'working', {
     by: agent,
@@ -44,12 +44,12 @@ test('the ticket comes first, then a single signed piece under way, never a task
   assert.equal(lookup('T9'), 'shared#T9');
   assert.equal(lookup(null), 'shared#T8');
   const work = workOf({
-    tickets: [one, other, loneOf('T7', 'silent', { by: 'b' })],
+    tickets: [one, other, loneOf('T7', 'silent', { by: 'b', updated: at(52) })],
     agents: { b: { ...maker, ticket: null } },
   });
   const { agents, halted } = stopsOf(work, [stop('b')]);
-  assert.equal(agents[0].unit, undefined);
-  assert.equal(halted.size, 0);
+  assert.equal(agents[0].unit?.id, 'shared#T7');
+  assert.equal([...halted.keys()][0]?.id, 'T7');
 });
 
 test('one set of rows puts permissions and errors first, counts unplaced agents and omits hidden work', () => {
@@ -92,11 +92,56 @@ const alarm = loneOf('T9', 'stuck', {
   line: [{ at: at(1), by: null, stage: 'blocked', notes: [{ at: at(1), text: 'Oven offline' }] }],
 });
 
-test('permission, error, silence and both reports have matching card and page sentences', async () => {
+async function readStands(
+  work: ReturnType<typeof workOf>,
+  asked: ReturnType<typeof stopsOf> & { asks: Set<string> },
+  say: typeof zh,
+) {
   const { compiled } = await import('./compiled.ts');
   const model = await import('../client/work/model.ts');
   const view = await import('../client/work/view.ts');
   const halts = await import('../client/work/halts.ts');
+  const { usePieceStands: readPiece } = (await compiled('stands.tsx', {
+    './parts.tsx': { useScreen: () => ({ work, say }) },
+    './record-words.ts': await import('../client/work/record-words.ts'),
+    './model.ts': model,
+    './view.ts': view,
+    './halts.ts': halts,
+    './waiting-list.tsx': { useAsked: () => asked },
+    './answering.tsx': { useAnswering: () => ({}), useNext: () => () => undefined },
+    './needing.tsx': { useNeeding: () => ({}) },
+    '../../shared/need.ts': { needOf: () => undefined },
+  })) as typeof import('../client/work/stands.tsx');
+  return readPiece();
+}
+
+test('a quiet legacy block stays red and counted while waiting', async () => {
+  for (const age of [25, 96]) {
+    const updated = at(-60 * age);
+    const ticket = loneOf('T8', 'stuck', { updated, state_since: updated });
+    const work = workOf({ tickets: [ticket], starts: { shared: updated } });
+    const row = { owner: agent, title: 'Paint', place: 'doing' as const, at: updated, order: 1 };
+    work.register = {
+      cut: false,
+      failed: [],
+      events: [],
+      pieces: [
+        { ...row, legacy: false, id: 'P1' },
+        { ...row, legacy: true, id: 'shared', quiet: true, link: { board: 'shared', run: updated, ticket: null } },
+      ],
+    };
+    const asked = { ...stopsOf(work, []), asks: new Set<string>() };
+    const { open } = groupedBy(work, piecesOf(work, all, asked));
+    const piece = open.find(p => p.unit.record?.quiet);
+    assert.ok(piece);
+    assert.equal(lineOfPiece(work, piece)?.line, 'waiting');
+    assert.equal(blocksOf(all, [], open).count, 1);
+    const stands = await readStands(work, asked, zh);
+    assert.deepEqual(stands(piece).state, { text: '卡住', tone: 'danger' });
+  }
+});
+
+test('permission, error, silence and both reports have matching card and page sentences', async () => {
   for (const say of [zh, en]) {
     const tickets = [
       loneOf('T1', 'working', { by: 'a' }),
@@ -116,17 +161,7 @@ test('permission, error, silence and both reports have matching card and page se
       ...stopsOf(work, [stop('a'), stop('b', 'error'), stop('c'), stop('d', 'error')]),
       asks: new Set<string>(),
     };
-    const { usePieceStands: readPiece } = (await compiled('stands.tsx', {
-      './parts.tsx': { useScreen: () => ({ work, say }) },
-      './model.ts': model,
-      './view.ts': view,
-      './halts.ts': halts,
-      './waiting-list.tsx': { useAsked: () => asked },
-      './answering.tsx': { useAnswering: () => ({}), useNext: () => () => undefined },
-      './needing.tsx': { useNeeding: () => ({}) },
-      '../../shared/need.ts': { needOf: () => undefined },
-    })) as typeof import('../client/work/stands.tsx');
-    const stands = readPiece();
+    const stands = await readStands(work, asked, say);
     const pieces = piecesOf(work, all, asked);
     const rows = pieces.filter(piece => piece.unit.kind === 'lone').map(piece => JSON.stringify(stands(piece)));
     const expected =

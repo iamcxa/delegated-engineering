@@ -7,6 +7,8 @@ const stopped = z.object({
   name: z.string().nullable(),
   why: z.enum(['permission', 'error']),
   since: z.string(),
+  detail: z.string().optional(),
+  command: z.string().optional(),
   parent: z
     .object({
       id: z.string().optional(),

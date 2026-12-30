@@ -7,6 +7,7 @@ export function hasRegister(work: Work) {
 }
 
 function recordedState(record: Registered, previous?: Step['state']): Step['state'] {
+  if (record.legacy && previous && isOver(previous)) return previous;
   if (record.place === 'done') return 'done';
   if (previous && !isOver(previous)) return previous;
   return record.place === 'doing' ? 'working' : 'todo';

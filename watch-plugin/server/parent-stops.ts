@@ -33,6 +33,10 @@ function message(row: Stop) {
   ].join('\n');
 }
 
+function requestText(row: Stop) {
+  return { detail: short(row.description ?? row.detail), ...(row.command && { command: short(row.command) }) };
+}
+
 const permissionKey = (id: string, request: string) => `permission/${id}/${request}`;
 
 function stops(agent: Seen, previous: Map<string, string>): Stop[] {
@@ -132,7 +136,7 @@ export class ParentStops {
       const parentId = agent.labels?.['paseo.parent-agent-id'];
       const parent = parentId && this.check(group, parentId, agents.get(parentId), api, again, ready);
       if (parentId && !parent) continue;
-      rows.push({ id, workspaceId, name, why, since, ...(parent && { parent }) });
+      rows.push({ id, workspaceId, name, why, since, ...requestText(row), ...(parent && { parent }) });
     }
     this.replaceClocks(clocks);
     if (this.due !== Infinity) this.timer = setTimeout(again, Math.max(1, this.due - Date.now()));
@@ -168,8 +172,7 @@ export class ParentStops {
     const info = {
       id,
       name: parent?.title ?? null,
-      detail: short(row.description ?? row.detail),
-      ...(row.command && { command: short(row.command) }),
+      ...requestText(row),
     };
     // An incomplete list cannot establish a failed attempt. Leave the notice due.
     if (!ready && !parent) return this.waiting(deadline) ? undefined : { ...info, failed: false };

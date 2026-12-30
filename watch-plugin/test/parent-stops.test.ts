@@ -4,6 +4,9 @@ import contribute from '../index.server.ts';
 import type { Stopped } from '../client/work/stopped.ts';
 import { agent as fullId, at } from './work-harness.ts';
 
+import { whyOf } from '../client/work/halts.ts';
+import { sayIn } from '../client/work/words.ts';
+
 const minute = 60_000;
 const base = Date.parse(at(0));
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -124,6 +127,19 @@ async function host(t: TestContext, initial: object[], fault?: 'send' | 'list' |
     },
   };
 }
+
+test('a permission without a parent carries its short request or command', async t => {
+  const alone = { ...child, labels: {} };
+  const h = await host(t, [alone]);
+  await h.connect();
+  const say = sayIn(true);
+  assert.equal(whyOf(h.rows()[0], say), 'Read the oven log');
+  const command = 'x'.repeat(200);
+  await h.change({ ...alone, pendingPermissions: [{ id: 's', name: 'shell', input: { command } }] });
+  assert.equal(whyOf(h.rows()[0], say), say('runCommand'));
+  assert.equal(h.rows()[0].command?.length, 160);
+  assert.equal(h.sent.length, 0);
+});
 
 const permissionNotice = [
   'Automatic notice from Watch, not from the person. It approves nothing.',

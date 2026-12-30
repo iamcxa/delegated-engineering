@@ -67,7 +67,7 @@ export function namedOf(work: Work, whose: Mine, say: Say): Told {
   const name = calledOf(work, whose.id, say) || whose.name || say('titled', { name: say('untitled') });
   if (whose.kind === 'above') {
     const unit = whose.units.find(u => u.id === whose.worker?.unit);
-    const task = unit && (pieceNumber(unit.row) ?? nameOf(unit.row));
+    const task = unit && (pieceNumber(unit.row, unit.record) ?? nameOf(unit.row));
     const worker = whose.worker?.name ?? say('unnamed');
     return { name, note: task ? 'helpsTask' : 'filterAbove', args: { worker, name, ...(task ? { task } : {}) } };
   }
@@ -181,7 +181,8 @@ function stepState(work: Work, unit: Unit, asked: Asked): State {
   const rest = open.filter(step => !his(step));
   const has = (state: Step['state']) => rest.some(step => step.state === state);
   if (standsStill(rest, asked)) return 'halted';
-  if (has('stuck')) return leftAlone(work, unit, rest) ? 'old' : 'stuck';
+  const oldBlock = () => !unit.record?.quiet && leftAlone(work, unit, rest);
+  if (has('stuck')) return oldBlock() ? 'old' : 'stuck';
   if (has('silent')) return 'silent';
   if (has('announced')) return 'announced';
   if (has('paused')) return leftAlone(work, unit, rest) ? 'old' : 'paused';
@@ -243,7 +244,7 @@ const stands: Record<Exclude<State, 'done'>, Exclude<Stand, 'today'>> = {
 };
 export function standOf(work: Work, { unit, state }: Piece): Stand | undefined {
   if (state !== 'done') return stands[state];
-  const at = unit.record?.at ?? doneAt(unit);
+  const at = doneAt(unit);
   return at && sameDay(at, work.at) ? 'today' : undefined;
 }
 const reading: Stand[] = ['his', 'stuck', 'moving', 'waits'];

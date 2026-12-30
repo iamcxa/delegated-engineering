@@ -67,7 +67,7 @@ function MoveRow({ move, own }: { move: Move; own: boolean }) {
       unit.kind === 'lone'
         ? ({ kind: 'work', id: unit.id } as const)
         : ({ kind: 'step', board: unit.row.board, id: step.id } as const);
-    const label = popped ? nameOf(step) : pieceTitle(unit.row);
+    const label = popped ? nameOf(step) : pieceTitle(unit.row, unit.record);
 
     return (
       <Row
@@ -274,7 +274,7 @@ function addition(
         id=""
         title={say('workAdded')}
         under={unit.kind === 'lone' && unit.row.line[0] ? noteLines({ at, notes: unit.row.line[0].notes }) : []}
-        bits={[!popped && pieceTitle(row), source]}
+        bits={[!popped && pieceTitle(row, unit.record), source]}
         pop={popped ? undefined : { kind: 'work', id }}
       />
     ),
@@ -286,7 +286,7 @@ function changes(unit: ReturnType<typeof everyUnit>[number], screen: ReturnType<
   const { row, id, record } = unit;
 
   const pop = popped ? undefined : { kind: 'work' as const, id };
-  const title = !popped && pieceTitle(row);
+  const title = !popped && pieceTitle(row, unit.record);
   const events = record
     ? (work.register?.events.filter(e => e.id === record.id || e.ids?.includes(record.id)) ?? [])
     : [];

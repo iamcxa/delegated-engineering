@@ -1,3 +1,6 @@
+import { compiled, paneHooks, textReader } from './compiled.ts';
+import { everyUnit, pieceNumber, pieceTitle } from '../client/work/model.ts';
+import type { Work } from '../shared/work.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { work, type Registered } from '../shared/work.ts';
@@ -100,4 +103,74 @@ test('the limit, queue, pause date and release describe the record without inven
   assert.deepEqual(words({}), ['排第 2', '想開第 3 件，先排著']);
   w.register!.events.push({ id: 'P4', kind: 'first', at: at(7), v: 1, by: 'person', swap: 'P3' });
   assert.deepEqual(words({}), ['排第 2', '讓給 P4']);
+});
+
+test('piece numbers prefer the ticket then the registered piece, never a board key', () => {
+  const w = read([linked]);
+  const [unit] = everyUnit(w);
+  assert.equal(pieceNumber(unit.row, unit.record), 'P1');
+  assert.equal(pieceTitle(unit.row), 'P1 gate');
+  assert.equal(pieceNumber({ ...gate, id: 'T8' }, linked), 'T8');
+  assert.equal(pieceNumber(purposeOf('shed', [])), undefined);
+});
+
+async function progress(w: Work) {
+  const hooks = paneHooks();
+  const place = placeOf(w, whoseOf(w, 'owner'), false);
+  const groups = groupedBy(w, piecesOf(w, place, { asks: new Set() }));
+  const screen = { work: w, place, colors: {}, say: sayIn(true), changes: {} };
+  const tones = new Map<string, string>();
+  let toggle: () => void = () => assert.fail('missing fold');
+  const modules = {
+    react: hooks.react,
+    'react/jsx-runtime': await import('react/jsx-runtime'),
+    './parts.tsx': {
+      useScreen: () => screen,
+      Press: ({ children, onPress }: { children: unknown; onPress: typeof toggle }) => {
+        toggle = onPress;
+        return children;
+      },
+      Words: ({ children, tone }: { children: unknown; tone: string }) => {
+        for (const label of textReader()(children)) tones.set(label, tone);
+        return children;
+      },
+    },
+    './model.ts': await import('../client/work/model.ts'),
+    './view.ts': await import('../client/work/view.ts'),
+    './register.ts': await import('../client/work/register.ts'),
+    './record-words.ts': await import('../client/work/record-words.ts'),
+    './served.ts': await import('../client/work/served.ts'),
+    './pieces.ts': { usePieces: () => groups },
+    './work-box.tsx': { useWorkAsk: () => ({}) },
+    './following.tsx': { useNews: () => null },
+    './stands.tsx': { usePieceStands: () => () => ({}), asBits: () => [] },
+  };
+  const controls = await compiled('piece-controls.tsx', modules);
+  const { ProgressPart } = (await compiled('progress.tsx', {
+    ...modules,
+    './piece-controls.tsx': controls,
+  })) as typeof import('../client/work/progress.tsx');
+  const show = (heading = false) => {
+    hooks.begin();
+    const block = ProgressPart();
+    const node = block.type(block.props);
+    return textReader(['children', 'title', 'act', 'short'])(heading ? node.props.children[0] : node);
+  };
+  return { show, tones, toggle: () => toggle() };
+}
+
+test('an idle owner sees just the first queued piece and both actions before expanding', async () => {
+  const page = await progress(read([{ ...linked, place: 'next' }, entry('P2', 'next', { order: 2 })]));
+  const first = page.show();
+  assert.equal(first.filter(s => s === 'gate').length, 1);
+  assert.ok(first.includes('先做') && first.includes('派出去'));
+  assert.ok(!first.includes('Gate P2'));
+  page.toggle();
+  assert.ok(page.show().includes('Gate P2'));
+});
+
+test('the count above the limit uses plain text', async () => {
+  const page = await progress(read([linked, entry('P2', 'doing'), entry('P3', 'doing'), entry('P4', 'doing')]));
+  page.show(true);
+  assert.equal(page.tones.get('多了 2 件'), 'plain');
 });

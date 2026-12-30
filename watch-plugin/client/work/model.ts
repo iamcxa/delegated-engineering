@@ -8,10 +8,13 @@ export { ahead, isActive, isAt, isOver, signersOf } from '../../shared/signers.t
 
 type Named = { name: string | null; title: string };
 export const nameOf = (row: Named) => row.name ?? row.title;
-export const pieceNumber = (row: Purpose | Lone) =>
-  !('steps' in row) || /^[TP][0-9]+$/.test(row.id) ? row.id : undefined;
-export function pieceTitle(row: Purpose | Lone) {
-  return [pieceNumber(row), nameOf(row)].filter(Boolean).join(' ');
+export function pieceNumber(row: Purpose | Lone, record?: Registered) {
+  if (/^T[0-9]+$/.test(row.id)) return row.id;
+  if (record && !record.legacy) return record.id;
+  return row.piece_id ?? ('steps' in row ? row.steps.find(step => step.piece_id)?.piece_id : undefined);
+}
+export function pieceTitle(row: Purpose | Lone, record?: Registered) {
+  return [pieceNumber(row, record), nameOf(row)].filter(Boolean).join(' ');
 }
 
 export function stepLine(steps: Step[], step: Step, say: Say, news = false) {
@@ -169,7 +172,7 @@ export const overWord = ({ state }: Unit): Word =>
   state === 'skipped' ? 'notDoing' : state === 'unfinished' ? 'unfinished' : 'done';
 // When a piece of work was done; nothing for one that ended without being done.
 export function doneAt(unit: Unit): string | undefined {
-  if (unit.record?.place === 'done') return unit.record.at;
+  if (unit.record?.place === 'done' && !unit.record.legacy) return unit.record.at;
   if (overWord(unit) !== 'done' || !isOver(unit.state)) return undefined;
   const ends = stepsIn(unit).flatMap(({ ended, state }) => (state === 'done' && ended) || []);
   return ends.sort((a, b) => Date.parse(b) - Date.parse(a))[0];
