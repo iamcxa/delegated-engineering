@@ -114,6 +114,7 @@ function useQuestions(of: Of, limit: number, find: string): Part {
   const { place, step } = of;
   const { sent } = useRound();
   const { asks } = useAsked();
+  const reach = useReach();
   const line = useStepLine(of);
   const among = { ...askedIn(place), find };
   const asked = useAskedOf({ ...among, limit }, !step);
@@ -123,7 +124,9 @@ function useQuestions(of: Of, limit: number, find: string): Part {
     step
       ? work.boards.questions.filter(({ key }) => step.questions.includes(key) && !asks.has(key))
       : sent.filter(row => has(row) && !known.has(row.key))
-  ).filter(useFinds(find));
+  )
+    .filter(row => !row.waits || reach(row).given?.kind !== 'ask')
+    .filter(useFinds(find));
   const found = asked && (find.trim() ? asked.found : asked.all);
   return {
     count: step ? here.length : found === undefined ? undefined : here.length + found,

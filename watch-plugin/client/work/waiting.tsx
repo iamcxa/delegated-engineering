@@ -2,7 +2,8 @@ import { ChatButton } from './who.tsx';
 import { LaterNote } from './later.tsx';
 import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
-import type { Given } from '../../shared/answer.ts';
+import { ChangeButton, ChangeNote, QuestionTalk } from './question-talk.tsx';
+import type { Given, Prior } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { CopyButton, IconButton } from './acts.tsx';
 import { useAnswering, useReach } from './answering.tsx';
@@ -242,13 +243,17 @@ function After({ question, given, reach }: { question: Question; given: Given; r
 }
 
 // `beside`: another answer of his stands above, so the one that `failed` is told apart from it.
-function Ask({
+export function Ask({
   question,
+  compact,
+  prior,
   failed,
   beside,
   send,
 }: {
   question: Question;
+  compact?: boolean;
+  prior?: Prior;
   failed: boolean;
   beside: boolean;
   send?: () => void;
@@ -265,63 +270,118 @@ function Ask({
     pick(question, choice);
     if (choice === inOwnWords) setAsked(asked + 1);
   };
-  return (
+  const controls = (
     <>
+      {prior && <ChangeNote question={question} prior={prior} />}
       {failed && (
         <Words testID="work-not-sent" as="note" tone="danger" style={{ marginTop: 12 }}>
           {say(beside ? 'otherNotSent' : 'notSent')}
         </Words>
       )}
+      <Options question={question} current={prior?.choice} chosen={chosen} goes={goes} choose={choose} />
+      <OwnBox
+        box={boxOf(question)}
+        testID="work-own-words"
+        label={compact ? say('cardWords', { id: question.id }) : say(label, { letter: chosen })}
+        named
+        beside={
+          unpick && (
+            <IconButton
+              act="clear"
+              look="small"
+              testID="work-unpick"
+              word={unpick}
+              short={unpick}
+              onPress={() => choose('')}
+            />
+          )
+        }
+        hint={say(hint)}
+        focus={asked}
+        goes={!!goes && words}
+        send={send}
+      />
+      {unsavedOf(question) && <NotSaved />}
+    </>
+  );
+  if (compact) return controls;
+  return (
+    <>
       <Background question={question} />
       <FilesPart question={question} />
-      <Section name={say('yourAnswer')}>
-        <Options question={question} chosen={chosen} goes={goes} choose={choose} />
-        <OwnBox
-          box={boxOf(question)}
-          testID="work-own-words"
-          label={say(label, { letter: chosen })}
-          named
-          beside={
-            unpick && (
-              <IconButton
-                act="clear"
-                look="small"
-                testID="work-unpick"
-                word={unpick}
-                short={unpick}
-                onPress={() => choose('')}
-              />
-            )
-          }
-          hint={say(hint)}
-          focus={asked}
-          goes={!!goes && words}
-          send={send}
-        />
-        {unsavedOf(question) && <NotSaved />}
-      </Section>
+      <Section name={say(prior ? 'correctAnswer' : 'yourAnswer')}>{controls}</Section>
     </>
   );
 }
 
 // What a press on the button sends, or why nothing can go out yet. `shut`: another answer to it is on its way.
-function useSending(question: Question, shut: boolean) {
+
+export function useSending(question: Question, shut: boolean, after?: () => void, prior?: Prior) {
   const { say } = useScreen();
   const { draftOf, pickOf, give } = useAnswering();
-  const goOn = useGoOn(question);
   const words = draftOf(question);
   const chosen = choiceOf(pickOf(question), words);
   const { off, does, short } = sending(chosen, !!words.trim(), question.options.length > 0);
   const label = question.options.find(({ letter }) => letter === chosen)?.label ?? '';
-  return {
-    word: say(shut ? 'cannotSendYet' : does, { letter: chosen, label }),
-    short: say(short, { letter: chosen }),
-    off: shut || !!off,
-    go: () => {
-      give(question, { choice: chosen === inOwnWords ? null : chosen, words });
-      goOn();
-    },
+  const choice = chosen === inOwnWords ? null : chosen;
+  const both = question.by && !prior && !!words.trim();
+  const send = () => {
+    give(question, { choice, words, change: prior?.at });
+    after?.();
   };
+  const action = (() => {
+    if (prior && !off) return say(choice ? 'instead' : 'replaceWords', { letter: chosen });
+    if (both && !choice) return say('asAnswer');
+  })();
+  const disabled = shut || !!off;
+  const button = (
+    <IconButton
+      act="send"
+      look="main"
+      testID="work-send"
+      word={action ?? say(shut ? 'cannotSendYet' : does, { letter: chosen, label })}
+      short={action ?? say(short, { letter: chosen })}
+      off={disabled}
+      onPress={send}
+    />
+  );
+  const ask = () => give(question, { choice: null, words, ask: true });
+  const buttons = both ? (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' }}>
+      <IconButton
+        act="ask"
+        look={choice ? 'plain' : 'main'}
+        testID="watch-ask"
+        word={say('askFirst')}
+        short={say('askFirst')}
+        off={shut}
+        onPress={ask}
+      />
+      {button}
+    </View>
+  ) : (
+    button
+  );
+  return { buttons, enter: disabled || both ? undefined : send };
+}
+export function ChangePage({ question, prior, cancel }: { question: Question; prior: Prior; cancel: () => void }) {
+  const { say } = useScreen();
+  const { buttons, enter } = useSending(question, false, cancel, prior);
+  const { lostOf } = useAnswering();
+  return (
+    <PopView
+      title={question.title ?? question.question ?? question.id}
+      under={<Asking question={question} />}
+      quiet={<QuestionQuiet question={question} />}
+      tools={
+        <IconButton act="close" testID="watch-cancel" word={say('cancel')} short={say('cancel')} onPress={cancel} />
+      }
+      foot={{ unit: 'unitQuestion', act: buttons }}
+    >
+      <Ask question={question} prior={prior} send={enter} failed={lostOf(question)} beside={false} />
+      <QuestionTalk question={question} />
+    </PopView>
+  );
 }
 
 // `away`: something of his stands above the question. `sent`: it is his answer, so there is nothing to give any more.
@@ -405,14 +465,14 @@ function useQuestionTools(question: Question, read: ReturnType<ReturnType<typeof
 }
 
 // A question he can answer, one at a time, in the order of the list; or one he answered, and how far that is.
-export function WaitingView({ question }: { question: Question }) {
+export function WaitingView({ question, change }: { question: Question; change?: (prior: Prior) => void }) {
   const { phone, say, work } = useScreen();
   const lost = useAnswering().lostOf(question);
   const read = useReach()(question);
   const { given, reach } = read;
   const turn = useTurn(question);
   const { away, sent, shut } = standOf(question, lost, given, reach);
-  const { go, ...button } = useSending(question, shut);
+  const { buttons, enter } = useSending(question, shut, useGoOn(question));
   const { tools, box, note } = useQuestionTools(question, read, sent);
   const when = (answered: boolean) => {
     const time = ago(question.asked, work.at, say);
@@ -423,31 +483,32 @@ export function WaitingView({ question }: { question: Question }) {
     <PopView
       title={question.title ?? question.question ?? question.id}
       under={<Asking question={question} />}
-      quiet={<QuestionQuiet question={question} when={when(sent && reach !== 'nobody')} />}
+      quiet={<QuestionQuiet question={question} when={when(sent && reach !== 'nobody' && given?.kind !== 'ask')} />}
       tools={<View style={{ flexDirection: 'row' }}>{tools}</View>}
       above={box}
       foot={{
         unit: 'unitQuestion',
         beside: turn && besideOf(turn.rows, turn.at, asPop),
-        act: !sent && <IconButton act="send" look="main" testID="work-send" {...button} onPress={go} />,
+        act: !sent ? buttons : <ChangeButton question={question} change={change} />,
       }}
     >
       {note}
       {given && sent ? (
-        <Sent question={question} given={given} reach={reach} />
+        <>
+          <Sent question={question} given={given} reach={reach} />
+          <QuestionTalk question={question} />
+        </>
       ) : (
         <>
-          {given && away && (
+          <QuestionTalk question={question} />
+          {given?.from && given.linked && !question.answer && <Status text={say('notRecorded')} />}
+          {given?.kind === 'ask' && given.state === 'gone' && <Status loud text={say('nobody')} />}
+          {given && away && !(given.from && given.linked) && (given.kind !== 'ask' || given.state !== 'sent') && (
             <Section name={say(given.state === 'closed' ? 'unsent' : headOf(given))}>
               <After question={question} given={given} reach={reach} />
             </Section>
           )}
-          <Ask
-            question={question}
-            failed={lost || reach === 'failed'}
-            beside={away}
-            send={button.off ? undefined : go}
-          />
+          <Ask question={question} failed={lost || reach === 'failed'} beside={away} send={enter} />
         </>
       )}
       <Earlier question={question} />

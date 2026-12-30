@@ -20,6 +20,8 @@ import {
   whoOf,
 } from '../client/work/model.ts';
 import { madeIn } from '../client/work/view.ts';
+import { Answers } from '../server/answers.ts';
+import { dropFor, makeDrop, pressId } from '../server/replies.ts';
 import { forScreen, WorkCommand } from '../server/work.ts';
 import { askedRead } from '../shared/asked.ts';
 import { deliverable, workRead, type Outcome, type Piece, type Step } from '../shared/work.ts';
@@ -468,4 +470,62 @@ test('a card under no outcome is told by its board row only while that row is op
 test('the background leaves out the lines the agent keeps for itself', () => {
   const background = 'Two reds are left.\nHis: the dark one\nBefore: Q3\nBoth dry in a day.';
   assert.equal(backgroundOf(question({ background })), 'Two reds are left.\nBoth dry in a day.');
+});
+
+test('late clarifications join their own rounds and leave the Fleet question open', async t => {
+  const { home, root } = await projectWithBoard(t, [
+    { type: 'run.start', title: 'Paint' },
+    { type: 'question.ask', id: 'Q1', title: 'Which red?' },
+  ]);
+  const { work } = countedWork();
+  const before = await work.boards(root);
+  assert.ok(before.ok);
+  const [{ key, asked, id, title }] = before.data.boards.questions;
+  const pane = join(home, '.local/state/delegated-engineering/pane');
+  const path = join(pane, 'answers.json');
+  await mkdir(pane, { recursive: true });
+  const given = [1, 2].map(index => {
+    const press = pressId();
+    const drop = dropFor(press);
+    makeDrop(drop);
+    t.after(() => rm(drop, { recursive: true, force: true }));
+    const target = { key, asked, id, title, folder: root, project: root, agent, drop, workspace: 'garden' };
+    return {
+      key,
+      asked,
+      target,
+      press,
+      state: 'sent',
+      kind: 'ask',
+      choice: null,
+      said: 'Will it dry?',
+      at: at(index + 1),
+      due: index,
+      to: null,
+    };
+  });
+  await writeFile(path, JSON.stringify({ version: 1, given, drafts: {} }));
+  const store = new Answers(path, async () => 'sent');
+  t.after(() => store.stop());
+  const respond = (index: number, input: string) =>
+    execFileSync(de, ['fleet', 'reply', given[index].press], {
+      cwd: root,
+      input,
+      env: { ...process.env, PASEO_AGENT_ID: agent },
+    });
+  respond(1, 'Later');
+  assert.deepEqual(
+    (await store.read()).history?.map(r => r.linked?.answer),
+    [undefined, 'Later'],
+  );
+  respond(0, 'Soon');
+  assert.deepEqual(
+    (await store.read()).history?.map(r => r.linked?.answer),
+    ['Soon', 'Later'],
+  );
+  const after = await work.fresh(root);
+  assert.ok(after.ok);
+  const [q] = after.data.boards.questions;
+  assert.equal(q.waits, true);
+  assert.equal(q.answer, null);
 });

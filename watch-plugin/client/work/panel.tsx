@@ -341,6 +341,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
     wide,
     phone: layout.compact,
     beside: shown.agent.beside,
+    conversation: shown.agent.id,
     workspaceId,
     line,
     off,

@@ -113,16 +113,19 @@ function Choice({
 export function Options({
   question: { options, recommend },
   chosen,
+  current,
   goes,
   choose,
 }: {
   question: Question;
   chosen: string | null;
+  current?: string | null;
   goes?: Word;
   choose?: (choice: string) => void;
 }) {
   const { say } = useScreen();
   if (!options.length) return null;
+  const advice: Word = choose ? 'advises' : 'advised';
   const press = (choice: string) => choose && (() => choose(choice === chosen ? '' : choice));
   return (
     <View accessibilityRole={choose && 'radiogroup'} style={{ gap: 8 }}>
@@ -135,7 +138,7 @@ export function Options({
             option={option}
             on={letter !== null && letter === chosen}
             goes={letter !== null && letter === chosen ? goes : undefined}
-            tag={advised ? (choose ? 'advises' : 'advised') : undefined}
+            tag={current && current === letter ? 'presentAnswer' : advised ? advice : undefined}
             choose={letter === null ? undefined : press(letter)}
           />
         );
@@ -144,6 +147,7 @@ export function Options({
         <Choice
           option={{ letter: inOwnWords, label: say('noneOfThese') }}
           own
+          tag={current === null ? 'presentAnswer' : undefined}
           on={chosen === inOwnWords}
           goes={chosen === inOwnWords ? goes : undefined}
           choose={press(inOwnWords)}

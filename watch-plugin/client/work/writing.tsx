@@ -76,7 +76,7 @@ export function OwnBox({
       value={value}
       onChangeText={onChange}
       onKeyPress={(event: NativeSyntheticEvent<TextInputKeyPressEventData>) => {
-        if (phone || !isSending(event.nativeEvent)) return;
+        if (!send || phone || !isSending(event.nativeEvent)) return;
         event.preventDefault();
         send?.();
       }}
@@ -109,7 +109,7 @@ export function OwnBox({
           {label}
         </Words>
         {beside}
-        {focused && !phone && (
+        {focused && !phone && !!send && (
           <Words as="small" tone="muted" style={{ marginLeft: 'auto' }}>
             {say('enterSends')}
           </Words>

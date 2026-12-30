@@ -47,7 +47,10 @@ export async function tell(agent: Agent, text: string, asker = false, stops = fa
 // Whether another answer may follow one that went out: when nobody is there to have got that one, as the screen says; or
 // when it named no option, since it may have been a question of his own.
 export const mayFollow = (boards: Parameters<typeof isAway>[0], question: Question, last: Given) =>
-  last.kind === 'ask' || (!last.kind && last.choice === null) || (!last.unsure && isAway(boards, question, last.to));
+  last.kind === 'ask' ||
+  (!!last.from && !question.answer && !!last.linked) ||
+  (!last.kind && last.choice === null) ||
+  (!last.unsure && isAway(boards, question, last.to));
 
 // A permission may have cleared since the send. The current turn alone cannot tell us whether the message joined it.
 export async function isAtWork(paseo: Paseo, id: string, since: number) {
@@ -103,7 +106,8 @@ function contextFor({ id, title }: AnswerTarget, { from: before }: Answer) {
   return before
     ? [
         'The user changed their answer to Progress question ' + id + '.',
-        'Previous answer: ' + JSON.stringify(before),
+        'Previous answer: ' +
+          [before.choice, quoted(before.said), before.words && quoted(before.words)].filter(Boolean).join(' '),
         'Record the replacement on that question. Explain what needs redoing, including if you could not update the record.',
       ].join('\n')
     : 'The user asks about Progress question ' +

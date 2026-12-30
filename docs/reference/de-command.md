@@ -356,7 +356,7 @@ What is read, placed and refused is held by `scripts/test_de_fleet_discussion.py
 
 From the project that received a question in Watch, pipe the answer on standard input to the exact command in the message. It names the copy of `de` beside the panel. The caller's `PASEO_AGENT_ID` must match the recipient of that press. The command leaves a private reply for the pane to collect. Both the UTF-8 input and its complete JSON record must fit in 64 KiB. On a size refusal, shorten the answer and retry the same command. Repeating the same bytes succeeds. A different answer to that press is refused. Exit 0 means recorded, 1 refused, 2 wrong arguments or an I/O error. If the command cannot run, answer in the conversation.
 
-See ADR 0035 and `scripts/test_de_fleet_reply.py`.
+Watch accepts a reply about a piece of work, a clarification of a waiting question or an explanation of a changed answer. A press must identify exactly one outstanding request across both stores. The board remains the source of the recorded choice. See ADR 0035, ADR 0038 and `scripts/test_de_fleet_reply.py` (`test_ambiguous_press_across_question_and_work_is_refused`).
 
 Any other `de fleet <verb>` runs `watcher/watcher <verb>` with the same arguments and fixed-folder defaults, and returns its exit code. `skills/main-fo` reads `de fleet status --json` alone. The Watch panel (`watch-plugin/`) runs `de fleet progress` and `de fleet discussion`.
 

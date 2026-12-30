@@ -123,7 +123,7 @@ export function ChatButton({ by, ...action }: ChatAction) {
 const hole = '\u0000';
 // A press on the name opens the conversation when the agent is still there.
 export function Who({ by, gone, as, style }: { by: string | null; gone: string; as?: Word; style?: ViewStyle }) {
-  const { say, work } = useScreen();
+  const { say, work, conversation } = useScreen();
   const { here, press } = useConversation(by);
   const found = whoOf(work, by);
   if (!by || !work.boards.agents[by]) return <Absent by={by} gone={gone} />;
@@ -133,6 +133,8 @@ export function Who({ by, gone, as, style }: { by: string | null; gone: string; 
   const kept = (text: string) => text.replace(/^ | $/g, '\u00a0');
   const words = { before: kept(before), name, after: kept(after) };
   // Let the whole attribution yield space to the longer sentence, including in English.
+  if (as === 'askedByName' && by === conversation)
+    return <Mild mark="agent" name={name} after={' · ' + say('thisChat')} />;
   if (here) return <Mild mark="agent" name={words.before + name + words.after} after={`\u00a0· ${here}`} />;
   if (!press) return <Mild mark="agent" {...words} style={style} />;
   const go = {

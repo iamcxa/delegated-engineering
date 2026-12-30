@@ -29,6 +29,7 @@ export function reachOf(question: Question, given: Given | undefined, there: boo
   if (!given) return 'open';
   const { state, unsure } = given;
   if (given.kind === 'ask') return askReach(given, there);
+  if (given.from && given.linked && !question.answer) return 'back';
   const kept = state === 'closed' && question.waits && !question.answer;
   if (kept) return 'back';
   if (state === 'held' || state === 'failed' || !isBack(question, given)) return asAnswer(question, given, there);

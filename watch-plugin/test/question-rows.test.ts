@@ -290,12 +290,12 @@ test('until the host has his answer, its question neither waits for him nor is a
   assert.deepEqual([(await stateWith('open'))[0], (await stateWith('sent'))[0]], ['his', 'told']);
 });
 
-test('a question he wrote back on stays in sight and is counted, and its work is his again once the agent is not at it', async () => {
+test('a question he wrote back on stays in sight and counts when it is his again, and its work is his again once the agent is not at it', async () => {
   const purposes = [purposeOf('shed', [stepOf('waiting', { questions: [row.key] })])];
   const words = { key: row.key, asked: row.asked, said: 'Why red?', choice: null, words: null, to: null } as const;
   const wrote: Given = { ...words, at: at(1), due: Date.parse(at(1)), state: 'sent' };
   const cases: [string, Given, boolean, typeof people | Record<string, never>, string, string, string][] = [
-    ['at work', wrote, true, people, 'waiting 1', 'noting', 'agentReads'],
+    ['at work', wrote, true, people, 'waiting 0', 'noting', 'agentReads'],
     ['stopped', wrote, false, people, 'waiting 1', 'his', 'stillWaits'],
     ['gone', wrote, true, {}, 'waiting 1', 'his', 'stillWaits'],
     ['an option', { ...wrote, said: 'Dark red', choice: 'A' }, false, people, 'waiting 0', 'told', 'asksNone'],
@@ -364,7 +364,7 @@ const idsIn = (texts: string[]) => texts.filter(text => /^Q\d+$/.test(text));
 const numberIn = (texts: string[], word: string) =>
   Number(texts.find(text => text.startsWith(`${word} `))?.split(' ')[1] ?? 0);
 
-test('whatever state his questions are in, each open one stands in one of the two groups, and their numbers are those of the rows', async () => {
+test('whatever state his questions are in, each open one stands in one of the two groups, and their numbers skip pending rows', async () => {
   // The panel shows one agent; every second question is another one's.
   const mine = { kind: 'mine', whose: { id: agent } } as unknown as Place;
   const [every, one] = [await rowsOf([]), await rowsOf([], mine)];
@@ -374,7 +374,10 @@ test('whatever state his questions are in, each open one stands in one of the tw
     const over = questions.filter(({ id }) => !open.includes(id)).map(({ id }) => id);
     every.become(boards, standsOf);
     const page = every.page(still);
-    assert.equal(numberIn(page, 'waiting'), open.length, `${told}: the number of all`);
+    const counted = (rows: Question[]) =>
+      rows.filter(q => open.includes(q.id) && reaches.isHis(reaches.standingOf(q, { rest: undefined, ...standsOf(q) })))
+        .length;
+    assert.equal(numberIn(page, 'waiting'), counted(questions), `${told}: the number of all`);
     assert.deepEqual(idsIn(every('AsksView')).sort(), open, `${told}: the list of all`);
     assert.equal(numberIn(page, 'asksAll'), open.length > 3 ? open.length : 0, `${told}: the way to the list`);
     if (open.length <= 3) assert.deepEqual(idsIn(page).sort(), open, `${told}: the card`);
@@ -402,7 +405,7 @@ test('whatever state his questions are in, each open one stands in one of the tw
     );
     one.become({ ...boards, questions: asked }, standsOf);
     const held = one.page(still);
-    assert.equal(numberIn(held, 'waiting'), own.length, `${told}: its own`);
+    assert.equal(numberIn(held, 'waiting'), counted(own), `${told}: its own`);
     assert.equal(numberIn(held, 'otherAgents'), others.length, `${told}: those of others`);
     assert.deepEqual(idsIn(one('AsksView')).sort(), open, `${told}: the list with both`);
 
@@ -962,7 +965,8 @@ test('clearing the letter beside the box keeps his own words, with nothing to se
     clear.props.onPress();
     const plain = box(row);
     assert.ok(!plain.beside);
-    assert.equal(!!plain.send, !!words);
+    assert.equal(plain.send, undefined, 'Enter never decides between asking and answering');
+    assert.equal(!!box({ ...row, by: null }, '', words).send, !!words);
     assert.equal(plain.label.trim(), words ? 'wordsOwn own' : 'wordsYours');
   }
   assert.ok(!box(row, model.inOwnWords, '').beside);
@@ -1061,4 +1065,70 @@ test('zero questions with two conversations to open explains what still needs at
   shown.stuck.agents.push({ id: 'a' }, { id: 'b' });
   shown.stuck.pieces.push({ id: 'other' });
   assert.ok(shown.page().includes('hands 2'));
+});
+
+test('an explicit ask stays on its row, is never told and calls again on its own reply', async () => {
+  const base: Given = {
+    kind: 'ask',
+    key: row.key,
+    asked: row.asked,
+    choice: null,
+    words: null,
+    to: null,
+    said: 'Which lasts longer?',
+    at: at(1),
+    due: 0,
+    state: 'sent',
+  };
+  const shown = await rowsOf([row]);
+  for (const given of [{ ...base, state: 'held' as const }, base, { ...base, linked: { at: at(2), answer: 'Red' } }]) {
+    const reach = reaches.reachOf(row, given, true);
+    shown.become({ questions: [row] }, () => ({ given, reach }));
+    const page = shown.page();
+    assert.ok(page.includes(row.id));
+    const state = shown.asked();
+    assert.equal(state.told.has(row.key), false);
+    assert.equal(state.asks.has(row.key), !!given.linked);
+    assert.equal(shown.round().sent.length, 0);
+    if (given.state === 'sent') assert.ok(page.includes(given.linked ? 'agentReplied' : 'waitingReply'));
+  }
+});
+test('two explicit buttons share the text but only the answer sends the picked letter', async () => {
+  let picked = '';
+  const sent: unknown[] = [];
+  const { useSending } = (await compiled('waiting.tsx', {
+    'react/jsx-runtime': jsx,
+    'react-native': { View: 'View' },
+    './acts.tsx': { IconButton: 'Button' },
+    './model.ts': model,
+    './parts.tsx': { useScreen: () => ({ say: sayIn(true) }) },
+    './answering.tsx': {
+      useAnswering: () => ({
+        draftOf: () => 'Which lasts?',
+        pickOf: () => picked,
+        give: (_: Question, answer: unknown) => sent.push(answer),
+      }),
+    },
+  })) as typeof import('../client/work/waiting.tsx');
+  type Button = { props: { look: string; onPress: () => void; short: string } };
+  const choices = () => {
+    const { buttons, enter } = useSending(row, false);
+    assert.equal(enter, undefined);
+    return (buttons.props as { children: Button[] }).children;
+  };
+  const plain = choices();
+  assert.equal(plain[0].props.look, plain[1].props.look);
+  assert.deepEqual(
+    plain.map(b => b.props.short),
+    ['先問它', '當作回答送出'],
+  );
+  picked = 'A';
+  const both = choices();
+  assert.equal(both[1].props.short, '送出 A 和補充');
+  for (const b of both) b.props.onPress();
+  assert.deepEqual(sent, [
+    { words: 'Which lasts?', choice: null, ask: true },
+    { words: 'Which lasts?', choice: 'A', change: undefined },
+  ]);
+  assert.ok(useSending({ ...row, by: null }, false).enter);
 });

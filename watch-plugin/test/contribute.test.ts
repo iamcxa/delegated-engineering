@@ -563,5 +563,6 @@ test('only an agent question takes an ask or a change, and a simultaneous press 
   const sent = { ...first.given[0], state: 'sent' as const, linked: { answer: 'Done', at: row.asked } };
   assert.equal(answers.currentAnswer(row, sent)?.said, 'Soon');
   assert.equal(answers.currentAnswer({ ...row, answer: null }, sent), undefined);
+  assert.equal(reachOf({ ...row, waits: true, answer: null }, sent, true), 'back');
   cleanup();
 });

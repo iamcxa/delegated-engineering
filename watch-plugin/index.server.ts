@@ -109,8 +109,8 @@ export default function contribute(server: PluginServerContext) {
     const { question, target, answer, boards, project } = await pressedOn(input, context);
     const store = answers(context);
     const { kind, change } = input;
+    const last = (await store.read()).given.find(row => boxOf(row) === boxOf(question));
     if (kind === 'ask' || change) {
-      const last = (await store.read()).given.find(row => boxOf(row) === boxOf(question));
       const from = change ? currentAnswer(question, last) : undefined;
       const valid =
         kind === 'ask'
@@ -122,11 +122,14 @@ export default function contribute(server: PluginServerContext) {
       return store.give(
         { ...target, project, agent: question.by, drop: dropFor(press) },
         { ...answer, kind, from },
-        prior => !!change || mayFollow(boards, question, prior),
+        prior => !!change || mayFollow(boards, question, last ?? prior),
         { press, still },
       );
     }
-    return store.give(target, { ...answer, kind }, last => mayFollow(boards, question, last), { press, still });
+    return store.give(target, { ...answer, kind }, prior => mayFollow(boards, question, last ?? prior), {
+      press,
+      still,
+    });
   });
   server.handle(lookForAnswer, async (input, context) => {
     const { press, key, asked, answer: own, to } = input;

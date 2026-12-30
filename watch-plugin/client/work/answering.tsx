@@ -23,10 +23,13 @@ import { isBack, reachIn, takenUp } from './reach.ts';
 import { useAway, useScreen } from './parts.tsx';
 
 // An option, his own words, or both.
-type Own = { choice: string | null; words: string };
+type Own = { ask?: boolean; change?: string; choice: string | null; words: string };
+const kindOf = (question: Question, ask?: boolean): Given['kind'] =>
+  question.by ? (ask ? 'ask' : 'answer') : undefined;
 type Asked = Pick<Question, 'key' | 'asked'>;
 type Answering = {
   resting: ReturnType<typeof useResting>;
+  historyOf: (question: Asked) => Given[];
   of: (question: Question) => Given | undefined;
   // What he wrote and the option he chose, not sent yet.
   draftOf: (question: Asked) => string;
@@ -144,6 +147,7 @@ export function useTyped(save: (key: string, text: string) => Promise<unknown>, 
 export type Pressed = { unheard?: true };
 type Outcome<Data> = Data & { refused: boolean };
 type Press<Data> = {
+  linked?: boolean;
   // Both name the press. `look` asks what became of it, and one that is not there then never comes in.
   send: (press: string) => Promise<Outcome<Data>>;
   look: (press: string) => Promise<Outcome<Data>>;
@@ -159,8 +163,10 @@ export function usePresses<Shown, Data>(
 ) {
   const [going, setGoing] = useState<Record<string, Shown & Pressed>>({});
   const [lost, setLost] = useState<Record<string, string | undefined>>({});
-  const follow = async (key: string, { send, look, take, back }: Press<Data>) => {
-    const press = `${Date.now()} ${Math.random()}`;
+  const follow = async (key: string, { send, look, take, back, linked }: Press<Data>) => {
+    const press = linked
+      ? Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+      : String(Date.now()) + ' ' + Math.random();
     const answered = await send(press).catch(() => undefined);
     let known = answered;
     if (!known) setGoing(before => ({ ...before, [key]: { ...before[key], unheard: true } }));
@@ -210,7 +216,7 @@ function useAtWork(hostId: string, given: Given[], leftOf: (due: number) => numb
     const box = nameOf(question);
     const row = given.find(one => nameOf(one) === box);
     const agent = row?.to ?? question.by;
-    return row && agent && row.state === 'sent' && isBack(question, row) && may(row.due)
+    return row && !row.kind && agent && row.state === 'sent' && isBack(question, row) && may(row.due)
       ? [{ box, agent, since: row.due }]
       : [];
   });
@@ -295,6 +301,7 @@ export function AnsweringProvider({
   const answering: Answering = {
     resting,
     of: givenTo,
+    historyOf: q => kept?.history?.filter(row => nameOf(row) === nameOf(q)) ?? [],
     isAtWork: question => {
       const due = givenTo(question)?.due;
       return due !== undefined && atWork(nameOf(question), due);
@@ -305,21 +312,24 @@ export function AnsweringProvider({
     leftOf,
     here,
     see: question => setHere(without(nameOf(question))),
-    give: (question, { choice, words }, to) => {
+    give: (question, { choice, words, ask, change }, to) => {
       const { key, asked } = question;
       const box = nameOf(question);
       setHere(rows => [...without(box)(rows), question]);
       const own = words.trim() ? words : undefined;
-      forget(box, optionOf(box));
+      if (ask) forget(box);
+      else forget(box, optionOf(box));
+      const kind = kindOf(question, ask);
       const said = choice === null ? words : (question.options.find(row => row.letter === choice)?.label ?? choice);
       const row = { key, asked, choice, said, words: choice === null ? null : (own ?? null), to: to ?? null };
       const at = new Date().toISOString();
       const answer = choice === null ? { words } : { choice, words: own };
-      const pressed = { workspaceId, key, asked, answer, to: to ?? null };
+      const pressed = { kind, change, workspaceId, key, asked, answer, to: to ?? null };
       press(
         box,
-        { ...row, at, due: 0, state: 'held' },
+        { ...row, kind, at, due: 0, state: 'held' },
         {
+          linked: !!(ask || change),
           send: id => timed(() => giveCall({ ...pressed, press: id })),
           look: id => timed(() => lookCall({ ...pressed, press: id })),
           take: data => {
@@ -329,7 +339,7 @@ export function AnsweringProvider({
           back: saved => {
             const put = saved ? show : type;
             put(box, words);
-            put(optionOf(box), choice ?? '');
+            if (!ask) put(optionOf(box), choice ?? '');
           },
         },
       );

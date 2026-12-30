@@ -1,6 +1,9 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { View } from 'react-native';
 import { Modal } from '@getpaseo/plugin/client/ui';
+import { useState } from 'react';
+import type { Prior } from '../../shared/answer.ts';
+import { ChangePage } from './waiting.tsx';
 import type { Question } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
 import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
@@ -129,17 +132,25 @@ function useSeen(question: Question) {
 
 function QuestionView({ question, among }: { question: Question; among?: AskedOf }) {
   const { row, turn, open } = useFound().question(question);
+  const [prior, change] = useState<Prior>();
+  const { given } = useReach()(row);
   useSeen(row);
   const taken = useIsTaken()(row);
   if (taken && row.waits) return <TakenView question={row} />;
-  return open ? <WaitingView question={row} /> : <AskedView question={row} turn={turn} among={among} />;
+  if (prior) return <ChangePage question={row} prior={prior} cancel={() => change(undefined)} />;
+  if (given?.from && (given.state === 'held' || given.state === 'sending')) return <WaitingView question={row} />;
+  return open ? (
+    <WaitingView question={row} change={change} />
+  ) : (
+    <AskedView question={row} change={change} turn={turn} among={among} />
+  );
 }
 
 function Shown({ pop }: { pop: Pop }) {
   const found = useFound();
   switch (pop.kind) {
     case 'question':
-      return <QuestionView question={pop.question} among={pop.among} />;
+      return <QuestionView key={pop.question.key} question={pop.question} among={pop.among} />;
     case 'step': {
       const step = found.step(pop.board, pop.id);
       const alone = step && !step.at.whole && found.unit(step.at.id);

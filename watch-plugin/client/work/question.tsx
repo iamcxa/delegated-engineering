@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { View } from 'react-native';
-import { boxOf, type Given } from '../../shared/answer.ts';
+import { ChangeButton, QuestionTalk } from './question-talk.tsx';
+import { boxOf, type Prior, type Given } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
 import { useAskedOf } from './asked.tsx';
@@ -152,7 +153,17 @@ export function TakenView({ question }: { question: Question }) {
 
 const neverOut: Given['state'][] = ['closed', 'gone', 'failed'];
 // A question that does not wait for him: as he was asked it, and what he answered, if anything.
-export function AskedView({ question, turn, among }: { question: Question; turn?: Turn; among?: AskedOf }) {
+export function AskedView({
+  question,
+  turn,
+  among,
+  change,
+}: {
+  change?: (prior: Prior) => void;
+  question: Question;
+  turn?: Turn;
+  among?: AskedOf;
+}) {
   const { open, say, work } = useScreen();
   const { given } = useReach()(question);
   const beside = useAmong(question, turn, among);
@@ -171,13 +182,16 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
         unit: 'unitQuestion',
         beside,
         act: by && (
-          <IconButton
-            act="ask"
-            testID="work-go-on"
-            word={say('goOnDoes', { name })}
-            short={say('goOn')}
-            onPress={goOn}
-          />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            <IconButton
+              act="ask"
+              testID="work-go-on"
+              word={say('goOnDoes', { name })}
+              short={say('goOn')}
+              onPress={goOn}
+            />
+            <ChangeButton question={question} change={change} />
+          </View>
         ),
       }}
     >
@@ -188,9 +202,11 @@ export function AskedView({ question, turn, among }: { question: Question; turn?
           </Words>
         )}
         <OwnWords question={question} />
+        {given?.from && given.state === 'gone' && <Words tone="danger">{say('nobody')}</Words>}
         <Unsent question={question} held={given && neverOut.includes(given.state) ? given : undefined} />
         <Options question={question} chosen={answer?.choice ?? null} />
       </Section>
+      <QuestionTalk question={question} />
       <Background question={question} />
       <FilesPart question={question} />
     </PopView>

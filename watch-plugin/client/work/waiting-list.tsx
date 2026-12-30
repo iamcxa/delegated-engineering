@@ -113,7 +113,9 @@ export function RoundProvider({
   const rows = [...read, ...unread].filter(row => !isTaken(row));
   const { sent, resting, putting } = groupsOf(rows, reach);
   const shown = belongsTo(place);
-  const wrote = new Set(rows.filter(row => isBack(row, reach(row).given)).map(row => row.key));
+  const wrote = new Set(
+    rows.filter(row => !reach(row).given?.kind && isBack(row, reach(row).given)).map(row => row.key),
+  );
   const now = roundOf(work, rows, sent, shown, wrote);
   const counting = useWays().filter(({ ways }) => ways.includes('held'));
   const stays = useStays(counting.length > 0, over);
@@ -156,15 +158,17 @@ export function useAsked() {
   const gone = new Set<string>();
   const rests = new Map<string, Later>();
   const { halted, agents } = stopsOf(work, stopped);
-  for (const row of waits) {
+  const waitingForAgent = (given: Given | undefined, reach: Reach) => given?.kind === 'ask' && reach === 'held';
+  waits.forEach(row => {
     const read = reachOf(row);
     const { given, reach, rest } = read;
     const state = standingOf(row, read);
     if (isGone(work, row) && !isBack(row, given)) gone.add(row.key);
-    if (isNoted(reach)) noted.set(row.key, reach);
+    if (waitingForAgent(given, reach)) noted.set(row.key, 'going');
+    else if (isNoted(reach)) noted.set(row.key, reach);
     else if (rest && (state === 'rests' || state === 'putOff')) rests.set(row.key, { question: row, rest });
     else (isHis(state) ? asks : told).add(row.key);
-  }
+  });
   const has = ({ questions }: Of, of: { has: (key: string) => boolean }) => questions.some(key => of.has(key));
   return {
     asks,
@@ -206,14 +210,23 @@ function useReachBit() {
   const plain: Partial<Record<Reach, Word>> = {
     ...{ taking: 'taking', unheard: 'unheard', going: 'going', asking: 'agentReads', held: 'canTakeBack' },
   };
-  return ({ reach, given, activity }: ReturnType<ReturnType<typeof useReach>>): Bit => {
+  const asked = (given: Given | undefined, reach: Reach): Bit => {
     if (given?.state === 'gone') return red('nobodyGot');
     if (reach === 'nobody') return red('sentGone');
     if (given?.unsure) return red('unsureRow');
+    if (given?.kind !== 'ask') return false;
+    if (given.linked) return { text: say('agentReplied'), tone: 'his' };
+    if (reach === 'asking') return say('waitingReply');
+    return false;
+  };
+  return ({ reach, given, activity }: ReturnType<ReturnType<typeof useReach>>): Bit => {
+    const clarification = asked(given, reach);
+    if (clarification) return clarification;
     if (reach === 'back') return { text: say('stillWaits'), tone: 'his' };
     if (reach === 'asking' && typeof activity === 'string') return say(asking[activity]);
     const word = plain[reach];
-    return word ? say(word) : given && wordsIn(say, given);
+    if (word) return say(word);
+    return given && wordsIn(say, given);
   };
 }
 function wordsIn(say: Say, { choice, said, words }: Given) {
@@ -227,7 +240,7 @@ function useWordsUnder() {
   const reachOf = useReach();
   return (question: Question) => {
     const { given, reach } = reachOf(question);
-    if (question.answer) return false;
+    if (question.answer || given?.kind === 'ask') return false;
     const told = reach === 'asking' || reach === 'going' || reach === 'back' || reach === 'nobody';
     return !!given && (told || !!given.unsure || given.state === 'gone') && wordsIn(say, given);
   };
@@ -280,7 +293,7 @@ export function useWaitBit() {
     const when = later(question, read);
     if (when) return [...when, lost, read.rest?.state === 'back' && half];
     if (lost) return [lost];
-    if (isAnswered(reach) || (reach === 'back' && !begun)) return [bitOf(read)];
+    if (isAnswered(reach) || (reach === 'back' && !begun) || read.given?.kind === 'ask') return [bitOf(read)];
     return half ? [half] : [];
   };
 }
@@ -465,6 +478,11 @@ function Asks({
 }
 // What waits for him in what the panel shows, and in a part of its own what others wait for: every open question stands
 // in one of the two, however old it is and whether its asker is still there or not.
+function useWaitingCount(rows: Question[]) {
+  const reach = useReach();
+  return rows.filter(row => isHis(standingOf(row, reach(row)))).length;
+}
+
 export function WaitingCard() {
   const { say } = useScreen();
   const { waits, others, resting } = useRound();
@@ -472,6 +490,7 @@ export function WaitingCard() {
   const words = useOthersWords();
   const { agents, others: stuck } = useStuck();
   const lacking = useOthersNeed();
+  const waiting = useWaitingCount(waits);
   const otherCount = others.length + stuck.length + lacking.length;
   const needs = usePieces().his.filter(({ state }) => state === 'needs').length;
   const reach = useReach();
@@ -479,7 +498,7 @@ export function WaitingCard() {
   const arrived = useNew(arrivals);
   const fresh = [...waits, ...others].filter((_, i) => arrived.includes(arrivals[i])).map(row => row.key);
   // A row that he answered may still stand there; it does not call him.
-  const calls = waits.some(row => !['held', 'told', 'over', 'putOff', 'rests'].includes(standingOf(row, reach(row))));
+  const calls = waiting > 0;
   return (
     <View style={{ gap: 12 }}>
       <StuckCard />
@@ -501,7 +520,7 @@ export function WaitingCard() {
           <Words testID="work-head" bold style={{ fontSize: 18, lineHeight: 28 }}>
             {say('waiting')}
           </Words>
-          <CallingCount count={waits.length} fresh={waits.some(({ key }) => fresh.includes(key))} />
+          <CallingCount count={waiting} fresh={waits.some(({ key }) => fresh.includes(key))} />
         </View>
         {!waits.length && (
           <Words as="note" tone="muted" style={{ paddingVertical: 4 }}>
@@ -536,13 +555,14 @@ export function AsksView() {
     questions.map(row => <WaitingRow key={row.key} question={row} lead={row === lead} />);
   const own = name ? say('askedByName', { name }) : say(place.kind === 'work' ? 'thisWork' : 'waiting');
   // The page has the name of the group as long as there is one group alone.
+  const waiting = useWaitingCount(waits);
   const single = place.kind === 'all';
   return (
-    <PopView title={single ? `${say('waiting')} ${waits.length}` : say('waiting')} bits={[]}>
+    <PopView title={single ? `${say('waiting')} ${waiting}` : say('waiting')} bits={[]}>
       {single ? (
         rows(waits)
       ) : (
-        <Section name={own} count={waits.length}>
+        <Section name={own} count={waiting}>
           {rows(waits)}
         </Section>
       )}

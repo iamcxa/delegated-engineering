@@ -67,6 +67,14 @@ class FleetReply(unittest.TestCase):
         self.assertEqual(self.reply(), 1)
         self.assertFalse(self.drop.exists())
 
+    def test_ambiguous_press_across_question_and_work_is_refused(self):
+        rows = {"version": 1, "given": [dict(self.sent, kind="ask")], "drafts": {}}
+        (self.pane / "answers.json").write_text(json.dumps(rows))
+        self.assertEqual(self.reply(), 1)
+        self.assertFalse(self.file.exists())
+        self.keep()
+        self.assertEqual(self.reply(), 0)
+
     def test_only_one_outstanding_press(self):
         for rows in [[], [self.sent, self.sent], *[[dict(self.sent, state=s)] for s in ("held", "failed", "gone", "closed")]]:
             self.keep(*rows)
