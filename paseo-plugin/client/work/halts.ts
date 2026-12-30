@@ -5,7 +5,7 @@ import type { Piece, Place } from './view.ts';
 import { labelled, placedSteps } from './whose.ts';
 import type { Say } from './words.ts';
 
-export type Halt = Stopped & { unit?: Unit; number?: string };
+export type Halt = Stopped & { unit?: Unit; step?: Step };
 export const whyOf = (row: Stopped, say: Say) => say(row.why === 'permission' ? 'permissionWhy' : 'errorWhy');
 export const moverOf = (row: Stopped, say: Say) => say(row.why === 'permission' ? 'permissionWho' : 'errorWho');
 
@@ -34,7 +34,7 @@ export function stopsOf(work: Work, stopped: Stopped[]) {
   const find = findUnit(work);
   for (const row of [...stopped].sort((a, b) => Number(a.why === 'error') - Number(b.why === 'error'))) {
     const { unit, matched } = find(row);
-    const agent = { ...row, unit, number: matched.length === 1 ? matched[0].id : undefined };
+    const agent = { ...row, unit, step: matched.length === 1 ? matched[0] : undefined };
     agents.push(agent);
     for (const step of matched) if (!halted.has(step)) halted.set(step, agent);
   }
@@ -47,9 +47,14 @@ export function wordsOf(step: Step) {
   const note = last ? last.notes.at(-1)?.text : step.note;
   return note?.trim() ? note : step.stage?.trim() ? step.stage : undefined;
 }
+// An unsigned mark leaves the previous signer on the ticket.
+export function byProgram(step: Step) {
+  const last = step.line.at(-1);
+  return !(last ? last.by : step.by);
+}
 export function reasonOf(step: Step, say: Say) {
-  if (!step.by) return step.title;
   const what = wordsOf(step);
+  if (byProgram(step)) return step.line.length && what ? what : step.title;
   return what ? say('reported', { what }) : say('noWords');
 }
 export const blockedStep = (piece: Piece) => piece.steps.find(step => step.state === 'stuck') ?? piece.steps[0];

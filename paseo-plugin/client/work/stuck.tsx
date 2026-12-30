@@ -13,7 +13,9 @@ import { pieceAsPop } from './progress.tsx';
 import { AllLine, Row } from './rows.tsx';
 import { useCalled } from './stands.tsx';
 import { watch, type Stopped } from './stopped.ts';
-import { blockedStep, moverOf, reasonOf, whyOf, wordsOf, type Halt } from './halts.ts';
+import { blockedStep, byProgram, moverOf, reasonOf, whyOf, wordsOf, type Halt } from './halts.ts';
+import type { Step } from '../../shared/work.ts';
+import type { Say } from './words.ts';
 import type { Piece } from './view.ts';
 import { useRound } from './waiting-list.tsx';
 
@@ -40,23 +42,27 @@ function Reason({ icon, text }: { icon: 'Hand' | 'TriangleAlert' | 'MessageSquar
   );
 }
 
+const stepLine = (step: Step, say: Say) => `${say('step')} ${step.id} ${nameOf(step)}`;
+
 export function StoppedRow({ row, lead, on }: { row: Halt; lead?: boolean; on?: boolean }) {
-  const { say, work } = useScreen();
+  const { say, work, colors } = useScreen();
   const { openAgent } = useAnswering();
   const name = useStoppedName()(row);
   const go = !on && openAgent ? () => openAgent(row.id) : undefined;
-  const { unit } = row;
+  const { unit, step } = row;
+  const whole = unit?.kind === 'purpose';
   return (
     <Row
       testID={`work-stopped-${row.id}`}
-      id={row.number}
+      id={whole ? say('whole') : unit?.row.id}
       title={unit ? nameOf(unit.row) : name}
       quiet={on}
       reason={!on && <Reason icon={row.why === 'permission' ? 'Hand' : 'TriangleAlert'} text={whyOf(row, say)} />}
       bits={
         on
-          ? [say('wentOn')]
+          ? [say('wentOn'), unit && name]
           : [
+              whole && step && stepLine(step, say),
               moverOf(row, say),
               unit ? name : say('notPlaced'),
               say('blockedFor', { time: ago(row.since, work.at, say) }),
@@ -65,6 +71,7 @@ export function StoppedRow({ row, lead, on }: { row: Halt; lead?: boolean; on?: 
       act={
         go && <IconSign act="talk" look={lead ? 'lead' : 'end'} word={say('goTo', { name })} short={say('goToShort')} />
       }
+      beside={on && <Icon name="Check" size={16} color={colors.foregroundMuted} />}
       onPress={go}
     />
   );
@@ -75,16 +82,27 @@ function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
   const { kind, row } = piece.unit;
   const step = blockedStep(piece);
   const words = wordsOf(step);
-  const who = useCalled()(step.by);
+  const program = byProgram(step);
+  const who = useCalled()(program ? null : step.by);
   const time = ago(step.state_since ?? step.updated, work.at, say);
-  const title = step.by ? nameOf(row) : step.title;
+  const title = nameOf(row);
+  const reason = reasonOf(step, say);
   return (
     <Row
       testID={`work-stuck-${piece.unit.id}`}
-      id={kind === 'lone' ? row.id : step.id}
+      id={kind === 'lone' ? row.id : say('whole')}
       title={title}
-      reason={!!step.by && <Reason icon={words ? 'MessageSquare' : 'CircleHelp'} text={reasonOf(step, say)} />}
-      bits={[step.by ? !words && say('noMoverKnown') : say('program'), who, say('blockedFor', { time })]}
+      reason={
+        (!program || reason !== title) && (
+          <Reason icon={program ? 'TriangleAlert' : words ? 'MessageSquare' : 'CircleHelp'} text={reason} />
+        )
+      }
+      bits={[
+        kind === 'purpose' && stepLine(step, say),
+        program ? say('program') : !words && say('noMoverKnown'),
+        who,
+        say('blockedFor', { time }),
+      ]}
       act={
         <IconSign
           act="open"

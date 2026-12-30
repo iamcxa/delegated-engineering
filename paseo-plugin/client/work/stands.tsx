@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
-import { quietOf, reasonOf, whyOf } from './halts.ts';
+import { byProgram, quietOf, reasonOf, whyOf } from './halts.ts';
 import { nameOfNeed, needOf } from '../../shared/need.ts';
 import type { Step } from '../../shared/work.ts';
 import { useAnswering, useNext } from './answering.tsx';
@@ -154,9 +154,9 @@ export function useStepStands() {
       waiting: () => resting([step], who) ?? waiting(),
       stuck: () => ({
         state: loud(say('stuck'), 'danger'),
-        who,
+        who: byProgram(step) ? undefined : who,
         when: long,
-        more: [...held, reasonOf(step, say), !by && say('program')],
+        more: [...held, reasonOf(step, say), byProgram(step) && say('program')],
       }),
       working: () => ({ state: say('working'), who, more: [doing] }),
       silent: () => {

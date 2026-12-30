@@ -81,6 +81,11 @@ test('use the words of the block verbatim, then the stage, and never invent a mo
   assert.equal(blocksOf(all, [], piecesOf(work, all, { asks: new Set() })).count, 1);
 });
 
+const alarm = loneOf('T9', 'stuck', {
+  by: 'oven',
+  line: [{ at: at(1), by: null, stage: 'blocked', notes: [{ at: at(1), text: 'Oven offline' }] }],
+});
+
 test('permission, error, silence and both reports have matching card and page sentences', async () => {
   const { compiled } = await import('./compiled.ts');
   const model = await import('../client/work/model.ts');
@@ -93,6 +98,7 @@ test('permission, error, silence and both reports have matching card and page se
       loneOf('T3', 'stuck', { note: 'Late flour' }),
       loneOf('T4', 'stuck'),
       loneOf('T5', 'silent', { state_since: at(-120), news: 'mixed' }),
+      alarm,
     ];
     const shared = purposeOf('market', [
       stepOf('working', { id: 'T6', by: 'c' }),
@@ -128,6 +134,11 @@ test('permission, error, silence and both reports have matching card and page se
             'no news for 3 hours',
           ];
     for (const [index, text] of expected.entries()) assert.ok(rows[index].includes(text), rows[index]);
+    const program = pieces.find(piece => piece.unit.id === 'shared#T9');
+    assert.ok(program);
+    const report = stands(program);
+    assert.ok(report.more.includes('Oven offline') && report.more.includes(say('program')));
+    assert.equal(report.who, undefined);
     const market = pieces.find(piece => piece.unit.id === 'market');
     assert.ok(market);
     assert.equal(market.state, 'moving');
@@ -136,15 +147,8 @@ test('permission, error, silence and both reports have matching card and page se
   }
 });
 
-test('three rows fold in place, conversations open for stops and reports open the piece', async () => {
+async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], say = zh) {
   const { compiled } = await import('./compiled.ts');
-  const tickets = [
-    loneOf('T1', 'stuck', { by: 'a' }),
-    loneOf('T2', 'stuck', { by: 'b', note: 'no oats' }),
-    loneOf('T3', 'working', { by: 'c' }),
-  ];
-  const work = workOf({ tickets });
-  const stopped = [stop('c', 'error'), stop('x')];
   const asked = stopsOf(work, stopped);
   const groups = groupedBy(work, piecesOf(work, all, { ...asked, asks: new Set() }));
   const blocks = blocksOf(all, asked.agents, groups.open);
@@ -168,9 +172,10 @@ test('three rows fold in place, conversations open for stops and reports open th
     },
     'react/jsx-runtime': await import('react/jsx-runtime'),
     'react-native': { View: 'View' },
+    '@getpaseo/plugin/client/ui': { Icon: 'Icon' },
     './model.ts': await import('../client/work/model.ts'),
     './halts.ts': await import('../client/work/halts.ts'),
-    './parts.tsx': { useScreen: () => ({ colors: {}, work, say: zh, stopped, line: [], place: all }) },
+    './parts.tsx': { useScreen: () => ({ colors: {}, work, say, stopped, line: [], place: all }) },
     './waiting-list.tsx': { useRound: () => ({}) },
     './pieces.ts': { usePieces: () => ({ ...groups, blocks }) },
     './answering.tsx': { useAnswering: () => ({ openAgent: (id: string) => visits.push(id) }) },
@@ -182,6 +187,9 @@ test('three rows fold in place, conversations open for stops and reports open th
   })) as typeof import('../client/work/stuck.tsx');
   type Row = {
     title?: string;
+    bits?: unknown[];
+    reason?: { props: { text: string } };
+    beside?: { props: { name: string } };
     id?: string;
     pop?: { id: string };
     onPress?: () => void;
@@ -195,6 +203,18 @@ test('three rows fold in place, conversations open for stops and reports open th
     return type === 'Row' || type === 'More' ? [props] : props ? rows(props.children) : [];
   };
   const read = () => rows(StuckCard());
+  return { read, visits, blocks, rows, StuckRows };
+}
+
+test('three rows fold in place, conversations open for stops and reports open the piece', async () => {
+  const tickets = [
+    loneOf('T1', 'stuck', { by: 'a' }),
+    loneOf('T2', 'stuck', { by: 'b', note: 'no oats' }),
+    loneOf('T3', 'working', { by: 'c' }),
+  ];
+  const work = workOf({ tickets });
+  const stopped = [stop('c', 'error'), stop('x')];
+  const { read, visits, blocks, rows, StuckRows } = await rowFixture(work, stopped);
   const first = read();
   assert.deepEqual(
     rows(StuckRows({ blocks })).map(row => row.id ?? row.text ?? row.title),
@@ -214,6 +234,50 @@ test('three rows fold in place, conversations open for stops and reports open th
       .map(r => r.pop?.id),
     ['shared#T2', 'shared#T1'],
   );
+});
+
+test('a program can mark work signed by an agent without speaking for it', async () => {
+  for (const say of [zh, en]) {
+    const { read } = await rowFixture(workOf({ tickets: [alarm] }), [], say);
+    const [row] = read();
+    assert.equal(row.reason?.props.text, 'Oven offline');
+    assert.equal(reasonOf(alarm, say), 'Oven offline');
+    assert.ok(row.bits?.includes(say === zh ? '程式發現的' : 'Reported by a program'));
+    assert.ok(!row.bits?.includes(alarm.by));
+  }
+});
+
+test('both kinds of whole work put the step in the small line', async () => {
+  const work = workOf({
+    purposes: [
+      purposeOf('Bread', [stepOf('working', { id: 'T1', title: 'Mix', by: 'a' })]),
+      purposeOf('Cake', [stepOf('stuck', { id: 'T2', title: 'Bake', by: 'b' })]),
+    ],
+  });
+  for (const say of [zh, en]) {
+    const { read } = await rowFixture(work, [stop('a')], say);
+    const rows = read();
+    const whole = say === zh ? '整件' : 'Whole';
+    assert.deepEqual(
+      rows.map(row => [row.id, row.title]),
+      [
+        [whole, 'Bread'],
+        [whole, 'Cake'],
+      ],
+    );
+    const step = say === zh ? '步驟' : 'Step';
+    assert.ok(rows[0].bits?.includes(`${step} T1 Mix`));
+    assert.ok(rows[1].bits?.includes(`${step} T2 Bake`));
+  }
+});
+
+test('a resumed agent keeps its name and a check instead of a chat action', async () => {
+  const work = workOf({ tickets: [loneOf('T3', 'working', { by: 'a' })] });
+  const { rows, blocks, StuckRows } = await rowFixture(work, [stop('a')]);
+  const [row] = rows(StuckRows({ blocks: { ...blocks, agents: [], count: 0 }, went: blocks.agents }));
+  assert.deepEqual(row.bits, ['接著做了', '對話「a」']);
+  assert.equal(row.beside?.props.name, 'Check');
+  assert.equal(row.onPress, undefined);
 });
 
 test('a hidden piece does not reappear as a stopped agent of someone else', () => {
