@@ -9,7 +9,7 @@ from difflib import SequenceMatcher
 from fnmatch import fnmatchcase
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 SETTINGS = ".code-checks.json"
 SUFFIXES = {"Python": (".py", ".pyi"), "Shell": (".sh", ".bash", ".bats"),
@@ -30,6 +30,8 @@ CHECKS = {
 }
 BIOME_RULE = "complexity/noExcessiveCognitiveComplexity"
 COPY_MIN_LINES = 5
+COPY_RUN_OPTIONS = {"absolute", "baseline", "baselinefromref", "basta", "blame", "boundaries", "deadcode",
+                    "failonempty", "failonnewclones", "history", "historysince", "newonly", "semantic"}
 DE_CHECK = rb"""["']?(?:[^"'\s]*/)?de["']?\s+check\s+code"""
 TOOL_CONFIGS = {
     "eslint": ("eslint.config.*", ".eslintrc*"), "xo": ("xo.config.*",), "oxlint": (".oxlintrc.json",),
@@ -134,7 +136,9 @@ def read_rows(name, version, root, paths, configs):
     if name == "ruff":
         config = config_file(configs, (".ruff.toml", "pyproject.toml", "ruff.toml")) or "ruff.toml"
         flags = ["check", "--config", config, "--config", "lint.mccabe.max-complexity=15",
-                 "--select", "F,E9,B,C901", "--extend-ignore=B904,B905,B023,B007", "--no-cache", "--output-format", "json"]
+                 "--no-fix", "--no-fix-only", "--no-unsafe-fixes",
+                 "--no-show-fixes", "--select", "F,E9,B,C901", "--extend-ignore=B904,B905,B023,B007",
+                 "--no-cache", "--output-format", "json"]
         return ruff_rows(launch(name, version, flags + files, root), root)
     if name == "biome":
         flags = ["lint", "--vcs-enabled=false", "--reporter=json", "--max-diagnostics=none"]
@@ -143,11 +147,11 @@ def read_rows(name, version, root, paths, configs):
         scores = launch(name, version, [*flags, "--config-path=.de-complexity.json", "--only=" + BIOME_RULE, *files], root)
         return (*biome_rows(regular, root), *biome_rows(scores, root, "lint/" + BIOME_RULE))
     if name == "shellcheck":
-        comments = json.loads(launch(name, version, ["--format=json1", *files], root))["comments"]
+        comments = json.loads(launch(name, version, ["--rcfile=.shellcheckrc", "--format=json1", *files], root))["comments"]
         return ((f"SC{row['code']}", row["message"], row["file"], row["line"], 1) for row in comments)
     flags = ["--config", ".jscpd.json", "--min-lines", str(COPY_MIN_LINES), "--min-tokens", "50", "--workers", "1",
-             "--no-gitignore", "--reporters", "json",
-             "--output", ".de-report", "--formats-names", "python:de,watcher", "."]
+             "--no-gitignore", "--reporters=json", "--report-name=jscpd-report", "--output=.de-report", "--threshold=inf",
+             "--exit-code=0", "--formats-names", "python:de,watcher", "."]
     launch(name, version, flags, root, (0,))
     copies = json.loads((root / ".de-report/jscpd-report.json").read_bytes())["duplicates"]
     return (("duplicate", "", row["firstFile"]["name"], row["firstFile"]["start"], 1,
@@ -158,11 +162,17 @@ def diagnostics(root, files, settings, configs, changed):
     for name, data in ({p: data for p, data in files.items() if kind(p, data)} | configs).items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
+        if name == ".shellcheckrc":
+            data = b"external-sources=false\n" + data
+        if name == ".jscpd.json" and "jscpd" in settings["tools"]:
+            options = json.loads(data)
+            if not isinstance(options, dict):
+                raise ValueError(".jscpd.json needs an object")
+            data = json.dumps({k: v for k, v in options.items() if k.lower().replace("-", "") not in COPY_RUN_OPTIONS}).encode()
         path.write_bytes(data)
     for name, version in settings["tools"].items():
-        paths = [path for path, data in files.items() if kind(path, data) in TOOLS[name][2]]
-        if name != "jscpd":
-            paths = [path for path in paths if path in changed]
+        paths = [path for path, data in files.items()
+                 if (name == "jscpd" or path in changed) and kind(path, data) in TOOLS[name][2]]
         if paths:
             yield from read_rows(name, version, root.resolve(), paths, configs)
 def grouped(rows, files):
@@ -175,23 +185,26 @@ def grouped(rows, files):
             copies.append(((path, line, end), (other, other_line, other_end)))
             continue
         source = (lines.get(path, ())[line - 1:line] or [b""])[0].strip()
-        groups[rule, symbol].append((score, path, source, line))
+        identity = re.sub(r"""(`[^`]*`|"[^"]*"|(?<!\w)'[^']*')|\b(line|column) \d+\b""",
+                          lambda match: match[1] or match[2], symbol, flags=re.I)
+        groups[rule, identity].append((score, path, source, line, symbol))
     return groups, copies
 
 def new_faults(old, new):
     # see docs/adr/0030-refuse-new-code-faults.md
-    for (rule, symbol), rows in sorted(new.items()):
-        before = sorted(old.get((rule, symbol), ()), reverse=True)
+    for key, rows in sorted(new.items()):
+        before = sorted(old.get(key, ()), reverse=True)
         for limit in (4, 3, 2, 1):
             pending = []
-            for score, path, text, line in sorted(rows, reverse=True):
+            for row in sorted(rows, reverse=True):
+                score, path, text, line, message = row
                 match = next((i for i, item in enumerate(before) if item[1:limit] == (path, text, line)[:limit - 1]), None)
                 if match is None and limit > 1:
-                    pending.append((score, path, text, line))
+                    pending.append(row)
                 else:
                     previous = before.pop(match)[0] if match is not None else 0
                     if score > previous:
-                        yield f"{path}:{line} {rule} {symbol} {previous} -> {score}"
+                        yield f"{path}:{line} {key[0]} {message} {previous} -> {score}"
             rows = pending
 
 def copied_lines(pairs, text):
@@ -280,7 +293,7 @@ def check_code(_plugin, args):
         found, added = compare(base, head, load_settings(configs.pop(SETTINGS)), configs)
         faults.update(dict.fromkeys(found))
         ignores |= added
-    print(*faults, f"Ignore marks added: {ignores.total()}", sep="\n")
+    print(*faults, f"Ignore marks added: {sum(ignores.values())}", sep="\n")
     if not faults:
         print("Code check passed.")
     return int(bool(faults))
@@ -341,8 +354,8 @@ def workflow_texts(files, packages):
 
 class Coverage(NamedTuple):
     state: str
-    tool: str | None
-    place: str | None = None
+    tool: Optional[str]
+    place: Optional[str] = None
     via_de: bool = False
 
 
@@ -380,7 +393,7 @@ def check_rows(files, packages, config):
     left = size_by_part({path: data for path, data in files.items() if leaving(path, config["leave"])})
     for language in sorted({kind(p, data) for p, data in files.items()} - {None}):
         excluded = tuple(sorted(name for name, kinds in left.items() if language in kinds))
-        for category, tools in zip(CHECK_KINDS, CHECKS[language], strict=True):
+        for category, tools in zip(CHECK_KINDS, CHECKS[language]):
             check = coverage(files, packages, workflows, config, category, tools)
             yield language, category, check, excluded if check.via_de else ()
 

@@ -100,6 +100,93 @@ class CodeChecks(unittest.TestCase):
         self.write("entry", "#!/usr/bin/env python3\nprint(missing)\nprint(missing)\n")
         self.check(1, base, self.commit())
 
+    def test_ruff_settings_cannot_fix_or_hide_a_fault(self):
+        self.write(".code-checks.json", settings("ruff"))
+        for name, options, expected in (
+            ("ruff.toml", "fix = true\n", 1),
+            ("pyproject.toml", "[tool.ruff]\nfix-only = true\nunsafe-fixes = true\nshow-fixes = true\n", 1),
+            (".ruff.toml", 'output-format = "concise"\n', 1),
+            (".ruff.toml", 'output-format = "concise"\n[lint.per-file-ignores]\n"a.py" = ["F401"]\n', 0),
+        ):
+            with self.subTest(config=name):
+                self.write(name, options)
+                self.write("a.py", "x = 1\n")
+                base = self.commit()
+                self.write("a.py", "import os\nx = 1\n")
+                self.check(expected, base, self.commit())
+                (self.repo / name).unlink()
+
+    def test_lint_messages_with_old_positions_still_match(self):
+        cases = (
+            ("ruff", "a.py", "def f():\n    return 1\n\n\ndef f():\n    return 2\n",
+             "\n\ndef g():\n    return 3\n\n\ndef g():\n    return 4\n"),
+            ("ruff", "a.py", "import os\n\nfor os in range(2):\n    print(os)\n",
+             "import sys\nfor sys in range(2):\n    print(sys)\n"),
+            ("shellcheck", "a.sh", '#!/bin/sh\ncase "$1" in\n  *) echo all;;\n  a) echo a;;\nesac\n',
+             'case "$1" in\n  *) echo all;;\n  b) echo b;;\nesac\n'),
+        )
+        for tool, path, old, extra in cases:
+            with self.subTest(tool=tool, source=old):
+                self.write(".code-checks.json", settings(tool))
+                self.write(path, old)
+                base = self.commit()
+                (header, rest) = old.split("\n", 1)
+                shifted = header + "\n\n" + rest if tool == "shellcheck" else "\n" + old
+                self.write(path, shifted)
+                self.check(0, base, self.commit())
+                self.write(path, shifted + extra)
+                self.check(1, base, self.commit())
+
+    def test_code_commands_on_minimum_python(self):
+        self.assertEqual(self.de("--help").returncode, 0)
+        self.write(".code-checks.json", settings())
+        self.write("entry.sh", "#!/bin/sh\nprintf '%s\\n' 1\n")
+        base = self.commit()
+        self.write("entry.sh", "#!/bin/sh\nprintf '%s\\n' 2\n")
+        self.check(0, base, self.commit())
+        self.assertEqual(self.de("code", "show").returncode, 0)
+        self.assertEqual(self.de("code", "install").returncode, 0)
+        self.assertTrue((self.repo / ".github/workflows/code-checks.yml").is_file())
+
+    def test_shellcheck_settings_cannot_read_outside_the_snapshot(self):
+        self.write(".code-checks.json", settings("shellcheck"))
+        self.write(".shellcheckrc", "external-sources=true\n")
+        self.write("lib.sh", "fixture_value=1\n")
+        base = self.commit()
+        self.write("a.sh", f'#!/bin/sh\n. "{self.repo / "lib.sh"}"\necho "$fixture_value"\n')
+        head = self.commit()
+        result = self.de("check", "code", f"{base}..{head}")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("SC1091", {line.split()[1] for line in result.stdout.splitlines() if line.startswith("a.sh:")})
+
+    def test_jscpd_settings_cannot_change_reporting_or_exit(self):
+        self.write(".code-checks.json", settings("jscpd"))
+        self.write("a.py", copy_sample())
+        self.write("b.py", copy_sample())
+        for options in (
+            {"threshold": 1},
+            {"exitCode": 1},
+            {"reporters": ["console"], "output": "custom", "reportName": "report", "silent": True,
+             "summary": True, "noColors": True, "noTips": True, "gitRoot": True},
+            {"baseline": "missing.json", "newOnly": True, "failOnNewClones": 0, "absolute": True},
+            {"dead-code": True, "fail-on-empty": True},
+            {"historySince": "2026-01-01"},
+            {"semantic": {"enabled": True, "provider": "unknown"}, "baseline-from-ref": "HEAD",
+             "history": "HEAD", "boundaries": "other mode", "blame": True},
+        ):
+            with self.subTest(options=options):
+                self.write(".jscpd.json", json.dumps(options))
+                base = self.commit()
+                self.write("c.py", "c = 1\n")
+                self.check(0, base, self.commit())
+                self.write("c.py", copy_sample())
+                self.check(1, base, self.commit())
+                (self.repo / "c.py").unlink()
+        self.write(".jscpd.json", '{"ignore":["**/*.py"],"failOnEmpty":true}')
+        base = self.commit()
+        self.write("c.py", copy_sample())
+        self.check(0, base, self.commit())
+
     def test_moved_function_passes_but_growth_fails(self):
         self.write(".code-checks.json", settings("ruff"))
         self.write("old.py", branching(16))
