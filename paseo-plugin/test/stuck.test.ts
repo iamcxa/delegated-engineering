@@ -167,6 +167,7 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
   const rounds: Round[] = [];
   const ask = {
     failed: false,
+    preparing: false,
     get last() {
       return rounds.at(-1);
     },
@@ -194,6 +195,7 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
     './model.ts': await import('../client/work/model.ts'),
     './halts.ts': await import('../client/work/halts.ts'),
     './parts.tsx': {
+      Words: 'Words',
       useScreen: () => ({
         colors: {},
         work,
@@ -222,7 +224,7 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
       signOf: nothing,
     },
     './acts.tsx': { IconButton: 'Button', IconSign: 'Sign' },
-    './rows.tsx': { Row: 'Row', AllLine: 'More' },
+    './rows.tsx': { Row: 'Row', AllLine: 'More', Small: 'Small' },
     './progress.tsx': { pieceAsPop: ({ unit }: { unit: { id: string } }) => ({ id: unit.id }) },
   };
   const entry = { ...modules, './piece-ask.tsx': await compiled('piece-ask.tsx', modules) };
@@ -232,22 +234,25 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
     title?: string;
     bits?: unknown[];
     reason?: { props: { text: string } };
-    act?: { type: string; props: { onPress: () => void; short: string; act: string } };
+    act?: { type: string; props: { onPress: () => void; short: string; act: string; off?: boolean } };
     beside?: { props: { name: string } };
     id?: string;
     pop?: { id: string };
     onPress?: () => void;
     text?: string;
     children?: unknown;
+    line?: (soon: { text: string }) => unknown;
     counts?: { left: number };
     back?: { press: () => void };
   };
   const rows = (value: unknown): Row[] => {
     if (Array.isArray(value)) return value.flatMap(rows);
     const { type, props } = (value ?? {}) as { type?: string | ((props: Row) => unknown); props: Row };
+    if (type === 'Words' && typeof props.children === 'string') return [{ text: props.children }];
     if (type === 'Button') return [{ act: value as Row['act'] }];
     if (typeof type === 'function') return rows(type(props));
-    return type === 'Row' || type === 'Counting' || type === 'More' ? [props] : props ? rows(props.children) : [];
+    if (type && ['Row', 'Counting', 'More'].includes(type)) return [props];
+    return props ? rows(props.children) : [];
   };
   const cardRows = () => rows(StuckCard());
   const progress = () => rows(PieceRow({ piece: groups.open[0] }))[0];
@@ -273,7 +278,8 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
       './page-parts.tsx': { useFlow: () => nothing },
     })) as typeof import('../client/work/work-view.tsx');
     const view = WorkView({ whole: groups.open[0].unit, write });
-    return { focus, buttons: rows(view).map(button => button.act?.props.short) };
+    const shown = rows(view);
+    return { focus, shown, buttons: shown.flatMap(b => (b.act ? [b.act.props.short] : [])) };
   };
   return { cardRows, visits, blocks, rows, StuckRows, progress, pages, ask, sent, rounds, undone, page };
 }
@@ -294,7 +300,7 @@ test('three rows fold in place, conversations open for stops and reports open th
   );
   assert.deepEqual(
     first.map(r => r.id || r.text || r.title),
-    ['對話「x」', 'T3', 'T2', '還有 1 件卡住'],
+    ['x', 'T3', 'T2', '還有 1 件卡住'],
   );
   assert.ok(first[2].bits?.includes(`reply ${first[2].pop?.id}`));
   first[0].onPress?.();
@@ -350,7 +356,7 @@ test('a resumed agent keeps its name and a check instead of a chat action', asyn
   const work = workOf({ tickets: [loneOf('T3', 'working', { by: 'a' })] });
   const { rows, blocks, StuckRows } = await rowFixture(work, [stop('a')]);
   const [row] = rows(StuckRows({ blocks: { ...blocks, agents: [], count: 0 }, went: blocks.agents }));
-  assert.deepEqual(row.bits, ['接著做了', '對話「a」']);
+  assert.deepEqual(row.bits, ['接著做了', 'a']);
   assert.equal(row.beside?.props.name, 'Check');
   assert.equal(row.onPress, undefined);
 });
@@ -579,6 +585,7 @@ for (const [state, say, button, said] of [
       where: { board: 'shared', run: at(0), piece: 'shared#T8', step: null },
       agent,
       at: at(20),
+      preset: state,
       press: 'ticket',
       due: 5000,
       number: 1,
@@ -586,20 +593,34 @@ for (const [state, say, button, said] of [
     };
     rounds.push(round);
     assert.equal(row().counts?.left, 4000);
+    const held = (await fixture.page()).shown.filter(r => r.counts);
+    assert.equal(held.length, 1);
+    const sending = say === zh ? `送出「${said}」` : `Sending “${said}”`;
+    for (const count of [row(), held[0]]) {
+      const soon = { text: say('inSeconds', { count: 5 }) };
+      const line = JSON.stringify(count.line?.(soon));
+      assert.ok(line.includes(sending) && line.includes(soon.text));
+    }
+    held[0].back?.press();
     row().back?.press();
-    assert.deepEqual(undone, ['ticket']);
+    assert.deepEqual(undone, ['ticket', 'ticket']);
     rounds.pop();
     assert.equal(row().act?.props.short, button);
     rounds.push(round);
     round.state = 'failed';
     ask.failed = true;
-    assert.match(JSON.stringify(row().bits), say === zh ? /沒送到/ : /did not arrive/);
+    const failed = await fixture.page();
+    const failure = say('talkFailed');
+    assert.ok(JSON.stringify(row().bits).includes(failure));
+    assert.ok(failed.shown.some(r => r.text === failure));
+    failed.shown.find(r => r.act)?.act?.props.onPress();
+    assert.deepEqual(sent, [said, said]);
     assert.equal(row().act?.props.short, button);
     ask.failed = false;
     round.state = 'sent';
     assert.ok(!row().act);
     assert.match(JSON.stringify(row().bits), say === zh ? /問它了，還沒回/ : /Asked, no reply yet/);
-    rounds.push({ ...round, said: 'When?', reply: { at: at(30), answer: 'Soon' } });
+    rounds.push({ ...round, preset: undefined, said: 'When?', reply: { at: at(30), answer: 'Soon' } });
     assert.ok(!row().act);
     assert.doesNotMatch(JSON.stringify(row().bits), say === zh ? /它回答了/ : /It replied/);
     round.reply = { at: at(40), answer: 'Almost' };
@@ -626,7 +647,7 @@ test('the focused box on the whole work addresses the blocked step when two agen
   assert.deepEqual((await page()).focus, [[purpose, undefined, undefined, undefined]]);
 });
 
-test('the piece also offers the preset until the timeline owns its undo and reply', async () => {
+test('the page shows the preset until pressed and only the timeline gets the reply', async () => {
   const work = workOf({ tickets: [loneOf('T8', 'silent')], starts: { shared: at(0) } });
   const { page, rounds } = await rowFixture(work, []);
   assert.deepEqual((await page()).buttons, ['問進度']);
@@ -634,6 +655,7 @@ test('the piece also offers the preset until the timeline owns its undo and repl
     where: { board: 'shared', piece: 'shared#T8', run: at(0), step: null },
     said: '工作 T8 現在做到哪裡？還在做嗎？',
     state: 'held',
+    preset: 'silent',
     press: 'held',
     at: at(55),
     number: 1,
@@ -646,7 +668,7 @@ test('the piece also offers the preset until the timeline owns its undo and repl
   assert.deepEqual((await page()).buttons, []);
 });
 
-test('the real box lets the row retry its restored question without displacing a different draft', async () => {
+test('the real box lets the row retry its question without displacing a different draft', async () => {
   const { compiled } = await import('./compiled.ts');
   const ticket = loneOf('T8', 'stuck');
   const work = workOf({
@@ -687,7 +709,11 @@ test('the real box lets the row retry its restored question without displacing a
   retry.act.props.onPress();
   assert.deepEqual(sent, [said]);
   draft.value = 'Keep these words';
-  assert.ok(!usePieceAsk(piece).act);
+  const again = usePieceAsk(piece);
+  assert.ok(again.act);
+  again.act.props.onPress();
+  assert.deepEqual(sent, [said, said]);
+  assert.equal(draft.value, 'Keep these words');
 });
 
 test('an untitled worker uses its registered name on both the card and the page, never its raw seat', async () => {
@@ -697,4 +723,34 @@ test('an untitled worker uses its registered name on both the card and the page,
   assert.deepEqual([cardRows()[0].title, calledOf(work, 'a', zh)], ['Bakery', 'Bakery']);
   delete work.names.bake;
   assert.equal(cardRows()[0].title, zh('unnamed'));
+});
+
+for (const [state, say, said] of [
+  ['stuck', zh, '整件工作卡在哪裡？要誰做什麼，才能繼續？'],
+  ['silent', zh, '整件工作現在做到哪裡？還在做嗎？'],
+  ['stuck', en, 'Where is the whole piece of work stuck? Who needs to do what so it can continue?'],
+  ['silent', en, 'How far along is the whole piece of work? Are you still working on it?'],
+] as const) {
+  test(`the row and page ask about the whole piece: ${said}`, async () => {
+    const purpose = purposeOf('Bake', [stepOf(state, { id: 'T8' })]);
+    const f = await rowFixture(workOf({ purposes: [purpose] }), [], say);
+    const row = state === 'stuck' ? f.cardRows()[0] : f.progress();
+    row.act?.props.onPress();
+    (await f.page()).shown.find(b => b.act)?.act?.props.onPress();
+    assert.deepEqual(f.sent, [said, said]);
+  });
+}
+
+test('both preset buttons stay visible but disabled while preparing on the row and page', async () => {
+  for (const state of ['silent', 'stuck'] as const) {
+    const f = await rowFixture(workOf({ tickets: [loneOf('T8', state)] }), []);
+    f.ask.preparing = true;
+    Object.assign(f.ask, { send: undefined });
+    const row = state === 'stuck' ? f.cardRows()[0] : f.progress();
+    for (const button of [row.act, (await f.page()).shown.find(b => b.act)?.act]) {
+      assert.equal(button?.props.off, true);
+      button?.props.onPress();
+    }
+    assert.deepEqual(f.sent, []);
+  }
 });

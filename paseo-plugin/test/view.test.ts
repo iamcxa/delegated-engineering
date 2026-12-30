@@ -64,7 +64,7 @@ test('the filter names the agent, or the work when only a label or finished work
   });
   assert.deepEqual(
     named(workOf({ ...boards, people }), agent),
-    { name: 'titled first officer' },
+    { name: 'first officer' },
     'the title of its conversation',
   );
   assert.equal(named(workOf({ ...boards, people }), stranger).note, 'filterAbove');

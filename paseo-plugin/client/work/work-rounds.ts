@@ -19,6 +19,9 @@ import {
 import { leftBy, usePresses, useTyped } from './answering.tsx';
 import { useAway } from './parts.tsx';
 
+// Refusal of a preset belongs to its button, independently of anything he typed in this box.
+const pressKey = (key: string, preset?: boolean | string) => (preset ? `preset ${key}` : key);
+
 export function useWorkRounds(hostId: string, workspaceId: string) {
   const client = useQueryClient();
   const queryKey = ['work-rounds', hostId, workspaceId];
@@ -49,9 +52,9 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
     client.setQueryData<Rounds>(queryKey, data => data && { ...data, drafts: { ...data.drafts, [key]: text } });
   }, query.data?.drafts);
   useAway(flush);
-  const { goingOf, lostOf, press } = usePresses<{ said: string }, Rounds>(
+  const { goingOf, lostOf, press } = usePresses<{ said: string; preset: boolean }, Rounds>(
     query.data,
-    ({ rows }, key) => rows.filter(r => locationKey(r.where) === key).at(-1)?.press,
+    ({ rows }, key) => rows.filter(r => pressKey(locationKey(r.where), r.preset) === key).at(-1)?.press,
   );
   const mark = useCallback(
     (press: string) => {
@@ -78,8 +81,8 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
     ready: !!query.data,
     rows: query.data?.rows ?? [],
     boxOf,
-    goingOf,
-    lostOf,
+    goingOf: (key: string) => goingOf(key) ?? goingOf(pressKey(key, true)),
+    lostOf: (key: string, preset = false) => lostOf(pressKey(key, preset)),
     mark,
     fresh: (r: Round) => !!r.reply && !r.seen,
     unsaved: (key: string) => !!typed[key]?.failed,
@@ -87,10 +90,10 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
     send: (aim: Aim, preview: Preview | undefined, said: string) => {
       const key = locationKey(aim.where);
       const preset = !preview;
-      forget(key);
+      if (!preset) forget(key);
       press(
-        key,
-        { said },
+        pressKey(key, preset),
+        { said, preset },
         {
           send: async () => {
             preview ??= await prepare(aim);
@@ -102,8 +105,7 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
           },
           take,
           back: () => {
-            const draft = client.getQueryData<Rounds>(queryKey)?.drafts[key];
-            if (!preset || !draft || draft === said) type(key, said);
+            if (!preset) type(key, said);
           },
         },
       );

@@ -77,6 +77,11 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     return key;
   }
 
+  // A button with its own sentence can leave the box alone, including on failure and undo.
+  protected usesDraft(_row: Wrote) {
+    return true;
+  }
+
   // The last one for each box, as the screen may see it.
   async read(): Promise<Shown> {
     const { given: rows, drafts } = this.file;
@@ -117,8 +122,10 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     try {
       this.step(() => {
         if (refused) return this.restore(file, row);
-        const box = this.boxOf(row);
-        for (const name of [box, optionOf(box)]) this.put(file, name, '');
+        if (this.usesDraft(row)) {
+          const box = this.boxOf(row);
+          for (const name of [box, optionOf(box)]) this.put(file, name, '');
+        }
         file.given.push(row);
       });
     } catch (error) {
@@ -212,6 +219,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
   // Puts his words back into the box, and the option he chose; where other words stand by now, his are kept under them.
   // An option's text is the agent's, so it never comes back as words of his own.
   protected restore(file: File<Row>, row: Wrote) {
+    if (!this.usesDraft(row)) return;
     const box = this.boxOf(row);
     for (const [name, own] of [
       [box, (row.choice === null ? row.said : row.words) ?? ''],

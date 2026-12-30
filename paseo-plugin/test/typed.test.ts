@@ -941,6 +941,7 @@ async function workPage() {
     layout,
     actions,
     sent,
+    tied,
     ask: (preset?: string) => box.useWorkAsk(ticket, undefined, preset),
     focused: () => partsOf(box.useWorkBox(ticket, undefined, undefined, true).above),
     modules,
@@ -1135,7 +1136,7 @@ test('a row action uses the work sender, protects a draft and reports unresolved
   assert.equal(page.sent.length, 1);
   assert.equal(page.sent[0][2], 'Warm?');
   page.draft.value = 'Mine';
-  assert.equal(page.ask().send, undefined);
+  assert.ok(page.ask().send);
   page.draft.value = '';
   page.row.state = 'failed';
   page.row.where = { ...page.row.where, step: 'mix' };
@@ -1164,6 +1165,7 @@ test('a row press prepares once and sends through the same work RPC with that pr
   const page = await workPage();
   const talks = await import('../shared/work-talks.ts');
   const seen: unknown[] = [];
+  const writes: unknown[] = [];
   let sending: Promise<unknown> | undefined;
   const { useWorkRounds } = (await compiled('work-rounds.ts', {
     ...page.modules,
@@ -1176,10 +1178,10 @@ test('a row press prepares once and sends through the same work RPC with that pr
     },
     '@tanstack/react-query': { useQueryClient: () => ({}), useQuery: () => ({ data: { rows: [] } }) },
     './answering.tsx': {
-      useTyped: () => ({ forget: () => {} }),
+      useTyped: () => ({ forget: () => writes.push('forgot'), type: () => writes.push('wrote') }),
       usePresses: () => ({
-        press: (_key: string, _shown: unknown, call: { send: () => Promise<unknown> }) => {
-          sending = call.send();
+        press: (_key: string, _shown: unknown, call: { send: () => Promise<unknown>; back: () => void }) => {
+          sending = call.send().then(call.back);
         },
       }),
     },
@@ -1190,13 +1192,14 @@ test('a row press prepares once and sends through the same work RPC with that pr
   assert.deepEqual(seen, []);
   rounds.send(aim, undefined, 'Hot?');
   await sending;
+  assert.deepEqual(writes, []);
   assert.deepEqual(seen, [
     [talks.prepareWork, aim],
     [talks.askWork, { ...aim, ...page.preview, said: 'Hot?', preset: true }],
   ]);
 });
 
-test('a preset can retry exactly its own restored words after failure or undo', async () => {
+test('a preset always sends only its sentence, leaving a different draft untouched', async () => {
   const page = await workPage();
   const said = page.row.said;
   page.row.state = 'failed';
@@ -1212,9 +1215,72 @@ test('a preset can retry exactly its own restored words after failure or undo', 
     page.sent.map(args => args[2]),
     [said, said],
   );
-  page.draft.value = said + ' ';
-  assert.equal(page.ask(said).send, undefined);
+  page.draft.value = `${said} `;
+  assert.ok(page.ask(said).send);
   page.draft.value = 'Independent draft';
-  assert.equal(page.ask(said).send, undefined);
+  assert.ok(page.ask(said).send);
   assert.equal(page.draft.value, 'Independent draft');
+});
+
+test('a preset leaves a draft visible during preparation and hold and owns its failure outside the box', async () => {
+  const page = await workPage();
+  const draft = 'A different question';
+  page.draft.value = draft;
+  page.row.preset = 'stuck';
+  page.row.state = 'held';
+  assert.ok(page.box().includes(draft));
+  page.row.state = 'failed';
+  assert.ok(!page.box().includes('workMissed'));
+  assert.ok(page.ask('Warm?').failed);
+  page.ask('Warm?').send?.('Warm?');
+  assert.equal(page.sent[0][2], 'Warm?');
+  assert.ok(page.box().includes(draft));
+  page.rows.length = 0;
+  Object.assign(page.tied, { goingOf: () => ({ said: 'Warm?', preset: true }) });
+  assert.ok(page.box().includes(draft));
+  assert.ok(page.ask('Warm?').preparing);
+});
+
+test('a typed copy of a preset still has its undo in the timeline', async () => {
+  const page = await workPage();
+  const { talksHere } = await import('../shared/work-talks.ts');
+  page.row.state = 'held';
+  assert.deepEqual(talksHere(page.rows, page.row.where), [[page.row]]);
+  page.row.preset = 'stuck';
+  assert.deepEqual(talksHere(page.rows, page.row.where), []);
+  page.row.state = 'sending';
+  assert.deepEqual(talksHere(page.rows, page.row.where), [[page.row]]);
+});
+
+test('each sent exchange can open its saved context, even when its piece is gone', async () => {
+  const page = await workPage();
+  page.work.boards.tickets = [];
+  page.row.preset = 'stuck';
+  page.layout.open = true;
+  page.query.data = { ...page.preview, press: page.row.press };
+  const shown = page.talk();
+  const context = shown[shown.indexOf('work-ask-along') + 1];
+  const instructions = shown[shown.indexOf('work-ask-command') + 1];
+  assert.equal([context, instructions].join('\n\n'), page.preview.along);
+});
+
+test('the piece ask hint uses the full bare title or registered name in both languages', async () => {
+  const page = await workPage();
+  page.rows.length = 0;
+  const title = 'The baker who opens the shop';
+  page.work.boards.agents[agent].name = title;
+  page.work.names[agent] = 'Baker';
+  for (const zh of [true, false]) {
+    const say = (await import('../client/work/words.ts')).sayIn(zh);
+    const { useWorkBox: renderBox } = (await compiled('work-box.tsx', {
+      ...page.modules,
+      './parts.tsx': { useScreen: () => ({ work: page.work, say }) },
+      './writing.tsx': { OwnBox: ({ hint }: { hint: string }) => hint },
+    })) as typeof import('../client/work/work-box.tsx');
+    assert.ok(partsOf(renderBox(page.ticket).above).includes(say('askPiece', { name: title })));
+    page.work.boards.agents[agent].name = null;
+    page.work.boards.people[agent].name = null;
+    assert.ok(partsOf(renderBox(page.ticket).above).includes(say('askPiece', { name: 'Baker' })));
+    page.work.boards.agents[agent].name = title;
+  }
 });

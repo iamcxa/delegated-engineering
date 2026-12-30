@@ -5,7 +5,7 @@ import { Icon } from '@getpaseo/plugin/client/ui';
 import { IconButton, IconSign } from './acts.tsx';
 import { useConversation } from './who.tsx';
 import { Card } from './card.tsx';
-import { ago, asTitled, calledOf, nameOf } from './model.ts';
+import { ago, calledOf, nameOf } from './model.ts';
 import { AskMe } from './need.tsx';
 import { useNeedIn, useNeeding } from './needing.tsx';
 import { Words, useScreen } from './parts.tsx';
@@ -29,7 +29,7 @@ export function useStuck() {
 export function useStoppedName() {
   const { say, work } = useScreen();
   return ({ id, name }: Stopped) => {
-    return name ? asTitled(name, say) : (calledOf(work, id, say) ?? say('unnamed'));
+    return name || calledOf(work, id, say) || say('unnamed');
   };
 }
 function Reason({ icon, text }: { icon: 'Hand' | 'TriangleAlert' | 'MessageSquare' | 'CircleHelp'; text: string }) {

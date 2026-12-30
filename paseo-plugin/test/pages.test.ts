@@ -130,7 +130,7 @@ test('the conversation title comes before a registered name or a seat', () => {
   assert.equal(model.calledOf(work, agent, say), undefined);
   work.names[agent] = 'The painter';
   assert.equal(model.calledOf(work, agent, say), 'The painter');
-  const titled = 'titled Please paint the…';
+  const titled = title;
   assert.deepEqual([called(null), called('painter')], [titled, titled]);
   assert.deepEqual([called(null, { [agent]: 'The painter' }), called('painter', { painter: 'Ari' })], [titled, titled]);
 });
@@ -147,10 +147,10 @@ test('the talks and their filter name an agent as a question does', async () => 
     const named = useTalker({ [agent]: { name, closed: false }, [away]: { name: title, closed: true } });
     return [named(agent), named(away), named('4')];
   };
-  const titled = 'titled Please paint the…';
+  const titled = title;
   assert.deepEqual(await nameIn(null), [titled, titled, 'anAgent']);
   assert.deepEqual(await nameIn('painter'), [titled, titled, 'anAgent']);
-  assert.deepEqual(await nameIn('painter', null), ['anAgent', titled, 'anAgent']);
+  assert.deepEqual(await nameIn('painter', null), ['titled untitled', titled, 'anAgent']);
 });
 
 test('in the discussion a talk says in one line what came of it and has the way to go on, unless its agent is gone', async () => {

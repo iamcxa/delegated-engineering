@@ -1,4 +1,4 @@
-import { stageName, type Lone, type Purpose, type Step, type Work } from '../shared/work.ts';
+import { stageName, whoOf, type Lone, type Purpose, type Step, type Work } from '../shared/work.ts';
 import { locate, type Aim, type Round } from '../shared/work-talks.ts';
 import { isAt, ahead } from '../shared/signers.ts';
 import { workspaceOf } from '../shared/need.ts';
@@ -120,8 +120,7 @@ export function enclosure(work: Work, aim: Aim, prior: Round[]) {
   const zh = aim.language === 'zh';
   const label = labels[aim.language];
   const steps = step ? [step] : 'steps' in row ? row.steps : [row];
-  const name =
-    work.names[aim.agent] ?? work.boards.people[aim.agent]?.name ?? work.boards.agents[aim.agent]?.name ?? label.agent;
+  const name = whoOf(work, aim.agent) ?? label.agent;
   const id = 'steps' in row ? '' : ` ${row.id}`;
   const whole = !step && 'steps' in row;
   const now = [whole && row.now?.text, nowOf(steps, zh, whole)].filter(Boolean).join(' · ');

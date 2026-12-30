@@ -1,6 +1,5 @@
 import type { Activity, Deliverable, Question, Step, Work } from '../../shared/work.ts';
 import {
-  asTitled,
   calledOf,
   doneAt,
   everyUnit,
@@ -61,7 +60,7 @@ export function courseOf(work: Work, place: Place) {
 type Told = { name: string; note?: Word; args?: Record<string, string> };
 // Whose work the filter names, and the line under it when that is not simply the open agent's own.
 export function namedOf(work: Work, whose: Mine, say: Say): Told {
-  const name = calledOf(work, whose.id, say) ?? (whose.name ? asTitled(whose.name, say) : say('anAgent'));
+  const name = calledOf(work, whose.id, say) || whose.name || say('titled', { name: say('untitled') });
   if (whose.kind === 'above') return { name, note: 'filterAbove', args: { name } };
   const { units, over, signed } = whose;
   const all = [...units.map(unit => unit.id), ...over];

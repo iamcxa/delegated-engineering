@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { isThere } from '../../shared/work.ts';
-import { locate, missed, type Location, type Round } from '../../shared/work-talks.ts';
+import { locate, inTalk, type Location, type Round } from '../../shared/work-talks.ts';
 import { talkThing } from '../../shared/away.ts';
 import { CopyButton, IconButton } from './acts.tsx';
 import { useAwayFoot, useAwayTool } from './away.tsx';
@@ -11,7 +11,7 @@ import { PopView, useGoOnTo } from './frame.tsx';
 import { calledOf, clock, dayTime } from './model.ts';
 import { Words, useScreen, useSight, type Said } from './parts.tsx';
 import { Row, Small } from './rows.tsx';
-import { Chat, useWorkBox } from './work-box.tsx';
+import { Chat, SentContext, useWorkBox } from './work-box.tsx';
 
 const lineHeight = 22;
 const foldedHeight = 12 * lineHeight;
@@ -181,6 +181,7 @@ function Exchange({ row }: { row: Round }) {
           line={() => <Words style={{ flexShrink: 1, lineHeight: 22 }}>{row.said}</Words>}
         />
       </View>
+      {row.state === 'sent' && <SentContext press={row.press} />}
       <Answer row={row} full />
     </View>
   );
@@ -216,7 +217,7 @@ export function WorkConversation(props: Conversation) {
 function SentConversation({ talk, where }: Conversation) {
   const { work, say } = useScreen();
   const { tied } = useFollowing();
-  const rows = tied.rows.filter(r => r.talk === talk.key && !missed(r));
+  const rows = tied.rows.filter(r => r.talk === talk.key && inTalk(r));
   const back = useGoOnTo();
   const found = locate(work, where);
   useEffect(() => {

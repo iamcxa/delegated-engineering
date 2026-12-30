@@ -65,7 +65,7 @@ function QuietPiece({ piece, missed }: { piece: Piece; missed: Bit }) {
       id={unit.kind === 'purpose' ? say('whole') : unit.row.id}
       tone="muted"
       title={nameOf(unit.row)}
-      bits={[missed || ask.status || news, stands.state, stands.who]}
+      bits={[ask.status || missed || news, stands.state, stands.who]}
       under={stands.more.map(bit => typeof bit === 'string' && bit)}
       sign={signOf(piece.state)}
       act={ask.act}

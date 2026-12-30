@@ -47,7 +47,14 @@ const preview = z.object({ press, along: z.string() });
 export type Aim = z.infer<typeof aim>;
 export type Preview = z.infer<typeof preview>;
 export const prepareWork = defineRpc({ name: 'work.talk.prepare', input: aim, output: preview });
+export const readWorkContext = defineRpc({
+  name: 'work.talk.context',
+  input: workspace.extend({ press }),
+  output: preview.nullable(),
+});
+
 const round = z.object({
+  preset: z.enum(['silent', 'stuck']).optional(),
   where: location,
   agent: z.string(),
   talk: z.string(),
@@ -64,7 +71,10 @@ const round = z.object({
 export type Round = z.infer<typeof round>;
 export const missed = (r: Pick<Round, 'state'>) => ['closed', 'gone', 'failed'].includes(r.state);
 
-type Attempt = Pick<Round, 'where' | 'said' | 'state' | 'unsure'>;
+// A held preset stays where it was pressed. A typed question, even with the same words, counts down in its talk.
+export const inTalk = (r: Round) => !missed(r) && !(r.preset && r.state === 'held');
+
+type Attempt = Pick<Round, 'preset' | 'where' | 'said' | 'state' | 'unsure'>;
 export function unsent<T extends Attempt>(rows: T[]) {
   const sent = new Set<string>();
   const retried = new Set<string>();
@@ -72,9 +82,9 @@ export function unsent<T extends Attempt>(rows: T[]) {
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
     const { board, piece, step } = row.where;
-    const box = locationKey(row.where);
+    const box = JSON.stringify([locationKey(row.where), row.preset]);
     // A new run can reuse the ticket. Only resending the same words clears its old failure.
-    const words = JSON.stringify([board, piece, step, row.said]);
+    const words = JSON.stringify([board, piece, step, row.preset, row.said]);
     if (row.state === 'sent' && !row.unsure) {
       sent.add(box);
       retried.add(words);
@@ -120,7 +130,7 @@ export function roundsHere(rows: Round[], here: Location) {
 export function talksHere(rows: Round[], here: Location) {
   const groups = new Map<string, Round[]>();
   for (const row of roundsHere(rows, here)) {
-    if (missed(row)) continue;
+    if (!inTalk(row)) continue;
     const group = groups.get(row.talk) ?? [];
     group.push(row);
     groups.set(row.talk, group);

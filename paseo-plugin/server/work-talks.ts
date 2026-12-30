@@ -6,6 +6,7 @@ import { workspaceOf } from '../shared/need.ts';
 import {
   askWork,
   readWorkTalks,
+  readWorkContext,
   seenWork,
   undoWork,
   draftWork,
@@ -20,7 +21,7 @@ import {
   type Rounds,
 } from '../shared/work-talks.ts';
 import type { Talk } from '../shared/discussion.ts';
-import type { Work } from '../shared/work.ts';
+import type { Work, Step } from '../shared/work.ts';
 import { Kept, type Deliver } from './answers.ts';
 import { collectReply, dropFor, makeDrop, pressId } from './replies.ts';
 import { reached, tell, type Paseo } from './send-answer.ts';
@@ -67,6 +68,7 @@ export const sendWork =
     return 'sent';
   };
 
+const presetOf = (choice: string | null) => (choice === 'silent' || choice === 'stuck' ? choice : undefined);
 const prefix = (project: string) => `${JSON.stringify(project)} `;
 const keyOf = (project: string, where: Aim['where']) => prefix(project) + locationKey(where);
 
@@ -109,6 +111,14 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
     this.numbers = numbers;
     for (const item of this.file.given) collectReply(pane, item);
   }
+  // The existing choice field distinguishes which preset he picked from words he typed.
+  protected usesDraft({ choice }: Pick<z.infer<typeof row>, 'choice'>) {
+    return choice === null;
+  }
+  context(project: string, press: string) {
+    const found = this.file.given.find(r => r.press === press && r.target.project === project);
+    return found ? { press, along: found.target.along } : null;
+  }
   protected lost(file: Parameters<WorkTalks['restore']>[0], entry: z.infer<typeof row>) {
     super.lost(file, entry);
     collectReply(this.pane, entry);
@@ -127,7 +137,7 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
       if (r.state === 'sent' && !result.has(r.target.talk)) result.set(r.target.talk, listed(r));
     }
     if (!rows.some(missed)) return [...result.values()];
-    for (const r of unsent(rows.map(r => ({ ...r, where: r.target.where })))) {
+    for (const r of unsent(rows.map(r => ({ ...r, preset: presetOf(r.choice), where: r.target.where })))) {
       if (starts?.[r.where.board] === r.where.run) continue;
       const talk = listed(r);
       result.set(talk.id, talk);
@@ -164,6 +174,7 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
         due,
         state,
         unsure,
+        preset: presetOf(r.choice),
         seen: r.seen,
         at: r.at,
         number: numbers[talk] ?? null,
@@ -196,12 +207,19 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
     this.previews.set(press, { key: previewKey(project, aim, de), along });
     return { press, along };
   }
+  private alreadyAsked(key: string, step: Step) {
+    const since = Date.parse(step.state_since ?? step.updated);
+    return this.file.given.some(
+      r => r.key === key && r.choice === step.state && !missed(r) && Date.parse(r.at) >= since,
+    );
+  }
   async ask(work: Work, project: string, input: z.infer<typeof askWork.input>, de: string) {
     const { agent, where, said, press, talk } = input;
     const saved = this.previews.get(press);
     if (!saved || saved.key !== previewKey(project, input, de) || saved.along !== input.along)
       throw new Error('Unknown preview');
-    if (!recipient(work, input)) throw new Error('The recipient changed');
+    const found = recipient(work, input);
+    if (!found) throw new Error('The recipient changed');
     this.previews.delete(press);
     const aim = {
       key: keyOf(project, where),
@@ -214,10 +232,14 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
       drop: dropFor(press),
       tiedBy: 'captain' as const,
     };
-    // A different pane may have saved new words while the preset was being prepared.
-    const draft = this.file.drafts[aim.key]?.at(-1);
-    if (input.preset && draft && draft !== said) return this.rounds(project, true);
-    const { refused } = await this.give(aim, { said }, () => true, { press });
+    const step = found.step ?? ('steps' in found.row ? undefined : found.row);
+    const choice = input.preset && step ? presetOf(step.state) : null;
+    if (input.preset) {
+      if (!step || !choice) return this.rounds(project, true);
+      // No await between checking this stop and inserting the hold. A stale pane adopts the first receipt.
+      if (this.alreadyAsked(aim.key, step)) return this.rounds(project);
+    }
+    const { refused } = await this.give(aim, { said, choice }, () => true, { press });
     return this.rounds(project, refused);
   }
   async undo(project: string, press: string) {
@@ -241,6 +263,9 @@ export function registerWorkTalks(server: PluginServerContext, pane: string, num
     await store.draft(keyOf(await tools.project(ctx, workspaceId), where), text);
     return true;
   });
+  server.handle(readWorkContext, async ({ workspaceId, press }, ctx) =>
+    store.context(await tools.project(ctx, workspaceId), press),
+  );
   server.handle(prepareWork, async (input, ctx) => {
     const project = await tools.project(ctx, input.workspaceId);
     return store.preview(await tools.board(project), project, input, await tools.de());

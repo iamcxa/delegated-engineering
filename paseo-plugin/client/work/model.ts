@@ -1,3 +1,4 @@
+import { whoOf } from '../../shared/work.ts';
 import type { Lone, Outcome, Piece, Purpose, Question, Step, Work } from '../../shared/work.ts';
 import { ahead, isActive, isOver, urgency } from '../../shared/signers.ts';
 import type { Say, Word } from './words.ts';
@@ -69,22 +70,9 @@ export { stageName } from '../../shared/work.ts';
 export const stagesOf = (work: Work, card: string | null) =>
   [...work.outcomes.flatMap(row => row.pieces), ...work.loose].find(row => row.key === card)?.stages ?? [];
 
-const titleOf = ({ boards }: Work, by: string | null) =>
-  by ? boards.agents[by]?.name || boards.people[by]?.name : undefined;
-export function whoOf(work: Work, by: string | null, owner?: string | null) {
-  if (!by) return owner ? (work.names[owner] ?? owner) : undefined;
-  const seat = work.boards.agents[by]?.seat ?? work.boards.people[by]?.seat;
-  return titleOf(work, by) || work.names[by] || (seat && work.names[seat]) || undefined;
-}
-
-// The title may be the first words of the conversation. A seat can pass to another agent.
-export const isTitled = (work: Work, by: string | null) => !!titleOf(work, by);
-export const asTitled = (title: string, say: Say) =>
-  say('titled', { name: title.length > 16 ? `${title.slice(0, 16)}…` : title });
-// An agent as a line of words calls it.
-export function calledOf(work: Work, by: string | null, say: Say) {
-  const name = whoOf(work, by);
-  return name && isTitled(work, by) ? asTitled(name, say) : name;
+export { whoOf };
+export function calledOf(work: Work, by: string | null, _say: Say) {
+  return whoOf(work, by);
 }
 
 export type Unit =

@@ -4,7 +4,7 @@ import { Icon } from '@getpaseo/plugin/client/ui';
 import { IconButton, icons } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
 import type { Side } from './hints.tsx';
-import { isTitled, whoOf } from './model.ts';
+import { whoOf } from './model.ts';
 import { Arrow, Press, Words, faded, softGround, useScreen } from './parts.tsx';
 import type { Word } from './words.ts';
 
@@ -121,28 +121,24 @@ export function ChatButton({ by, ...action }: ChatAction) {
 }
 
 const hole = '\u0000';
-// An agent by its name, in the words that say what it has to do with this (`as`): a press goes to its conversation. An
-// agent that was given no name is told by the title of its conversation, as one. One that is gone, or that no record
-// names, is plain text that says so.
+// A press on the name opens the conversation when the agent is still there.
 export function Who({ by, gone, as, style }: { by: string | null; gone: string; as?: Word; style?: ViewStyle }) {
   const { say, work } = useScreen();
   const { here, press } = useConversation(by);
   const found = whoOf(work, by);
   if (!by || !work.boards.agents[by]) return <Absent by={by} gone={gone} />;
   const name = found ?? say(as === 'askedByName' ? 'anAgent' : 'unnamed');
-  const [before, after] = (as ? say(as, { name: hole }) : hole).split(hole);
-  const titled = isTitled(work, by);
-  const [open, close] = titled ? say('titled', { name: hole }).split(hole) : ['', ''];
+  const [before, after = ''] = (as ? say(as, { name: hole }) : hole).split(hole);
   // React Native leaves off a space at the end or the beginning of a text.
   const kept = (text: string) => text.replace(/^ | $/g, '\u00a0');
-  const words = { before: kept(before + open), name, after: kept(close + after) };
+  const words = { before: kept(before), name, after: kept(after) };
   // Let the whole attribution yield space to the longer sentence, including in English.
   if (here) return <Mild mark="agent" name={words.before + name + words.after} after={`\u00a0· ${here}`} />;
   if (!press) return <Mild mark="agent" {...words} style={style} />;
   const go = {
     testID: 'work-who',
     press,
-    hint: say(titled ? 'goToTitled' : 'goTo', { name }),
+    hint: say('goTo', { name }),
   };
   return <Mild mark="talk" {...words} after={`${words.after}\u00a0· ${say('goToShort')}`} go={go} style={style} />;
 }

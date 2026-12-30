@@ -7,7 +7,8 @@ import { workspaceOf } from '../../shared/need.ts';
 import { hasLeft, isThere, type Lone, type Purpose, type Step } from '../../shared/work.ts';
 import {
   locationKey,
-  missed,
+  inTalk,
+  readWorkContext,
   roundsHere,
   unsent,
   onWork,
@@ -80,13 +81,16 @@ function useRecipient(row: Lone | Purpose, step?: Step, fixed?: string) {
   const piece = roundsHere(tied.rows, where);
   const here = piece.filter(r => r.where.step === where.step);
   const last = here.at(-1);
-  const prior = here.filter(r => !missed(r) && r.agent === agent && (!fixed || r.talk === fixed)).at(-1);
+  const prior = here.filter(r => inTalk(r) && r.agent === agent && (!fixed || r.talk === fixed)).at(-1);
   const [split, setSplit] = useState<string>();
 
   const talk = prior && prior.talk !== split ? prior.talk : null;
-  const locked = !!tied.goingOf(key) || last?.state === 'held' || last?.state === 'sending';
+  const pending = tied.goingOf(key);
+  const preparing = !!pending?.preset;
+  const busy = !!pending || last?.state === 'held' || last?.state === 'sending';
+  const locked = busy && !(preparing || (!pending && last?.preset));
   const box = tied.boxOf(key);
-  const written = !!box.value.trim() && !locked;
+  const written = !!box.value.trim() && !busy;
   const aim: Aim = { where, timeZone, workspaceId, agent: agent ?? '', language: chinese ? 'zh' : 'en', talk };
   const failed = unsent(piece).filter(r => !fixed || r.talk === fixed);
   const lost = tied.lostOf(key);
@@ -102,6 +106,8 @@ function useRecipient(row: Lone | Purpose, step?: Step, fixed?: string) {
     setSplit,
     box,
     locked,
+    preparing,
+    busy,
     written,
     failed,
     lost,
@@ -111,16 +117,17 @@ function useRecipient(row: Lone | Purpose, step?: Step, fixed?: string) {
 
 export function useWorkAsk(row: Lone | Purpose, step?: Step, preset?: string) {
   const { tied } = useFollowing();
-  const { aim, available, locked, box, failed, lost, last } = useRecipient(row, step);
+  const { aim, available, busy, preparing, failed, lost, last, key } = useRecipient(row, step);
   const lostStep =
     !step && 'steps' in row && row.steps.some(s => tied.lostOf(locationKey({ ...aim.where, step: s.id })));
-  const ready = tied.ready && available && !locked && (!box.value || box.value === preset);
+  const ready = tied.ready && available && !busy;
   const send = ready
     ? (said: string) => {
         if (preset === undefined || said === preset) tied.send(aim, undefined, said);
       }
     : undefined;
-  return { last, failed: lost || lostStep || failed.length > 0, send };
+  const missed = preset ? tied.lostOf(key, true) || failed.some(r => r.preset) : lost || lostStep || failed.length > 0;
+  return { last, failed: missed, preparing, send };
 }
 
 function useTarget(row: Lone | Purpose, step?: Step, fixed?: string) {
@@ -137,7 +144,7 @@ function useTarget(row: Lone | Purpose, step?: Step, fixed?: string) {
     retry: false,
   });
 
-  return { ...target, preview };
+  return { ...target, preview, failed: target.failed.filter(r => !r.preset) };
 }
 
 type Target = ReturnType<typeof useTarget>;
@@ -192,6 +199,40 @@ function Along({ target, name, fixed }: { target: Target; name: string; fixed?: 
       )}
       {expanded && preview.data && <Enclosure along={preview.data.along} />}
     </>
+  );
+}
+
+// Read one immutable enclosure when opened, not all of them on every poll of the work list.
+export function SentContext({ press }: { press: string }) {
+  const { say, workspaceId } = useScreen();
+  const [open, setOpen] = useState(false);
+  const read = useRpc(readWorkContext);
+  const query = useQuery({
+    networkMode: 'always',
+    queryKey: ['work-sent-context', workspaceId, press],
+    queryFn: () => read({ workspaceId, press }),
+    enabled: open,
+    staleTime: Infinity,
+    retry: false,
+  });
+  const label = say(open ? 'hideAlong' : 'sentAlong');
+  return (
+    <View style={{ alignItems: 'flex-start' }}>
+      <IconButton
+        testID="work-sent-context"
+        act={open ? 'fold' : 'unfold'}
+        look="small"
+        word={label}
+        short={label}
+        onPress={() => setOpen(!open)}
+      />
+      {open && query.data && <Enclosure along={query.data.along} />}
+      {open && (query.isError || query.data === null) && (
+        <Words as="note" tone="danger">
+          {say('contextUnavailable')}
+        </Words>
+      )}
+    </View>
   );
 }
 

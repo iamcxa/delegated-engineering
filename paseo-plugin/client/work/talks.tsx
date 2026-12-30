@@ -6,7 +6,7 @@ import { discussionRead, type Talk, type Talks } from '../../shared/discussion.t
 import { IconButton } from './acts.tsx';
 import { useFollowing } from './following.tsx';
 import { PopView } from './frame.tsx';
-import { asTitled, calledOf, clock } from './model.ts';
+import { calledOf, clock } from './model.ts';
 import { Words, useScreen, type Said } from './parts.tsx';
 import { AllLine, Empty, More, Row, Small } from './rows.tsx';
 import { talkThing } from '../../shared/away.ts';
@@ -15,7 +15,7 @@ import { useTaking } from './taking.tsx';
 import { useKept } from './stack.tsx';
 import { newestOf } from './talking.ts';
 import { TalkCount, useTalkBack } from './talk-count.tsx';
-import { missed } from '../../shared/work-talks.ts';
+import { inTalk } from '../../shared/work-talks.ts';
 import { statusOf } from './work-conversation.tsx';
 import { useTalkBits } from './talk.tsx';
 
@@ -40,8 +40,9 @@ export function useTalker(agents: Talks['agents'] = {}) {
   const { say, work } = useScreen();
   return (id: string) => {
     // The record of talks knows an agent by the title of its conversation alone.
-    const title = agents[id]?.name;
-    return calledOf(work, id, say) ?? (title ? asTitled(title, say) : say('anAgent'));
+    const conversation = agents[id];
+    const name = calledOf(work, id, say) || conversation?.name;
+    return name || (conversation ? say('titled', { name: say('untitled') }) : say('anAgent'));
   };
 }
 // An entry of the record as something he can go on from.
@@ -77,7 +78,7 @@ export function TalkRow({ talk, full }: { talk: Said; full?: boolean }) {
   const back = useTalkBack(talk);
   if (going?.state === 'held') return <AwayCount last={going} id={talk.id} out="away" />;
   if (talk.where) {
-    const last = tied.rows.filter(r => r.talk === talk.key && !missed(r)).at(-1);
+    const last = tied.rows.filter(r => r.talk === talk.key && inTalk(r)).at(-1);
     return (
       <Row
         testID="work-discussion"

@@ -199,6 +199,8 @@ test('the visible conversation alone is plain text on both the signer and stoppe
     const { who, other, stopped, button } = show('chat');
     const here = chinese ? '就在左邊這個對話' : 'This is the conversation on your left';
     assert.equal(who.go, undefined);
+    assert.ok(who.name?.startsWith('painter'));
+    assert.equal(other.name, 'joiner');
     assert.deepEqual([button.children, button.onPress], [here, undefined]);
     assert.ok(who.after?.includes(here));
     assert.ok(!stopped.onPress && !stopped.act);
