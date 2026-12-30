@@ -3,8 +3,6 @@ import type { AnswerTarget, Said } from '../shared/answer.ts';
 import { hasReader, work, type Question, type Work } from '../shared/work.ts';
 import type { Answer } from './answers.ts';
 import { run } from './flow.ts';
-import type { Need } from '../shared/need.ts';
-import { stepInNeed } from './needs.ts';
 type Tool = () => Promise<{ de: string } | { why: string }>;
 type Part = 'boards' | 'work';
 type Read = { ok: true; data: Work } | { ok: false; why: string };
@@ -57,13 +55,6 @@ export class WorkCommand {
     const read = await this.fresh(folder);
     if (!read.ok) throw new Error(read.why);
     return read.data.boards.questions.find(row => row.key === key && row.asked === asked && row.waits);
-  }
-
-  // The step with that need as the board has it now, while it still has it.
-  async stillInNeed(root: string, need: Need) {
-    const read = await this.fresh(root);
-    if (!read.ok) throw new Error(read.why);
-    return stepInNeed(read.data, need)?.step;
   }
 
   private part(root: string, part: Part) {
