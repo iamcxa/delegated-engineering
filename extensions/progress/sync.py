@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Mirror this project's Spacedock cards after Bash, without inspecting the command."""
+import contextlib
 import fcntl
+import io
 import json
 import os
 import re
@@ -100,6 +102,78 @@ def cards(directory):
                 yield slug, card, archived
 
 
+def board_tickets(shown):
+    tickets = {}
+    ticket = None
+    for line in shown.splitlines():
+        row = re.fullmatch(
+            r"  (T[0-9]+)  (?:Not started|Blocked|Done|Skipped"
+            r"|(?:Working|Waiting for T[0-9]+)(?:, .+? stage)?)  (.+)",
+            line,
+        )
+        if row:
+            ticket, title = row.groups()
+            tickets[ticket] = (title, "")
+        elif ticket and line.startswith("      Source: "):
+            tickets[ticket] = (tickets[ticket][0], line.removeprefix("      Source: "))
+        elif not line.startswith("      Progress: "):
+            ticket = None
+    return tickets
+
+
+def show_board(root):
+    code, shown = progress(root, "show")
+    if code or "\nThis run is closed. Start new work with:" in shown:
+        raise NoAnswer
+    return shown, board_tickets(shown)
+
+
+def source_card(root, source):
+    path = Path(re.sub(r" \([^()]*\)$", "", source))
+    if path.is_absolute():
+        if not path.is_relative_to(root):
+            return None
+        path = path.relative_to(root)
+    if ".." in path.parts:
+        return None
+    match = re.fullmatch(
+        r"(docs/[^/]+)/(?:\.spacedock-state/)?(?:_archive/)?([a-z0-9][a-z0-9-]*)(?:\.md|/index\.md)",
+        path.as_posix(),
+    )
+    return match.groups() if match else None
+
+
+def source_owner(root, source, entity_dirs):
+    workflow, slug = source
+    folder = root / workflow
+    page = folder / "README.md"
+    directory = entity_dirs.get(workflow)
+    if not directory or not Path(directory).is_dir():
+        if (root / "docs").is_symlink() or folder.is_symlink() or page.is_symlink() or not page.is_file():
+            return ""
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                directory, _ = state_root.resolve(root, workflow, "progress/sync.py")
+            except SystemExit:
+                return ""
+    for candidate, card, _ in cards(root / directory):
+        if candidate == slug:
+            try:
+                return scalar(field(front(card), "owner"))
+            except (OSError, UnicodeError):
+                return ""
+    return ""
+
+
+def ticket_matches(root, workflow, slug, owner, entity_dirs, entry):
+    title, source = entry
+    previous = source_card(root, source)
+    return (previous == (workflow, slug)
+            or ((not previous or previous[1] != slug)
+                and re.search(rf"(?<![A-Za-z0-9_-]){re.escape(slug)}(?![A-Za-z0-9_-])", title))
+            or (owner and previous and owner == source_owner(root, previous, entity_dirs)))
+
+
 def read_map(store):
     if not store.is_file():
         return {"entity_dirs": {}, "cards": {}}
@@ -148,7 +222,8 @@ def mirror(root, enabled, store, data):
     entity_dirs, known = data["entity_dirs"], data["cards"]
     # Each workspace has its own board, so a ticket one of them lacks may still be on another's.
     refused = data.setdefault("refused", {}).setdefault(os.environ.get("PASEO_WORKSPACE_ID", ""), {})
-    on_board = None
+    on_board = {}
+    shown = None
     error = 0
     panel_ready = bool(known)
     for folder, head in enabled:
@@ -178,8 +253,8 @@ def mirror(root, enabled, store, data):
             archived = archived or bool(scalar(field(body, "archived")))
             key = f"{workflow}/{slug}"
             record = known.get(key, {})
-            hand_ticket = scalar(field(body, "ticket"))
-            ticket = hand_ticket if re.fullmatch(r"T[0-9]+", hand_ticket) else record.get("ticket")
+            hand_ticket = re.fullmatch(r"T[0-9]+", scalar(field(body, "ticket")))
+            ticket = hand_ticket[0] if hand_ticket else record.get("ticket")
             owner = scalar(field(body, "owner"))
             owner_label = f"Owner: {owner}" if owner else ""
             if archived or stage == terminal:
@@ -191,7 +266,11 @@ def mirror(root, enabled, store, data):
             snapshot = dict(ticket=ticket, status=status, stage=stage, owner=owner)
             if snapshot in (record, refused.get(key)):
                 continue
-            if ticket and on_board is not None and ticket not in on_board:
+            if shown is None and (ticket or not panel_ready):
+                shown, on_board = show_board(root)
+            title, previous_source = on_board.get(ticket, ("", ""))
+            if ticket and not ticket_matches(root, workflow, slug, owner if hand_ticket else "",
+                                             entity_dirs, (title, previous_source)):
                 refused[key] = snapshot
                 continue
             source = str(card.relative_to(root)) if card.is_relative_to(root) else str(card)
@@ -199,7 +278,6 @@ def mirror(root, enabled, store, data):
             detail = ["--estimate", estimate if estimate.isascii() and estimate.isdigit() else "30", "--source", source]
             if not ticket:
                 if not panel_ready:
-                    _, shown = progress(root, "show")
                     if "No run yet" in shown:
                         progress(root, "start", root.name)
                     panel_ready = True
@@ -207,26 +285,25 @@ def mirror(root, enabled, store, data):
                 title = scalar(field(body, "title")) or slug
                 if owner_label:
                     title = f"{title} ({owner_label})"
-                code, out = progress(root, "ticket", "add", f"{kind} {slug}: {title}", *detail)
+                title = f"{kind} {slug}: {title}"
+                code, out = progress(root, "ticket", "add", title, *detail)
                 added = re.search(r"Added (T\d+)\b", out)
                 if code or not added:
                     continue
                 ticket = snapshot["ticket"] = added.group(1)
                 known[key] = {"ticket": ticket}
-                if on_board is not None:
-                    on_board.add(ticket)
                 save(store, data)
             note = ["--note", owner_label] if owner_label else []
             code, out = progress(root, "ticket", "update", ticket, "--status", status, "--stage", stage, *detail, *note)
             if not code:
+                on_board[ticket] = (title, source)
                 known[key] = snapshot
                 for board in data["refused"].values():
                     board.pop(key, None)
                 panel_ready = True
             elif out.startswith(f"No ticket {ticket} "):
                 refused[key] = snapshot
-                listed = re.search(r"Tickets: (.*)", out)
-                on_board = set(re.findall(r"T\d+", listed[1])) if listed else None
+                on_board.pop(ticket, None)
     return error
 
 
