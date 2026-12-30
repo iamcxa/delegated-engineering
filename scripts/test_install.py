@@ -93,7 +93,7 @@ FAKE_NODE = textwrap.dedent("""\
 
 
 def listing(identity, path):
-    entry = {"id": "watcher-activity", "path": path, "enabled": True, "installation": {"identity": identity}}
+    entry = {"id": "watch", "path": path, "enabled": True, "installation": {"identity": identity}}
     if identity["kind"] == "git":
         entry.update(source="git", remote=identity["remote"])
     return json.dumps([entry], indent=2)
@@ -311,34 +311,45 @@ class Install(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertFalse([call for call in self.calls if call.split()[:3] == ["claude", "plugin", "uninstall"]])
 
+    def test_fleet_stays_installed_when_the_pane_moves_to_watch(self):
+        old = {"id": "watcher-activity", "enabled": True, "path": "/demo/fleet"}
+        current = json.loads(listing({"kind": "git", "remote": "https://github.com/iamcxa/delegated-engineering.git",
+                                     "pluginPath": "watch-plugin"}, "/demo/watch"))[0]
+        for others, expected in [([], "install git:iamcxa/delegated-engineering:watch-plugin"),
+                                 ([current], "update watch --yes")]:
+            run, calls = self.run_script(json.dumps([old, *others], indent=2))
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(calls, ["paseo plugin " + expected])
+            self.assertEqual(run.stderr.count(old["id"]), 1)
+
     def test_no_panel_installs_from_github(self):
         run, calls = self.run_script()
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(calls, ["paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin"])
+        self.assertEqual(calls, ["paseo plugin install git:iamcxa/delegated-engineering:watch-plugin"])
 
     def test_a_local_folder_named_like_the_repository_is_replaced(self):
-        folder = Path(tempfile.mkdtemp()) / "src/github.com/iamcxa/delegated-engineering/paseo-plugin"
+        folder = Path(tempfile.mkdtemp()) / "src/github.com/iamcxa/delegated-engineering/watch-plugin"
         folder.mkdir(parents=True)
         self.addCleanup(subprocess.run, ["rm", "-rf", str(folder.parents[3])])
         folder = str(folder)
         run, calls = self.run_script(listing({"kind": "directory", "path": folder}, folder))
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(calls, ["paseo plugin remove watcher-activity",
-                                 "paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin"])
+        self.assertEqual(calls, ["paseo plugin remove watch",
+                                 "paseo plugin install git:iamcxa/delegated-engineering:watch-plugin"])
 
     def test_a_github_install_is_updated(self):
-        identity = {"kind": "git", "remote": "https://github.com/iamcxa/delegated-engineering.git", "pluginPath": "paseo-plugin"}
-        run, calls = self.run_script(listing(identity, "/home/.paseo/plugins/watcher-activity/x/checkout/paseo-plugin"))
+        identity = {"kind": "git", "remote": "https://github.com/iamcxa/delegated-engineering.git", "pluginPath": "watch-plugin"}
+        run, calls = self.run_script(listing(identity, "/home/.paseo/plugins/watch/x/checkout/watch-plugin"))
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(calls, ["paseo plugin update watcher-activity --yes"])
+        self.assertEqual(calls, ["paseo plugin update watch --yes"])
 
     def test_a_failed_github_install_puts_the_local_panel_back(self):
         folder = tempfile.mkdtemp()
         self.addCleanup(subprocess.run, ["rm", "-rf", folder])
         run, calls = self.run_script(listing({"kind": "directory", "path": folder}, folder), fail_git=True)
         self.assertEqual(run.returncode, 1)
-        self.assertEqual(calls, ["paseo plugin remove watcher-activity",
-                                 "paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin",
+        self.assertEqual(calls, ["paseo plugin remove watch",
+                                 "paseo plugin install git:iamcxa/delegated-engineering:watch-plugin",
                                  f"paseo plugin install {folder}"])
 
     def test_a_failed_github_install_puts_back_a_folder_whose_name_has_quotes(self):
@@ -553,7 +564,7 @@ class Install(unittest.TestCase):
         run, calls = self.run_script(codex=True, extra={"FAIL_CLAUDE": "1"})
         self.assertEqual(run.returncode, 1)
         self.assertIn("codex plugin add delegated-engineering@de-next --json".split(), self.argv())
-        self.assertEqual(calls, ["paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin"])
+        self.assertEqual(calls, ["paseo plugin install git:iamcxa/delegated-engineering:watch-plugin"])
         self.assertEqual(self.failed(run), ["Claude Code"])
 
     def test_a_failed_codex_side_keeps_claude_and_fails_by_name(self):

@@ -72,7 +72,7 @@ export function collectReply(pane: string, row: Sent) {
   try {
     return collect(join(pane, 'replies'), row);
   } catch (error) {
-    console.error('Could not collect a Bridge reply', error);
+    console.error('Could not collect a Watch reply', error);
     return undefined;
   }
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Manage the practices shared by project sessions, de close and Bridge."""
+"""Manage the practices shared by project sessions, de close and Watch."""
 import argparse
 import contextlib
 from datetime import datetime, timezone

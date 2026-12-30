@@ -1,4 +1,4 @@
-"""Leave one answer for Bridge to collect. See ADR 0035."""
+"""Leave one answer for Watch to collect. See ADR 0035."""
 import json
 import os
 import re

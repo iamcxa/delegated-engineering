@@ -38,7 +38,7 @@ async function locate() {
     if (entry.enabled === false || !entry.path) continue;
     try {
       const source = await readFile(join(entry.path, 'paseo-plugin.json'), 'utf8');
-      if (JSON.parse(source).id === 'watcher-activity') matches.add(await realpath(entry.path));
+      if (JSON.parse(source).id === 'watch') matches.add(await realpath(entry.path));
     } catch {
       unreadable = true;
     }

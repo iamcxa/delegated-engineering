@@ -12,7 +12,7 @@ import { locationKey, onWork, talksHere, type Aim } from '../shared/work-talks.t
 import { at, agent, workspace, loneOf, purposeOf, stepOf, workOf } from './work-harness.ts';
 
 const board = `shop:${workspace}`;
-const de = '/bridge/bin/de';
+const de = '/watch/bin/de';
 const project = '/bakery';
 function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'bread-'));

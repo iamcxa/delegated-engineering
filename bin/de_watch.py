@@ -673,7 +673,7 @@ def status(plugin_root, args):
 
 def command(plugin_root, args):
     """`de fleet status` reads the fleet, `de fleet progress` one project's work and `de fleet discussion` what he asked
-    its agents. `de fleet reply` records an answer for Bridge. Any other `de fleet ...` runs the watcher with the same arguments."""
+    its agents. `de fleet reply` records an answer for Watch. Any other `de fleet ...` runs the watcher with the same arguments."""
     if args[:1] == ["status"]:
         return status(plugin_root, args[1:])
     if args[:1] == ["progress"]:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One line installs delegated-engineering for Claude Code and Codex (each that is on PATH), Blueprint (the blueprint command) and, when Paseo is here, its watcher panel:
+# One line installs delegated-engineering for Claude Code and Codex (each that is on PATH), Blueprint (the blueprint command) and, when Paseo is here, the Watch side pane:
 #   curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh | bash
 # Running it again updates what is installed. The default channel is de-next from stable. Set DE_CHANNEL=edge for de-edge from next.
 # DE_REF=<tag or branch> pins the plugin and the panel to that revision. A Claude Code marketplace registered at another source is replaced; for Codex the commands to do it are printed.
@@ -11,7 +11,7 @@ script_file=${BASH_SOURCE[0]:-}
 # Nothing runs until the last line calls main, and its braces keep a cut inside that line from running it.
 main() {
 repo=iamcxa/delegated-engineering
-panel=watcher-activity
+panel=watch
 
 has_claude=; command -v claude >/dev/null 2>&1 && has_claude=1
 has_codex=; command -v codex >/dev/null 2>&1 && has_codex=1
@@ -420,12 +420,22 @@ if ! curl -fsSL "https://raw.githubusercontent.com/$repo/${BLUEPRINT_REF:-main}/
 fi
 
 if ! command -v paseo >/dev/null 2>&1; then
-  echo "Paseo is not on PATH: the watcher panel was not installed."
+  echo "Paseo is not on PATH: Watch was not installed."
   exit 0
 fi
-source="git:$repo:paseo-plugin"
+source="git:$repo:watch-plugin"
 ref=(); [ -n "${DE_REF:-}" ] && ref=(--ref "$DE_REF")
-current=$(paseo plugin ls "$panel" --json 2>/dev/null) || current=
+# Only an exact id match can be replaced. Fleet stays installed alongside Watch.
+plugins=$(paseo plugin ls --json 2>/dev/null) || plugins='[]'
+current=$(printf '%s\n' "$plugins" | python3 -I -c '
+import json, sys
+entries = json.load(sys.stdin)
+if any(item.get("id") == "watcher-activity" for item in entries):
+    print("The side pane is now the plugin watch. Leaving watcher-activity unchanged.", file=sys.stderr)
+watch = [item for item in entries if item.get("id") == sys.argv[1]]
+if watch:
+    print(json.dumps(watch, ensure_ascii=False, indent=2))
+' "$panel")
 has() { printf '%s\n' "$current" | grep -Eq "$1"; }
 if has '^    "remote": "https://github\.com/iamcxa/delegated-engineering(\.git)?",?$' && has '^    "source": "git",?$'; then
   if [ ${#ref[@]} -gt 0 ]; then paseo plugin update "$panel" "${ref[@]}"; else paseo plugin update "$panel" --yes; fi

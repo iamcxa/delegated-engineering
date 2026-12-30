@@ -36,7 +36,7 @@ export function workPrompt(said: string, context: string, de: string, press: str
     '',
     context,
     '',
-    'Send your answer to Bridge on stdin with this command:',
+    'Send your answer to Watch on stdin with this command:',
     command,
     'If the command cannot run, answer in this chat as usual.',
   ].join('\n');

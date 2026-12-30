@@ -859,7 +859,7 @@ async function workPage() {
   const nothing = () => undefined;
   const preview = {
     press: 'c'.repeat(32),
-    along: 'Work T7 · Oven\nNow · Hot\n\nSend on stdin\n/bridge/bin/de fleet reply sample\nOr use chat',
+    along: 'Work T7 · Oven\nNow · Hot\n\nSend on stdin\n/watch/bin/de fleet reply sample\nOr use chat',
   };
   const query: { data?: typeof preview } = {};
   const modules = {

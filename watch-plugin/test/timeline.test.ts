@@ -347,7 +347,7 @@ test('only what got through stands on the page of a piece of work as taken away 
 });
 
 // Use the installed observer to decide whether a host call can run. A paused refetch never settles while offline.
-test('the offline flag still lets Bridge read the local host and report a failed refresh after two minutes', async t => {
+test('the offline flag still lets Watch read the local host and report a failed refresh after two minutes', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 400_000 });
   const client = new QueryClient();
   const online = onlineManager.isOnline();

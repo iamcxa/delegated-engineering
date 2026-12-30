@@ -1,5 +1,5 @@
 {
-  "id": "watcher-activity",
-  "name": "Bridge",
+  "id": "watch",
+  "name": "Watch",
   "requirements": { "paseo": ">=0.19.1" }
 }

@@ -6,6 +6,7 @@
     "jscpd": "5.5.0"
   },
   "leave": {
+    "watch-plugin": "Its own CI checks already run.",
     "paseo-plugin": "Its own CI checks already run.",
     "product-map": "Adopt separately after its current changes.",
     "workflow-core": "Adopt separately after its current changes.",

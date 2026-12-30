@@ -144,12 +144,13 @@ jobs:
               extensions/adr/*) adr=true ;;
               watcher/watcher) watcher=true; plugin=true ;;
               watcher/*) watcher=true ;;
-              bin/de|bin/de_flow.py|bin/de_watch.py) map=true; plugin=true ;;
+              bin/de|bin/de_flow.py|bin/de_watch.py|bin/de_fleet*.py|bin/de_walk.py) map=true; plugin=true ;;
+              scripts/practice.py) plugin=true ;;
               bin/*|scripts/de_map.mjs|scripts/de_map.test.mjs|scripts/map_check.mjs) map=true ;;
               product-map/cli/*|product-map/lib/*) map=true; blueprint=true; panes=true ;;
               product-map/*) map=true; blueprint=true ;;
               blueprint-plugin/*) panes=true ;;
-              paseo-plugin/*) plugin=true ;;
+              paseo-plugin/*|watch-plugin/*) plugin=true ;;
               workflow-core/*) plugin=true ;;
             esac
           done < "$RUNNER_TEMP/paths"
@@ -254,6 +255,8 @@ jobs:
       - run: |
           npm ci --prefix paseo-plugin
           npm run check --prefix paseo-plugin
+          npm ci --prefix watch-plugin
+          npm run check --prefix watch-plugin
           npm ci --prefix workflow-core
           npm test --prefix workflow-core
           npm run build:types --prefix workflow-core -- --check

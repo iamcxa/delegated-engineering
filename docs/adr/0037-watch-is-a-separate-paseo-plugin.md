@@ -1,0 +1,21 @@
+# 0037. Watch is a separate Paseo plugin
+
+Date: 2026-12-30
+
+## Status
+
+Accepted. Supersedes the name and retained plugin ID in [ADR 0029](0029-the-de-panel-is-called-bridge-and-numbers-his-talks.md). Its talk numbering decision still applies.
+
+## Context
+
+People who use the side pane need to be able to install and update it independently of Fleet and the workflow editor.
+
+## Decision
+
+The side pane is **Watch** in every language. The Paseo plugin in `watch-plugin/` has ID `watch`. Its panel, header button, waiting pill and server watch for stopped agents belong together. Fleet and the workflow editor stay in `paseo-plugin/` under `watcher-activity`.
+
+## Consequences
+
+The installer installs or updates Watch. It leaves an existing `watcher-activity` installation untouched and tells the user about the new plugin. An older copy can still contain the former pane.
+
+All records keep their names and formats under `~/.local/state/delegated-engineering/pane/`. Watch reads existing answers, drafts, talks, linked replies and talk numbers in place. No migration or renumbering is needed.
