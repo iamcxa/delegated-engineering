@@ -1,8 +1,8 @@
 import type { Purpose } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
 import { PopView, besideOf } from './frame.tsx';
-import { ahead, doneAt, isOver, nameOf, underWay, type Unit } from './model.ts';
-import { HeldBy, NowPart, Took, WhyPart, useFlow } from './page-parts.tsx';
+import { ahead, doneAt, isAt, isOver, nameOf, type Unit } from './model.ts';
+import { HolderOf, NowPart, Took, WhyPart, useFlow } from './page-parts.tsx';
 import { Words, useScreen } from './parts.tsx';
 import { usePieces } from './pieces.ts';
 import { pieceAsPop } from './progress.tsx';
@@ -12,7 +12,7 @@ import { useKept } from './stack.tsx';
 import { signOf, usePieceStands } from './stands.tsx';
 import { reportOf } from './step.tsx';
 import { TimelinePart } from './timeline.tsx';
-import { askedBy, piecesOf } from './view.ts';
+import { piecesOf } from './view.ts';
 import { AskBlock, useAsked } from './waiting-list.tsx';
 import { Quiet } from './who.tsx';
 
@@ -21,7 +21,7 @@ function StepsPart({ purpose, whole }: { purpose: Purpose; whole: boolean }) {
   const { say } = useScreen();
   const [all, setAll] = useKept('steps', whole);
   const { board, steps } = purpose;
-  const now = underWay(steps);
+  const now = steps.filter(isAt);
   const first = now.length ? now : ahead(steps).slice(0, 1);
   const shown = all ? steps : steps.filter(step => first.includes(step));
   const left = steps.length - first.length;
@@ -53,7 +53,7 @@ export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?
   const { state, steps, unit } = piece;
   const { row } = unit;
   const over = isOver(unit.state);
-  const waits = askedBy(steps, asked.asks).flatMap(key => work.boards.questions.find(entry => entry.key === key) ?? []);
+  const waits = asked.rowsOf(steps);
   const goThere = () => {
     open(null);
     show(id);
@@ -63,7 +63,7 @@ export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?
       title={nameOf(row)}
       quiet={
         <Quiet>
-          <HeldBy by={row.by} />
+          <HolderOf unit={unit} />
           <Took from={row.started} to={over ? (doneAt(unit) ?? row.finished) : null} over={over} />
         </Quiet>
       }

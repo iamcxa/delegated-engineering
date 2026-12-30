@@ -12,7 +12,7 @@ import { Asking, Background, Holds, QuestionQuiet } from './grounds.tsx';
 import { ago, answerText, calledOf, choiceOf, clock, inOwnWords, sayings, sending } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, softGround, useScreen, type Pop } from './parts.tsx';
-import { headOf, isAnswered, isHeard, isSettled, isUnknown, type Reach } from './reach.ts';
+import { headOf, isAnswered, isHeard, isHis, isListed, isUnknown, standingOf, type Reach } from './reach.ts';
 import { Small } from './rows.tsx';
 import { Section } from './section.tsx';
 import { useRound } from './waiting-list.tsx';
@@ -24,15 +24,19 @@ export const asPop = (question: Question): Pop => ({ kind: 'question', question 
 
 function useTurn(question: Question) {
   const reachOf = useReach();
-  return turnIn(useRound(), question.key, row => isSettled(reachOf(row).reach));
+  return turnIn(useRound(), question.key, row => !isHis(standingOf(row, reachOf(row))));
 }
-// After he sent one the next of its group that still waits comes by itself; with none he is back where he came from.
+function useOthers(question: Question) {
+  const reachOf = useReach();
+  return othersIn(useRound(), question.key, row => isListed(standingOf(row, reachOf(row))));
+}
+// After he sent one the next of its group that he can answer comes by itself; with none he is back where he came from.
 function useGoOn(question: Question) {
   const goOnTo = useGoOnTo();
   const reachOf = useReach();
-  const round = useRound();
-  const next = nextIn(round, question.key, row => isSettled(reachOf(row).reach));
-  return () => goOnTo(next ? asPop(next) : null, othersIn(round, question.key));
+  const next = nextIn(useRound(), question.key, row => standingOf(row, reachOf(row)) !== 'open');
+  const others = useOthers(question);
+  return () => goOnTo(next ? asPop(next) : null, others);
 }
 
 // How it stands with what he sent, and what he can do about it.
@@ -341,7 +345,8 @@ function ToList({ question }: { question: Question }) {
   const round = useRound();
   const fromList = useStoodOn() === 'asks';
   const word = say('asksAll', { count: round.waits.length + round.others.length });
-  if (fromList || !othersIn(round, question.key)) return null;
+  const others = useOthers(question);
+  if (fromList || !others) return null;
   const go = () => open({ kind: 'asks' });
   return <IconButton act="list" look="small" testID="work-turn-list" word={word} short={word} onPress={go} />;
 }

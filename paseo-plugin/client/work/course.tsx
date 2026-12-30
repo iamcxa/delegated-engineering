@@ -3,7 +3,7 @@ import { Pressable, View, type LayoutChangeEvent } from 'react-native';
 import type { Step } from '../../shared/work.ts';
 import { useHint } from './hints.tsx';
 import { useSince } from './looks.ts';
-import { counted, nameOf, underWay } from './model.ts';
+import { counted, nameOf, shownState, underWay } from './model.ts';
 import { Press, useScreen, useSight, type Pop } from './parts.tsx';
 import { stepAsPop } from './purpose.tsx';
 import { leftAt, useLeft } from './stack.tsx';
@@ -37,11 +37,13 @@ function useLookOf() {
     return noted || isTold(step) ? 'rest' : 'his';
   };
   return (step: Step): Look => {
-    if (step.state === 'waiting') return waiting(step);
+    const state = shownState(step);
+    if (state === 'needs') return 'his';
+    if (state === 'waiting') return waiting(step);
     const looks: Partial<Record<Step['state'], Look>> = {
       ...{ done: 'done', stuck: 'stuck', working: atWork, paused: 'rest', announced: 'rest' },
     };
-    return looks[step.state] ?? 'none';
+    return looks[state] ?? 'none';
   };
 }
 

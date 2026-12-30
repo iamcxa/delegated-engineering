@@ -1,5 +1,8 @@
 import type { Lone, Outcome, Piece, Purpose, Question, Step, Work } from '../../shared/work.ts';
+import { ahead, isActive, isOver, urgency } from '../../shared/signers.ts';
 import type { Say, Word } from './words.ts';
+
+export { ahead, isActive, isAt, isOver, signersOf } from '../../shared/signers.ts';
 
 type Named = { name: string | null; title: string };
 export const nameOf = (row: Named) => row.name ?? row.title;
@@ -9,12 +12,11 @@ export const counted = (steps: Step[]) => {
   return { all: kept.length, done: kept.filter(step => step.state === 'done').length, kept };
 };
 
-const urgency = ['waiting', 'stuck', 'working', 'announced', 'paused'];
-export const isActive = (step: { state: Step['state'] }) => urgency.includes(step.state);
 // The step that holds the purpose stands first: one that waits for him, then a stuck one, then the one under way.
 export const underWay = (steps: Step[]) =>
   steps.filter(isActive).sort((a, b) => urgency.indexOf(a.state) - urgency.indexOf(b.state));
-export const ahead = (steps: Step[]) => steps.filter(step => step.state === 'queued' || step.state === 'todo');
+// Its state as he meets it: one that needs him is his, whatever the board calls it.
+export const shownState = ({ needs, state }: Step) => (needs ? 'needs' : state);
 export const isOpen = (purpose: Purpose) => {
   const { all, done } = counted(purpose.steps);
   return !purpose.finished && done < all;
@@ -26,7 +28,7 @@ export function clock(value: string) {
   return `${time.getMonth() + 1}/${time.getDate()} ${two(time.getHours())}:${two(time.getMinutes())}`;
 }
 export const timeOf = (value: string) => clock(value).split(' ')[1];
-export const sameDay = (a: string, b: string) => clock(a).split(' ')[0] === clock(b).split(' ')[0];
+export const sameDay = (a: string, b: string) => midnight(a) === midnight(b);
 export const day = (value: string) => value.slice(5).split('-').map(Number).join('/');
 const minutesBetween = (from: string, to: string) =>
   Math.max(0, Math.floor((Date.parse(to) - Date.parse(from)) / 60_000));
@@ -107,7 +109,6 @@ export function calledOf(work: Work, by: string | null, say: Say) {
 export type Unit =
   | { kind: 'purpose'; id: string; row: Purpose; state: Step['state'] }
   | { kind: 'lone'; id: string; row: Lone; state: Step['state'] };
-export const isOver = (state: Step['state']) => ['done', 'skipped', 'unfinished'].includes(state);
 const left = ({ state }: Step) => state === 'unfinished';
 export function everyUnit(work: Work): Unit[] {
   const state = (row: Purpose) =>
@@ -115,7 +116,9 @@ export function everyUnit(work: Work): Unit[] {
       ? (underWay(row.steps)[0]?.state ?? ahead(row.steps)[0]?.state ?? 'todo')
       : row.steps.some(left)
         ? 'unfinished'
-        : 'done';
+        : row.steps.length && !counted(row.steps).all
+          ? 'skipped'
+          : 'done';
   return [
     ...work.boards.purposes.map((row): Unit => ({ kind: 'purpose', id: row.id, row, state: state(row) })),
     ...work.boards.tickets.map((row): Unit => ({ kind: 'lone', id: `${row.board}#${row.id}`, row, state: row.state })),
@@ -170,7 +173,7 @@ export const overWord = ({ state }: Unit): Word =>
 // When a piece of work was done; nothing for one that ended without being done.
 export function doneAt(unit: Unit): string | undefined {
   if (overWord(unit) !== 'done' || !isOver(unit.state)) return undefined;
-  const ends = stepsIn(unit).flatMap(({ ended }) => ended ?? []);
+  const ends = stepsIn(unit).flatMap(({ ended, state }) => (state === 'done' && ended) || []);
   return ends.sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 }
 // The cards under no outcome that no board row already tells.
@@ -292,6 +295,13 @@ export function answerText(question: Question) {
   const code = [bare(`${question.id}${answer.choice ?? ''}`), bare(answer.choice ?? ''), bare(picked ?? '')];
   const words = answer.words && !code.includes(bare(answer.words)) ? answer.words : undefined;
   return { picked: picked ?? answer.choice ?? '', words };
+}
+// What the record holds of a question that is over, in one line.
+export function recordIn(say: Say, question: Question) {
+  const { picked, words } = answerText(question) ?? {};
+  const answer = picked || words;
+  if (answer) return say('youSaid', { answer: answer.split('\n')[0] });
+  return say(question.answer ? 'youAnswered' : 'answeredNever');
 }
 // The word for a mark: on a square, on its row and in the pop-up.
 export const markWord: Record<Piece['state'], Word> = {

@@ -21,10 +21,13 @@ export const isBack = ({ waits, answer }: Question, given?: Pick<Given, 'choice'
 export type Reach =
   | ('open' | 'taking' | 'unheard' | 'held' | 'sent' | 'received' | 'otherwise' | 'nobody' | 'before' | 'failed')
   | ('going' | 'asking' | 'back');
+// An option that the host kept back, because the question seemed over, is his to give again once that is open after all.
 // `there`: whether the one it is for can still be reached. `atWork`: whether that one is still busy with it.
 export function reachOf(question: Question, given: Given | undefined, there: boolean, atWork = false): Reach {
   if (!given) return 'open';
   const { state, unsure } = given;
+  const kept = state === 'closed' && question.waits && !question.answer;
+  if (kept) return 'back';
   if (state === 'held' || state === 'failed' || !isBack(question, given)) return asAnswer(question, given, there);
   if (state === 'sending') return 'going';
   return state === 'sent' && !unsure && there && atWork ? 'asking' : 'back';
@@ -51,8 +54,20 @@ export const isNoted = (reach: Reach): reach is Noted => isUnknown(reach) || rea
 // Whether nothing went wrong with it so far.
 export const isMoving = ({ state, unsure }: Given) => !unsure && ['held', 'sending', 'sent'].includes(state);
 export const isAnswered = (reach: Reach) => !['open', 'failed', 'back'].includes(reach);
-// Whether nothing about it is his to do now: an answer that nobody got is.
-export const isSettled = (reach: Reach) => isAnswered(reach) && reach !== 'nobody';
+// How a question stands, for every part that asks whether it still waits for him. `open`: his to answer. `unsure`: his
+// too, but he sent an option and nobody knows whether it arrived, so nothing can be sent. `noted`: it moves without him.
+// `held`: he can take his answer back. `told`: his answer went out. `over`: the board no longer has it open.
+export type Standing = 'open' | 'unsure' | 'noted' | 'held' | 'told' | 'over';
+export function standingOf({ waits }: Question, { given, reach }: { given?: Given; reach: Reach }): Standing {
+  if (!waits) return 'over';
+  if (isNoted(reach)) return 'noted';
+  if (reach === 'held') return 'held';
+  if (reach === 'sent' && given?.unsure) return 'unsure';
+  return isAnswered(reach) && reach !== 'nobody' ? 'told' : 'open';
+}
+// Whether it stands in the lists, and in their numbers.
+export const isListed = (standing: Standing) => standing !== 'told' && standing !== 'over';
+export const isHis = (standing: Standing) => standing === 'open' || standing === 'unsure';
 // What stands over his answer: that he sent it neither while the host has it nor when nobody was there to get it. One that
 // went out was sent, also when the one it went to is gone since.
 export function headOf({ state, choice }: Given) {

@@ -7,10 +7,11 @@ import * as view from '../client/work/view.ts';
 import type { Place } from '../client/work/view.ts';
 import * as whose from '../client/work/whose.ts';
 import { mayFollow } from '../server/send-answer.ts';
+import * as answers from '../shared/answer.ts';
 import type { Given } from '../shared/answer.ts';
 import { work, type Question } from '../shared/work.ts';
 import { compiled } from './compiled.ts';
-import { agent, at, purposeOf, question, stepOf, workOf } from './work-harness.ts';
+import { agent, at, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
 type Props = { title?: string; testID?: string; children?: unknown; foot?: unknown; tools?: unknown; label?: string };
 type Node = { type: unknown; props: Props };
@@ -46,6 +47,10 @@ async function rowsOf(
   let nth = 0;
   let effects: (() => unknown)[] = [];
   let counting: string[] = [];
+  let lost = false;
+  // Where a press led: the questions beside this one, and what came after he sent.
+  let beside: string[] = [];
+  const went: (string | undefined)[] = [];
   const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
   let work = workOf({ questions, people, ...there });
   let standsOf: StandsOf = () => stands;
@@ -61,6 +66,7 @@ async function rowsOf(
     'react-native': { View: 'View' },
     '@getpaseo/plugin/client/ui': { Icon: nothing },
     '@getpaseo/plugin/client': { useRpc: nothing },
+    '../../shared/answer.ts': answers,
     '@tanstack/react-query': { useQuery: () => ({ data: { rows: questions } }) },
     './parts.tsx': {
       ...{ Words: 'Words', Press: 'Press', Arrow: nothing, keyOf: nothing, useSight: nothing, softGround: nothing },
@@ -76,7 +82,9 @@ async function rowsOf(
       useAnswering: () => ({
         draftOf: () => '',
         pickOf: () => '',
-        lostOf: () => false,
+        lostOf: () => lost,
+        ...{ of: (question: Question) => standsOf(question).given, here: work.boards.questions, held: [] },
+        ...{ pressedOf: nothing, leftOf: () => 5000, give: nothing, takeBack: nothing },
         unsavedOf: nothing,
         boxOf: nothing,
       }),
@@ -88,12 +96,20 @@ async function rowsOf(
       CopyButton: nothing,
     },
     './frame.tsx': {
-      ...{ PopView: 'PopView', useTurnTo: nothing, useGoOnTo: nothing, useStoodOn: nothing, besideOf: nothing },
+      ...{ PopView: 'PopView', useTurnTo: nothing, useShow: nothing, useStoodOn: nothing },
+      useGoOnTo: () => (pop: { question: Question } | null) => went.push(pop?.question.id),
+      besideOf: (rows: Question[]) => {
+        beside = rows.map(({ id }) => id);
+      },
     },
     './counting.tsx': {
       useWays: () =>
-        work.boards.questions.filter(({ id }) => counting.includes(id)).map(question => ({ question, ways: ['held'] })),
-      isRunning: () => true,
+        counting.flatMap(name => {
+          const [id, way = 'held'] = name.split(' ');
+          const question = work.boards.questions.find(row => row.id === id);
+          return question ? [{ question, ways: [way] }] : [];
+        }),
+      isRunning: (ways: string[]) => ways.some(way => way !== 'missed' && way !== 'unsure'),
       AnswerRow: ({ question }: { question: Question }) => question.id,
     },
     './drain.tsx': {
@@ -131,6 +147,7 @@ async function rowsOf(
     ...pop,
     ...(await compiled('question.tsx', { ...rows, './waiting-list.tsx': waiting })),
     ...(await compiled('earlier.tsx', rows)),
+    ...(await compiled('counting.tsx', { ...rows, './sight.tsx': { useStand: nothing } })),
   } as Record<string, (props: object) => unknown>;
   const shown = (view: string, props: object = {}) => read(views[view](props));
   // The page as the panel itself sorts the questions.
@@ -146,13 +163,26 @@ async function rowsOf(
     for (const one of work.boards.questions) one.waits = false;
   };
   // What the next read brings, and how his answers stand then.
-  const become = (boards: Parameters<typeof workOf>[0], next: StandsOf) => {
-    work = workOf({ people, ...boards });
+  const become = (boards: Parameters<typeof workOf>[0], next: StandsOf, failed: string[] = []) => {
+    work = workOf({ people, ...boards }, { failed });
     standsOf = next;
   };
   return Object.assign(shown, {
     ...{ page, answered, become },
-    // The ones whose answers he can still take back.
+    lose: (is: boolean) => {
+      lost = is;
+    },
+    beside: (question: Question) => {
+      shown('WaitingView', { question });
+      return beside;
+    },
+    // What opens after he sent the answer to this one.
+    after: (question: Question) => {
+      const page = views.WaitingView({ question }) as { props: { foot: { act: { props: { onPress: () => void } } } } };
+      page.props.foot.act.props.onPress();
+      return went.at(-1);
+    },
+    // The ones whose answers he can still take back; `Q1 unheard` for another way to stand there.
     count: (...ids: string[]) => {
       counting = ids;
     },
@@ -252,6 +282,8 @@ const states: Record<string, State> = {
   failed: { given: { state: 'failed' }, counts: true },
   // Answered here: the one state that takes a question out before the records say so.
   'an option': { given: { choice: 'A' }, settled: true },
+  'an option, nobody knows': { given: { choice: 'A', unsure: true }, counts: true },
+  'an option, kept back': { given: { choice: 'A', state: 'closed' }, counts: true },
   'an option nobody got': { given: { choice: 'A', state: 'gone' }, counts: true },
   'an option, its reader gone': { given: { choice: 'A', to: 'nobody here' }, counts: true },
   // Neither its age nor that its asker is gone takes a question out.
@@ -284,7 +316,7 @@ const numberIn = (texts: string[], word: string) =>
 
 test('whatever state his questions are in, each open one stands in one of the two groups, and their numbers are those of the rows', async () => {
   // The panel shows one agent; every second question is another one's.
-  const mine = { kind: 'mine', whose: { id: agent, hung: new Set() } } as unknown as Place;
+  const mine = { kind: 'mine', whose: { id: agent } } as unknown as Place;
   const [every, one] = [await rowsOf([]), await rowsOf([], mine)];
   const check = (names: string[], still: boolean, told: string) => {
     const { questions, boards, standsOf } = recordsOf(names);
@@ -346,7 +378,7 @@ test('whatever state his questions are in, each open one stands in one of the tw
 
 test('one that comes while he looks stands last in its group, so that no row moves', async () => {
   const [mine, others] = [question({ id: 'Q1', key: 'shed#Q1' }), question({ id: 'Q2', key: 'roof#Q2', by: other })];
-  const place = { kind: 'mine', whose: { id: agent, hung: new Set() } } as unknown as Place;
+  const place = { kind: 'mine', whose: { id: agent } } as unknown as Place;
   const shown = await rowsOf([mine, others], place);
   shown.page(true);
   const early = question({ id: 'Q3', key: 'shed#Q3', asked: at(-60) });
@@ -516,4 +548,123 @@ test('where his own words did not arrive and the question was answered elsewhere
       ['missedRow', told],
     );
   }
+});
+
+test('an answer of which nobody knows whether it arrived keeps its question and its work his, and cannot be sent again', async () => {
+  const { questions, boards, standsOf } = recordsOf(['an option, nobody knows', 'open']);
+  const shown = await rowsOf([]);
+  shown.become(boards, standsOf);
+  const page = shown.page();
+  assert.ok(page.includes('waiting 2') && page.includes('it calls'));
+  const line = shown('WaitingRow', { question: questions[0] });
+  assert.deepEqual([line.includes('unsureRow'), line.includes('answerOne Q1')], [true, false]);
+  assert.ok(page.includes('first: answerOne Q2'), 'he begins with one he can answer');
+  assert.deepEqual(shown.states(shown.asked()), ['his', 'his']);
+  assert.deepEqual([shown.beside(questions[1]), shown.after(questions[1])], [['Q1', 'Q2'], undefined]);
+});
+
+test('a question he saw open stays for as long as its board cannot be read, and leaves once a read says that it is over', async () => {
+  const [one, two] = ['Q1', 'Q2'].map(id => question({ id, key: `shed#${id}`, board: 'shed' }));
+  const open = () => ({ reach: 'open' }) as const;
+  const gap = ['Progress, /project: unreadable'];
+  for (const still of [false, true]) {
+    const shown = await rowsOf([]);
+    const seen = (questions: Question[], failed?: string[]) => {
+      shown.become({ questions }, open, failed);
+      const page = shown.page(still);
+      return [numberIn(page, 'waiting'), ...idsIn(shown('AsksView'))];
+    };
+    assert.deepEqual(seen([one]), [1, 'Q1']);
+    assert.deepEqual(seen([], gap), [1, 'Q1']);
+    assert.deepEqual(seen([], gap), [1, 'Q1'], 'also at the next read');
+    assert.ok(shown.asked().asks.has(one.key));
+    assert.deepEqual(seen([two], ['Progress, /roof: unreadable']), [1, 'Q2'], 'another place could not be read');
+    assert.deepEqual(seen([]), [0]);
+    assert.deepEqual(seen([one, two]), [2, 'Q1', 'Q2']);
+    assert.deepEqual(seen([{ ...one, waits: false }, two], gap), [1, 'Q2']);
+  }
+});
+
+test('a damaged line keeps the question it asked, and one too broken to name it only while it is new and nothing settled it', async () => {
+  const [one, two] = ['Q1', 'Q2'].map((id, minute) =>
+    question({ id, key: `shed#${id}`, board: 'shed', asked: at(minute + 10) }),
+  );
+  const lines = (count: number, why: string) => `Progress, /project: ${count} lines left out, ${why}`;
+  const options = lines(1, 'line 34: ValueError: no usable `options`');
+  const cut = lines(1, 'line 34: JSONDecodeError: Expecting value');
+  const named = `/project, ${workspace}, Q1: line 34: ValueError: no usable \`options\``;
+  type Boards = Parameters<typeof workOf>[0];
+  // What stands there at the end of these reads, when Q1 stood there at the first.
+  const after = async (...reads: [Boards, string[]?][]) => {
+    const shown = await rowsOf([]);
+    for (const [boards, failed] of reads) {
+      shown.become({ runs: { shed: at(0) }, ...boards }, () => ({ reach: 'open' }), failed);
+      shown.page();
+    }
+    return idsIn(shown('AsksView'));
+  };
+  const [both, left] = [{ questions: [one, two] }, { questions: [two] }];
+  assert.deepEqual(await after([both], [left, [options]]), ['Q1', 'Q2'], 'by an older reader, which names nothing');
+  assert.deepEqual(await after([both, [options]], [left, [options, named]]), ['Q1', 'Q2'], 'its line is named');
+  assert.deepEqual(await after([both], [left, [cut]], [left, [cut]]), ['Q1', 'Q2'], 'also at the next read');
+  assert.deepEqual(await after([both, [cut]], [left, [cut]]), ['Q2'], 'an old one, and it was taken back');
+  assert.deepEqual(await after([both], [{ ...left, closed: [one.key] }, [cut]]), ['Q2'], 'the record settles it');
+  const run = { questions: [], runs: { shed: at(20) } };
+  assert.deepEqual(await after([both], [run, [cut]]), [], 'a new run');
+  const other = named.replace(workspace, 'another');
+  assert.deepEqual(await after([both], [left, [other]]), ['Q2'], 'the same number on another board');
+});
+
+test('the strip of an answer that went wrong says beside it what the record holds', async () => {
+  const answer = { choice: 'B', words: null, by: agent, at: at(2) };
+  const over = { ...row, waits: false, answer };
+  const shown = await rowsOf([over], everywhere, { reach: 'failed' });
+  const said = (question: Question) =>
+    shown('AnswerRow', { question }).filter(text => /^(missed|unsure|you|answered)/.test(text));
+  shown.lose(true);
+  assert.deepEqual(said(over), ['missedRow', 'youSaid Light red']);
+  assert.deepEqual(said({ ...over, answer: null }), ['missedRow', 'answeredNever']);
+  assert.deepEqual(said(row), ['missedRow']);
+  shown.lose(false);
+  const given = { said: 'Dark red', choice: 'A', words: null, state: 'sent', unsure: true } as Given;
+  shown.become({ questions: [over] }, () => ({ reach: 'otherwise', given }));
+  assert.deepEqual(said(over), ['unsureRow', 'youSaid Light red']);
+  const line = shown('WaitingRow', { question: over }).filter(text => /^(unsure|youSaid)/.test(text));
+  assert.deepEqual(line, ['unsureRow', 'youSaid Light red']);
+});
+
+test('no way leads to a question that the board closed while its row still stands there', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const [one, two, three] = ['Q1', 'Q2', 'Q3'].map(id => question({ id, key: `shed#${id}` }));
+  const shown = await rowsOf([]);
+  shown.count('Q2');
+  shown.become({ questions: [one, two, three] }, ({ id }) => ({ reach: id === 'Q2' ? 'held' : 'open' }));
+  shown.page();
+  shown.count();
+  // He took his answer back, and the board got one from elsewhere.
+  const over = { ...two, waits: false, answer: { choice: 'A', words: null, by: agent, at: at(2) } };
+  shown.become({ questions: [one, over, three] }, () => ({ reach: 'open' }));
+  assert.deepEqual(idsIn(shown.page()), ['Q1', 'Q2', 'Q3'], 'it keeps its place until the rows fold');
+  assert.deepEqual([shown.beside(one), shown.after(one), shown.after(three)], [['Q1', 'Q3'], 'Q3', 'Q1']);
+  shown.become({ questions: [one, over] }, () => ({ reach: 'open' }));
+  shown.page();
+  const ways = shown('WaitingView', { question: one }).filter(text => text.startsWith('asksAll'));
+  assert.deepEqual(ways, [], 'no other one waits');
+});
+
+test('only what he can take back keeps the finished rows standing', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
+  const [one, two] = ['Q1', 'Q2'].map(id => question({ id, key: `shed#${id}` }));
+  const shown = await rowsOf([]);
+  const idsAfter = (first: reaches.Reach, second: reaches.Reach, ...counts: string[]) => {
+    shown.count(...counts);
+    shown.become({ questions: [one, two] }, ({ id }) => ({ reach: id === 'Q1' ? first : second }));
+    return idsIn(shown.page());
+  };
+  assert.deepEqual(idsAfter('held', 'open', 'Q1'), ['Q1', 'Q2']);
+  assert.deepEqual(idsAfter('sent', 'unheard', 'Q2 unheard'), ['Q1', 'Q2']);
+  t.mock.timers.tick(900);
+  shown.page();
+  t.mock.timers.tick(350);
+  assert.deepEqual(idsAfter('sent', 'unheard', 'Q2 unheard'), ['Q2']);
 });

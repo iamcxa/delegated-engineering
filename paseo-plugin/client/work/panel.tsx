@@ -10,7 +10,7 @@ import { MapLine } from './everyone.tsx';
 import { FilesProvider } from './files.tsx';
 import { FollowingProvider } from './following.tsx';
 import { HintSurface } from './hints.tsx';
-import { clock, nameOf, openUnits, sameDay, timeOf } from './model.ts';
+import { clock, nameOf, openUnits, sameDay, signersOf, timeOf, type Unit } from './model.ts';
 import { useOpenAgent } from './open-agent.ts';
 import { ScreenProvider, Tabs, Words, useScreen, type Screen } from './parts.tsx';
 import { Aside, PopUp } from './popups.tsx';
@@ -137,6 +137,18 @@ function WorkFilter({ setOff, close, behind }: Ways) {
     </>
   );
 }
+// Over the talks beside one piece of work: whose they are, and what that agent has to do with it.
+function TalksOfWork(of: { unit: Unit; of: string; name: string; clear: string; close: () => void }) {
+  const { say } = useScreen();
+  const { name, unit } = of;
+  const told = signersOf(unit.row).holds === of.of ? 'talksOfWork' : 'talksOfSigner';
+  return (
+    <>
+      <Only label={say('onlyName', { name })} clear={of.clear} onClear={of.close} />
+      <Note>{say(told, { name, work: nameOf(unit.row) })}</Note>
+    </>
+  );
+}
 // The same filter over what he asked: the open agent's own talks, else those of the nearest agent above it.
 function TalksFilter({ talks, setOff, close, behind }: Ways & { talks?: Talks }) {
   const { line, off, place, say } = useScreen();
@@ -148,14 +160,8 @@ function TalksFilter({ talks, setOff, close, behind }: Ways & { talks?: Talks })
     const put = of ? say(of === line[0] ? 'onlyPut' : 'onlyPutAbove', { name: talker(of) }) : undefined;
     return <All word={overAll(off, line, talks?.why === null ? talks.all : 0)} put={put} onPut={() => setOff(false)} />;
   }
-  if (place.kind === 'work' && of === place.unit.row.by) {
-    const [name, work] = [talker(of), nameOf(place.unit.row)];
-    return (
-      <>
-        <Only label={say('onlyName', { name })} clear={back} onClear={close} />
-        <Note>{say('talksOfWork', { name, work })}</Note>
-      </>
-    );
+  if (place.kind === 'work' && signersOf(place.unit.row).signers.includes(of)) {
+    return <TalksOfWork unit={place.unit} of={of} name={talker(of)} clear={back} close={close} />;
   }
   return (
     <>
@@ -257,14 +263,16 @@ function usePlace(workspaceId: string, work: Work | undefined) {
   const place = work && placeOf(work, whose, off, opened === undefined ? turn.current.first : opened);
   const behind = work && placeOf(work, whose, off, null);
   const goTo = (next: string | null) => setLook({ turn: count, visit: visit + 1, opened: next });
-  // The open agent and those above it, the nearest first; with one piece of work alone, the agent that holds it.
-  const holder = place?.kind === 'work' ? place.unit.row.by : undefined;
+  // The open agent and those above it, the nearest first; with one piece of work alone, the agent that holds it, else
+  // those that were at it.
+  const { holds, signers } = place?.kind === 'work' ? signersOf(place.unit.row) : { signers: [] };
+  const own = holds ? [holds] : signers;
   const above = work && agent.id ? lineOf(work, agent.id, agent.live).map(({ id }) => id) : [];
   return {
     place,
     behind,
-    off: holder ? false : off,
-    line: holder ? [holder] : above,
+    off: own.length ? false : off,
+    line: own.length ? own : above,
     count,
     visit: `${count}:${visit}`,
     show: (next: string) => goTo(next),
@@ -391,7 +399,17 @@ const nothing: Work = {
   at: '1970-01-01T00:00:00Z',
   outcomes: [],
   loose: [],
-  boards: { purposes: [], tickets: [], questions: [], people: {}, agents_read: false, agents: {}, seats: {} },
+  boards: {
+    purposes: [],
+    tickets: [],
+    questions: [],
+    people: {},
+    agents_read: false,
+    agents: {},
+    seats: {},
+    runs: {},
+    closed: [],
+  },
   names: {},
   failed: [],
 };

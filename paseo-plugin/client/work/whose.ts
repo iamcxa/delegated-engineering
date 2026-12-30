@@ -37,9 +37,8 @@ export type Own = {
   steps: { board: string; id: string }[];
   // Whether the agent signed any of it itself; if not, only its labels name it.
   signed: boolean;
+  // The questions it asked.
   waiting: Question[];
-  // The questions on its work, whoever asked them.
-  hung: Set<string>;
 };
 
 const rank = ['waiting', 'stuck', 'working', 'announced', 'paused', 'todo', 'queued'];
@@ -48,9 +47,8 @@ export function ownOf(work: Work, id: string, agent: Maker): Own | undefined {
   const signed = steps.filter(({ step }) => step.by === id);
   const named = labelled(steps, agent);
   const mine = [...new Set([...signed, ...named])];
-  const hung = new Set(named.flatMap(({ step }) => step.questions));
-  const asked = work.boards.questions.filter(row => row.waits && (row.by === id || hung.has(row.key)));
-  if (!mine.length && !asked.length) return undefined;
+  const waiting = work.boards.questions.filter(row => row.waits && row.by === id);
+  if (!mine.length && !waiting.length) return undefined;
   // Work that another board tells is found there under its own name.
   const ids = new Set(mine.map(({ unit, row }) => row.same_as ?? unit));
   const by = new Set(signed.map(({ unit, row }) => row.same_as ?? unit));
@@ -58,17 +56,13 @@ export function ownOf(work: Work, id: string, agent: Maker): Own | undefined {
     .filter(unit => ids.has(unit.id))
     .sort((a, b) => Number(by.has(b.id)) - Number(by.has(a.id)) || rank.indexOf(a.state) - rank.indexOf(b.state));
   const open = new Set(units.map(unit => unit.id));
-  // A step that waits for him stands beside its question alone, so the question comes along with the work shown.
-  for (const { unit, row, step } of steps)
-    if (open.has(row.same_as ?? unit)) for (const key of step.questions) hung.add(key);
   const moved = (unit: string) => Math.max(...mine.map(row => (row.unit === unit ? Date.parse(row.step.updated) : 0)));
   return {
     units,
     over: [...ids].filter(unit => !open.has(unit)).sort((a, b) => moved(b) - moved(a)),
     steps: mine.map(({ board, step }) => ({ board, id: step.id })),
-    signed: signed.length > 0 || asked.some(row => row.by === id),
-    waiting: work.boards.questions.filter(row => row.waits && (row.by === id || hung.has(row.key))),
-    hung,
+    signed: signed.length > 0 || waiting.length > 0,
+    waiting,
   };
 }
 
@@ -99,18 +93,36 @@ export function whoseOf(work: Work, open: string, live?: Maker): Whose {
   return { kind: 'none' };
 }
 
-// What the last read that could tell said of a question he opened.
-const lastSeen = new WeakMap<Question, Question>();
+// A question as the last read that could tell of it had it, with what that read could not read.
+export type Seen = { question: Question; failed: string[] };
+// Whether a read that does not hold a question cannot tell of it: it could not read the board, or the line that asks it.
+// A line may be too broken to say which one it was; it counts only while it is new since the question was last seen, for
+// it stays in the record, and what is settled later would never leave.
+export function isUnread({ boards, failed }: Work, { question, failed: before }: Seen) {
+  const { asked, board, folder, id, key, workspace } = question;
+  const { closed, purposes, questions, runs, tickets } = boards;
+  const found = questions.find(row => row.key === key);
+  const settled = closed.includes(key) || Date.parse(asked) < Date.parse(runs[board] ?? asked);
+  if (found?.asked === asked || settled) return false;
+  if (failed.some(why => why.startsWith(`${folder}, ${workspace}, ${id}: `))) return true;
+  if (found) return false;
+  const read = board in runs || [...purposes, ...tickets, ...questions].some(row => row.board === board);
+  if (!read) return failed.length > 0;
+  return failed.some(why => why.startsWith(`Progress, ${folder}: `) && !before.includes(why));
+}
+
+const lastSeen = new WeakMap<Question, Seen>();
 // A question as the records have it now; `waits` alone says whether there is something for him to answer. One that the
-// read left out no longer waits, unless the read has gaps: then it stays as it was last seen. Nor does one whose key
-// another question has now.
-export function asItIs({ boards, failed }: Work, opened: Question): Question {
-  const last = lastSeen.get(opened) ?? opened;
-  const found = boards.questions.find(({ key }) => key === opened.key);
-  const same = found?.asked === opened.asked;
-  const now = same && found ? found : !found && failed.length ? last : { ...last, waits: false };
-  lastSeen.set(opened, now);
-  return now;
+// read left out no longer waits, unless the read could not tell: then it stays as it was last seen. Nor does one whose
+// key another question has now.
+export function asItIs(work: Work, opened: Question): Question {
+  const last = lastSeen.get(opened) ?? { question: opened, failed: [] };
+  if (isUnread(work, last)) return last.question;
+  const { questions } = work.boards;
+  const now = questions.find(({ key, asked }) => key === opened.key && asked === opened.asked);
+  const question = now ?? { ...last.question, waits: false };
+  lastSeen.set(opened, { question, failed: work.failed });
+  return question;
 }
 
 // A read that could not read the question's board does not know its asker either.
@@ -175,8 +187,10 @@ export function placed(now: Round, before?: Round, stays = new Set<string>(), as
   return { waits: rowsIn('waits'), others: rowsIn('others'), sent: now.sent.filter(row => !partOf(row)) };
 }
 
-// Whether another question than this one is open, whatever group it is in.
-export const othersIn = ({ waits, others }: Round, key: string) => [...waits, ...others].some(row => row.key !== key);
+// Whether another question than this one is open, whatever group it is in. `open`: whether one is; the row of one that is
+// over may still stand there.
+export const othersIn = ({ waits, others }: Round, key: string, open: (row: Question) => boolean) =>
+  [...waits, ...others].some(row => row.key !== key && open(row));
 
 // The group a question stands in, with those of it that still are his to answer.
 export function turnIn(round: Round, key: string, answered: (row: Question) => boolean) {

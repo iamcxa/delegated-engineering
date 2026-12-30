@@ -5,6 +5,7 @@ import type { Entry, Of } from '../client/work/entries.tsx';
 import * as model from '../client/work/model.ts';
 import type { asBits as AsBits, Stands } from '../client/work/stands.tsx';
 import * as view from '../client/work/view.ts';
+import { textOf } from '../shared/asked.ts';
 import type { Question, Step } from '../shared/work.ts';
 import { compiled } from './compiled.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf } from './work-harness.ts';
@@ -81,9 +82,9 @@ test('a move lasted until the next one, and what never began lasted no time', ()
 async function timelineOf(
   work: ReturnType<typeof workOf>,
   of: Of,
-  more: { popped?: boolean; sent?: Question[]; talks?: object } = {},
+  more: { popped?: boolean; sent?: Question[]; talks?: object; find?: string } = {},
 ) {
-  const { popped = false, sent = [], talks } = more;
+  const { popped = false, sent = [], talks, find = '' } = more;
   const named =
     (kind: string) => (props: { row?: { id: string }; question?: Question; talk?: { said: string }; step?: string }) =>
       [kind, props.row?.id ?? props.question?.id ?? props.talk?.said, props.step].filter(Boolean).join(' ');
@@ -104,6 +105,8 @@ async function timelineOf(
       },
     },
     '../../shared/answer.ts': { boxOf: ({ key }: Question) => key },
+    './answering.tsx': { useReach: () => () => ({ given: { said: 'As dark as you can', words: null } }) },
+    '../../shared/asked.ts': { textOf },
     './following.tsx': { useFollowing: () => ({ of: () => [] }) },
     './lists.tsx': { ActivityRow: named('noted'), OutputRow: named('output') },
     './question.tsx': { AskedRow: named('question'), useSaidOf: () => nothing },
@@ -114,7 +117,7 @@ async function timelineOf(
     './talks.tsx': { TalkRow: named('talk'), useTalks: () => talks, useSaid: () => (row: object) => row },
     './waiting-list.tsx': { useAsked: () => ({ asks: new Set() }), useRound: () => ({ sent }) },
   })) as { useEntries: (of: Of, limit: number, find: string) => { counts: object; unread: boolean; entries: Entry[] } };
-  const { counts, entries, unread } = entriesOf(of, 20, '');
+  const { counts, entries, unread } = entriesOf(of, 20, find);
   const rowOf = ({ row }: Entry) => {
     const { type, props } = row() as { type: (props: object) => unknown; props: object };
     const drawn = type(props) as { type?: unknown; props?: object };
@@ -164,7 +167,7 @@ test('the timeline holds what was asked, made, talked over and done, the newest 
     'no number before it is read',
   );
   const mine = (id: string) =>
-    ({ kind: 'mine', whose: { id, steps: [], units: [], over: [], hung: new Set() } }) as unknown as Of['place'];
+    ({ kind: 'mine', whose: { id, steps: [], units: [], over: [] } }) as unknown as Of['place'];
   for (const [of, count] of [
     [agent, 7],
     [null, 0],
@@ -187,6 +190,36 @@ test('on the page of a step stands what belongs to it alone, and nothing there s
   const page = { kind: 'work', unit: model.everyUnit(lone)[0] } as const;
   assert.deepEqual((await timelineOf(lone, { place: page }, { popped: true })).rows, ['own move', 'own move']);
   assert.deepEqual((await timelineOf(lone, { place: page })).rows[0], 'move paint piece T07 gate');
+});
+
+test('what no record holds yet and what belongs to one step is searched like the rest', async () => {
+  const more = ['Q2', 'Q3'].map(id => question({ id, key: `shed#${id}`, board: 'shed', title: `Which ${id}?` }));
+  const work = workOf({ purposes: [shed], questions: [asked, ...more], people });
+  const questionsIn = async (of: Of, find: string) => {
+    const { counts, rows } = await timelineOf(work, of, { sent: more, find });
+    return [(counts as { question: number }).question, rows.filter(text => String(text).startsWith('question')).length];
+  };
+  const all = { place: { kind: 'all', missing: false } } as const;
+  // Of the host's own it is always one row here, of three that it found.
+  assert.deepEqual(await questionsIn(all, 'which q3'), [4, 2]);
+  assert.deepEqual(await questionsIn(all, 'as DARK'), [5, 3], 'his words, before the record has them');
+  assert.deepEqual(await questionsIn(all, 'violet'), [3, 1]);
+  const step = { ...sand, questions: [asked.key, ...more.map(({ key }) => key)] };
+  const page = { place: { kind: 'work', unit: model.everyUnit(work)[0] }, step } as const;
+  assert.deepEqual(
+    [await questionsIn(page, ''), await questionsIn(page, 'violet')],
+    [
+      [3, 3],
+      [0, 0],
+    ],
+  );
+});
+
+test('a stage may have any name', async () => {
+  const odd = stepOf('working', { id: 'T01', title: 'sand', line: [{ ...line[0], stage: 'constructor' }] });
+  const work = workOf({ purposes: [purposeOf('shed', [odd])], people });
+  const { rows } = await timelineOf(work, { place: { kind: 'all', missing: false } }, { talks: { why: '', kept: [] } });
+  assert.deepEqual(rows, ['move addedAs constructor step T01 sand']);
 });
 
 test('a read that fails leaves the last answer in place, and after two minutes the panel says since when', async () => {

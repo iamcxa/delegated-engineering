@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { boxOf } from '../../shared/answer.ts';
-import type { Step } from '../../shared/work.ts';
+import { textOf } from '../../shared/asked.ts';
+import type { Question, Step } from '../../shared/work.ts';
+import { useReach } from './answering.tsx';
 import { askedIn, useAskedOf } from './asked.tsx';
 import { useFollowing } from './following.tsx';
 import { ActivityRow, OutputRow } from './lists.tsx';
@@ -31,7 +33,7 @@ function useCame() {
     skipped: 'skipped',
   } as const;
   return ({ first, stage }: Move) => {
-    const known = stage in states ? say(states[stage as 'done']) : stageName(stage, chinese);
+    const known = Object.hasOwn(states, stage) ? say(states[stage as 'done']) : stageName(stage, chinese);
     if (!first) return known;
     return stage === 'not_started' ? say('added') : say('addedAs', { stage: known });
   };
@@ -92,6 +94,15 @@ function useStepLine({ place, step }: Of) {
 const ownStep = ({ place, step }: Of) =>
   step?.id ?? (place.kind === 'work' && place.unit.kind === 'lone' ? place.unit.row.id : undefined);
 
+// Whether a search finds a question that stands here by itself: also by what he sent, before the record has that.
+function useFinds(find: string) {
+  const reachOf = useReach();
+  const wanted = find.trim().toLowerCase();
+  return (question: Question) => {
+    const { said, words } = reachOf(question).given ?? {};
+    return [textOf(question), said, words].join(' ').toLowerCase().includes(wanted);
+  };
+}
 type Part = { entries: Entry[]; count?: number };
 // What he was asked and has answered, here or on record. Of what the host has, the newest `limit`.
 function useQuestions(of: Of, limit: number, find: string): Part {
@@ -104,9 +115,11 @@ function useQuestions(of: Of, limit: number, find: string): Part {
   const asked = useAskedOf({ ...among, limit }, !step);
   const has = belongsTo(place);
   const known = new Set(asked?.rows.map(({ key }) => key));
-  const here = step
-    ? work.boards.questions.filter(({ key }) => step.questions.includes(key) && !asks.has(key))
-    : sent.filter(row => has(row) && !known.has(row.key));
+  const here = (
+    step
+      ? work.boards.questions.filter(({ key }) => step.questions.includes(key) && !asks.has(key))
+      : sent.filter(row => has(row) && !known.has(row.key))
+  ).filter(useFinds(find));
   const found = asked && (find.trim() ? asked.found : asked.all);
   return {
     count: step ? here.length : found === undefined ? undefined : here.length + found,

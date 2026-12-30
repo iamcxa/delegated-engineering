@@ -148,6 +148,10 @@ export const work = z.object({
     purposes: z.array(purpose),
     tickets: z.array(lone),
     questions: z.array(question),
+    // Each board that was read, with the time before which no question it was asked can wait any more; and the questions
+    // that its record settles without holding the line that asks them.
+    runs: z.record(z.string(), time).default({}),
+    closed: z.array(z.string()).default([]),
     // Of the open agents only those that a row of a board names.
     people: z.record(z.string(), person),
     // Whether `agents` was read whole. If not, or if nothing says so, one that is not in it may still be there.

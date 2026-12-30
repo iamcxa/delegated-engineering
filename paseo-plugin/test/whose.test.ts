@@ -27,13 +27,7 @@ test('an open agent shows what it signed and what its labels name, and counts th
     [whose.units.map(unit => unit.id), whose.signed, whose.name],
     [['roof', 'shared#T07'], true, 'painter'],
   );
-  assert.deepEqual(
-    [ids(whose.waiting), ids(whose.others)],
-    [
-      ['Q2', 'Q3'],
-      ['Q1', 'Q4'],
-    ],
-  );
+  assert.deepEqual([ids(whose.waiting), ids(whose.others)], [['Q2'], ['Q1', 'Q3', 'Q4']]);
 });
 
 test('a ticket label counts only on the board of the agent above, and only for a ticket that was there first', () => {
@@ -169,7 +163,13 @@ test('a question waits only as long as the records say so, and a read with gaps 
   assert.deepEqual(waits([wait('Q1', { waits: false })]), [false, undefined], 'its run ended without an answer');
   assert.deepEqual(waits([wait('Q1', { waits: false, answer })]), [false, 'A']);
   assert.deepEqual(waits([wait('Q2')]), [false, undefined], 'the read is whole and does not hold it');
-  assert.deepEqual(waits([wait('Q2')], ['shed']), [true, undefined], 'the read has gaps');
+  assert.deepEqual(waits([], ['shed']), [true, undefined], 'its board was not read');
+  assert.deepEqual(waits([wait('Q2')], ['roof']), [false, undefined], 'its board was read, the gap is elsewhere');
+  assert.deepEqual(
+    waits([wait('Q2')], [`/project, ${workspace}, Q1: line 3: no usable options`]),
+    [true, undefined],
+    'it could not be read itself',
+  );
   const later = wait('Q1', { asked: at(9) });
   for (const failed of [[], ['shed']])
     assert.deepEqual(waits([later], failed), [false, undefined], 'its key has a new one');

@@ -5,6 +5,7 @@ import { Looks } from '../client/work/looks.ts';
 import * as model from '../client/work/model.ts';
 import type { Pop } from '../client/work/parts.tsx';
 import type { Entry, opened as Opened, turnedTo as TurnedTo, wentOn as WentOn } from '../client/work/stack.tsx';
+import * as talking from '../client/work/talking.ts';
 import { madeIn } from '../client/work/view.ts';
 import { compiled } from './compiled.ts';
 import { agent, at, purposeOf, stepOf, workOf } from './work-harness.ts';
@@ -144,6 +145,29 @@ test('the talks and their filter name an agent as a question does', async () => 
   const titled = 'titled Please paint the…';
   assert.deepEqual(await nameIn(null), [titled, titled, 'anAgent']);
   assert.deepEqual((await nameIn('painter'))[0], 'painter');
+});
+
+test('in the discussion a talk says in one line what came of it and has the way to go on, unless its agent is gone', async () => {
+  const opened: object[] = [];
+  const talk = { kind: 'talk', key: 'c', said: 'Why red?', answer: 'It lasts longest.', closed: false };
+  const rowOf = async (more: object, rounds: object[], full = true) => {
+    const { TalkRow } = (await compiled('talks.tsx', {
+      ...{ react, 'react/jsx-runtime': jsx, './talking.ts': talking },
+      './parts.tsx': { useScreen: () => ({ say: (word: string) => word, open: (pop: object) => opened.push(pop) }) },
+      './following.tsx': { useFollowing: () => ({ of: () => rounds }) },
+      './talk-count.tsx': { useTalkBack: () => undefined },
+      './talk.tsx': { useTalkBits: () => () => [] },
+    })) as { TalkRow: (props: object) => { props: { under: string[]; beside: { props: { onPress: () => void } } } } };
+    return TalkRow({ full, talk: { ...talk, ...more } }).props;
+  };
+  const plain = await rowOf({}, []);
+  assert.deepEqual(plain.under, ['It lasts longest.']);
+  plain.beside.props.onPress();
+  assert.deepEqual(opened, [{ kind: 'talk', talk, write: true }]);
+  assert.deepEqual((await rowOf({}, [{ said: 'And blue?', answer: null, state: 'sent' }])).under, ['newestRound']);
+  assert.ok(!(await rowOf({ closed: true }, [])).beside);
+  const listed = await rowOf({}, [], false);
+  assert.deepEqual([listed.under, !!listed.beside], [[], false]);
 });
 
 test('an entry of a run that is over is marked, because its number was given again since', () => {

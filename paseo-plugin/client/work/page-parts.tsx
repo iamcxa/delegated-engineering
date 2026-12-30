@@ -2,12 +2,12 @@ import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Step } from '../../shared/work.ts';
-import { lasted, nameOf, stageName, stagesOf } from './model.ts';
+import { lasted, nameOf, signersOf, stageName, stagesOf, type Unit } from './model.ts';
 import { Words, useScreen } from './parts.tsx';
 import { Fact, Small, type Bit } from './rows.tsx';
 import { Section } from './section.tsx';
 import { servedBy } from './served.ts';
-import type { Stands } from './stands.tsx';
+import { useSigners, type Stands } from './stands.tsx';
 import { Why } from './purpose.tsx';
 import { Mild, Way, Who } from './who.tsx';
 
@@ -17,6 +17,17 @@ import { Mild, Way, Who } from './who.tsx';
 export function HeldBy({ by }: { by: string | null }) {
   const { say } = useScreen();
   return <Who by={by} as="heldBy" gone={say(by ? 'moverGone' : 'noMover')} style={{ maxWidth: 262 }} />;
+}
+// Who holds a piece of work, or, where nobody alone does, who was at it.
+export function HolderOf({ unit }: { unit: Unit }) {
+  const { say } = useScreen();
+  const { holds, signers } = signersOf(unit.row);
+  const name = useSigners()(unit) ?? '';
+  const [one, more] = signers;
+  if (holds || !one) return <HeldBy by={holds ?? null} />;
+  const style = { maxWidth: 262 };
+  if (more) return <Mild mark="agent" name={say('workedOn', { name })} style={style} />;
+  return <Who by={one} as="workedOn" gone={say('moverGone')} style={style} />;
 }
 // How long it took, or takes until now; nothing for what has not begun.
 export function Took({ from, to, over }: { from?: string | null; to?: string | null; over: boolean }) {

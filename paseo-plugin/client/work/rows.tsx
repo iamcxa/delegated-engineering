@@ -90,6 +90,7 @@ export function Row({
   sign,
   mark,
   act,
+  beside,
   does,
   pop,
   onPress,
@@ -114,6 +115,8 @@ export function Row({
   mark?: string;
   // The thing to do, where that is not simply to open what the title says.
   act?: ReactNode;
+  // A button of its own at the right end, in the place of the arrow.
+  beside?: ReactNode;
   // The same in words, for what opens elsewhere.
   does?: string | false;
   pop?: Pop;
@@ -123,13 +126,11 @@ export function Row({
   lit?: ViewStyle | false;
   testID?: string;
 }) {
-  const { colors, open, phone, popped, wide } = useScreen();
+  const { open, phone, popped, wide } = useScreen();
   const left = useLeft();
   const see = useSight(left !== null && left === (pop ? keyOf(pop) : mark));
   const press = onPress ?? (pop && (() => open(pop)));
-  const style = [rowStyle, lit];
-  const goes = press && (does ? <Elsewhere does={does} to={to} /> : <Arrow to={to} />);
-  const end = act || goes;
+  const end = act || (press && !beside && <Goes does={does} to={to} />);
   // Words at the end take the room of the title in a narrow pane, so they stand under it there.
   const below = !popped && !wide && !phone && !!(act || does);
   const body = (
@@ -146,17 +147,41 @@ export function Row({
     </>
   );
   return (
-    <View ref={see}>
-      {press ? (
-        <Press testID={testID} onPress={press} hover={colors.surface2} style={style}>
-          {body}
-        </Press>
-      ) : (
-        <View testID={testID} style={style}>
-          {body}
-        </View>
-      )}
+    <View ref={see} style={beside ? { flexDirection: 'row', alignItems: 'center' } : undefined}>
+      <Ground
+        testID={testID}
+        press={press}
+        style={[rowStyle, lit, !!beside && { flex: 1, minWidth: 0, marginRight: 0 }]}
+      >
+        {body}
+      </Ground>
+      {beside}
     </View>
+  );
+}
+function Ground({
+  testID,
+  press,
+  style,
+  children,
+}: {
+  testID?: string;
+  press?: () => void;
+  style: (ViewStyle | false | undefined)[];
+  children: ReactNode;
+}) {
+  const { colors } = useScreen();
+  if (!press) {
+    return (
+      <View testID={testID} style={style}>
+        {children}
+      </View>
+    );
+  }
+  return (
+    <Press testID={testID} onPress={press} hover={colors.surface2} style={style}>
+      {children}
+    </Press>
   );
 }
 // The small lines under the title of a row.
@@ -180,7 +205,8 @@ function Lines({ bits, sign, under }: { bits: Bit[]; sign?: ReactNode; under: (s
     </>
   );
 }
-function Elsewhere({ does, to }: { does: string; to: 'right' | 'beside' | 'outside' }) {
+function Goes({ does, to }: { does?: string | false; to: 'right' | 'beside' | 'outside' }) {
+  if (!does) return <Arrow to={to} />;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
       <Arrow to={to} />

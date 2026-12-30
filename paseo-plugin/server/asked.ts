@@ -1,4 +1,4 @@
-import type { Asked } from '../shared/asked.ts';
+import { textOf, type Asked } from '../shared/asked.ts';
 import type { Question, Work } from '../shared/work.ts';
 
 // A purpose with a board of its own was asked all that stands on that board. On a shared board a question belongs to
@@ -18,10 +18,6 @@ export function askedOf(work: Work, of: string | null, find: string, limit: numb
     .filter(row => row.answer && mine(row) && (by === null || row.by === by))
     .sort((a, b) => Date.parse(b.answer?.at ?? '') - Date.parse(a.answer?.at ?? ''));
   const wanted = find.trim().toLowerCase();
-  const text = ({ id, title, question, answer, options }: Question) => {
-    const picked = options.find(option => option.letter === answer?.choice)?.label;
-    return [id, title, question, answer?.words, picked].join(' ').toLowerCase();
-  };
-  const found = wanted ? all.filter(row => text(row).includes(wanted)) : all;
+  const found = wanted ? all.filter(row => textOf(row).includes(wanted)) : all;
   return { all: all.length, found: found.length, rows: found.slice(0, limit) };
 }

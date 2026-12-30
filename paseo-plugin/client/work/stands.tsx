@@ -14,8 +14,10 @@ import {
   lasted,
   nameOf,
   overWord,
+  signersOf,
   stageName,
   stepAt,
+  type Unit,
 } from './model.ts';
 import { useScreen, type Tone } from './parts.tsx';
 import { Pulse } from './pulse.tsx';
@@ -34,10 +36,20 @@ export function useCalled() {
     return name ? say('awayNow', { name }) : say('moverGone');
   };
 }
+// The one that holds a piece of work, else those that were at it: two by name, and that there were more.
+export function useSigners() {
+  const called = useCalled();
+  return (unit: Unit) => {
+    const { holds, signers } = signersOf(unit.row);
+    const names = (holds ? [holds] : signers).map(called);
+    return names.length ? `${names.slice(0, 2).join('、')}${names.length > 2 ? '…' : ''}` : undefined;
+  };
+}
 // The numbers of the questions with these keys, as he reads them.
 export function useIds() {
   const { work } = useScreen();
-  return (keys: string[]) => keys.map(key => work.boards.questions.find(row => row.key === key)?.id ?? '').join('、');
+  return (keys: string[]) =>
+    keys.map(key => work.boards.questions.find(row => row.key === key)?.id ?? key.split('#').at(-1)).join('、');
 }
 // The number of a step of some work (`whole`) or of a piece of work, with the word for which it is: both count alike.
 export function useNumbered() {
@@ -129,14 +141,15 @@ export function usePieceStands() {
   const { say, work } = useScreen();
   const { asks, notedIn } = useAsked();
   const stepStands = useStepStands();
-  const [idsOf, called, doing, next] = [useIds(), useCalled(), useDoing(), useNext()];
+  const [idsOf, signers, doing, next] = [useIds(), useSigners(), useDoing(), useNext()];
   const lead: Partial<Record<State, Step['state'][]>> = {
     ...{ stuck: ['stuck'], announced: ['announced'], paused: ['paused'], next: ['queued', 'todo'] },
   };
   return (piece: Piece): Stands => {
     const { state, steps, unit } = piece;
-    const { board, by } = unit.row;
-    const who = called(by);
+    const { board } = unit.row;
+    const who = signers(unit);
+    const there = signersOf(unit.row).signers.some(by => work.boards.agents[by]);
     const step =
       state === 'needs'
         ? steps.find(row => row.needs && !isOver(row.state))
@@ -163,7 +176,7 @@ export function usePieceStands() {
         state: waits,
         who,
         when: since ? ago(since, work.at, say) : undefined,
-        more: [!!by && !!work.boards.agents[by] && say('askedGone')],
+        more: [there && say('askedGone')],
       }),
       noting: (): Stands => ({ state: say(notedIn(steps) ?? 'taking'), who, more: [] }),
       told: (): Stands => ({ state: say('youAnswered'), who, more: [taken && say('goesOn')] }),

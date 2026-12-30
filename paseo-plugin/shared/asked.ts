@@ -1,6 +1,6 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
-import { question } from './work.ts';
+import { question, type Question } from './work.ts';
 
 // What he was asked and answered: for one purpose (`of`), by one agent (`by`), or all; `find` searches the questions
 // and his answers.
@@ -17,3 +17,9 @@ export const askedRead = defineRpc({
   output: z.object({ all: z.number(), found: z.number(), rows: z.array(question) }),
 });
 export type Asked = z.infer<typeof askedRead.output>;
+
+// What a search looks through: the question and his answer.
+export function textOf({ id, title, question, answer, options }: Question) {
+  const picked = options.find(option => option.letter === answer?.choice)?.label;
+  return [id, title, question, answer?.words, picked].join(' ').toLowerCase();
+}

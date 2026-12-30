@@ -548,11 +548,38 @@ class FleetProgress(unittest.TestCase):
         for line in bad:
             self.board(*good, tail=line + "\n" + json.dumps(event("question.ask", 5, id="Q1", question="Which red?")) + "\n")
             read = self.read("--only", "boards")
-            self.assertEqual(len(read["failed"]), 1, line)
+            self.assertEqual(len(read["failed"]), 2 if "Q9" in line else 1, line)
             purpose, = read["boards"]["purposes"]
             self.assertEqual((list(self.states(purpose)), [q["id"] for q in read["boards"]["questions"]]), (["T01"], ["Q1"]), line)
         self.board(*good, tail='{"v": 1, "type": "ticket.a')
         self.assertEqual(self.read("--only", "boards")["failed"], [], "still being written")
+
+    def test_a_question_whose_line_cannot_be_used_is_named_until_the_record_settles_it(self):
+        start, step = event("run.start", 90, title="Paint the shed"), ticket("T01", 80)
+        asks, broken = event("question.ask", 60, id="Q1", question="Which red?"), event("question.ask", 60, id="Q1", options="red")
+        again = event("run.start", 30, title="Paint the roof")
+        said = event("question.answer", 40, id="Q1", choice="A")
+        cut = json.dumps(asks)[:40]
+
+        def read(*events):
+            lines = "".join((line if isinstance(line, str) else json.dumps(line)) + "\n" for line in events)
+            self.board(tail=lines)
+            told = self.read("--only", "boards")
+            named = [why for why in told["failed"] if ", Q1: " in why]
+            return named, [key.rsplit("#")[-1] for key in told["boards"]["closed"]], list(told["boards"]["runs"].values()), told["failed"]
+
+        named, closed, since, failed = read(start, step, broken)
+        where = "%s, %s" % (self.root, start["ws"])
+        self.assertEqual((named, closed, since), (["%s, Q1: line 3: ValueError: no usable `options`" % where], [], [ago(90)]))
+        self.assertEqual(failed[0], "Progress, %s: 1 lines left out, line 3: ValueError: no usable `options`" % self.root)
+        for later, over in ((said, ["Q1"]), (event("question.remove", 40, id="Q1"), ["Q1"]), (asks, []), (again, [])):
+            self.assertEqual(read(start, step, broken, later)[:2], ([], over), later["type"])
+        self.assertEqual(read(start, step, asks, said, broken)[:2], ([], []), "it is still there")
+        self.assertEqual(read(start, step, asks, event("question.remove", 50, id="Q1"), broken)[1], [], "asked anew since")
+        # Nobody can say which one a cut line was, but what came after it can settle it.
+        self.assertEqual([read(start, step, cut)[:2], read(start, step, cut, said)[:2]], [([], []), ([], ["Q1"])])
+        self.assertEqual(read(start, step, cut, again)[2], [ago(30)])
+        self.assertEqual(read(start, event("run.finish", 20))[2], [ago(20)])
 
     def test_a_refused_line_is_no_word_about_its_step(self):
         self.board(event("run.start", 900, title="paint"), ticket("T01", 800, status="working"), event("ticket.update", 5, id="T01", status=None))

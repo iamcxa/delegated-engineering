@@ -109,6 +109,17 @@ def usable(line):
     return event
 
 
+def asked_in(line):
+    """(The ID of the question that a line asks, its workspace), of a line that cannot be used; None where it says neither."""
+    try:
+        event = json.loads(line.decode())
+        asked, workspace = event.get("id"), event.get("ws")
+        good = event.get("type") == "question.ask" and isinstance(asked, str) and isinstance(workspace, (str, type(None)))
+        return (asked, workspace) if good else (None, None)
+    except (ValueError, AttributeError):
+        return None, None
+
+
 def read_agents(w, flags, failed):
     """Agent ID -> its row of `paseo ls`. A listing that cannot be read raises."""
     rows, wrong = w.tool_json(["paseo", "ls", "-g", *flags, "--json"]), []
@@ -128,19 +139,32 @@ def read_agents(w, flags, failed):
 def read_events(path):
     """Workspace -> its board so far (`Told`), and what is wrong with the lines that were left out.
 
+    A question whose own line was left out is named with its board (`Told.lost`), as long as nothing after it settles it.
     An event with no workspace is the folder's, and every workspace that began later has it. Lines end at LF alone: a
     text may hold other line separators. A last line without its end is still being written."""
     boards, folder, wrong = {}, Told(), []
 
-    def take(line):
-        event = usable(line)
-        if event:
-            workspace = event.get("ws")
-            if workspace and workspace not in boards:
-                boards[workspace] = copy.deepcopy(folder)
-            boards.get(workspace, folder).add(event)
+    def place(event):
+        workspace = event.get("ws")
+        if workspace and workspace not in boards:
+            boards[workspace] = copy.deepcopy(folder)
+        board = boards.get(workspace, folder)
+        board.settle(event)
+        board.add(event)
 
-    each((("line %d" % at, line) for at, line in enumerate(path.read_bytes().split(b"\n")[:-1], 1) if line.strip()), take, wrong)
+    def take(record):
+        at, line = record
+        try:
+            event = usable(line)
+            if event:
+                place(event)
+        except Exception as error:
+            asked, workspace = asked_in(line)
+            if asked:
+                boards.get(workspace, folder).lose(asked, "line %d: %s: %s" % (at, type(error).__name__, error))
+            raise
+
+    each((("line %d" % at, (at, line)) for at, line in enumerate(path.read_bytes().split(b"\n")[:-1], 1) if line.strip()), take, wrong)
     return boards or ({"": folder} if folder.runs else {}), wrong
 
 
@@ -192,10 +216,30 @@ class Run:
 
 
 class Told:
-    """What a board's events tell: its runs, oldest first, and all its questions by ID, each with the run it was asked in."""
+    """What a board's events tell: its runs, oldest first, and all its questions by ID, each with the run it was asked in.
+
+    `lost`: the questions of this run whose own line could not be used -> what is wrong with it. `closed`: those that were
+    answered or taken back while no line that asks them is there."""
 
     def __init__(self):
-        self.runs, self.questions = [], {}
+        self.runs, self.questions, self.lost, self.closed = [], {}, {}, set()
+
+    def lose(self, asked, why):
+        if self.runs and self.questions.get(asked, {}).get("run") is not self.runs[-1]:
+            self.lost[asked] = why
+            self.closed.discard(asked)
+
+    def settle(self, event):
+        """What an event says of the questions that are lost: it asks one anew or ends it, or a new run ends them all."""
+        kind, asked = event["type"], event.get("id")
+        if kind == "run.start":
+            self.lost.clear()
+        elif kind in ("question.ask", "question.answer", "question.remove"):
+            self.lost.pop(asked, None)
+            if kind == "question.ask":
+                self.closed.discard(asked)
+            elif kind == "question.remove" or asked not in self.questions:
+                self.closed.add(asked)
 
     def add(self, event):
         kind, questions = event["type"], self.questions
@@ -306,6 +350,8 @@ class Board:
         # The one name of a board, in every ID built on it. Two projects can have folders of one name, so it is by the whole folder.
         self.key = "%s:%s" % (board_file("", folder).parent.name, workspace)
         self.where = "%s, %s" % (folder, workspace)  # for a person to read
+        # No question asked before this can wait any more.
+        self.since, self.closed = self.run.finished or self.run.started, ["%s#%s" % (self.key, asked) for asked in sorted(told.closed)]
         tickets = [t for t in self.run.tickets.values()]
         self.shared = len({source_of(t, cards) for t in tickets if t["by"]} - {None}) > 1
         self.outputs, self.steps, self.carried = [], {}, set()
@@ -468,6 +514,7 @@ def read_boards(home, folders, cards, top_of, now, agents):
         path = board_file(home, folder)
         boards, wrong = read_events(path) if path.is_file() else ({}, [])
         failed.extend(left_out("Progress, %s" % folder, "lines", wrong))
+        failed.extend("%s, %s, %s: %s" % (folder, workspace, asked, why) for workspace, told in boards.items() for asked, why in told.lost.items())
         each((("%s, %s" % (folder, workspace), (folder, workspace, told)) for workspace, told in boards.items()), lambda row: found.append(Board(*row, cards, now)), failed)
 
     def tell(board):
@@ -508,4 +555,5 @@ def read_boards(home, folders, cards, top_of, now, agents):
     each((("Progress, %s" % folder, folder) for folder in folders), take, failed)
     carried = carried_by(found, agents, failed)
     each(((board.where, board) for board in found), tell, failed)
-    return {"purposes": purposes, "tickets": tickets, "questions": questions, "failed": failed}
+    return {"purposes": purposes, "tickets": tickets, "questions": questions, "failed": failed,
+            "runs": {board.key: board.since for board in found}, "closed": [key for board in found for key in board.closed]}

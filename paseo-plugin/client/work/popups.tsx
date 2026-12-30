@@ -13,7 +13,7 @@ import { ActivityView } from './lists.tsx';
 import { askedName, everyUnit, nameOf, placed, stepAt, type Found } from './model.ts';
 import { OutcomeView } from './outcome.tsx';
 import { ScreenProvider, Words, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
-import { isMoving, isOpen, isSettled } from './reach.ts';
+import { isHis, isMoving, isOpen, standingOf } from './reach.ts';
 import { AskedView } from './question.tsx';
 import { KeptProvider, large, type Entry } from './stack.tsx';
 import { StepView } from './step.tsx';
@@ -37,7 +37,7 @@ function useFound() {
     // An answer he gives while this stands open shows how far it got, not the record of it.
     question: (old: Question) => {
       const row = asItIs(work, old);
-      const turn = turnIn(round, row.key, other => isSettled(reachOf(other).reach));
+      const turn = turnIn(round, row.key, other => !isHis(standingOf(other, reachOf(other))));
       return { row, turn, open: isOpen(row, reachOf(row).reach, !!turn) };
     },
   };

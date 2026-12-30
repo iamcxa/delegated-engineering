@@ -1,7 +1,7 @@
 import { View } from 'react-native';
 import type { Purpose, Step } from '../../shared/work.ts';
 import { Course, useWay } from './course.tsx';
-import { counted, day, nameOf } from './model.ts';
+import { counted, day, nameOf, shownState } from './model.ts';
 import { Words, useScreen } from './parts.tsx';
 import { Row } from './rows.tsx';
 import { asBits, signOf, useStepStands } from './stands.tsx';
@@ -21,14 +21,14 @@ export function Why({ why }: { why: NonNullable<Purpose['why']> }) {
 
 export const stepAsPop = (board: string, { id }: Step) => ({ kind: 'step', board, id }) as const;
 export function StepRow({ board, step }: { board: string; step: Step }) {
-  const { state } = step;
+  const state = shownState(step);
   const { isTold, notedIn } = useAsked();
   const settled = state === 'waiting' && (isTold(step) || !!notedIn([step]));
   return (
     <Row
       testID={`work-step-${step.id}`}
       id={step.id}
-      tone={state === 'waiting' && !settled ? 'his' : 'muted'}
+      tone={state === 'needs' || (state === 'waiting' && !settled) ? 'his' : 'muted'}
       title={nameOf(step)}
       bits={asBits(useStepStands()(board, step))}
       sign={!settled && signOf(state)}

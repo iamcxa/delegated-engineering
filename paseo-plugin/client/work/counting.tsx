@@ -5,7 +5,7 @@ import type { Question } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
 import { useAnswering, type Pressed } from './answering.tsx';
 import { useShow } from './frame.tsx';
-import { calledOf } from './model.ts';
+import { calledOf, recordIn } from './model.ts';
 import { Press, Words, useScreen } from './parts.tsx';
 import { Name, Numeral, Small, rowStyle, type Bit } from './rows.tsx';
 import { useStand } from './sight.tsx';
@@ -112,7 +112,6 @@ export function waysOf(given: (Given & Pressed) | undefined, pressed: boolean, l
   if (given?.unsure) return ['unsure'];
   return given?.state === 'sent' || given?.state === 'sending' ? [] : ['missed'];
 }
-export const isRunning = (ways: Way[]) => ways.some(way => way !== 'missed' && way !== 'unsure');
 
 function useWayOf() {
   const { of, here, lostOf, pressedOf } = useAnswering();
@@ -171,6 +170,7 @@ export function AnswerRow({ question, alone, onPress }: { question: Question; al
   const bits = (soon: Bit): Bit[] => [
     ways.includes('missed') && red('missedRow'),
     ways.includes('unsure') && red('unsureRow'),
+    over && !question.waits && recordIn(say, question),
     ways.includes('taking') && say('taking'),
     ways.includes('unheard') && say('unheard'),
     soon,
@@ -203,7 +203,7 @@ export function AnswerRow({ question, alone, onPress }: { question: Question; al
             lines={popped ? undefined : 3}
             onPress={onPress ?? go}
           >
-            <Small bits={bits(soon)} lines={popped ? 2 : 1} />
+            <Small bits={bits(soon)} lines={popped || over ? 2 : 1} />
           </NumberedLine>
         )
       }

@@ -6,27 +6,28 @@ import { IconSign } from './acts.tsx';
 import { useAnswering, useReach } from './answering.tsx';
 import { Arrives, CallingCount, useNew } from './calling.tsx';
 import { Card } from './card.tsx';
-import { AnswerRow, isRunning, useWays } from './counting.tsx';
+import { AnswerRow, useWays } from './counting.tsx';
 import { Folds, foldTime } from './drain.tsx';
 import { PopView } from './frame.tsx';
-import { ago, answerText, calledOf } from './model.ts';
+import { ago, calledOf, recordIn } from './model.ts';
 import { Words, useScreen } from './parts.tsx';
-import { isAnswered, isBack, isNoted, isSettled, type Noted, type Reach } from './reach.ts';
+import { isAnswered, isBack, isHis, isListed, isNoted, standingOf, type Noted, type Reach } from './reach.ts';
 import { AllLine, Empty, QuestionRow, type Bit } from './rows.tsx';
 import { Heading, Section } from './section.tsx';
 import { usePieces } from './pieces.ts';
 import { belongsTo } from './view.ts';
-import { asItIs, isGone, placed, roundOf, type Round } from './whose.ts';
+import { asItIs, isGone, isUnread, placed, roundOf, type Round, type Seen } from './whose.ts';
 import type { Say, Word } from './words.ts';
 
-const RoundContext = createContext<(Round & { counted: Set<string>; leaving: Set<string> }) | null>(null);
+// `counted`, `leaving`: see below. `unread`: those that waited when their board was last read, and it cannot be read now.
+type Drawn = Round & { counted: Set<string>; leaving: Set<string>; unread: Question[] };
+const RoundContext = createContext<Drawn | null>(null);
 export const RoundCarrier = RoundContext.Provider;
 export function useRound() {
   const round = useContext(RoundContext);
   if (!round) throw new Error('This part stands outside the work panel');
   return round;
 }
-const away: Reach[] = ['sent', 'received', 'before'];
 // How long the rows of what he sent stay after the last of them stopped counting.
 const linger = 900;
 // Whether they still stand there: for as long as one counts, a moment more, and while the pointer is where they would
@@ -70,12 +71,17 @@ export function RoundProvider({
   const { place, work } = useScreen();
   const reach = useReach();
   const kept = useRef<Round>(undefined);
-  const rows = work.boards.questions.filter(row => row.waits);
-  const sent = new Set(rows.filter(row => away.includes(reach(row).reach)).map(row => row.key));
+  const known = useRef<Seen[]>([]);
+  const gaps = known.current.filter(seen => isUnread(work, seen));
+  const read = work.boards.questions.filter(row => row.waits);
+  known.current = [...read.map(question => ({ question, failed: work.failed })), ...gaps];
+  const unread = gaps.map(({ question }) => question);
+  const rows = [...read, ...unread];
+  const sent = new Set(rows.filter(row => !isListed(standingOf(row, reach(row)))).map(row => row.key));
   const shown = belongsTo(place);
   const wrote = new Set(rows.filter(row => isBack(row, reach(row).given)).map(row => row.key));
   const now = roundOf(work, rows, sent, shown, wrote);
-  const counting = useWays().filter(({ ways }) => isRunning(ways));
+  const counting = useWays().filter(({ ways }) => ways.includes('held'));
   const stays = useStays(counting.length > 0, over);
   const counted = useRef(new Set<string>());
   counted.current = new Set(stays ? [...counted.current, ...counting.map(({ question }) => question.key)] : []);
@@ -86,7 +92,9 @@ export function RoundProvider({
   const folds = stays === 'fold' && !still;
   const leaving = new Set(folds ? [...counted.current].filter(key => !left.has(key)) : []);
   return (
-    <RoundContext.Provider value={{ ...round, counted: counted.current, leaving }}>{children}</RoundContext.Provider>
+    <RoundContext.Provider value={{ ...round, counted: counted.current, leaving, unread }}>
+      {children}
+    </RoundContext.Provider>
   );
 }
 
@@ -97,7 +105,8 @@ export function RoundProvider({
 export function useAsked() {
   const { work } = useScreen();
   const reachOf = useReach();
-  const waits = work.boards.questions.filter(row => row.waits);
+  const { unread = [] } = useContext(RoundContext) ?? {};
+  const waits = [...work.boards.questions.filter(row => row.waits), ...unread];
   const noted = new Map<string, Noted>();
   const told = new Set<string>();
   const asks = new Set<string>();
@@ -106,7 +115,7 @@ export function useAsked() {
     const { given, reach } = reachOf(row);
     if (isGone(work, row) && !isBack(row, given)) gone.add(row.key);
     if (isNoted(reach)) noted.set(row.key, reach);
-    else (isSettled(reach) ? told : asks).add(row.key);
+    else (isHis(standingOf(row, { given, reach })) ? asks : told).add(row.key);
   }
   const has = ({ questions }: Of, of: { has: (key: string) => boolean }) => questions.some(key => of.has(key));
   return {
@@ -114,6 +123,9 @@ export function useAsked() {
     told,
     noted,
     gone,
+    // Those of these steps that wait for him.
+    rowsOf: (steps: Of[]) =>
+      waits.filter(({ key }) => asks.has(key) && steps.some(step => step.questions.includes(key))),
     // Whether he answered all of what it asked him.
     isTold: (step: Of) => has(step, told) && !has(step, asks) && !has(step, noted),
     // How the last of his answers for these steps stands with the host, once nothing of theirs waits for him.
@@ -146,12 +158,14 @@ function wordsIn(say: Say, { choice, said, words }: Given) {
   const answer = [said, words].filter(Boolean).join('，').replace(/\s+/g, ' ');
   return say(choice === null ? 'youWroteBack' : 'youSaid', { answer });
 }
-// The words themselves, where the state before them only says what became of them.
+// The words themselves, where the state before them only says what became of them. Beside another answer on record they
+// would read as that one.
 function useWordsUnder() {
   const { say } = useScreen();
   const reachOf = useReach();
   return (question: Question) => {
     const { given, reach } = reachOf(question);
+    if (question.answer) return false;
     const told = reach === 'asking' || reach === 'going' || reach === 'back' || reach === 'nobody';
     return !!given && (told || !!given.unsure || given.state === 'gone') && wordsIn(say, given);
   };
@@ -168,26 +182,25 @@ export function useMissedBit() {
     return missed && { text: say('missedRow'), tone: 'danger' };
   };
 }
-// What the record holds of a question that is over and got no answer from here.
-function recordIn(say: Say, question: Question) {
-  const { picked, words } = answerText(question) ?? {};
-  const answer = picked || words;
-  if (answer) return say('youSaid', { answer: answer.split('\n')[0] });
-  return say(question.answer ? 'youAnswered' : 'answeredNever');
-}
-// The same, else whether he began to write; nothing while it just waits. Where his own words did not arrive and the
-// question is over by another way, it says both.
+// The same, else whether he began to write; nothing while it just waits. Of a question that is over it says what the
+// record holds, beside what became of an answer that is not that one.
 export function useWaitBit() {
   const { say } = useScreen();
   const reachOf = useReach();
   const bitOf = useReachBit();
   const { draftOf, pickOf } = useAnswering();
   const missed = useMissedBit();
+  const over = (question: Question, lost: Bit): Bit[] => {
+    const { given, reach } = reachOf(question);
+    if (!lost && reach === 'received') return [bitOf(reach, given)];
+    const other = !!given?.unsure || (isAnswered(reach) && reach !== 'otherwise');
+    return [lost || (other && bitOf(reach, given)), recordIn(say, question)];
+  };
   return (question: Question): Bit[] => {
     const { given, reach } = reachOf(question);
     const lost = missed(question);
-    if (lost) return [lost, !question.waits && recordIn(say, question)];
-    if (!question.waits && !isAnswered(reach)) return [recordIn(say, question)];
+    if (!question.waits) return over(question, lost);
+    if (lost) return [lost];
     const begun = !!pickOf(question) || !!draftOf(question).trim();
     if (isAnswered(reach) || (reach === 'back' && !begun)) return [bitOf(reach, given)];
     return begun ? [{ text: say('halfWritten'), tone: 'his' }] : [];
@@ -208,13 +221,12 @@ export function useAsker() {
 // A question that waits for him, by its number in his colour until he has answered it. `lead`: the one to begin with.
 export function WaitingRow({ question, lead }: { question: Question; lead?: boolean }) {
   const { say, work } = useScreen();
-  const { asks, told } = useAsked();
+  const standing = standingOf(question, useReach()(question));
   const states = useWaitBit()(question);
   const under = useWordsUnder()(question);
   const asker = useAsker()(question);
   const counts = useWays().some(row => row.question.key === question.key);
-  const over = !asks.has(question.key);
-  const toAnswer = question.waits && !told.has(question.key);
+  const over = !isHis(standing);
   const waiting: Bit = { text: say('waiting'), tone: 'his' };
   if (counts) return <AnswerRow question={question} />;
   return (
@@ -225,7 +237,7 @@ export function WaitingRow({ question, lead }: { question: Question; lead?: bool
       bits={[...(states.some(Boolean) ? states : [waiting]), asker, !over && ago(question.asked, work.at, say)]}
       under={[under]}
       act={
-        toAnswer && (
+        standing === 'open' && (
           <IconSign
             act="reply"
             look={lead ? 'lead' : 'end'}
@@ -268,11 +280,11 @@ export function firstRows<Row>(rows: Row[], must: (row: Row) => boolean) {
   return rows.filter(row => wanted.includes(row) || more.includes(row));
 }
 
-// The one to begin with: the first that is still his to answer, his own before those of others.
+// The one to begin with: the first that he can answer, his own before those of others.
 function useLead() {
   const { waits, others } = useRound();
-  const { asks } = useAsked();
-  return [...waits, ...others].find(row => asks.has(row.key));
+  const reach = useReach();
+  return [...waits, ...others].find(row => standingOf(row, reach(row)) === 'open');
 }
 // What stands over the questions that are not of what the panel shows, and that there is none of its own.
 function useOthersWords() {
@@ -341,8 +353,8 @@ export function WaitingCard() {
   const needs = usePieces().his.filter(({ state }) => state === 'needs').length;
   const fresh = useNew([...waits, ...others].map(({ key }) => key));
   // A row that he answered may still stand there; it does not call him.
-  const { told } = useAsked();
-  const calls = waits.some(row => row.waits && !told.has(row.key));
+  const reach = useReach();
+  const calls = waits.some(row => !['held', 'told', 'over'].includes(standingOf(row, reach(row))));
   return (
     <View style={{ gap: 12 }}>
       <Asks

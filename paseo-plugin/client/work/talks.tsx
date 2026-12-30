@@ -3,11 +3,14 @@ import { ScrollView, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import { discussionRead, type Talk, type Talks } from '../../shared/discussion.ts';
+import { IconButton } from './acts.tsx';
+import { useFollowing } from './following.tsx';
 import { PopView } from './frame.tsx';
 import { asTitled, calledOf, clock } from './model.ts';
 import { Words, useScreen, type Said } from './parts.tsx';
 import { AllLine, Empty, More, Row, Small } from './rows.tsx';
 import { useKept } from './stack.tsx';
+import { newestOf } from './talking.ts';
 import { TalkCount, useTalkBack } from './talk-count.tsx';
 import { useTalkBits } from './talk.tsx';
 
@@ -45,19 +48,44 @@ export function useSaid(agents: Talks['agents'] = {}) {
   };
 }
 
-// One question of his: how far the answer to it is, whom he asked and when. A press opens the whole talk.
-export function TalkRow({ talk }: { talk: Said }) {
+// One question of his: how far the answer to it is, whom he asked and when. A press opens the whole talk. `full`: with one
+// line of what came of it, the answer or his newest question, and a button that opens it ready to write.
+export function TalkRow({ talk, full }: { talk: Said; full?: boolean }) {
+  const { open, say } = useScreen();
+  const { of } = useFollowing();
   const bits = useTalkBits()(talk);
   const back = useTalkBack(talk);
   if (back) return <TalkCount talk={talk} />;
-  return <Row testID="work-talk" id={talk.id ?? ''} title={talk.said} bits={bits} pop={{ kind: 'talk', talk }} />;
+  const { answer, said } = newestOf(talk.answer, of(talk.key));
+  const go = full && !talk.closed && (
+    <IconButton
+      act="ask"
+      look="row"
+      side="left"
+      testID="work-go-on"
+      word={say('goOn')}
+      short={say('goOn')}
+      onPress={() => open({ kind: 'talk', talk, write: true })}
+    />
+  );
+  return (
+    <Row
+      testID="work-talk"
+      id={talk.id ?? ''}
+      title={talk.said}
+      bits={bits}
+      under={full ? [said ? say('newestRound', { said }) : answer] : []}
+      beside={go}
+      pop={{ kind: 'talk', talk }}
+    />
+  );
 }
 
 // What he asked the agents and what they answered, the newest first, as many as he sees without a long way down.
 export function TalksPage({ talks }: { talks?: Talks }) {
   const { say, wide } = useScreen();
   const said = useSaid(talks?.agents);
-  const entries = (rows: Talk[]) => rows.map(row => <TalkRow key={row.id} talk={said(row)} />);
+  const entries = (rows: Talk[]) => rows.map(row => <TalkRow key={row.id} full talk={said(row)} />);
   const few = wide ? 8 : 7;
   const side = wide ? 28 : 20;
   const shown = (children: ReactNode) => (

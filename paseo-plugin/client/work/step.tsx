@@ -1,6 +1,6 @@
 import { AskBlock, useAsked } from './waiting-list.tsx';
 import { PopView, besideOf } from './frame.tsx';
-import { isOver, nameOf, type Found } from './model.ts';
+import { isOver, nameOf, shownState, type Found } from './model.ts';
 import { HeldBy, NowPart, Took, WhyPart, useFlow } from './page-parts.tsx';
 import { useScreen } from './parts.tsx';
 import { stepAsPop } from './purpose.tsx';
@@ -14,16 +14,15 @@ export const reportOf = ({ detail, percent }: Found['step']) =>
 
 // All that is known of one step of a piece of work.
 export function StepView({ found }: { found: Found }) {
-  const { open, phone, say, work } = useScreen();
+  const { open, phone, say } = useScreen();
   const { step, at } = found;
   const { row } = at;
-  const { asks } = useAsked();
+  const waits = useAsked().rowsOf([step]);
   const stands = useStepStands()(row.board, step);
   const flow = useFlow();
   const unit = 'steps' in row ? ({ kind: 'purpose', id: at.id, row, state: step.state } as const) : undefined;
   if (!unit) return null;
   const name = nameOf(row);
-  const waits = work.boards.questions.filter(({ key }) => step.questions.includes(key) && asks.has(key));
   const index = unit.row.steps.findIndex(({ id }) => id === step.id);
   const over = isOver(step.state);
   return (
@@ -49,7 +48,7 @@ export function StepView({ found }: { found: Found }) {
     >
       <NowPart
         stands={stands}
-        sign={signOf(step.state, 14)}
+        sign={signOf(shownState(step), 14)}
         done={step.state === 'done'}
         more={[reportOf(step), flow(step)]}
       />

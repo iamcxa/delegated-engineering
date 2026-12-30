@@ -31,13 +31,11 @@ export function placeOf(work: Work, whose: Whose | undefined, off: boolean, open
   return { kind: 'all', missing: whose?.kind === 'none' && !off, back: mine };
 }
 
-// Whether a question belongs to what the panel shows.
+// Whether a question belongs to what the panel shows: that of an agent by who asked it, that of a piece of work by what it
+// is about.
 export function belongsTo(place: Place): (question: Question) => boolean {
   if (place.kind === 'all') return () => true;
-  if (place.kind === 'mine') {
-    const { id, hung } = place.whose;
-    return row => row.by === id || hung.has(row.key);
-  }
+  if (place.kind === 'mine') return row => row.by === place.whose.id;
   const { unit } = place;
   const hung = new Set(stepsIn(unit).flatMap(step => step.questions));
   const own = unit.kind === 'purpose' && unit.row.own_board;

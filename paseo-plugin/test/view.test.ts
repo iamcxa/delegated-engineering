@@ -13,7 +13,7 @@ import {
   piecesOf,
   placeOf,
 } from '../client/work/view.ts';
-import { clock, everyUnit, lastDoing, overWord, whenOf, whoOf } from '../client/work/model.ts';
+import { clock, everyUnit, lastDoing, overWord, signersOf, whenOf, whoOf } from '../client/work/model.ts';
 import { inOrder, whoseOf } from '../client/work/whose.ts';
 import type { Maker, Question, Step, Work } from '../shared/work.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf } from './work-harness.ts';
@@ -70,7 +70,7 @@ test('the filter names the agent, or the work when only a label or finished work
   assert.equal(named(workOf({ ...boards, people }), stranger).note, 'filterAbove');
 });
 
-test('every waiting question is shown or counted with the others, also one another agent hung on this work', () => {
+test('with one agent in view a question stands with who asked it, and with one piece of work with that work', () => {
   const people = { [agent]: { name: null, seat: null }, [stranger]: { name: null, seat: null } };
   const questions = [
     wait('Q1', { by: stranger }),
@@ -85,12 +85,9 @@ test('every waiting question is shown or counted with the others, also one anoth
   const others = questions.filter(row => !belongsTo(place)(row));
   assert.deepEqual(
     [inOrder(work, mine).map(row => row.id), others.map(row => row.id)],
-    [
-      ['Q1', 'Q2'],
-      ['Q3', 'Q4', 'Q5'],
-    ],
+    [['Q2'], ['Q1', 'Q3', 'Q4', 'Q5']],
   );
-  const asks = new Set(mine.map(row => row.key));
+  const asks = new Set(questions.map(row => row.key));
   assert.deepEqual(
     piecesOf(work, place, { asks }).map(({ unit, state }) => [unit.id, state]),
     [
@@ -147,11 +144,18 @@ test('every piece of work stands in one group of the bar, what is his first, and
     purposeOf('paused', [signed('paused', 'T01')], last(0)),
     purposeOf('left', [signed('todo', 'T01')], { last: at(0) }),
     purposeOf('closed', [signed('unfinished', 'T01')], { ...last(2), finished: at(day * 4 + 2) }),
+    purposeOf('all dropped', [signed('skipped', 'T01', { ended: at(day * 4 + 1) })], last(1)),
+    purposeOf(
+      'rest dropped',
+      [signed('done', 'T01', { ended: at(day) }), signed('skipped', 'T02', { ended: at(day * 4 + 1) })],
+      last(1),
+    ),
   ];
   const tickets = [
     done('today', day * 4 + 1),
     done('before', day * 2),
     loneOf('dropped', 'skipped', { ended: at(day * 4) }),
+    done('a year ago', day * 4 + 1 - 365 * day),
   ];
   const work = workOf({ purposes, tickets }, { at: at(day * 4 + 5) });
   const asked = { asks: new Set(['shed#Q1', 'shed#Q2']), gone: new Set(['shed#Q2']) };
@@ -311,4 +315,22 @@ test('an agent’s page tells what its own steps did and what it signed itself, 
     [activity.map(({ id }) => id), ['mine', 'its']],
     'its one piece of work is shown whole',
   );
+});
+
+test('a piece of work is held by who is at the step it is at, and by nobody where two are or it is over', () => {
+  const by = (state: Step['state'], who: string | null, minute: number, more = {}) =>
+    stepOf(state, { id: `T${minute}`, by: who, updated: at(minute), ...more });
+  const past = [by('done', agent, 1), by('done', agent, 2)];
+  const of = (...steps: Step[]) => {
+    const { holds, signers } = signersOf(purposeOf('shed', steps));
+    return [holds, signers];
+  };
+  assert.deepEqual(of(...past, by('working', worker, 3)), [worker, [worker, agent]]);
+  assert.deepEqual(of(...past, by('working', worker, 3), by('stuck', agent, 4)), [undefined, [agent, worker]]);
+  assert.deepEqual(of(...past, by('working', null, 3)), [undefined, [agent]]);
+  assert.deepEqual(of(...past, by('todo', worker, 3), by('todo', stranger, 4)), [worker, [stranger, worker, agent]]);
+  const needs = { needs: { what: null, since: at(0) } };
+  assert.deepEqual(of(...past, by('todo', stranger, 3), by('queued', worker, 4, needs))[0], worker);
+  assert.deepEqual(of(...past), [undefined, [agent]]);
+  assert.deepEqual(of(), [undefined, []]);
 });
