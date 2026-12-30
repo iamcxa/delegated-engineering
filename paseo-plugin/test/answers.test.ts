@@ -559,6 +559,7 @@ function paseoWith(state: object | null, breaks = false) {
     agents: {
       ref: (id: string) => ({
         workspaceId: workspace,
+        current: () => ({ provider: 'codex' }),
         ...state,
         refresh: async () => state !== null,
         send: async (...message: unknown[]) => {
@@ -572,6 +573,15 @@ function paseoWith(state: object | null, breaks = false) {
     sendAnswer(paseo, async () => question({ by: agent }))(target, given, had);
   return { paseo, send, sent };
 }
+
+test('an answer joins a turn only for a provider known to take a steer', async () => {
+  for (const provider of ['other', null, 'claude', 'codex']) {
+    const { send, sent } = paseoWith({ status: 'running', current: () => provider && { provider } });
+    assert.equal(await send(answer), 'asker');
+    const mode = provider === 'claude' || provider === 'codex' ? 'steer' : 'queue';
+    assert.deepEqual(sent[0][2], { activeTurnBehavior: mode }, String(provider));
+  }
+});
 
 test('the asker gets the answer in the form Progress uses, with his words untouched', async () => {
   const { send, sent } = paseoWith({});

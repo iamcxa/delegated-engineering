@@ -64,7 +64,12 @@ async function pluginAt(t: TestContext, gate?: Promise<void>) {
     await slow.gate;
     return true;
   };
-  const ref = () => ({ workspaceId: workspace, refresh, send: async () => sent++ });
+  const ref = () => ({
+    workspaceId: workspace,
+    refresh,
+    current: () => ({ provider: 'codex' }),
+    send: async () => sent++,
+  });
   const call = async (rpc: unknown, input: object) => handlers.get(rpc)?.(input, { paseo: { agents: { ref } } });
   const said = 'As dark as you can';
   const pressed = { workspaceId: workspace, key: row.key, asked: row.asked, to: null };

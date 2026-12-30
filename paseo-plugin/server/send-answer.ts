@@ -29,12 +29,13 @@ export const handOverText = ({ id, title, folder, workspace }: AnswerTarget, { s
   ].join('\n\n');
 
 type Agent = ReturnType<Paseo['agents']['ref']>;
-// Without a word on it Paseo interrupts a running turn. A steer joins it, but would drop a permission it waits for.
+// A steer can replace a turn on other providers or drop a pending permission. Use the last refreshed snapshot.
 // `asker`: it is the one that asked, whoever he named. `stops`: its turn ends here, and it goes on from these words.
 export async function tell(agent: Agent, text: string, asker = false, stops = false) {
-  const joins = agent.pendingPermissions?.length ? 'queue' : 'steer';
+  const provider = agent.current()?.provider;
+  const joins = (provider === 'claude' || provider === 'codex') && !agent.pendingPermissions?.length;
   try {
-    await agent.send(text, { activeTurnBehavior: stops ? 'interrupt' : joins });
+    await agent.send(text, { activeTurnBehavior: stops ? 'interrupt' : joins ? 'steer' : 'queue' });
   } catch (cause) {
     throw new Unsure(asker, cause);
   }

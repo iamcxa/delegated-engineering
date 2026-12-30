@@ -33,6 +33,7 @@ async function storeAt(t: TestContext) {
     ...{ there: true, workspaceId: workspace, still: { by: agent }, people: everyone },
   };
   const got: string[] = [];
+  const behavior: string[] = [];
   const paseo = {
     agents: {
       ref: (id: string) => ({
@@ -41,7 +42,12 @@ async function storeAt(t: TestContext) {
           return now.there;
         },
         workspaceId: now.workspaceId,
-        send: async (text: string) => void got.push(`${id === agent ? 'its agent' : id}: ${text}`),
+        status: 'running',
+        current: () => ({ provider: 'other' }),
+        send: async (text: string, { activeTurnBehavior }: { activeTurnBehavior: string }) => {
+          got.push(`${id === agent ? 'its agent' : id}: ${text}`);
+          behavior.push(activeTurnBehavior);
+        },
       }),
     },
   } as unknown as Paseo;
@@ -55,8 +61,15 @@ async function storeAt(t: TestContext) {
     t.mock.timers.tick(holdFor + 1);
     for (let turn = 0; turn < 20; turn++) await Promise.resolve();
   };
-  return { got, later, now, open, path };
+  return { got, behavior, later, now, open, path };
 }
+
+test('Ask me waits for the turn to end on another provider', async t => {
+  const { behavior, later, open } = await storeAt(t);
+  await open().give(target, { said, to: agent });
+  await later();
+  assert.deepEqual(behavior, ['queue']);
+});
 
 test('he can take it back for five seconds; then the sentence goes out once, also when he presses again after a restart', async t => {
   const { got, later, open, path } = await storeAt(t);

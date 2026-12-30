@@ -28,7 +28,11 @@ async function storeAt(t: TestContext, work: Work, left: string[] = [], moved: s
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse(at(60)) });
   const got: [string, string, string][] = [];
   // `meanwhile`: what happens while an agent is looked up, once.
-  const now: { work: Work; people: Work['boards']['people']; meanwhile?: () => void } = { work, people: everyone };
+  const now: { work: Work; people: Work['boards']['people']; meanwhile?: () => void; provider: string } = {
+    work,
+    people: everyone,
+    provider: 'codex',
+  };
   const paseo = {
     agents: {
       ref: (id: string) => ({
@@ -37,6 +41,8 @@ async function storeAt(t: TestContext, work: Work, left: string[] = [], moved: s
           now.meanwhile = undefined;
           return !left.includes(id);
         },
+        status: 'running',
+        current: () => ({ provider: now.provider }),
         workspaceId: moved.includes(id) ? 'another' : workspace,
         send: async (text: string, { activeTurnBehavior }: { activeTurnBehavior: string }) =>
           void got.push([id === agent ? 'one' : 'two', activeTurnBehavior, text]),
@@ -96,6 +102,23 @@ test('nothing happens for five seconds, and one agent alone is stopped: the one 
   assert.deepEqual(away(), [one?.key]);
   assert.deepEqual([got.at(-1)?.[1], got.at(-1)?.[2].includes('Go on with it')], ['steer', true]);
   assert.deepEqual(store.all('/another').rows, []);
+});
+
+test('taking work away on another provider queues the notice unless the turn should stop', async t => {
+  const work = workOf({ tickets: [roof, gate, door] });
+  const { now, got, act, later } = await storeAt(t, work);
+  now.provider = 'other';
+  await act(aboutPiece(work, pieceThing(`${board}#T02`)), 'away');
+  await later();
+  await act(aboutPiece(work, pieceThing(`${board}#T01`)), 'away');
+  await later();
+  assert.deepEqual(
+    got.map(([who, how]) => [who, how]),
+    [
+      ['two', 'queue'],
+      ['one', 'interrupt'],
+    ],
+  );
 });
 
 test('an agent has a piece of work for itself only while nothing else of its is open', () => {

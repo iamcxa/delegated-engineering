@@ -42,6 +42,7 @@ function paseoWith(status: string | null) {
       ref: (id: string) => ({
         status,
         archivedAt: null,
+        current: () => ({ provider: 'claude' }),
         refresh: async () => status !== null,
         send: async (...message: unknown[]) => void sent.push([id, ...message]),
       }),
