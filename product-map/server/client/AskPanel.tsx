@@ -4,9 +4,8 @@ import DOMPurify from 'dompurify'
 import { post } from './looking'
 import { htmlOf } from './markdown'
 import { MapButton, MapIcon, MapPanel, MapPanelHeader, MapTextArea, useMapLocale, useMapT } from './ProductMapUI'
-import { countOf, firstOpen, isNew, lastOf, marksOf, stands, talksAt, talksOf, type Agent, type Talk } from './talks'
+import { countOf, firstOpen, isNew, lastOf, marksOf, stands, talksAt, talksOf, waitsHere, type Agent, type Question, type Talk } from './talks'
 import type { LabelKey } from '../../lib/product-map-labels.mjs'
-import type { Question } from '../../lib/questions.mjs'
 
 // What a question is about: what is selected (`key`, empty for the whole screen) on which board. `cards`: where its questions stand, the card of the open board when nothing is selected. `chosen`: all the cards selected, however many of them the look has room for.
 export type About = { board: string; key: string; cards: string[]; chosen: string[]; what: string; kind: string; name: string; where: string; rows: { name: string; says?: ReactNode }[] }
@@ -71,10 +70,10 @@ export function useAsking(about: () => About, look: () => unknown, map?: string)
  const pick = (id?: string) => change(draft => ({ ...draft, talk: { at: at(here.cards), id } }))
  // It stays open when a new answer comes to another one.
  useEffect(() => { if (open && !picked && current) pick(current.id) })
- const fresh = open && current ? current.all.flatMap(({ id, settled, answer, opened }) => answer !== null && !opened ? [{ id, settled }] : []) : []
+ const fresh = open && current ? current.all.flatMap(({ id, version, answer, opened }) => answer !== null && !opened ? [{ id, version }] : []) : []
  useEffect(() => {
   if (!fresh.length) return
-  setQuestions(all => all.map(one => fresh.some(({ id, settled }) => id === one.id && settled === one.settled) ? { ...one, opened: true } : one))
+  setQuestions(all => all.map(one => fresh.some(({ id, version }) => id === one.id && version === one.version) ? { ...one, opened: true } : one))
   void post('opened', { opened: fresh }, { map }).catch(() => {})
  }, [JSON.stringify(fresh)])
  const marks = useMemo(() => marksOf(talks, open ? current?.id : undefined), [talks, open, current?.id])
@@ -240,7 +239,7 @@ function AskedTalk({ talk, asking }: { talk: Talk; asking: Asking }) {
  }
  return <div className="ask-talk" data-testid="product-map.ask-talk">
   <button type="button" className="ask-row" aria-expanded={isOpen} onClick={() => pick(isOpen ? undefined : talk.id)}>
-   <span><b>{first.said}</b><small>{mt('ask.you', { at: when(first.asked) })}{!isOpen && <> · {isNew(talk) ? <strong>{mt('ask.mark.new')}</strong> : mt(last.answer === null ? 'ask.mark.none' : 'ask.answered')}</>}</small></span><MapIcon name="chevron" />
+   <span><b>{first.said}</b><small>{mt('ask.you', { at: when(first.asked) })}{!isOpen && <> · {isNew(talk) ? <strong>{mt('ask.mark.new')}</strong> : mt(waitsHere(talk) ? 'ask.mark.none' : 'ask.answered')}</>}</small></span><MapIcon name="chevron" />
   </button>
   {isOpen && <div className="ask-thread">
    {talk.all.map((one, n) => <div key={one.id} className={n ? 'ask-next' : undefined}>{n > 0 && <><b>{one.said}</b><small>{mt('ask.you', { at: when(one.asked) })}</small></>}{became(one)}</div>)}

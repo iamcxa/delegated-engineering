@@ -2070,9 +2070,11 @@ writeFileSync(${JSON.stringify(said)}, JSON.stringify({ ...now, sent: { id, flag
   assert.equal((await ask('near', 'And then?', second.id)).question, kept().at(-1).id)
   assert.deepEqual([kept().at(-1).before, sent().words.includes('\n> And these?\n'), sent().words.includes('\n> - it waits'), sent().words.includes('\u202e')], [second.id, true, true, false])
   // The page had read an answer when another one took its place: that one he has not seen.
-  const seen = ({ id, settled }) => ({ id, settled }), long = `${'So. '.repeat(24_000)}\nBut not on Sundays.`
+  const shown = async () => (await reads('questions')).questions, seen = (await shown())[1], long = `${'So. '.repeat(24_000)}\nBut not on Sundays.`
   assert.equal(spawnSync(process.execPath, [script, '--map', svc.mapFile, 'answer', '--question', second.id, '--replace'], { input: long, env: { ...process.env, HOME: join(dir, 'home') } }).status, 0)
-  await reads('opened', { opened: [seen(second)] })
+  // It came in the same millisecond.
+  await atHome(() => changeQuestions(svc.mapFile, (all) => { all[1].settled = second.settled }))
+  await reads('opened', { opened: [seen] })
   assert.deepEqual([kept()[1].answer, kept()[1].opened], [long, false])
   // Long as it is, all of it goes along. More is selected than the page has room to name: the question is about all of it.
   await ask('near', 'And both?', second.id, ['s1', 's2'])
@@ -2085,8 +2087,8 @@ writeFileSync(${JSON.stringify(said)}, JSON.stringify({ ...now, sent: { id, flag
     assert.deepEqual([sent(), kept()], [undefined, stored])
   }
   await atHome(() => changeQuestions(svc.mapFile, (all) => { all.pop() }))
-  await reads('opened', { opened: [seen(kept()[1]), key] })
-  assert.deepEqual((await reads('questions')).questions, kept())
+  await reads('opened', { opened: [(await shown())[1], key] })
+  assert.deepEqual((await shown()).map(({ version, ...one }) => one), kept())
   assert.deepEqual(kept().map(({ opened }) => opened), [false, true, false, false])
   assert.deepEqual(await reads('asked-agents', { agents: ['near', 'far'] }), { near: { name: 'Main', busy: true, link: 'paseo://h/srv_x/agent/near' } })
   paseoSays({ agents: [far] })

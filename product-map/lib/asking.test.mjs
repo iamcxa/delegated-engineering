@@ -29,7 +29,7 @@ async function openBox() {
     if (url.endsWith('/asks')) return Response.json({ id: 'main', name: 'Main' })
     if (url.endsWith('/questions')) return Response.json({ questions: box.kept })
     if (url.endsWith('/asked-agents')) return Response.json({})
-    if (url.endsWith('/opened')) { for (const { id, settled } of JSON.parse(body).opened) box.opened.push(settled === box.kept.find((one) => one.id === id).settled ? id : `another answer to ${id}`); return Response.json({}) }
+    if (url.endsWith('/opened')) { for (const { id, version } of JSON.parse(body).opened) box.opened.push(version === box.kept.find((one) => one.id === id).version ? id : `another answer to ${id}`); return Response.json({}) }
     box.sent.push({ ...JSON.parse(body), map: headers['x-blueprint-map'], keepalive })
     return await box.answers.shift() ?? Response.json({ id: 'main', name: 'Main' })
   }
@@ -193,7 +193,7 @@ test('only a known refusal is headed as not sent', async () => {
 
 const minute = (n) => `2026-01-02T03:0${n}:00.000Z`
 const asked = (id, n, more) => ({ id, agent: 'main', asked: minute(n), sent: minute(n), settled: null, said: id, answer: null, state: 'asking', via: 'board', about: 'A', before: null, error: null, cards: ['a'], board: 'one', opened: false, ...more })
-const answered = (id, n, more) => asked(id, n, { settled: minute(n), answer: 'Yes', state: 'answered', opened: true, ...more })
+const answered = (id, n, more) => asked(id, n, { settled: minute(n), answer: 'Yes', state: 'answered', opened: true, version: id, ...more })
 
 test('a card says that a new answer came until the person has it open, and an answer to what is open is never new', async () => {
   const box = await openBox(), says = () => Object.fromEntries(Object.entries(box.now.marks).map(([card, { says, n }]) => [card, `${says} ${n}`]))
@@ -222,6 +222,34 @@ test('a card says that a new answer came until the person has it open, and an an
   box.kept[4] = answered('last', 5, { opened: false })
   await box.pass(5000)
   assert.deepEqual([box.opened.at(-1), box.drawnMarks.length > 0, box.drawnMarks.some(({ a }) => a.says === 'new')], ['last', true, false])
+})
+
+test('a card counts and marks only what was asked about it, also when a talk goes on about another card', async () => {
+  const box = await openBox(), both = { ...first, key: 'a,b', cards: ['a', 'b'], chosen: ['a', 'b'] }, count = () => box.drawn().match(/<h3>\D*(\d+)/)[1]
+  await box.act(() => box.now.close())
+  box.kept = [answered('both', 1, { cards: ['a', 'b'] }), asked('only a', 2, { before: 'both' })]
+  await box.pass(5000)
+  assert.deepEqual(box.now.marks, { a: { says: 'none', n: 2 }, b: { says: 'had', n: 1 } })
+  box.kept[1] = answered('only a', 2, { before: 'both', opened: false })
+  await box.pass(5000)
+  assert.deepEqual(box.now.marks, { a: { says: 'new', n: 2 }, b: { says: 'had', n: 1 } })
+  const counts = []
+  // Folded: an answer cannot be drawn here.
+  for (const about of [first, other, both]) { await box.select(about); await box.act(() => box.now.pick()); counts.push(count()) }
+  assert.deepEqual(counts, ['2', '1', '1'])
+  // The whole talk stands there, and what he has read of it is new nowhere.
+  await box.select(other)
+  await box.act(() => box.now.show('b'))
+  assert.deepEqual([box.now.current.all.length, box.opened, box.now.marks.a.says], [2, ['only a'], 'had'])
+})
+
+test('an answer that took the place of another in the same millisecond is told as seen by itself', async () => {
+  const box = await openBox()
+  box.kept = [answered('one', 1, { opened: false })]
+  await box.pass(5000)
+  box.kept = [{ ...box.kept[0], answer: 'No', version: 'other words' }]
+  await box.pass(5000)
+  assert.deepEqual([box.now.current.all[0].answer, box.opened], ['No', ['one', 'one']])
 })
 
 test('a question goes on from the one that is open, and another one starts anew', async () => {

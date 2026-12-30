@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { inAgentShell, load, printed, quote, standing, signsShown } from '../cli/blueprint.mjs'
@@ -53,9 +53,12 @@ export async function whoAnswers(file: string) {
  return { id, name, busy: status === 'running', ...linkOf(id, server) }
 }
 
+// An answer that takes the place of another may have come in the same millisecond.
+const versionOf = ({ settled, answer }: Question) => createHash('sha256').update(`${settled}\n${answer}`).digest('hex')
+
 // What was asked on this map.
 export function questionsOf(file: string) {
- try { return { questions: readQuestions(file) } } catch (error) {
+ try { return { questions: readQuestions(file).map(one => one.answer === null ? one : { ...one, version: versionOf(one) }) } } catch (error) {
   console.error('The questions were not read:', error)
   return { why: 'not-read', command: questionsFile(file) }
  }
@@ -72,9 +75,9 @@ export async function askedAgents(file: string, { agents }: { agents?: unknown }
  }))
 }
 
-// `settled` names the answer that he saw: another one may stand in its place by now, and that one he has not seen.
+// `version` names the answer that he saw: another one may stand in its place by now, and that one he has not seen.
 export const openAnswers = (file: string, { opened }: { opened?: unknown }) => changeQuestions(file, all => {
- for (const one of all) if (one.answer !== null && Array.isArray(opened) && opened.some(seen => seen?.id === one.id && seen.settled === one.settled)) one.opened = true
+ for (const one of all) if (one.answer !== null && Array.isArray(opened) && opened.some(seen => seen?.id === one.id && seen.version === versionOf(one))) one.opened = true
 })
 
 const LONGEST = 20_000, NAMED = 5
