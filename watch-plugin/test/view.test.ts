@@ -425,11 +425,11 @@ test('a worker taking over a stuck piece keeps it on the owner page and in the p
     );
     const blocks = blocksOf(place, [], open);
     assert.equal(blocks.count, state === 'stuck' ? 1 : 0);
-    const piece = blocks.pieces[0]?.unit;
+    const blocked = blocks.pieces.map(({ unit }) => ({ id: unit.id, name: unit.row.title }));
     const pill = pillOf(sayIn(true), {
-      blocks: { count: blocks.count, work: piece && { id: piece.id, name: piece.row.title } },
-      questions: { mine: [], others: [] },
       needs: [],
+      questions: { mine: [], others: [] },
+      blocks: { count: blocked.length, work: blocked[0] },
     });
     assert.equal(pill?.to.id, state === 'stuck' ? 'shared#T1' : undefined);
     if (state === 'stuck') assert.equal(blocks.pieces[0].unit.id, doing?.[0].unit.id);

@@ -174,6 +174,7 @@ class Run:
     def __init__(self, event):
         self.title, self.started, self.finished = event.get("title"), event["ts"], None
         self.tickets, self.stuck, self.activity, self.outputs, self.now, self.last = {}, {}, {}, {}, None, event["ts"]
+        self.starter = event.get("by") if event["type"] == "run.start" else None
         self.words = {}  # ticket ID -> the last thing an agent said of it: when, who and what
         self.signers = {}  # every agent that signed an event -> whether one of them was about a step
 
@@ -234,7 +235,6 @@ class Told:
     number was given back in this run."""
 
     def __init__(self):
-        self.starters = set()
         self.runs, self.questions, self.lost, self.closed, self.freed = [], {}, {}, {}, {}
 
     def lose(self, asked, why):
@@ -265,8 +265,6 @@ class Told:
 
     def add(self, event):
         kind, questions = event["type"], self.questions
-        if kind == "run.start" and event.get("by"):
-            self.starters.add(event["by"])
         if kind == "run.start" or not self.runs:
             self.runs.append(Run(event if kind == "run.start" else {**event, "title": None}))
         run = self.runs[-1]
@@ -371,7 +369,7 @@ class Board:
 
     def __init__(self, folder, workspace, told, cards, now):
         self.folder, self.workspace, self.cards, self.now = folder, workspace, cards, now
-        self.starters = told.starters
+        self.starters = {run.starter for run in told.runs if run.starter}
         self.run, self.questions = told.runs[-1], told.questions
         # The one name of a board, in every ID built on it. Two projects can have folders of one name, so it is by the whole folder.
         self.key = "%s:%s" % (board_file("", folder).parent.name, workspace)
