@@ -34,23 +34,23 @@ export class Tellings extends Kept<Target, z.infer<typeof row>> {
       now,
       rows: rows.map(of => ({
         ...{ key: of.key, since: of.asked, said: of.said, at: of.at, due: of.due },
-        ...{ id: idIn(of.key, of), state: of.unsure ? ('unsure' as const) : stateOf(of.state) },
+        ...{ id: idIn(of.key, of), state: of.unsure ? ('unsure' as const) : of.state },
       })),
     };
   }
 }
-// The step moved on before it went out, so nobody has to ask any more.
-const stateOf = (state: z.infer<typeof given>['state']) => (state === 'closed' ? 'gone' : state);
 
-// Sends the sentence to the agent that has the step now, and only while the board still says that it needs him.
+// Sends the sentence to the agent that had the step when he pressed (`to`), and only while the board still says that it
+// needs him. `closed`: another agent has the step now, and he decides anew whether that one is to ask.
 export const sendTelling =
   (paseo: Paseo, stillOf: (target: Target) => Promise<{ by: string | null } | undefined>): Deliver<Target> =>
-  async (target, { said }) => {
+  async (target, { said, to }) => {
+    const agent = await reached(paseo, to, workspaceOf(target.key));
+    // As the last thing before it goes out: the step may have moved on while the agent was looked up.
     const found = await stillOf(target);
-    if (!found) return 'closed';
-    const agent = await reached(paseo, found.by, workspaceOf(target.key));
+    if (!found) return 'gone';
+    if (found.by !== to) return 'closed';
     if (!agent) return 'gone';
-    if (!(await stillOf(target))) return 'closed';
     await tell(agent, said);
     return 'sent';
   };

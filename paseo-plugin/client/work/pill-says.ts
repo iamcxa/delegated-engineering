@@ -5,13 +5,12 @@ type Agent = { id: string; name: string; halt: string };
 // A piece of work: `number` where he knows it by one.
 type Work = { id: string; number?: string; name: string };
 type Asked = { arrival?: string; key: string; id: string; title: string };
-// Everything that may stand on the pill, what belongs to the open agent apart from what is of others. `takes`: what
-// he answered from here and can still take back; of the work that needs him and that nobody asked about, `told`: he just told its agent.
+// What the pill can undo is one particular answer or reminder. The number alone may have been reused.
 export type Waits = {
   agents: { mine: Agent[]; others: Agent[] };
   stuck: { mine: Work[]; others: Work[] };
   questions: { mine: Asked[]; others: Asked[] };
-  takes?: Asked;
+  takes?: { id: string; action: string };
   needs: (Work & { told?: boolean })[];
 };
 export type To = { kind: 'agent' | 'work' | 'question' | 'ask' | 'back'; id: string };
@@ -47,11 +46,18 @@ function questionsIn(say: Say, { questions: { mine, others } }: Waits, led: bool
   if (!others.length) return [say('waiting')];
   return mine.length ? [`${say('waiting')} · ${say('pillOthers', { count: others.length })}`] : [say('otherAgents')];
 }
-// What he answered here can be taken back here alone, so for those seconds that comes before everything.
-function takingBack(say: Say, { id, key }: Asked): Pill {
+// For the five seconds to undo, that action comes before everything.
+function takingBack(say: Say, { id, action }: NonNullable<Waits['takes']>): Pill {
   const does = say('takeBackOne', { id });
   const says = [soon(say)];
-  return { sign: 'back', count: 0, says, does, whole: `${says}${say('comma')}${does}`, to: { kind: 'back', id: key } };
+  return {
+    sign: 'back',
+    count: 0,
+    says,
+    does,
+    whole: `${says}${say('comma')}${does}`,
+    to: { kind: 'back', id: action },
+  };
 }
 // Where nothing is stuck and no question waits.
 function lesser(say: Say, { needs }: Waits): Pill | undefined {

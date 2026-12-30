@@ -49,10 +49,9 @@ export function talksOf(
     const numbers = numbersOf(rows);
     return newest(rows).map(row => ({ ...row, number: numbers[row.id] ?? null }));
   };
-  if (!data.entries) return { why: why ?? 'no reason given', agents, kept: numbered(from) };
-  const entries = numbered([...data.entries.filter(row => !taken.has(row.id)), ...from]).filter(
-    row => !hidden.has(row.id),
-  );
+  const shown = (rows: Talk[]) => numbered(rows).filter(row => !hidden.has(row.id));
+  if (!data.entries) return { why: why ?? 'no reason given', agents, kept: shown(from) };
+  const entries = shown([...data.entries.filter(row => !taken.has(row.id)), ...from]);
   const of = line.find(id => entries.some(row => row.agent === id)) ?? null;
   const all = of && !off ? entries.filter(row => row.agent === of) : entries;
   const wanted = find.trim().toLowerCase();

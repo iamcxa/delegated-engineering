@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { TakenAway, aboutPiece, aboutQuestion, sendAway } from '../server/away.ts';
+import { Resting } from '../server/resting.ts';
 import { talksOf } from '../server/discussion.ts';
 import type { Paseo } from '../server/send-answer.ts';
 import { holdFor } from '../shared/answer.ts';
-import { isAway, isItsOwn, pieceThing, questionThing, type Taken } from '../shared/away.ts';
-import type { Work } from '../shared/work.ts';
+import { isAway, pieceThing, stopsFor, questionThing, type Taken } from '../shared/away.ts';
+import type { Purpose, Work } from '../shared/work.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
 const helper = agent.replaceAll('1', '2');
@@ -24,11 +25,16 @@ async function storeAt(t: TestContext, work: Work, left: string[] = [], moved: s
   t.after(() => rm(folder, { recursive: true, force: true }));
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse(at(60)) });
   const got: [string, string, string][] = [];
-  const now = { work };
+  // `meanwhile`: what happens while an agent is looked up, once.
+  const now: { work: Work; meanwhile?: () => void } = { work };
   const paseo = {
     agents: {
       ref: (id: string) => ({
-        refresh: async () => !left.includes(id),
+        refresh: async () => {
+          now.meanwhile?.();
+          now.meanwhile = undefined;
+          return !left.includes(id);
+        },
         workspaceId: moved.includes(id) ? 'another' : workspace,
         send: async (text: string, { activeTurnBehavior }: { activeTurnBehavior: string }) =>
           void got.push([id === agent ? 'one' : 'two', activeTurnBehavior, text]),
@@ -52,7 +58,7 @@ async function storeAt(t: TestContext, work: Work, left: string[] = [], moved: s
       .all('/project')
       .rows.filter(isAway)
       .map(({ key }) => key);
-  return { store, act, later, away, got, now };
+  return { store, act, later, away, got, now, folder };
 }
 
 test('who is told that a piece of work is taken away is the one at its current step, not the one that did most of it', () => {
@@ -94,9 +100,91 @@ test('an agent has a piece of work for itself only while nothing else of its is 
   const shed = purposeOf('shed', [step('T01', agent), step('T02', helper)], { by: agent });
   const over = purposeOf('barn', [step('T01', agent, 'done')], { by: agent });
   const work = workOf({ purposes: [shed, over], tickets: [gate] });
-  assert.deepEqual([isItsOwn(work, 'shed', agent), isItsOwn(work, 'shed', helper)], [true, false]);
-  assert.equal(isItsOwn(work, 'barn', agent), false);
-  assert.equal(isItsOwn(workOf(), 'shed', agent), false);
+  assert.deepEqual([stopsFor(work, 'shed', agent), stopsFor(work, 'shed', helper)], [false, false], 'two are at it');
+  assert.equal(stopsFor(work, 'barn', agent), false);
+  assert.equal(stopsFor(workOf(), 'shed', agent), false);
+  const alone = [step('T01', helper, 'done'), step('T02', agent)];
+  const barn = purposeOf('barn', [step('T01', helper), step('T02', agent, 'done')], { by: agent });
+  const stops = (...more: Purpose[]) =>
+    stopsFor(workOf({ purposes: [purposeOf('shed', alone, { by: helper }), ...more] }), 'shed', agent);
+  assert.deepEqual([stops(), stops(barn)], [true, false], 'most of another open one is its own too');
+});
+
+test('the agent that is told is the one that has the work right before it goes out, and what else it has counts then', async t => {
+  const own = `${board}#T01`;
+  const mine = { tickets: [roof] };
+  const cases: [string, Parameters<typeof workOf>[0], [string, string][]][] = [
+    [
+      'it went to another',
+      {
+        tickets: [
+          { ...roof, by: helper },
+          { ...gate, by: agent },
+        ],
+      },
+      [['two', 'interrupt']],
+    ],
+    ['it got more work', { tickets: [roof, { ...gate, by: agent }] }, [['one', 'steer']]],
+    ['it is no more', { tickets: [gate] }, []],
+    ['nothing changed', mine, [['one', 'interrupt']]],
+  ];
+  for (const [name, next, told] of cases) {
+    const { act, later, got, now } = await storeAt(t, workOf(mine));
+    now.meanwhile = () => {
+      now.work = workOf(next);
+    };
+    await act(aboutPiece(workOf(mine), pieceThing(own)), 'away');
+    await later();
+    assert.deepEqual(
+      got.map(([who, how]) => [who, how]),
+      told,
+      name,
+    );
+    t.mock.timers.reset();
+  }
+});
+
+test('where no single agent holds the work nobody is stopped, not even who was at it last, and its row says so', async t => {
+  const third = agent.replaceAll('1', '3');
+  const step = (id: string, by: string, state: 'working' | 'done', minute: number) =>
+    stepOf(state, { id, by, updated: at(minute) });
+  const steps = [step('T01', agent, 'working', 1), step('T02', helper, 'working', 2), step('T03', third, 'done', 9)];
+  const work = workOf({ purposes: [purposeOf('shed', steps, { by: third, workspace })] });
+  const { store, act, later, got } = await storeAt(t, work);
+  await act(aboutPiece(work, pieceThing('shed')), 'away');
+  await later();
+  assert.deepEqual(
+    got.map(([who, how]) => [who, how]),
+    [['two', 'steer']],
+    'the newest of those at it is told',
+  );
+  const [row] = store.all('/project').rows;
+  assert.deepEqual([row.state, row.note], ['sent', 'unheld']);
+});
+
+test('a question that has its answer by now is not asked for again when he puts it back', async t => {
+  const answer = { at: at(9), choice: 'A', words: null, by: agent };
+  for (const answered of [
+    { questions: [{ ...asks, waits: false, answer }] },
+    { closed: [asks.key], answered: { [asks.key]: answer } },
+  ]) {
+    const { store, act, later, away, got, now, folder } = await storeAt(t, workOf({ questions: [asks] }));
+    const reminders = new Resting(join(folder, 'resting.json'));
+    const until = Date.now() + 3600000;
+    reminders.put(asks, until);
+    await later();
+    const about = aboutQuestion(now.work, questionThing(asks));
+    await act(about, 'away');
+    await later();
+    now.work = workOf(answered);
+    reminders.settle(now.work.boards);
+    await act(about, 'back');
+    await later();
+    const [row] = store.all('/project').rows;
+    t.mock.timers.setTime(until + 1);
+    assert.deepEqual([away(), got.length, row.note, reminders.all().rows], [[], 1, 'answered', []]);
+    t.mock.timers.reset();
+  }
 });
 
 test('a question he puts back is asked for again with what he had begun to write, also when no board holds it any more', async t => {
@@ -153,4 +241,16 @@ test('a talk that is away leaves the list and its number, and nothing else', () 
   const seen = talksOf(data, asked, { taken: new Set(), from: [], hidden: new Set(['a']) });
   assert.ok(seen.why === null);
   assert.deepEqual([seen.rows.map(({ id }) => id), seen.found, seen.all], [['b'], 1, 1]);
+  const from = entries.map(entry => ({ ...entry }));
+  const unread = talksOf({ ...data, entries: null, why: 'gone' }, asked, {
+    taken: new Set(),
+    from,
+    hidden: new Set(['a']),
+  });
+  assert.ok(unread.why !== null);
+  assert.deepEqual(
+    unread.kept.map(({ id }) => id),
+    ['b'],
+    'also while the record cannot be read',
+  );
 });

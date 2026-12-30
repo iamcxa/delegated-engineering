@@ -2,9 +2,9 @@ import { View } from 'react-native';
 import type { Purpose } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
 import { PopView, besideOf } from './frame.tsx';
-import { isItsOwn, pieceThing, toldOf } from '../../shared/away.ts';
+import { pieceThing, stopsFor, toldOf } from '../../shared/away.ts';
 import { useAwayFoot, useAwayTool } from './away.tsx';
-import { ahead, calledOf, doneAt, isAt, isOver, nameOf, type Unit } from './model.ts';
+import { ahead, calledOf, doneAt, isAt, isOver, nameOf, signersOf, type Unit } from './model.ts';
 import { HolderOf, NowPart, Took, WhyPart, useFlow } from './page-parts.tsx';
 import { Words, useScreen } from './parts.tsx';
 import { NeedPart } from './need.tsx';
@@ -53,7 +53,8 @@ function usePieceAway() {
     const by = toldOf(unit.row);
     const name = calledOf(work, by, say) ?? say('holder');
     const busy = steps.some(step => step.state === 'working');
-    const how = busy ? (by && isItsOwn(work, unit.id, by) ? 'awayStops' : 'awayTold') : 'awayIdle';
+    const told = signersOf(unit.row).holds ? 'awayTold' : 'awaySeveral';
+    const how = busy ? (by && stopsFor(work, unit.id, by) ? 'awayStops' : told) : 'awayIdle';
     const waits = work.boards.tickets.filter(row => row.board === board && row.waits_for_id === unit.row.id);
     return [
       say(how, { name }),

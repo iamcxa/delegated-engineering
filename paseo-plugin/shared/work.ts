@@ -80,6 +80,7 @@ export const purpose = z.object({
 });
 // `finished`: when the run of its board ended.
 export const lone = step.extend({ board: z.string(), root: text, finished: text.default(null), ...served });
+const answer = z.object({ at: time, choice: text, words: text, by: text });
 export const question = z.object({
   key: z.string(),
   board: z.string(),
@@ -106,7 +107,7 @@ export const question = z.object({
     .nullable()
     .default(null),
   earlier: text,
-  answer: z.object({ at: time, choice: text, words: text, by: text }).nullable(),
+  answer: answer.nullable(),
   waits: z.boolean(),
   root: text,
   outcome: text,
@@ -149,9 +150,10 @@ export const work = z.object({
     tickets: z.array(lone),
     questions: z.array(question),
     // Each board that was read, with the time before which no question it was asked can wait any more; and the questions
-    // that its record settles without holding the line that asks them.
+    // that its record settles without holding the line that asks them, with the answer of those that got one.
     runs: z.record(z.string(), time).default({}),
     closed: z.array(z.string()).default([]),
+    answered: z.record(z.string(), answer).default({}),
     // Of the open agents only those that a row of a board names.
     people: z.record(z.string(), person),
     // Whether `agents` was read whole. If not, or if nothing says so, one that is not in it may still be there.

@@ -53,7 +53,7 @@ export function useResting(hostId: string, workspaceId: string) {
     const found = result?.rows.find(other => boxOf(other) === name);
     const ok = !!result && (begin ? found?.until === row.until : found?.until !== row.until);
     setLost(ok ? '' : name);
-    if (ok && begin) setHere(before => [row, ...before.filter(other => boxOf(other) !== name)]);
+    if (ok && begin && found) setHere(before => [found, ...before.filter(other => boxOf(other) !== name)]);
     return ok;
   };
   return {

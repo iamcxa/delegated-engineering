@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
-import { pillOf, type Waits } from '../client/work/pill-says.ts';
+import * as says from '../client/work/pill-says.ts';
 import { sayIn } from '../client/work/words.ts';
+import * as answers from '../shared/answer.ts';
 import { compiled } from './compiled.ts';
+import { at, question, workOf } from './work-harness.ts';
+
+const { pillOf } = says;
+type Waits = says.Waits;
 
 const none: Waits = {
   agents: { mine: [], others: [] },
@@ -54,7 +59,10 @@ test('the pill says what stands first in the pane, how many questions wait, and 
     [{ needs: [T8] }, ['ask', 0, '1 件工作要你，代理還沒問 | 請它問我', 'ask shed#T8']],
     [{ needs: [{ ...T8, told: true }] }, ['back', 0, '5 秒內可以收回 | 收回', 'back shed#T8']],
     [{ needs: [T8, whole] }, ['ask', 0, '2 件工作要你，代理還沒問 | 打開工作 T8', 'work shed#T8']],
-    [{ ...far, agents, takes: asked('Q1')[0], needs: [T8] }, ['back', 0, '5 秒內可以收回 | 收回 Q1', 'back shed#Q1']],
+    [
+      { ...far, agents, takes: { id: 'Q1', action: 'press 2' }, needs: [T8] },
+      ['back', 0, '5 秒內可以收回 | 收回 Q1', 'back press 2'],
+    ],
     [{ ...one, needs: [T8] }, ['count', 1, '等你 | 打開 Q1 來回答', 'question shed#Q1']],
   ];
   for (const [state, expected] of states) assert.deepEqual(says(state), expected);
@@ -121,6 +129,42 @@ test('an agent stands as stopped from when it asked or failed until it goes on, 
   stop();
 });
 
+test('what is heard of an agent while the list is read page by page stays, whatever a page says of it', async t => {
+  const { agentWatch } = (await compiled('stopped.ts', { react: {}, '@getpaseo/plugin/client': {} })) as {
+    agentWatch: () => typeof import('../client/work/stopped.ts').watch;
+  };
+  const watch = agentWatch();
+  let tell: (update: Update) => void = nothing;
+  let second: () => void = nothing;
+  const page = (agents: Agent[], nextCursor: string | null) => ({
+    entries: agents.map(agent => ({ agent })),
+    pageInfo: { hasMore: !!nextCursor, nextCursor },
+  });
+  const asks = { pendingPermissions: [{}] };
+  const list = ({ page: next }: { page?: object }) =>
+    next
+      ? new Promise(resolve => {
+          second = () => resolve(page([agentOf('c', asks), agentOf('d')], null));
+        })
+      : Promise.resolve(page([agentOf('a'), agentOf('b')], '1'));
+  const subscribe = (hear: typeof tell) => {
+    tell = hear;
+    return nothing;
+  };
+  const read = () => new Promise(resolve => setImmediate(resolve));
+  t.after(watch.start({ list, subscribe } as never));
+  await read();
+  tell({ kind: 'upsert', agent: agentOf('a', { ...asks, status: 'idle', updatedAt: '10:01' }) });
+  tell({ kind: 'upsert', agent: agentOf('c', { updatedAt: '10:02' }) });
+  tell({ kind: 'remove', agentId: 'd' });
+  tell({ kind: 'upsert', agent: agentOf('e', { ...asks, updatedAt: '10:03' }) });
+  second();
+  await read();
+  const now = watch.now().map(({ id, since }) => `${id} ${since}`);
+  assert.deepEqual(now, ['a 10:01', 'e 10:03']);
+  assert.deepEqual(['a', 'b', 'c', 'd'].map(watch.isRunning), [false, true, true, false]);
+});
+
 test('how the agents stand is another text when one comes, goes or gets other work, and not when one runs', async () => {
   const { agentWatch } = (await compiled('stopped.ts', { react: {}, '@getpaseo/plugin/client': {} })) as {
     agentWatch: () => typeof import('../client/work/stopped.ts').watch;
@@ -169,4 +213,88 @@ test('Paseo without a place for the pill starts the plugin all the same', async 
   assert.deepEqual(added, ['work-waits']);
   remove();
   assert.deepEqual(added, []);
+});
+
+type Node = { type: unknown; props: { testID?: string; left?: number; onPress?: () => void; children?: unknown } };
+const nodes = (node: unknown): Node[] => {
+  if (Array.isArray(node)) return node.flatMap(nodes);
+  const { type, props } = (node || {}) as Node;
+  if (typeof type === 'function') return [node as Node, ...nodes(type(props))];
+  return props ? [node as Node, ...nodes(props.children)] : [];
+};
+
+test('the pill takes back the answer it counts down, not an older one to a question of the same number', async () => {
+  const given = (minute: number, due: number) => ({ key: 'shed#Q1', asked: at(minute), at: at(minute), due });
+  const [older, newer] = [given(1, 1000), given(9, 4000)];
+  const back: object[] = [];
+  const held = [older, newer];
+  const current = question({ id: 'Q1', key: newer.key, asked: newer.asked });
+  const reminder = { ...current, until: 8000, due: 3000 };
+  const putting = [{ question: current, rest: reminder }];
+  const none = { waits: [], others: [], sent: [], putting };
+  const { pillFor } = (await compiled('pill.tsx', {
+    react: { useRef: () => ({}) },
+    'react/jsx-runtime': jsx,
+    'react-native': {
+      ...{ Platform: {}, View: 'View', Text: 'Text', Pressable: 'Pressable' },
+      useWindowDimensions: () => ({}),
+    },
+    '@getpaseo/plugin/client/ui': { Icon: nothing },
+    '@getpaseo/plugin/client': { useAgent: nothing, useTranslation: () => ({}) },
+    '../../shared/answer.ts': answers,
+    './acts.tsx': { icons: {} },
+    './answering.tsx': {
+      useAnswering: () => ({
+        held,
+        here: [current],
+        resting: {
+          here: [reminder],
+          left: (due: number) => due,
+          end: (...args: unknown[]) => back.push(args),
+        },
+        leftOf: (due: number) => due,
+        takeBack: (row: object) => back.push(row),
+      }),
+    },
+    './calm.ts': { useCalm: () => true },
+    './calling.tsx': { useNew: () => [] },
+    './counting.tsx': { useEnd: () => ({}) },
+    './drain.tsx': { Drain: nothing },
+    './held.tsx': { Held: 'Held' },
+    './needing.tsx': { useNeedIn: nothing, useNeeding: () => ({}) },
+    './parts.tsx': { his: {}, faded: nothing, useScreen: () => ({ colors: {}, say: sayIn(true) }) },
+    './pill-says.ts': says,
+    './pieces.ts': { usePieces: () => ({ his: [], stuck: [] }) },
+    './reading.ts': {
+      holdsWork: () => true,
+      useFilterOff: () => [false],
+      useWork: () => ({ work: workOf(), ask: nothing }),
+    },
+    './stack.tsx': { useStack: () => ({ stack: [] }) },
+    './stopped.ts': { useStopped: () => [] },
+    './stuck.tsx': { useStoppedName: nothing, useStuck: () => ({ agents: [], others: [], pieces: [] }) },
+    './view.ts': { placeOf: nothing },
+    './waiting-list.tsx': { useAsked: () => ({ asks: new Set() }), useRound: () => none },
+    './whose.ts': { lineOf: () => [], whoseOf: nothing },
+    './words.ts': { isChinese: () => true, sayIn },
+  })) as { pillFor: (client: object) => (props: object) => unknown };
+  const render = () => nodes(pillFor({})({ agentId: 'a', host: {}, layout: {}, theme: {}, workspaceId: 'w' }));
+  assert.deepEqual(
+    render().flatMap(({ props }) => props.left ?? []),
+    [4000],
+  );
+  render()
+    .find(({ props }) => props.testID === 'work-pill')
+    ?.props.onPress?.();
+  assert.deepEqual(back, [newer]);
+  held.pop();
+  const later = render();
+  assert.deepEqual(
+    later.flatMap(({ props }) => props.left ?? []),
+    [3000],
+  );
+  later.find(({ props }) => props.testID === 'work-pill')?.props.onPress?.();
+  assert.deepEqual(back, [newer, [current, reminder.until, reminder.due]]);
+  putting[0].rest = { ...reminder, due: 5000 };
+  assert.ok(!render().some(({ props }) => props.testID === 'work-pill'), 'a different press is not his to undo');
 });

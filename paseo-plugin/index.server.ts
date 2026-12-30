@@ -360,7 +360,7 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     if (!project || !found) throw new Error('No such need on the boards');
     const target = { key, asked: since, project: project.root };
     const text = askMeText(found.step.id, found.whole, language);
-    const { refused } = await tellings(context).give(target, { said: text }, () => false, { press });
+    const { refused } = await tellings(context).give(target, { said: text, to: found.step.by }, () => false, { press });
     return { ...(await tellings(context).all()), refused };
   });
   server.handle(needLook, async ({ press }, context) => {

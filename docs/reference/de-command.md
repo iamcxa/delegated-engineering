@@ -2,6 +2,8 @@
 claims:
   - bin/de
   - bin/de_*.py
+  - .code-checks.json
+  - ruff.toml
   - workflow-core/writer
 ---
 
@@ -13,9 +15,9 @@ claims:
 
 ## Dispatch
 
-- No arguments, `--help` or `-h`: prints the usage and the six exit-code lines to stdout, exit 0.
+- No arguments, `--help` or `-h`: prints the usage and exit-code lines to stdout, exit 0.
 - An unknown subcommand: prints `Unknown subcommand. Run de --help.` and the usage to stderr, exit 1.
-- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError` or `subprocess.CalledProcessError` prints `de: <error>` to stderr and exits 2 for `eval run` or when the first argument is `check`, `dispatch`, `merge`, `pages`, `flow` or `setup` (npm missing from `PATH`), and 1 for other subcommands (including `eval check`, `eval score`, `eval show`, `bp`, `progress`, `map` and `blueprint sync`).
+- A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError`, `IndexError` or `subprocess.SubprocessError` prints `de: <error>` to stderr and exits 2 for `eval run` or when the first argument is `check`, `code`, `dispatch`, `merge`, `pages`, `flow` or `setup` (npm missing from `PATH`), and 1 for other subcommands (including `eval check`, `eval score`, `eval show`, `bp`, `progress`, `map` and `blueprint sync`).
 
 Holds:
 - The longest matching prefix wins (`test_longest_matching_prefix_wins`); trailing arguments reach the subcommand (`test_subcommand_receives_trailing_arguments`).
@@ -53,6 +55,31 @@ Holds: path, directory, glob and range behavior (`scripts.test_de_docs`).
 ### `de check tests <base>..<head>`
 
 Checks added or changed assertions in test files for text read from a repository Markdown page, error sentences and printed text, and reports refused file and line locations; page text is identified by its source, not by matching a literal against page contents. It exits 0 when none are refused, 1 when any are refused, and 2 when the range or a file cannot be read. A `# reader: path` or `// reader: path` comment on the assertion line or preceding line names a non-test program that compares the text. The implementation is `bin/de_tests.py` and its tests are `scripts/test_de_tests.py`. A match on text read from a source file is refused as `text` when no program compares it. For a pull request use its branch point with the base branch as `<base>` and check out `<head>`.
+
+### Repository code checks
+
+Run these commands inside a Git repository. They recognize Python, shell, JavaScript and TypeScript by extension and extensionless Python and shell by shebang.
+
+- `de code show [--since <commit>]` reports languages, nonblank lines, growth and over-limit functions by top-level part. Its default baseline is the latest commit older than seven days, or an empty baseline. Part rows give the recorded reason for each excluded folder.
+- The inventory lists faults, complexity, duplication, format, types and unused code by language. Tests and test coverage are outside the inventory. Rows identify the workflow, tool configuration or code-check settings. When the range check provides CI coverage, the row names the parts it leaves out.
+- `missing` means the inventory found no evidence that the check is configured or runs. The suggested tool may already be installed for another check. The inventory looks for Biome, ESLint, XO, Oxlint, Prettier, dprint, TypeScript’s `tsc`, Ruff, Flake8, Pylint, Black, mypy, Pyright, ShellCheck, shfmt, jscpd, Knip and Vulture. The row names the suggested tool, says when setup does not add the check, or says `no tool fits`.
+- The inventory looks at pull-request workflows first. It follows npm, pnpm, yarn and bun package scripts, including direct script commands, `--prefix` and matrix script names. It reads pre-commit hooks and Tox configuration without resolving Tox environment selectors. Make, just and nx targets are outside the scan.
+- A locally configured tool with no matching reachable command is `there, not seen in CI`. Complexity coverage requires an enabled complexity rule or the range check. For Ruff and Biome, format coverage requires a formatter configuration or a command that checks formatting. Ruff and Biome count over-limit functions in part rows.
+- `de code install` creates missing root settings, tool configuration files and a GitHub Actions workflow without overwriting files or installing project packages locally. An existing workflow that runs `de check code` satisfies setup under any filename, including when it quotes the executable path.
+- If CI has no type check and the root package has a `typecheck`, `type-check` or `check:types` script, the generated workflow runs it. The root lock file selects the package manager, with npm as the default. Formatting and cross-file unused-code checks are reported by the inventory.
+- The generated job clones the `next` branch of the Delegated Engineering source repository and fetches the checkers at the configured versions. Commit the generated files and make the `code` job required in the project's merge rules.
+- `de check code <base>..<head>` compares the merge base and head from Git. Each comparison uses one set of tool versions, exclusions and root tool configurations for both snapshots.
+- If the settings file or a root tool configuration changes, the check compares under each commit's set and refuses new findings from either. If the merge base has no settings file, it uses the head's set alone.
+- Ruff (F, E9, B except B904, B905, B023 and B007, and C901 at 15), Biome and ShellCheck run on changed files. Biome refuses errors and all correctness diagnostics and uses DE's fixed limit of 15 for JavaScript and TypeScript cognitive complexity. Files outside the project's Biome `includes` get no Biome fault findings. Complexity and copy checks still apply.
+- jscpd looks for matching block text across the eligible tree at five lines and 50 tokens. The check counts each copied line once per file and follows file renames. A file fails when it gains at least five copied lines, wherever they came from, and at least one pair covers five or more newly copied lines in that file. The report puts the new location first. A refusal can also name an old pair whose block moved within the same file.
+- Moving an old copy to another file, or splitting or joining files that hold copies, is refused when it meets that threshold. To pass, combine the copies into one or use the file’s comment syntax to put `jscpd:ignore-start` before the block and `jscpd:ignore-end` after it, which counts as two marks per block. Replacing an old copy with a new one in the same file passes while the file gains fewer than five copied lines. Copies with changed identifiers go unrecognized.
+- The check permits existing findings and refuses new findings, extra occurrences and increases in over-limit complexity. It matches occurrences within each file before looking across files. Each report includes the location, rule, symbol or message, and old and new count or score.
+- The check counts added ignore marks without refusing them. Reviewers should read those marks and review edits to the workflow, `.code-checks.json` settings (`tools` and `leave`), and root tool settings. A pull request runs its own copy of the workflow file. A folder added to `leave` is skipped in later changes.
+- `.code-checks.json` maps tool names to exact versions under `tools` and paths to reasons under `leave`. The range check reads tool settings only at the repository root. DE uses fixed report and exit settings for the comparison. Ruff does not apply fixes. ShellCheck checks changed scripts and can follow unchanged sources when `.shellcheckrc` sets `external-sources=true`. Of the project’s files it can read only regular files outside `leave` with a supported extension or, without an extension, a recognized shebang, and it reports any other sourced project file as not followed. jscpd runs its copy scan without project baselines or other modes. A local Biome `extends` or Ruff `extend` that refers to another file exits 2, as does a Ruff `required-version` that excludes the version in `.code-checks.json`. A left-out path and its descendants, symlinks, submodules and unsupported languages are outside the check. Formatting, cross-file unused code and standalone type checking are outside the range comparison.
+
+An unreadable configuration, invalid range or unavailable tool produces exit 2. On success, show and install exit 0. The range check exits 0 when there are no new findings and 1 when it refuses. In this repository the required **Learning measure tests** job also requires the code job to pass.
+
+Holds: `python3 -B -m unittest scripts.test_de_code`.
 
 ### `de check title [<title>]`
 
@@ -281,10 +308,10 @@ Reads where the work of one project stands, from its Progress boards, its cards 
 The plain print is an overview for a person: without `--only` it names each purpose and each outcome and counts the questions. Answers, activity and outputs are in `--json` alone, which prints one object:
 
 - `root`, and `at`, the time of the read.
-- `boards`, or `null` with `--only work`: `purposes` with their `steps`, `activity` and `outputs`; `tickets` without recorded steps; `questions` with their `options` and `answer`; by agent ID, `agents`, every open agent, and `people`, those of them that a row of a board names; and `agents_read`, which says whether the list of open agents was read whole. Only then is an agent that is not in `agents` known to be gone. That one is not in `people` says nothing about that. `runs` gives for each board that was read, by its name, the time before which no question asked there can wait any more: when its run began, or ended. `closed` lists the questions that the record answers or takes back while no usable line asks them.
+- `boards`, or `null` with `--only work`: `purposes` with their `steps`, `activity` and `outputs`; `tickets` without recorded steps; `questions` with their `options` and `answer`; by agent ID, `agents`, every open agent, and `people`, those of them that a row of a board names; and `agents_read`, which says whether the list of open agents was read whole. Only then is an agent that is not in `agents` known to be gone. That one is not in `people` says nothing about that. `runs` gives for each board that was read, by its name, the time before which no question asked there can wait any more: when its run began, or ended. `closed` lists the questions that the record answers or takes back while no usable line asks them, and `answered` gives by the same key the answer of each that got one.
 - `outcomes` of the map with their `bets` and `pieces`, and `loose`, unfinished cards that name no map card. Both are `null` with `--only boards`, which skips the cards' history.
 - `names`, from the files `bin/de_fleet_says.py` describes.
-- `failed`, lines of text on what could not be read. A question whose line cannot be used, and that nothing later in the record settles, has a line of its own that begins `<folder>, <workspace>, <Q id>: `.
+- `failed`, lines of text on what could not be read. A question whose line cannot be used, and that nothing later in the record settles, has a line of its own that begins `<folder>, <workspace>, <Q id>: `, when the line still says its ID and an earlier line that could be used told of that workspace. Any other line is counted under its folder alone.
 - `sources`, the paths whose change can change this print, also those where nothing is yet. While the size and the time of each stay the same, only the open agents, the files that a record names and the passing of time can bring another print.
 
 The `state` of a step or a ticket is `done`, `skipped`, `waiting`, `stuck`, `working`, `paused`, `announced`, `queued`, `todo` or `unfinished`. That of an outcome, a bet or a piece is `done`, `untried`, `moving`, `stopped` or `todo`.

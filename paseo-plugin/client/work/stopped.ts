@@ -42,6 +42,8 @@ export function agentWatch() {
   let running = new Set<string>();
   let there: Map<string, string> | undefined;
   const heard = new Set<() => void>();
+  // What each read that is under way was told meanwhile; its pages may be older than that.
+  const reading = new Set<Map<string, Seen | undefined>>();
   const put = (next: Stopped[]) => {
     if (JSON.stringify(next) === JSON.stringify(now)) return;
     now = next;
@@ -61,6 +63,7 @@ export function agentWatch() {
     put(agents.flatMap(stoppedOf));
   };
   const one = (id: string, agent?: Seen) => {
+    for (const told of reading) told.set(id, agent);
     if (agent && isRunning(agent)) running.add(id);
     else running.delete(id);
     if (agent && !agent.archivedAt) there?.set(id, asRead(agent));
@@ -70,14 +73,21 @@ export function agentWatch() {
     put(at < 0 ? [...now, ...row] : [...now.slice(0, at), ...row, ...now.slice(at + 1)]);
   };
   const read = async (agents: Agents) => {
-    const first = await agents.list({ subscribe: {} });
-    const found: Seen[] = first.entries.map(({ agent }) => agent);
-    for (let { pageInfo } = first; pageInfo.hasMore && pageInfo.nextCursor; ) {
-      const next = await agents.list({ page: { limit: 200, cursor: pageInfo.nextCursor } });
-      found.push(...next.entries.map(({ agent }) => agent));
-      pageInfo = next.pageInfo;
+    const told = new Map<string, Seen | undefined>();
+    reading.add(told);
+    try {
+      const first = await agents.list({ subscribe: {} });
+      const found = new Map<string, Seen | undefined>(first.entries.map(({ agent }) => [agent.id, agent]));
+      for (let { pageInfo } = first; pageInfo.hasMore && pageInfo.nextCursor; ) {
+        const next = await agents.list({ page: { limit: 200, cursor: pageInfo.nextCursor } });
+        for (const { agent } of next.entries) found.set(agent.id, agent);
+        pageInfo = next.pageInfo;
+      }
+      for (const [id, agent] of told) found.set(id, agent);
+      all([...found.values()].flatMap(agent => agent ?? []));
+    } finally {
+      reading.delete(told);
     }
-    all(found);
   };
   return {
     now: () => now,

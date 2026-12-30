@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import {
@@ -119,6 +119,34 @@ test('what may have been read too early, and who could not be read, is read agai
   await writeFile(join(dirname(process.env.PASEO_CLI!), 'agents.json'), 'no list');
   await writeBoard(home, root, [start, start]);
   assert.deepEqual([await ran(), await ran()], [1, 1], 'Paseo did not say who is there');
+});
+
+test('a file that cannot be looked at costs no read, and the next one tries again', async t => {
+  const { root } = await projectWithBoard(t, [
+    { type: 'run.start', title: 'Paint the shed' },
+    { type: 'ticket.add', id: 'T1', title: 'Sand it', status: 'done' },
+  ]);
+  const map = join(root, 'docs/plan/.spacedock-state/blueprint/map.json');
+  await mkdir(dirname(map), { recursive: true });
+  await symlink(map, map);
+  let runs = 0;
+  const work = new WorkCommand(async () => {
+    runs += 1;
+    return { de };
+  });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 60_000 });
+  const ran = async (seconds: number) => {
+    t.mock.timers.setTime(Date.now() + seconds * 1000);
+    const before = runs;
+    const found = await work.read(root);
+    assert.equal(found.ok && found.data.boards.purposes.length, 1);
+    return runs - before;
+  };
+  assert.deepEqual([await ran(0), await ran(1)], [2, 2]);
+  await rm(map);
+  assert.deepEqual([await ran(1), await ran(1), await ran(20)], [2, 0, 0], 'as soon as it can be looked at');
+  await symlink(map, map);
+  assert.equal(await ran(20), 1, 'and when it no longer can');
 });
 
 test('of two folders with one name, each step, question and note opens in its own', async t => {
