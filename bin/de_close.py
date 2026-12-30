@@ -18,9 +18,6 @@ Change = NamedTuple("Change", [("path", str), ("edit", str)])
 PracticeFields = NamedTuple("PracticeFields", [("practice", Optional[str]), ("again", None), ("change", None)])
 RepeatedPractice = NamedTuple("RepeatedPractice", [("practice", Optional[str]), ("again", str), ("change", Change)])
 Proposal = NamedTuple("Proposal", [("slug", str), ("path", Path), ("text", str)])
-# Keep the plain tuple representation for callers that print these records.
-for tuple_type in (Change, PracticeFields, RepeatedPractice, Proposal):
-    type.__setattr__(tuple_type, "__repr__", tuple.__repr__)
 
 if TYPE_CHECKING:
     from past_failures import Learn as BaseLearn
