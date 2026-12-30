@@ -69,7 +69,7 @@ Commit only the version he approved, with at most one picture per required state
 - `Situation:` when he looks and what happened last time;
 - essentials in order of need, possible actions, what each press does, whether it can be undone and whether he can answer in his own words;
 - for each wait, who asks, what stops and the label. Distinguish waiting for him from being stuck;
-- states, themes and widths by round, real host frame, product parts, rulings in force and exact permissions from the project row;
+- states, viewers, open menus, themes and widths by round, real host frame, product parts, rulings in force and exact permissions from the project row;
 - facts in one data file;
 - `Not settled:` our proposals, marked as ours.
 
@@ -87,13 +87,13 @@ When he questions the look or motion of a built screen, send only this round, fo
 
 Shared instructions:
 
-> Return a pressable `index.html` for this round and `choices.md` (ten lines maximum). The brief wins. Record unresolved choices in `choices.md`. Start nobody, interview nobody and offer no directions. Write no product or design document except files the chosen skill's commands require. Download, commit, send or add hooks only as expressly approved in the brief.
+> Return a pressable `index.html` for this round and `choices.md` (ten lines maximum). The brief wins. Record unresolved choices in `choices.md`. Show an action as an icon with its word beside it. An icon stands alone only for close, find and zoom, or in a list or row where its word stands once in view, with its name on hover and focus. Start nobody, interview nobody and offer no directions. Write no product or design document except files the chosen skill's commands require. Download, commit, send or add hooks only as expressly approved in the brief.
 
 **Look each round.** Capture each state, theme and width due this round. Give the pictures and relevant brief requirements to one reader who did not draw. Ask four questions (what needs you, what do you press, what moves, what is wrong). Any reader he named looks too. Hold if a required reader is unavailable.
 
 Ask the reader to flag a repeated fact, one state drawn two ways, an irreversible one-press action, a state or theme due this round but missing from the pictures, phone touch targets too small and a broken ruling in force.
 
-Get at most five faults. Return wrong facts and blockers before he sees it. Add missing rules to the brief. Send other faults to the drawer. At most two review rounds, then he looks.
+Get at most five faults. Return wrong facts and blockers before he sees it. Add missing rules to the brief. Send other faults to the drawer. At most two review rounds, then he looks. A fault still open becomes a criterion on the card, for build to meet and verify to check.
 
 **His yes.** He may swap skills and reuse the brief. Record `Drawn with <skill>; rounds <n>; he sent back: <words>`.
 
