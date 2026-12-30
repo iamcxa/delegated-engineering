@@ -38,8 +38,8 @@ type Answering = {
   // The questions he answered from this panel, as they were then, in that order. `see`: he looks at what became of one.
   here: Question[];
   see: (question: Asked) => void;
-  // Whether the agent it went to seems to be at it, or just got it and Paseo has not said.
-  isAtWork: (question: Question) => boolean;
+  // A busy agent can be reading his message or still finishing an earlier turn.
+  isAtWork: (question: Question) => boolean | 'queued' | 'checking';
   // What he just sent, until it is known whether the host has it.
   pressedOf: (question: Asked) => (Given & Pressed) | undefined;
   // His answer never reached the host; it stands again as he left it.
@@ -236,7 +236,7 @@ function useAtWork(hostId: string, given: Given[], leftOf: (due: number) => numb
     refetchInterval: 5000,
   });
   return (box: string, due: number) =>
-    may(due) && !query.isError && (query.data?.[`${box} ${due}`] ?? leftOf(due) > -settling);
+    may(due) && !query.isError && (query.data?.[`${box} ${due}`] ?? (leftOf(due) > -settling && ('checking' as const)));
 }
 
 export function AnsweringProvider({
@@ -354,7 +354,8 @@ export function useReach() {
     if (pressed)
       return { rest: undefined, given: pressed, reach: pressed.unheard ? ('unheard' as const) : ('taking' as const) };
     const given = of(question);
-    return { rest: resting.of(question), given, reach: reachIn(work, question, given, isAtWork(question)) };
+    const activity = isAtWork(question);
+    return { rest: resting.of(question), given, activity, reach: reachIn(work, question, given, !!activity) };
   };
 }
 

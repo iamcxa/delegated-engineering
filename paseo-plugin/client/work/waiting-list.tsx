@@ -2,7 +2,7 @@ import type { Rest } from '../../shared/resting.ts';
 import { RestCount, RestLine } from './later.tsx';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { View } from 'react-native';
-import type { Given } from '../../shared/answer.ts';
+import { boxOf, type Given } from '../../shared/answer.ts';
 import type { Question, Step } from '../../shared/work.ts';
 import { IconSign } from './acts.tsx';
 import { useAnswering, useReach } from './answering.tsx';
@@ -200,14 +200,16 @@ function notedOf(steps: Of[], noted: Map<string, Noted>) {
 function useReachBit() {
   const { say } = useScreen();
   const red = (word: Word): Bit => ({ text: say(word), tone: 'danger' });
+  const asking = { queued: 'agentQueued', checking: 'sent' } as const;
   const plain: Partial<Record<Reach, Word>> = {
     ...{ taking: 'taking', unheard: 'unheard', going: 'going', asking: 'agentReads', held: 'canTakeBack' },
   };
-  return (reach: Reach, given?: Given): Bit => {
+  return ({ reach, given, activity }: ReturnType<ReturnType<typeof useReach>>): Bit => {
     if (given?.state === 'gone') return red('nobodyGot');
     if (reach === 'nobody') return red('sentGone');
     if (given?.unsure) return red('unsureRow');
     if (reach === 'back') return { text: say('stillWaits'), tone: 'his' };
+    if (reach === 'asking' && typeof activity === 'string') return say(asking[activity]);
     const word = plain[reach];
     return word ? say(word) : given && wordsIn(say, given);
   };
@@ -250,28 +252,34 @@ export function useWaitBit() {
   const { draftOf, pickOf, resting } = useAnswering();
   const missed = useMissedBit();
   const over = (question: Question, lost: Bit): Bit[] => {
-    const { given, reach } = reachOf(question);
-    if (!lost && reach === 'received') return [bitOf(reach, given)];
+    const read = reachOf(question);
+    const { given, reach } = read;
+    if (!lost && reach === 'received') return [bitOf(read)];
     const other = !!given?.unsure || (isAnswered(reach) && reach !== 'otherwise');
-    return [lost || (other && bitOf(reach, given)), recordIn(say, question)];
+    return [lost || (other && bitOf(read)), recordIn(say, question)];
   };
-  const later = (question: Question, read: ReturnType<typeof reachOf>) => {
+  const later = (question: Question, read: ReturnType<typeof reachOf>): Bit[] | undefined => {
     const state = standingOf(question, read);
     if (!read.rest || !['open', 'rests', 'putOff'].includes(state)) return;
     const time = dayTime(new Date(read.rest.until).toISOString(), new Date(resting.now).toISOString(), say);
-    return say(state === 'open' ? 'backSince' : 'asksAgain', { time });
+    const when = say(state === 'open' ? 'backSince' : 'asksAgain', { time });
+    const failed = resting.lost;
+    if (state === 'rests' && failed?.word === 'undoRestFailed' && failed.name === boxOf(question))
+      return [when, { text: say(failed.word), tone: 'danger' }];
+    return [when];
   };
   return (question: Question): Bit[] => {
     const read = reachOf(question);
-    const { given, reach } = read;
+    const { reach } = read;
     const lost = missed(question);
     if (!question.waits) return over(question, lost);
-    const when = later(question, read);
-    if (when) return [when, lost];
-    if (lost) return [lost];
     const begun = !!pickOf(question) || !!draftOf(question).trim();
-    if (isAnswered(reach) || (reach === 'back' && !begun)) return [bitOf(reach, given)];
-    return begun ? [{ text: say('halfWritten'), tone: 'his' }] : [];
+    const half: Bit = begun && { text: say('halfWritten'), tone: 'his' };
+    const when = later(question, read);
+    if (when) return [...when, lost, read.rest?.state === 'back' && half];
+    if (lost) return [lost];
+    if (isAnswered(reach) || (reach === 'back' && !begun)) return [bitOf(read)];
+    return half ? [half] : [];
   };
 }
 
@@ -327,7 +335,9 @@ export function WaitingRow({ question, lead }: { question: Question; lead?: bool
 // What waits for him in one piece of work or step, on a ground of its own.
 export function AskBlock({ questions }: { questions: Question[] }) {
   const { colors, say } = useScreen();
+  const reach = useReach();
   if (!questions.length) return null;
+  const lead = questions.find(row => standingOf(row, reach(row)) === 'open');
   return (
     <View
       testID="work-ask"
@@ -338,8 +348,8 @@ export function AskBlock({ questions }: { questions: Question[] }) {
         ...{ paddingHorizontal: 16, paddingVertical: 4 },
       }}
     >
-      {questions.map((question, index) => (
-        <WaitingRow key={question.key} question={question} lead={!index} />
+      {questions.map(question => (
+        <WaitingRow key={question.key} question={question} lead={question === lead} />
       ))}
     </View>
   );

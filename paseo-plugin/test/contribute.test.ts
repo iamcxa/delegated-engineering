@@ -218,16 +218,17 @@ function hooksOn(call: Call) {
       return [held[slot], (to: unknown) => (held[slot] = typeof to === 'function' ? to(held[slot]) : to)];
     },
   };
-  const host: { data?: object; dataUpdatedAt?: number } = {};
-  const setQueryData = (_: unknown, data: object | ((old?: object) => object)) =>
-    Object.assign(host, { data: typeof data === 'function' ? data(host.data) : data, dataUpdatedAt: Date.now() });
+  const cache: Record<string, { data?: object; dataUpdatedAt?: number }> = {};
+  const setQueryData = ([name]: string[], data: object | ((old?: object) => object)) => {
+    cache[name] = { data: typeof data === 'function' ? data(cache[name]?.data) : data, dataUpdatedAt: Date.now() };
+  };
   const modules = {
     react,
     'react/jsx-runtime': jsx,
     '../../shared/answer.ts': answers,
     '@tanstack/react-query': {
       useQueryClient: () => ({ setQueryData, cancelQueries: () => {} }),
-      useQuery: () => host,
+      useQuery: ({ queryKey: [name] }: { queryKey: string[] }) => cache[name] ?? {},
     },
     '@getpaseo/plugin/client': { useRpc: (rpc: unknown) => (input: object) => call(rpc, input) },
   };
@@ -475,3 +476,76 @@ test('a lost reply to a stored reminder leaves its exact undo on the pill for th
   assert.equal(await page().end(row, until, press.due), true);
   assert.equal(page().of(row), undefined);
 });
+
+for (const delayed of [false, true]) {
+  test(`a ${delayed ? 'delayed board read' : 'second look'} for the same refused press leaves a later reminder alone`, async t => {
+    const { call, cleanup, row, slow } = await pluginAt(t);
+    t.after(cleanup);
+    const target = { workspaceId: workspace, key: row.key, asked: row.asked };
+    const until = Date.now() + 3600000;
+    const read = async () => ((await call(reminders.restRead, {})) as reminders.AllRests).rows.map(r => r.until);
+    const look = () => call(lookForAnswer, { ...target, answer: { words: 'Blue' }, press: 'lost', to: null });
+    await call(reminders.restPut, { ...target, until });
+    let release = () => {};
+    if (delayed) slow.gate = new Promise(resolve => (release = resolve));
+    await look();
+    await turns();
+    assert.deepEqual(await read(), []);
+    slow.gate = undefined;
+    await call(reminders.restPut, { ...target, until: until + 5000 });
+    assert.deepEqual(await read(), [until + 5000]);
+    if (delayed) release();
+    else await look();
+    await turns();
+    assert.deepEqual(await read(), [until + 5000]);
+  });
+}
+
+for (const undo of [true, false]) {
+  test(`a failed reminder ${undo ? 'undo' : 'recall'} says what failed at the press and on the page`, async t => {
+    const { call, row, cleanup } = await pluginAt(t);
+    t.after(cleanup);
+    let fail = true;
+    const page = await laterOn(async (rpc, input) => {
+      if (fail && rpc === reminders.restEnd) throw new Error('offline');
+      return call(rpc, input);
+    });
+    const until = Date.now() + 3600000;
+    await page().put(row, until);
+    if (!undo) t.mock.timers.tick(holdFor);
+    const rest = page().of(row);
+    assert.equal(await page().end(row, until, rest?.due), false);
+    assert.equal(page().notice, undo ? 'undoRestFailed' : undefined);
+    const { sayIn } = await import('../client/work/words.ts');
+    for (const chinese of [true, false]) {
+      const want = undo
+        ? chinese
+          ? '沒能收回，這題還放著。'
+          : 'Could not undo. This question is still set aside.'
+        : chinese
+          ? '沒能叫回來，這題還放著。'
+          : 'Could not bring it back. This question is still set aside.';
+      type Node = { props: { children: Node[] | string; line: () => Node } };
+      const { LaterNote, RestCount } = (await compiled('later.tsx', {
+        'react/jsx-runtime': jsx,
+        '../../shared/answer.ts': answers,
+        './model.ts': model,
+        './frame.tsx': { useShow: () => () => {} },
+        './counting.tsx': { Counting: 'Counting', NumberedLine: 'Line' },
+        './rows.tsx': { Small: 'Small' },
+        './parts.tsx': { Words: 'Words', useScreen: () => ({ say: sayIn(chinese), work: workOf() }) },
+        './answering.tsx': { useAnswering: () => ({ resting: page() }) },
+      })) as Record<string, (props: object) => Node>;
+      const props = { question: row, rest };
+      const includes = (node: Node) => JSON.stringify(node).includes(want);
+      assert.ok(includes(LaterNote(props)));
+      if (undo) assert.ok(includes(RestCount(props).props.line()));
+    }
+    t.mock.timers.tick(holdFor);
+    assert.equal(page().notice, undefined);
+    assert.equal(page().lost?.word, undo ? 'undoRestFailed' : 'wakeFailed');
+    fail = false;
+    assert.equal(await page().end(row, until), true);
+    assert.ok(!page().lost);
+  });
+}

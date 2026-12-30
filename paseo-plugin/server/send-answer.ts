@@ -29,13 +29,15 @@ export const handOverText = ({ id, title, folder, workspace }: AnswerTarget, { s
   ].join('\n\n');
 
 type Agent = ReturnType<Paseo['agents']['ref']>;
+function maySteer(agent: Agent) {
+  const provider = agent.current()?.provider;
+  return (provider === 'claude' || provider === 'codex') && !agent.pendingPermissions?.length;
+}
 // A steer can replace a turn on other providers or drop a pending permission. Use the last refreshed snapshot.
 // `asker`: it is the one that asked, whoever he named. `stops`: its turn ends here, and it goes on from these words.
 export async function tell(agent: Agent, text: string, asker = false, stops = false) {
-  const provider = agent.current()?.provider;
-  const joins = (provider === 'claude' || provider === 'codex') && !agent.pendingPermissions?.length;
   try {
-    await agent.send(text, { activeTurnBehavior: stops ? 'interrupt' : joins ? 'steer' : 'queue' });
+    await agent.send(text, { activeTurnBehavior: stops ? 'interrupt' : maySteer(agent) ? 'steer' : 'queue' });
   } catch (cause) {
     throw new Unsure(asker, cause);
   }
@@ -53,7 +55,9 @@ export async function isAtWork(paseo: Paseo, id: string, since: number) {
   if (!(await agent.refresh()) || agent.archivedAt) return false;
   if (Date.now() > since + guessFor) return false;
   if (agent.status !== 'running' || agent.pendingPermissions?.length) return false;
-  return Date.parse(agent.activeTurn?.startedAt ?? '') <= since + settling;
+  const began = Date.parse(agent.activeTurn?.startedAt ?? '');
+  if (began <= since && !maySteer(agent)) return 'queued' as const;
+  return began <= since + settling;
 }
 
 // Paseo would open an archived agent again.

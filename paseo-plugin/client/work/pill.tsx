@@ -174,8 +174,14 @@ function Face({ agentId }: { agentId: string }) {
   const leftOf = useLeft();
   const { mine, others } = waits.questions;
   const fresh = useNew([...mine, ...others].map(({ key, arrival }) => arrival ?? key)).length > 0;
+  const { notice } = useAnswering().resting;
   const pill = pillOf(say, waits);
-  if (!pill) return null;
+  const failure = notice && (
+    <Text accessibilityRole="alert" style={{ ...text, color: colors.statusDanger, maxWidth: width - 32 }}>
+      {say(notice)}
+    </Text>
+  );
+  if (!pill) return failure ?? null;
   const { count, does, says, sign, to, whole } = pill;
   const words = { ...text, color: colors.foreground };
   const left = leftOf(to, needs);
@@ -184,7 +190,7 @@ function Face({ agentId }: { agentId: string }) {
       {does}
     </Text>
   );
-  return (
+  const button = (
     <Pressable
       ref={view => {
         // The whole of it under the pointer, as a browser window shows it.
@@ -240,6 +246,14 @@ function Face({ agentId }: { agentId: string }) {
         </Does>
       )}
     </Pressable>
+  );
+  return failure ? (
+    <View style={{ alignItems: 'flex-start' }}>
+      {failure}
+      {button}
+    </View>
+  ) : (
+    button
   );
 }
 

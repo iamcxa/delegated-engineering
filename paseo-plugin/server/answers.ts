@@ -55,7 +55,7 @@ type File<Row> = Omit<z.infer<ReturnType<typeof fileOf>>, 'given'> & { given: Ro
 export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>> {
   private path: string;
   private deliver: Deliver<Target>;
-  protected onFailure?: (target: Target) => void;
+  protected onFailure?: (target: Aim) => void;
   private row: z.ZodType<Row>;
   private now: () => number;
   private kept?: File<Row>;
@@ -141,6 +141,11 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     if (!row && !this.shut.has(press)) {
       if (wrote) this.step(file => this.restore(file, wrote));
       this.shut.add(press);
+      // A retry or the later board read may come after he has set a new time.
+      if (wrote) {
+        const state = this.last(wrote)?.state;
+        if (state !== 'held' && state !== 'sending') this.onFailure?.(wrote);
+      }
     }
     return { ...(await this.read()), refused: !row || (!!wrote && row.state === 'failed') };
   }
@@ -153,7 +158,6 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     if (last && ['held', 'sending', 'sent'].includes(last.state)) return;
     this.step(file => {
       file.given.push(this.rowOf(target, answer, 'failed', press));
-      this.onFailure?.(target);
     });
   }
 
@@ -301,7 +305,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
 const answer = given.extend({ target: answerTarget });
 export class Answers extends Kept<AnswerTarget> {
   // Sending or failing makes the question leave its rest. Taking the answer back only restores the draft.
-  constructor(path: string, deliver: Deliver, now?: () => number, endRest?: (target: AnswerTarget) => void) {
+  constructor(path: string, deliver: Deliver, now?: () => number, endRest?: (target: Aim) => void) {
     const send: Deliver = (target, row, had) => {
       endRest?.(target);
       return deliver(target, row, had);

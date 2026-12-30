@@ -704,3 +704,27 @@ test('an answer recorded a moment ago closes the question, although the last rea
   await appendFile(join(boards, (await readdir(boards))[0], 'progress.jsonl'), `${JSON.stringify(recorded)}\n`);
   assert.equal(await work.openQuestion(asks), undefined);
 });
+
+test('words queued behind a running turn are distinguished from a steer and from a new turn', async t => {
+  const since = Date.parse(at(5));
+  t.mock.timers.enable({ apis: ['Date'], now: since + settling });
+  const read = (provider: string, began = at(1)) =>
+    isAtWork(
+      paseoWith({
+        status: 'running',
+        current: () => ({ provider }),
+        activeTurn: { startedAt: began },
+      }).paseo,
+      agent,
+      since,
+    );
+  assert.deepEqual(
+    [
+      await read('other'),
+      await read('claude'),
+      await read('codex'),
+      await read('other', new Date(since + 1).toISOString()),
+    ],
+    ['queued', true, true, true],
+  );
+});

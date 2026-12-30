@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
-import { boxOf } from '../../shared/answer.ts';
+import { boxOf, holdFor } from '../../shared/answer.ts';
 import { restEnd, restOf, restPut, restRead, type AllRests, type RestRow } from '../../shared/resting.ts';
 import type { Question } from '../../shared/work.ts';
 import { timed, type Timed } from './answering.tsx';
@@ -22,6 +22,30 @@ export function clockOf(data?: Timed<AllRests>) {
   return { now, left, of, next };
 }
 
+type Failure = { row: RestRow; name: string; word: 'restFailed' | 'undoRestFailed' | 'wakeFailed'; hide: number };
+
+// The pill and the question page share the failure in memory. Only the pill notice expires after five seconds.
+function useFailure(hostId: string, clock: ReturnType<typeof clockOf>) {
+  const client = useQueryClient();
+  const queryKey = ['work-rest-failure', hostId];
+  const { data } = useQuery<Failure | null>({ queryKey, queryFn: skipToken, initialData: null });
+  const active = (failure: Failure) => {
+    const rest = clock.of(failure.row);
+    if (failure.word === 'restFailed') return !rest || rest.state === 'back';
+    return rest?.until === failure.row.until && rest.state !== 'back';
+  };
+  const lost = data && active(data) ? data : undefined;
+  const hide = lost?.word === 'undoRestFailed' && lost.hide > Date.now() ? lost.hide : undefined;
+  const record = (row: RestRow, begin: boolean, ok: boolean) => {
+    const name = boxOf(row);
+    const word = begin ? 'restFailed' : row.due === undefined ? 'wakeFailed' : 'undoRestFailed';
+    client.setQueryData<Failure | null>(queryKey, old =>
+      ok ? (old?.name === name ? null : old) : { name, row, word, hide: Date.now() + holdFor },
+    );
+  };
+  return { lost, hide, record };
+}
+
 export function useResting(hostId: string, workspaceId: string) {
   const read = useRpc(restRead);
   const put = useRpc(restPut);
@@ -32,16 +56,16 @@ export function useResting(hostId: string, workspaceId: string) {
   const query = useQuery({ queryKey, queryFn: ask, retry: false, refetchInterval: 5000 });
   const data = query.isError ? undefined : query.data;
   const clock = clockOf(data);
-  const { next } = clock;
+  const { lost, hide, record } = useFailure(hostId, clock);
   const [, wake] = useState(0);
   const offset = data ? data.now - data.since : 0;
+  const next = Math.min(clock.next, hide === undefined ? Infinity : hide + offset);
   useEffect(() => {
     if (!Number.isFinite(next)) return;
     const timer = setTimeout(() => wake(n => n + 1), Math.min(2_147_483_647, next - offset - Date.now() + 1));
     return () => clearTimeout(timer);
   }, [next, offset]);
   const [here, setHere] = useState<RestRow[]>([]);
-  const [lost, setLost] = useState<{ name: string; begin: boolean }>();
   const change = async (row: RestRow, begin: boolean) => {
     const name = boxOf(row);
     const call = () => (begin ? put({ ...row, workspaceId }) : end(row));
@@ -54,7 +78,7 @@ export function useResting(hostId: string, workspaceId: string) {
     const found = result?.rows.find(other => boxOf(other) === name);
     // A second page may have put it off first. A matching time on re-read recovers our undo after a lost reply.
     const ok = !!result && (begin ? !!found && found.until > result.now : found?.until !== row.until);
-    setLost(ok ? undefined : { name, begin });
+    record(row, begin, ok);
     if (ok && begin && found && (reply || found.until === row.until))
       setHere(before => [found, ...before.filter(other => boxOf(other) !== name)]);
     return ok;
@@ -63,6 +87,8 @@ export function useResting(hostId: string, workspaceId: string) {
     ...clock,
     here,
     lost,
+    notice:
+      hide && lost && here.some(row => boxOf(row) === lost.name && row.due === lost.row.due) ? lost.word : undefined,
     put: ({ key, asked }: Named, until: number) => change({ key, asked, until }, true),
     end: ({ key, asked }: Named, until: number, due?: number) => change({ key, asked, until, due }, false),
   };

@@ -95,6 +95,6 @@ export const draftAnswer = defineRpc({
 export const lookAtWork = defineRpc({
   name: 'work.answer.at-work',
   input: z.object({ sent: z.array(z.object({ agent: z.string(), since: z.number() })) }),
-  output: z.object({ at: z.array(z.boolean()) }),
+  output: z.object({ at: z.array(z.union([z.boolean(), z.literal('queued')])) }),
 });
 export const readAnswers = defineRpc({ name: 'work.answer.read', input: z.object({}), output: kept });

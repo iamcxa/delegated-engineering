@@ -22,7 +22,10 @@ function useTime() {
 export function RestLine({ rows }: { rows: Later[] }) {
   const { colors, phone, open, say } = useScreen();
   const time = useTime()(rows[0].rest.until);
-  const label = say(rows.length > 1 ? 'restMany' : 'restOne', { count: rows.length, time });
+  const { lost } = useAnswering().resting;
+  const failed = lost?.word === 'undoRestFailed' && rows.some(row => boxOf(row.question) === lost.name);
+  const line = say(rows.length > 1 ? 'restMany' : 'restOne', { count: rows.length, time });
+  const label = failed ? `${say(lost.word)} ${line}` : line;
   return (
     <Press
       testID="work-later-line"
@@ -41,7 +44,7 @@ export function RestLine({ rows }: { rows: Later[] }) {
       }}
     >
       <Icon name={icons.later} size={14} color={colors.foregroundMuted} />
-      <Words as="note" tone="muted" style={{ flexShrink: 1 }}>
+      <Words as="note" tone={failed ? 'danger' : 'muted'} style={{ flexShrink: 1 }}>
         {label}
       </Words>
       <Icon name={icons.open} size={14} color={colors.foregroundMuted} />
@@ -55,6 +58,8 @@ export function RestCount({ question, rest: { until, due } }: Later) {
   const show = useShow();
   const time = useTime()(until);
   const { id, title, question: text } = question;
+  const { lost } = resting;
+  const failed = lost?.name === boxOf(question) && lost.word === 'undoRestFailed';
   const press = () => void resting.end(question, until, due);
   return (
     <Counting
@@ -69,6 +74,11 @@ export function RestCount({ question, rest: { until, due } }: Later) {
           lines={popped ? undefined : 3}
           onPress={() => show({ kind: 'question', question })}
         >
+          {failed && (
+            <Words as="note" tone="danger">
+              {say(lost.word)}
+            </Words>
+          )}
           <Small bits={[soon, say('asksAgain', { time }), calledOf(work, question.by, say)]} />
         </NumberedLine>
       )}
@@ -188,9 +198,9 @@ export function LaterNote({ question, rest }: { question: Question; rest?: Rest 
           {say('putAside', { time: time(rest.until) })}
         </Words>
       )}
-      {resting.lost?.name === boxOf(question) && !(resting.lost.begin && rest) && (
+      {resting.lost?.name === boxOf(question) && (resting.lost.word === 'restFailed' ? !rest : !!rest) && (
         <Words as="note" tone="danger">
-          {say(resting.lost.begin ? 'restFailed' : 'notSent')}
+          {say(resting.lost.word)}
         </Words>
       )}
     </>

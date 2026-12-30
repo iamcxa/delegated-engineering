@@ -230,6 +230,8 @@ test('the pill takes back the answer it counts down, not an older one to a quest
   const held = [older, newer];
   const current = question({ id: 'Q1', key: newer.key, asked: newer.asked });
   const reminder = { ...current, until: 8000, due: 3000 };
+  let notice: string | undefined;
+  let chinese = true;
   const putting = [{ question: current, rest: reminder }];
   const none = { waits: [], others: [], sent: [], putting };
   const { pillFor } = (await compiled('pill.tsx', {
@@ -249,6 +251,7 @@ test('the pill takes back the answer it counts down, not an older one to a quest
         here: [current],
         resting: {
           here: [reminder],
+          notice,
           left: (due: number) => due,
           end: (...args: unknown[]) => back.push(args),
         },
@@ -262,7 +265,7 @@ test('the pill takes back the answer it counts down, not an older one to a quest
     './drain.tsx': { Drain: nothing },
     './held.tsx': { Held: 'Held' },
     './needing.tsx': { useNeedIn: nothing, useNeeding: () => ({}) },
-    './parts.tsx': { his: {}, faded: nothing, useScreen: () => ({ colors: {}, say: sayIn(true) }) },
+    './parts.tsx': { his: {}, faded: nothing, useScreen: () => ({ colors: {}, say: sayIn(chinese) }) },
     './pill-says.ts': says,
     './pieces.ts': { usePieces: () => ({ his: [], stuck: [] }) },
     './reading.ts': {
@@ -295,6 +298,16 @@ test('the pill takes back the answer it counts down, not an older one to a quest
   );
   later.find(({ props }) => props.testID === 'work-pill')?.props.onPress?.();
   assert.deepEqual(back, [newer, [current, reminder.until, reminder.due]]);
+  notice = 'undoRestFailed';
+  for (const language of [true, false]) {
+    chinese = language;
+    const want = chinese ? '沒能收回，這題還放著。' : 'Could not undo. This question is still set aside.';
+    assert.ok(render().some(({ props }) => props.children === want));
+  }
+  const latest = putting.pop();
+  assert.ok(render().some(({ props }) => props.children === 'Could not undo. This question is still set aside.'));
+  if (latest) putting.push(latest);
+  notice = undefined;
   putting[0].rest = { ...reminder, due: 5000 };
   assert.ok(!render().some(({ props }) => props.testID === 'work-pill'), 'a different press is not his to undo');
 });

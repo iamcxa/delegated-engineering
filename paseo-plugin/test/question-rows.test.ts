@@ -1,3 +1,4 @@
+import { sayIn } from '../client/work/words.ts';
 import type { Rest } from '../shared/resting.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -34,7 +35,7 @@ const row = question({ id: 'Q41', key: 'shed#Q41' });
 const twin = question({ id: 'Q41', key: 'roof#Q41', board: 'roof', by: other, title: 'Which nail?' });
 const nothing = () => null;
 
-type Stands = { rest?: Rest; reach: reaches.Reach; given?: Given };
+type Stands = { activity?: boolean | 'queued' | 'checking'; rest?: Rest; reach: reaches.Reach; given?: Given };
 type StandsOf = (question: Question) => Stands;
 const everywhere: Place = { kind: 'all', missing: false };
 async function rowsOf(
@@ -53,6 +54,7 @@ async function rowsOf(
   let nth = 0;
   let effects: (() => unknown)[] = [];
   let counting: string[] = [];
+  let undoFailed: Question | undefined;
   let lost = false;
   let picked = '';
   let draft = '';
@@ -90,7 +92,10 @@ async function rowsOf(
       useReach: () => (question: Question) => standsOf(question),
       useOwnWords: () => nothing,
       useAnswering: () => ({
-        resting: { now: Date.parse(at(60)) },
+        resting: {
+          now: Date.parse(at(60)),
+          lost: undoFailed && { name: answers.boxOf(undoFailed), word: 'undoRestFailed' },
+        },
         draftOf: () => draft,
         pickOf: () => picked,
         pick: (_: Question, choice: string) => {
@@ -213,6 +218,9 @@ async function rowsOf(
       draft = words;
       shown('WaitingView', { question });
       return box;
+    },
+    failUndo: (question: Question) => {
+      undoFailed = question;
     },
     lose: (is: boolean) => {
       lost = is;
@@ -898,4 +906,49 @@ test('clearing the letter beside the box keeps his own words, with nothing to se
     assert.equal(plain.label.trim(), words ? 'wordsOwn own' : 'wordsYours');
   }
   assert.ok(!box(row, model.inOwnWords, '').beside);
+});
+
+test('the row says queued in both languages and claims reading only for a known joined turn', async () => {
+  const shown = await rowsOf([row]);
+  const word = (activity: Stands['activity']) => {
+    shown.become({ questions: [row] }, () => ({ reach: 'asking', activity }));
+    return shown('WaitingRow', { question: row });
+  };
+  const queued = word('queued');
+  assert.ok(queued.includes('agentQueued') && !queued.includes('agentReads'));
+  assert.ok(word(true).includes('agentReads'));
+  assert.ok(!word('checking').includes('agentReads'));
+  assert.deepEqual(
+    [sayIn(true)('agentQueued'), sayIn(false)('agentQueued')],
+    ['送出了，代理忙完就會讀到', 'Sent, the agent reads it when it is free'],
+  );
+});
+
+test('on a step or piece only the first waiting question leads, even after a resting one', async () => {
+  const next = question({ key: 'shed#Q52', id: 'Q52' });
+  const shown = await rowsOf([]);
+  shown.become({ questions: [row, next] }, q => ({
+    reach: 'open',
+    rest: q === row ? { state: 'rests', until: Date.parse(at(120)) } : undefined,
+  }));
+  const block = shown('AskBlock', { questions: [row, next] });
+  assert.ok(block.includes('answerOne Q41') && block.includes('first: answerOne Q52'));
+  assert.ok(shown('AskBlock', { questions: [row] }).includes('answerOne Q41'));
+});
+
+test('a returned question shows both its return time and his unfinished draft', async () => {
+  const shown = await rowsOf([row], everywhere, { reach: 'open', rest: { state: 'back', until: Date.parse(at(60)) } });
+  shown.box(row, '', 'blue');
+  const line = shown('WaitingRow', { question: row });
+  assert.ok(line.includes('halfWritten') && line.some(bit => bit.startsWith('backSince')));
+});
+
+test('a failed undo reaching the list after countdown stays beside the right resting question', async () => {
+  const shown = await rowsOf([row, twin], everywhere, {
+    reach: 'open',
+    rest: { state: 'rests', until: Date.parse(at(120)) },
+  });
+  shown.failUndo(row);
+  assert.ok(shown('WaitingRow', { question: row }).includes('undoRestFailed'));
+  assert.ok(!shown('WaitingRow', { question: twin }).includes('undoRestFailed'));
 });

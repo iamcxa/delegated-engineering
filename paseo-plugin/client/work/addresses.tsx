@@ -3,9 +3,9 @@ import { Text } from 'react-native';
 import { openExternalUrl } from '@getpaseo/plugin/client';
 
 // Sentence punctuation belongs to the question. Keep closing brackets that belong to the address itself.
-const candidate = /\bhttps?:\/\/(?![/?#])[^\s<>"'`\\，。！？；：、（）【】「」『』“”‘’]+/gi;
+const candidate = /\bhttps?:\/\/(?![/?#])[^\s<>"'`\\，。！？；：、（）【】「」『』“”‘’《》…～|\p{Script=Han}]+/giu;
 function addressOf(part: string) {
-  let url = part.replace(/[.,!?;:]+$/, '');
+  let url = part.replace(/[.,!?;:*]+$/, '');
   for (const [left, right] of ['()', '[]', '{}']) {
     if (url.endsWith(right) && url.split(right).length > url.split(left).length) url = url.slice(0, -1);
   }

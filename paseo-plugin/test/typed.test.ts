@@ -501,7 +501,12 @@ test('beside what did not arrive stands the answer of another pane to take back,
 });
 
 // Whether the agent he wrote back to counts as being at that, by what Paseo said of it.
-async function atWorkBy(atWork?: boolean, isError = false, useEffect: unknown = () => {}, onRender = () => {}) {
+async function atWorkBy(
+  atWork?: boolean | 'queued',
+  isError = false,
+  useEffect: unknown = () => {},
+  onRender = () => {},
+) {
   const nothing = () => {};
   const row = question();
   const given = sentHere('sent');
@@ -524,17 +529,21 @@ async function atWorkBy(atWork?: boolean, isError = false, useEffect: unknown = 
       useQuery: ({ queryKey: [name] }: { queryKey: [keyof typeof reads] }) => reads[name],
     },
     '@getpaseo/plugin/client': { useRpc: () => nothing },
-  })) as { AnsweringProvider: (props: object) => { props: { value: { isAtWork: (row: Question) => boolean } } } };
+  })) as {
+    AnsweringProvider: (props: object) => {
+      props: { value: { isAtWork: (row: Question) => boolean | 'checking' | 'queued' } };
+    };
+  };
   const { isAtWork } = AnsweringProvider({}).props.value;
   return () => isAtWork(row);
 }
 
 test('what Paseo says of the agent he wrote back to counts at once; the first seconds count only until it has said', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse(at(1)) + 1000 });
-  const said = async (atWork?: boolean, isError?: boolean) => (await atWorkBy(atWork, isError))();
+  const said = async (atWork?: boolean | 'queued', isError?: boolean) => (await atWorkBy(atWork, isError))();
   assert.deepEqual(
-    [await said(), await said(true), await said(false), await said(true, true)],
-    [true, true, false, false],
+    [await said(), await said(true), await said(false), await said(true, true), await said('queued')],
+    ['checking', true, false, false, 'queued'],
   );
   t.mock.timers.tick(shapes.settling);
   assert.equal(await said(), false);

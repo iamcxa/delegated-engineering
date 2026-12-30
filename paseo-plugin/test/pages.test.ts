@@ -215,7 +215,9 @@ test('only web addresses in the question open outside, leaving words and punctua
   assert.equal(withAddresses(plain), plain);
   const first = 'https://example.invalid/paint_(red)?a=1&b=2#swatch';
   const next = 'HTTP://[::1]:8080/';
-  const text = `看「${first}」，還是（${next}）？\nSee (${first}). ${plain}`;
+  const local = 'http://localhost:3000';
+  const path = 'https://example.invalid/a/b';
+  const text = `見 ${path}的第二段，打開 ${local}看看版面。${path}》${path}…${path}～${path}|${path}** 看「${first}」，還是（${next}）？\nSee (${first}). ${plain}`;
   const parts = withAddresses(text);
   assert.ok(Array.isArray(parts));
   const kept = parts.map(part => {
@@ -225,5 +227,5 @@ test('only web addresses in the question open outside, leaving words and punctua
     return part.props.children;
   });
   assert.equal(kept.join(''), text);
-  assert.deepEqual(opened, [first, next, first]);
+  assert.deepEqual(opened, [path, local, path, path, path, path, path, first, next, first]);
 });
