@@ -17,6 +17,7 @@ from de_fleet_boards import check, each, left_out, read_agents, when
 USAGE = "usage: de fleet discussion [--json] [--root <absolute repo path>]"
 FILE = Path("plugin-data/follow-up/context.json")
 # One file for each map, written by product-map/lib/questions.mjs with our own names for the parts.
+# see docs/adr/0032-a-board-question-is-kept-on-this-computer.md
 BOARDS = Path(".local/state/blueprint/questions")
 VERSION, BOARD_VERSION = 2, 1
 STATES = ("asking", "answered", "chat", "failed", "withdrawn")
