@@ -137,19 +137,10 @@ function conflict({ answer: board }: Question, { from }: Answer) {
   if (!board || !from || board.at === from.at) return false;
   return board.choice !== from.choice || (!from.choice && board.words !== from.said);
 }
-function contextFor({ id, title }: AnswerTarget, { from: before }: Answer) {
-  return before
-    ? [
-        'The user changed their answer to Progress question ' + id + '.',
-        'Previous answer: ' +
-          [before.choice, quoted(before.said), before.words && quoted(before.words)].filter(Boolean).join(' '),
-        'Record the replacement on that question. Explain what needs redoing, including if you could not update the record.',
-      ].join('\n')
-    : 'The user asks about Progress question ' +
-        id +
-        ' (' +
-        JSON.stringify(title) +
-        '). Leave it open. This is not an answer.';
+function contextFor({ id }: AnswerTarget, { from }: Answer) {
+  if (!from) return 'Progress ' + id + ': clarify only. Keep open.';
+  const prior = from.choice ?? JSON.stringify(oneLine(from.said));
+  return 'Progress ' + id + ': replace ' + prior + '. Explain rework or recording failure.';
 }
 async function linkedAnswer(
   agent: Agent | undefined,
@@ -166,11 +157,13 @@ async function linkedAnswer(
   const fresh = await openQuestion(target, !!answer.from);
   if (!fresh || fresh.by !== target.agent) return 'closed';
   if (conflict(fresh, answer)) return 'closed';
+  if (!(await agent.refresh()) || !isThere(agent, target.workspace)) return 'gone';
   const text = workPrompt(
     answer.from ? answerText(target.id, answer) : answer.said,
     contextFor(target, answer),
     cmd,
     answer.press,
+    true,
   );
   makeDrop(drop);
   await tell(agent, text, true, false, answer.press);

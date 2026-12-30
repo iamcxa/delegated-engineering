@@ -54,13 +54,23 @@ export function EntryQuiet({
 }
 
 // Who asked, the step it belongs to, and how long ago or when he answered (`when`).
-export function QuestionQuiet({ question, when }: { question: Question; when?: string | false | null }) {
-  const { say, work } = useScreen();
+export function QuestionQuiet({
+  question,
+  when,
+  card,
+}: {
+  card?: boolean;
+  question: Question;
+  when?: string | false | null;
+}) {
+  const { say, work, conversation } = useScreen();
   const { board, by, ticket, ticket_title: title } = question;
   return (
     <Quiet>
       {isGone(work, question) ? (
         <Mild mark="agent" name={say(by ? 'askedGone' : 'askedByNobody')} />
+      ) : card && by === conversation ? (
+        <Mild mark="agent" name={say('askedByName', { name: work.boards.agents[by ?? '']?.name ?? say('anAgent') })} />
       ) : (
         <Who by={by} as="askedByName" gone={say(by ? 'askedGone' : 'askedByNobody')} style={{ maxWidth: 262 }} />
       )}
@@ -90,7 +100,11 @@ export function Asking({ question }: { question: Question }) {
             {withAddresses(part)}
           </Words>
         ) : (
-          part && <Words key={part}>{withAddresses(part)}</Words>
+          part && (
+            <Words as="note" key={part}>
+              {withAddresses(part)}
+            </Words>
+          )
         ),
       )}
     </View>

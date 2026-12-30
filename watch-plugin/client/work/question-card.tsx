@@ -1,21 +1,22 @@
 import { type ReactNode, useState, useLayoutEffect, useSyncExternalStore } from 'react';
 import { View, useWindowDimensions } from 'react-native';
-import { ScrollView } from '@getpaseo/plugin/client/ui';
+import { ScrollView, Icon } from '@getpaseo/plugin/client/ui';
 import { useRpc, useAgent } from '@getpaseo/plugin/client';
-import { spokeAfter, boxOf, currentAnswer, holdFor, type Given, type Prior } from '../../shared/answer.ts';
+import { spokeAfter, boxOf, holdFor, type Given, type Prior } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
-import { IconButton } from './acts.tsx';
+import { IconButton, IconSign } from './acts.tsx';
 import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
 import { Counting } from './counting.tsx';
 import { QuestionQuiet, textOf } from './grounds.tsx';
 import { LaterBox, RestCount } from './later.tsx';
-import { ago, calledOf } from './model.ts';
+import { ago, calledOf, dayTime } from './model.ts';
 import { Words, Press, ScreenProvider, useScreen, his, type Screen } from './parts.tsx';
 import { ChangeButton, QuestionTalk } from './question-talk.tsx';
 import { isListed, isHis, standingOf } from './reach.ts';
 import { watch } from './stopped.ts';
-import { Ask, useSending } from './waiting.tsx';
-import { useRound } from './waiting-list.tsx';
+import { Ask, useSending, useCancelChange } from './waiting.tsx';
+import { Small } from './rows.tsx';
+import { useRound, useWaitBit } from './waiting-list.tsx';
 import { workersOf } from './whose.ts';
 
 // The footer and composer are separate React trees. Only the composer reads the host.
@@ -67,85 +68,177 @@ export function Footer({ agentId }: { agentId: string }) {
 
 const line = { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 } as const;
 type Edit = { question: Question; prior: Prior };
-function Heading({ question, fold }: { question: Question; fold: () => void }) {
-  const { say } = useScreen();
+
+function Heading({ question, fold }: { question: Question; fold?: () => void }) {
+  const { say, colors } = useScreen();
   const read = useReach()(question);
-  const mine = isHis(standingOf(question, read));
-  return (
+  const mine = fold && isHis(standingOf(question, read));
+  const head = (
     <>
-      <Press testID="watch-fold" onPress={fold} style={line}>
-        <Words tone={mine ? 'his' : 'muted'} bold>
-          {question.id}
-        </Words>
-        <Words style={{ flex: 1 }} lines={question.title ? 1 : 3} bold>
-          {question.title ?? question.question}
-        </Words>
-        <Words tone="muted" as="note">
-          {say('foldQuestion')}
-        </Words>
-      </Press>
+      <Words tone={mine ? 'his' : 'muted'} style={{ width: 50 }} as="note" bold>
+        {question.id}
+      </Words>
+      <Words as="title" style={{ flex: 1 }} lines={question.title ? 1 : 3} bold>
+        {question.title ?? question.question}
+      </Words>
+      {fold && (
+        <View style={{ ...line, minHeight: 0 }}>
+          <Icon name="ChevronUp" size={14} color={colors.foregroundMuted} />
+          <Words tone="muted" as="note">
+            {say('foldQuestion')}
+          </Words>
+        </View>
+      )}
     </>
+  );
+  const style = { ...line, gap: 0 };
+  return fold ? (
+    <Press testID="watch-fold" onPress={fold} style={style}>
+      {head}
+    </Press>
+  ) : (
+    <View style={style}>{head}</View>
   );
 }
 function Facts({ question }: { question: Question }) {
-  const { say, work } = useScreen();
+  const { say, work, phone, colors, conversation } = useScreen();
   const file = question.files[0];
+  const name = file?.label ?? file?.path ?? file?.url ?? '';
   const text = textOf(question);
+  const worker = question.by !== conversation && calledOf(work, question.by, say);
   return (
-    <>
+    <View style={{ marginLeft: phone ? 0 : 50, gap: 4 }}>
       {text && question.title && (
-        <Words tone="soft" lines={3}>
+        <Words as="note" tone="soft" lines={3}>
           {text}
         </Words>
       )}
+      <View style={{ marginTop: -8 }}>
+        <QuestionQuiet
+          card
+          question={question}
+          when={question.waits && say('waited', { time: ago(question.asked, work.at, say) })}
+        />
+      </View>
       {file && (
-        <Words as="note" tone="muted" lines={1}>
-          {file.label ?? file.path ?? file.url}
+        <View style={{ ...line, minHeight: 20 }}>
+          <Icon name="Paperclip" size={14} color={colors.foregroundMuted} />
+          <Words as="note" tone="muted" lines={1} style={{ flex: 1 }}>
+            {question.files.length > 1 ? say('firstFile', { name, count: question.files.length }) : name}
+          </Words>
+        </View>
+      )}
+      {worker && (
+        <Words as="note" tone="soft">
+          {say('sentWorker', { name: worker })}
         </Words>
       )}
-      <QuestionQuiet
-        question={question}
-        when={question.waits && say('waited', { time: ago(question.asked, work.at, say) })}
-      />
-    </>
+    </View>
+  );
+}
+function Fade({ top }: { top: boolean }) {
+  const { colors } = useScreen();
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        ...(top ? { top: 0 } : { bottom: 0 }),
+        flexDirection: top ? 'column' : 'column-reverse',
+      }}
+    >
+      {Array.from({ length: 12 }, (_, n) => (12 - n) / 12).map(opacity => (
+        <View key={opacity} style={{ height: 2, opacity, backgroundColor: colors.surface1 }} />
+      ))}
+    </View>
+  );
+}
+function Body({ children }: { children: ReactNode }) {
+  const [size, resize] = useState(0);
+  const [height, measure] = useState(0);
+  const [offset, scroll] = useState(0);
+  return (
+    <View style={{ flexShrink: 1, minHeight: 94 }}>
+      <ScrollView
+        testID="watch-body"
+        keyboardShouldPersistTaps="handled"
+        nestedScrollEnabled
+        onContentSizeChange={(_, h) => resize(h)}
+        onLayout={event => measure(event.nativeEvent.layout.height)}
+        onScroll={event => scroll(event.nativeEvent.contentOffset.y)}
+        scrollEventThrottle={32}
+        style={{ flexShrink: 1, flexGrow: 0 }}
+      >
+        {children}
+      </ScrollView>
+      {offset > 1 && <Fade top />}
+      {height > 0 && size - height - offset > 1 && <Fade top={false} />}
+    </View>
   );
 }
 
-function Body({ children }: { children: ReactNode }) {
-  return (
-    <ScrollView
-      keyboardShouldPersistTaps="handled"
-      nestedScrollEnabled
-      style={{ flexShrink: 1, flexGrow: 0 }}
-      contentContainerStyle={{ gap: 4 }}
-    >
-      {children}
-    </ScrollView>
-  );
-}
 function Expanded({
   question,
   prior,
+  more,
   pending,
   fold,
 }: {
+  more: number;
   pending?: ReactNode;
   question: Question;
   prior?: Prior;
   fold: () => void;
 }) {
-  const { say, work, open, conversation } = useScreen();
+  const { say, phone, open } = useScreen();
   const [later, setLater] = useState(false);
+  const cancel = useCancelChange(question, fold);
   const { lostOf, historyOf } = useAnswering();
-  const exchanged = historyOf(question).length > 0;
-  const { reach, given } = useReach()(question);
-  const { buttons, enter } = useSending(question, !!pending, prior ? fold : undefined, prior);
-  const worker = question.by !== conversation && calledOf(work, question.by, say);
+  const { reach } = useReach()(question);
+  const { buttons, enter, both } = useSending(question, !!pending, prior ? fold : undefined, prior);
+  const split = phone && both;
+  const head = !prior && <Facts question={question} />;
+  const page = (
+    <IconButton
+      act="open"
+      look="small"
+      testID="watch-page"
+      word={say('watchPage')}
+      short={say('cardPage')}
+      style={{ paddingHorizontal: 4 }}
+      onPress={() => open({ kind: 'question', question })}
+    />
+  );
+  const first = prior ? (
+    <IconButton
+      act="close"
+      look="small"
+      testID="watch-cancel"
+      word={say('keepAnswer')}
+      short={say('keepAnswer')}
+      onPress={cancel}
+    />
+  ) : (
+    !later && (
+      <IconButton
+        act="later"
+        look="small"
+        style={{ paddingHorizontal: 2 }}
+        testID="watch-later"
+        word={say('askLater')}
+        short={say('askLater')}
+        onPress={() => setLater(true)}
+      />
+    )
+  );
   return (
-    <View testID="watch-open" style={{ flexShrink: 1, minHeight: 145 }}>
-      <Heading question={question} fold={fold} />
+    <View testID="watch-open" style={{ flexShrink: 1 }}>
+      <Heading question={question} fold={prior ? undefined : fold} />
       {later ? (
         <Body>
+          {head}
           <LaterBox question={question} cancel={() => setLater(false)} />
         </Body>
       ) : (
@@ -157,94 +250,125 @@ function Expanded({
           send={enter}
           compact={choices => (
             <Body>
-              {!exchanged && <Facts question={question} />}
-              <QuestionTalk compact question={question} />
-              {given?.state === 'gone' && <Words tone="danger">{say('nobody')}</Words>}
-              {worker && (
-                <Words as="note" tone="soft">
-                  {say('sentWorker', { name: worker })}
-                </Words>
+              {head}
+              {!prior && (pending || historyOf(question).length > 0) && (
+                <View style={{ marginTop: 8 }}>{pending ?? <QuestionTalk compact question={question} />}</View>
               )}
-              {choices}
+              <View style={{ marginTop: prior ? 0 : phone ? 8 : 10 }}>{choices}</View>
             </Body>
           )}
         />
       )}
-      {pending}
-      {!later && (
-        <View style={{ ...line, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          {prior ? (
-            <IconButton act="close" testID="watch-cancel" word={say('cancel')} short={say('cancel')} onPress={fold} />
-          ) : (
-            <IconButton
-              act="later"
-              look="small"
-              testID="watch-later"
-              word={say('askLater')}
-              short={say('askLater')}
-              onPress={() => setLater(true)}
-            />
-          )}
-          <IconButton
-            act="open"
-            look="small"
-            testID="watch-page"
-            word={say('watchPage')}
-            short={say('cardPage')}
-            onPress={() => open({ kind: 'question', question })}
-          />
-          {buttons}
-        </View>
-      )}
+      <View style={{ ...line, minHeight: phone ? 44 : 38, marginTop: phone ? 8 : 10, gap: phone ? 4 : 8 }}>
+        {first}
+        {page}
+        {more > 0 && <More count={more} />}
+        {!phone && <View style={{ flex: 1 }} />}
+        {!split && !later && buttons}
+      </View>
+      {split && !later && <View style={{ marginTop: 4 }}>{buttons}</View>}
     </View>
   );
 }
-function Folded({ question, show }: { question: Question; show: () => void }) {
-  const { say, colors, work } = useScreen();
+
+function pageOnly(read: ReturnType<ReturnType<typeof useReach>>) {
+  return read.reach === 'nobody' || read.given?.state === 'gone' || read.given?.unsure;
+}
+function phoneBit(
+  states: ReturnType<ReturnType<typeof useWaitBit>>,
+  asker: string | false | null | undefined,
+  time: string,
+) {
+  return [states.find(Boolean) || asker || time];
+}
+function Folded({
+  question,
+  show,
+  lead,
+  divider,
+}: {
+  question: Question;
+  show: () => void;
+  lead: boolean;
+  divider: boolean;
+}) {
+  const { say, colors, work, phone, conversation } = useScreen();
   const read = useReach()(question);
   const mine = isHis(standingOf(question, read));
+  const states = useWaitBit()(question);
   if (read.rest?.state === 'putOff') return <RestCount question={question} rest={read.rest} />;
-  const status = read.given?.linked ? say('agentReplied') : calledOf(work, question.by, say);
+  const asker = conversation !== question.by && calledOf(work, question.by, say);
+  const time = ago(question.asked, work.at, say);
+  const page = pageOnly(read);
+  const details = phone ? phoneBit(states, asker, time) : [question.ticket, ...states, asker, time];
+  const layout = phone ? ({ flexDirection: 'row', alignItems: 'center', gap: 6 } as const) : {};
+  const action = page ? say('cardPage') : say('answer');
   return (
     <Press
-      style={{ ...line, borderTopWidth: 1, borderColor: colors.border }}
+      style={{
+        ...line,
+        minHeight: phone ? 44 : 56,
+        gap: 0,
+        borderTopWidth: divider ? 1 : 0,
+        borderColor: colors.border,
+      }}
       testID={'watch-row-' + question.id}
       onPress={show}
     >
-      <Words tone={mine ? 'his' : 'muted'} as="note" bold>
+      <Words style={{ width: 50 }} tone={mine ? 'his' : 'muted'} as="note" bold>
         {question.id}
       </Words>
-      <Words bold lines={1} style={{ flex: 1 }}>
-        {question.title ?? question.question}
-      </Words>
-      <Words as="small" tone="muted" lines={1} style={{ maxWidth: '40%' }}>
-        {mine ? status : say('waitingReply')}
-      </Words>
-      <Words as="note" bold>
-        {say('answer')}
+      <View
+        style={{
+          flex: 1,
+          ...layout,
+          marginRight: 6,
+        }}
+      >
+        <Words bold lines={1} style={phone ? { flex: 1 } : undefined}>
+          {question.title ?? question.question}
+        </Words>
+        <View style={{ maxWidth: phone ? '44%' : '100%' }}>
+          <Small lines={1} bits={details} />
+        </View>
+      </View>
+      <IconSign act={page ? 'open' : 'reply'} look={lead && mine ? 'lead' : 'end'} word={action} short={action} />
+    </Press>
+  );
+}
+function More({ count }: { count: number }) {
+  const { say, open } = useScreen();
+  return (
+    <Press style={{ ...line }} testID="watch-more" onPress={() => open({ kind: 'asks' })}>
+      <Words as="note" tone="muted">
+        {say('moreQuestions', { count })}
       </Words>
     </Press>
   );
 }
-function CompactRows({ rows, show, count }: { rows: Question[]; count: number; show: (q: Question) => void }) {
-  const { say, open } = useScreen();
-  const visible = rows;
-
-  const word = say('moreQuestions', { count });
+function CompactRows({
+  rows,
+  show,
+  count,
+  first = false,
+  lead = false,
+}: {
+  rows: Question[];
+  show: (q: Question) => void;
+  count: number;
+  first?: boolean;
+  lead?: boolean;
+}) {
+  const { colors } = useScreen();
   return (
     <>
-      {visible.map(q => (
-        <Folded key={boxOf(q)} question={q} show={() => show(q)} />
+      {rows.map((q, i) => (
+        <Folded key={boxOf(q)} question={q} divider={!first || i > 0} lead={lead && i === 0} show={() => show(q)} />
       ))}
       {count > 0 && (
-        <IconButton
-          act="list"
-          look="small"
-          testID="watch-more"
-          word={word}
-          short={word}
-          onPress={() => open({ kind: 'asks' })}
-        />
+        <View style={{ borderColor: colors.border, borderTopWidth: 1 }}>
+          <More count={count} />
+        </View>
       )}
     </>
   );
@@ -303,35 +427,58 @@ function Quiet({
   dismiss: () => void;
   change: (prior: Prior) => void;
 }) {
-  const { say, open } = useScreen();
-  const { of, lostOf } = useAnswering();
-  const given = of(question);
-  const current = given ?? currentAnswer(question);
-  const pending = given?.from && !given.to && !given.linked && given.state === 'sent';
-  const label = current?.choice
-    ? say('youChose', { letter: current.choice })
-    : current
-      ? say('answeredOwn')
-      : say('notRecorded');
-  const text =
-    given?.state === 'gone' ? say('nobody') : lostOf(question) || given?.state === 'failed' ? say('notSent') : label;
+  const { say, open, work } = useScreen();
+  const given = useAnswering().of(question);
+  if (!given) return null;
+  const letter = given.choice ?? say('wordsAnswer');
+  const label = given.choice ? say('youChose', { letter }) : say('answeredOwn');
+  const gone = given.state === 'gone';
+  const pending = given.from && !given.to && !given.linked && !gone;
+  const answered = given.from && given.linked;
   return (
-    <View testID="watch-quiet" style={{ ...line, height: 56 }}>
+    <View testID="watch-quiet" style={{ ...line, gap: 0, minHeight: 56, paddingVertical: 6 }}>
       <Press
         testID="watch-receipt"
-        style={{ flex: 1 }}
+        style={{ flex: 1, flexDirection: 'row', marginRight: 8 }}
         onPress={() => {
           dismiss();
           open({ kind: 'question', question });
         }}
       >
-        <Words bold lines={1}>
-          {question.id} · {question.title ?? question.question}
+        <Words as="note" tone="muted" style={{ width: 50 }} bold>
+          {question.id}
         </Words>
-        <Words lines={1} as="note" tone="muted">
-          {pending ? say('waitChange', { letter: given.choice ?? say('wordsAnswer') }) : text}
-        </Words>
-        {given?.from && given.linked && <BoardRecord question={question} />}
+        <View style={{ flex: 1 }}>
+          <Words bold lines={1}>
+            {question.title ?? question.question}
+          </Words>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 5 }}>
+            <Words as="small" tone={gone ? 'danger' : 'muted'}>
+              {pending ? say('waitChange', { letter }) : label}
+            </Words>
+            {gone && (
+              <Words as="small" tone="danger">
+                · {say('nobodyGot')}
+              </Words>
+            )}
+            {!!answered && (
+              <Words as="small" tone="muted">
+                · {say('agentReplied')}
+              </Words>
+            )}
+            <Words as="small" tone="muted">
+              {dayTime(given.at, work.at, say)}
+            </Words>
+          </View>
+          {answered && (
+            <>
+              <BoardRecord question={question} />
+              <Words as="small" tone="soft" lines={3}>
+                {answered.answer}
+              </Words>
+            </>
+          )}
+        </View>
       </Press>
       <ChangeButton question={question} change={change} />
     </View>
@@ -419,12 +566,19 @@ function useFocus(rows: Question[], agentId: string) {
 function usePlacement(rows: Question[], visible?: Question, held?: Question) {
   const read = useReach();
   const rest = rows.filter(q => q !== visible && q !== held);
-  const keep = rest.length > (visible || held ? 3 : 4) ? 2 : rest.length;
+  const { height } = useWindowDimensions();
+  const { phone } = useScreen();
+  const max = rest.length > (visible || held ? 3 : 4) ? 2 : rest.length;
+  const { draftOf } = useAnswering();
+  const short = phone && visible && height < 760;
+  const keep = short ? 0 : max;
   const shown = rest.filter((q, i) => i < keep || read(q).rest?.state === 'putOff');
   const index = rows.indexOf(visible ?? held ?? rows[0]);
   const above = shown.filter(q => rows.indexOf(q) < index);
   const below = shown.filter(q => !above.includes(q));
-  return { above, below, count: rest.length - shown.length };
+  const remaining = rest.length - shown.length;
+  const inline = short && draftOf(visible).trim() ? remaining : 0;
+  return { above, below, count: remaining - inline, inline };
 }
 function useCard(agentId: string, rows: Question[]) {
   const { open } = useScreen();
@@ -438,8 +592,7 @@ function useCard(agentId: string, rows: Question[]) {
   const { hidden, dismiss } = useReceipt(agentId, candidate?.row);
   const quiet = !hidden ? candidate?.q : undefined;
   const barred = (q: Question) => {
-    const check = read(q);
-    return check.reach === 'nobody' || check.given?.state === 'gone' || !!check.given?.unsure;
+    return pageOnly(read(q));
   };
   const current = held ?? focus;
   const active = current && !barred(current) && read(current).rest?.state !== 'putOff' ? current : undefined;
@@ -455,56 +608,115 @@ function useCard(agentId: string, rows: Question[]) {
     select(boxOf(q));
   };
 
-  const { above, below, count } = usePlacement(rows, visible, held);
-  return { above, below, count, visible, held, given, quiet, dismiss, needed, changing, setEdit, ask, show, select };
+  const { above, below, count, inline } = usePlacement(rows, visible, held);
+  return {
+    above,
+    below,
+    count,
+    inline,
+    visible,
+    held,
+    given,
+    quiet,
+    dismiss,
+    needed,
+    changing,
+    setEdit,
+    ask,
+    show,
+    select,
+  };
 }
-function Card({ agentId, rows }: { agentId: string; rows: Question[] }) {
+function Frame({ needed, expanded, children }: { needed: boolean; expanded: boolean; children: ReactNode }) {
   const { colors, phone } = useScreen();
   const { height } = useWindowDimensions();
-
-  const { above, below, count, visible, held, given, quiet, dismiss, needed, changing, setEdit, ask, show, select } =
-    useCard(agentId, rows);
-  if (!visible && !held && !quiet && !rows.length) return null;
-  const limit = Math.max(360, height - (phone ? 334 : 270));
+  const limit = phone ? Math.max(333, height - 334) : Math.max(465, height - 245);
   return (
     <View
       testID="watch-card"
       style={{
-        marginVertical: 8,
+        marginHorizontal: 8,
+        marginTop: 16,
+        marginBottom: 8,
+        borderWidth: 1,
+        borderColor: colors.border,
         borderRadius: 12,
+        borderTopLeftRadius: 4,
+        borderBottomLeftRadius: 4,
         borderLeftWidth: 3,
         borderLeftColor: needed ? his.fill : colors.border,
         backgroundColor: colors.surface1,
         overflow: 'hidden',
       }}
     >
-      <View style={{ maxHeight: limit, paddingHorizontal: 12, paddingVertical: 4 }}>
-        <CompactRows rows={above} count={0} show={show} />
-        {held && given && !ask && (
-          <Pending
-            question={held}
-            given={given}
-            undo={() => (given.from ? setEdit({ question: held, prior: given.from }) : select(boxOf(held)))}
-          />
-        )}
-        {quiet && !changing && (
-          <Quiet question={quiet} dismiss={dismiss} change={prior => setEdit({ question: quiet, prior })} />
-        )}
-        {visible && (
-          <Expanded
-            key={boxOf(visible)}
-            question={visible}
-            pending={
-              held && given && ask ? (
-                <Pending question={held} given={given} undo={() => select(boxOf(held))} />
-              ) : undefined
-            }
-            prior={changing?.prior}
-            fold={() => (changing ? setEdit(undefined) : select(''))}
-          />
-        )}
-        <CompactRows rows={below} count={count} show={show} />
+      <View
+        style={{
+          maxHeight: expanded ? limit : undefined,
+          paddingHorizontal: phone ? 12 : 15,
+          paddingTop: expanded ? 4 : 0,
+          paddingBottom: expanded ? (phone ? 8 : 16) : 0,
+        }}
+      >
+        {children}
       </View>
     </View>
+  );
+}
+function Card({ agentId, rows }: { agentId: string; rows: Question[] }) {
+  const { phone, colors } = useScreen();
+
+  const {
+    above,
+    below,
+    count,
+    inline,
+    visible,
+    held,
+    given,
+    quiet,
+    dismiss,
+    needed,
+    changing,
+    setEdit,
+    ask,
+    show,
+    select,
+  } = useCard(agentId, rows);
+  if (!visible && !held && !quiet && !rows.length) return null;
+  const folded = !visible && !held && !quiet;
+  const separate = !!(below.length || count) && !folded;
+
+  return (
+    <Frame expanded={!!visible} needed={needed}>
+      {quiet && !changing && (
+        <View style={{ borderBottomWidth: rows.length ? 1 : 0, borderColor: colors.border }}>
+          <Quiet question={quiet} dismiss={dismiss} change={prior => setEdit({ question: quiet, prior })} />
+        </View>
+      )}
+      <CompactRows rows={above} count={0} show={show} first />
+      {held && given && !ask && (
+        <Pending
+          question={held}
+          given={given}
+          undo={() => (given.from ? setEdit({ question: held, prior: given.from }) : select(boxOf(held)))}
+        />
+      )}
+      {visible && (
+        <Expanded
+          key={boxOf(visible)}
+          question={visible}
+          more={inline}
+          pending={
+            held && given && ask ? (
+              <Pending question={held} given={given} undo={() => select(boxOf(held))} />
+            ) : undefined
+          }
+          prior={changing?.prior}
+          fold={() => (changing ? setEdit(undefined) : select(''))}
+        />
+      )}
+      {separate && <View style={{ height: phone ? 4 : 12 }} />}
+      <CompactRows rows={below} count={count} show={show} first={folded} lead={folded} />
+    </Frame>
   );
 }

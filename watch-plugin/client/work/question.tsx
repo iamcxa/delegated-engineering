@@ -12,7 +12,7 @@ import { FilesPart } from './files-part.tsx';
 import { pieceOf, questionThing } from '../../shared/away.ts';
 import { useAwayFoot } from './away.tsx';
 import { Asking, Background, Holds, QuestionQuiet } from './grounds.tsx';
-import { ago, answerText, calledOf, clock, dayTime, everyUnit, nameOf } from './model.ts';
+import { ago, answerText, calledOf, dayTime, everyUnit, nameOf } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, useScreen, type AskedOf, type Pop, type Said } from './parts.tsx';
 import { headOf, isUnknown } from './reach.ts';
@@ -142,7 +142,7 @@ export function TakenView({ question }: { question: Question }) {
       <Background question={question} />
       <FilesPart question={question} />
       {question.options.length > 0 && (
-        <Section name={say('couldChoose')}>
+        <Section question name={say('couldChoose')}>
           <Options question={question} chosen={null} />
         </Section>
       )}
@@ -156,13 +156,12 @@ function Chosen({ question }: { question: Question }) {
   const { say } = useScreen();
   const { given, reach } = useReach()(question);
   const { answer } = question;
-  const replacement = given?.from && given.state === 'sent' && !given.unsure ? given : undefined;
+  const replacement =
+    given?.from && (given.state === 'sent' || given.state === 'gone') && !given.unsure ? given : undefined;
   return (
     <>
       <OwnWords question={question} />
-      {given?.from && given.state === 'gone' ? (
-        <Nobody question={question} given={given} text={say('nobody')} />
-      ) : (
+      {replacement?.state !== 'gone' && (
         <Unsent question={question} held={given && neverOut.includes(given.state) ? given : undefined} />
       )}
       {replacement && reach === 'otherwise' && (
@@ -188,6 +187,8 @@ export function AskedView({
 }) {
   const { open, say, work } = useScreen();
   const beside = useAmong(question, turn, among);
+  const { given } = useReach()(question);
+  const gone = given?.from && given.state === 'gone' ? given : undefined;
   const { answer, by, title, id } = question;
   // The records may hold an answer that this read did not bring.
   const never = !answer && work.boards.questions.includes(question);
@@ -198,12 +199,27 @@ export function AskedView({
     <PopView
       title={title ?? question.question ?? id}
       under={<Asking question={question} />}
-      quiet={<QuestionQuiet question={question} when={answer && say('youAnsweredAt', { time: clock(answer.at) })} />}
+      quiet={
+        <QuestionQuiet
+          question={question}
+          when={answer && say('youAnsweredAt', { time: dayTime(answer.at, work.at, say) })}
+        />
+      }
       foot={{
         unit: 'unitQuestion',
         beside,
+        spread: true,
         act: by && (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <View
+            style={{
+              flex: 1,
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              gap: 8,
+            }}
+          >
             <IconButton
               act="ask"
               testID="work-go-on"
@@ -216,7 +232,7 @@ export function AskedView({
         ),
       }}
     >
-      <Section name={say('yourAnswer')}>
+      <Section question name={say('yourAnswer')}>
         {!answer && (
           <Words testID="work-waits-no-more" as="note" tone="muted" style={{ marginBottom: 8 }}>
             {say(never ? 'endedUnanswered' : 'waitsNoMore')}
@@ -224,7 +240,9 @@ export function AskedView({
         )}
         <Chosen question={question} />
       </Section>
-      <QuestionTalk question={question} />
+      <QuestionTalk question={question} gone={gone}>
+        {gone && <Nobody question={question} given={gone} text={say('nobody')} />}
+      </QuestionTalk>
       <Background question={question} />
       <FilesPart question={question} />
     </PopView>

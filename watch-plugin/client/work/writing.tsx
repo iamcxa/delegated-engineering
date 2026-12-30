@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { View, type NativeSyntheticEvent, type TextInputKeyPressEventData, type TextStyle } from 'react-native';
+import {
+  useWindowDimensions,
+  View,
+  type NativeSyntheticEvent,
+  type TextInputKeyPressEventData,
+  type TextStyle,
+} from 'react-native';
 import { TextInput } from '@getpaseo/plugin/client/ui';
 import type { Box } from './answering.tsx';
-import { Words, faded, his, type, useScreen } from './parts.tsx';
+import { Words, faded, type, useScreen } from './parts.tsx';
 
 // Under a box whose words the host does not have yet.
 export function NotSaved() {
@@ -31,7 +37,6 @@ export function OwnBox({
   hint,
   testID,
   focus,
-  goes,
   send,
   editable = true,
 }: {
@@ -45,13 +50,12 @@ export function OwnBox({
   testID: string;
   // He came here to write, or just now chose to: then it counts how often.
   focus?: boolean | number;
-  // What stands in it goes out with the option he chose, and has its colour.
-  goes?: boolean;
   // Enter does this, with Shift it begins a new line; nothing when there is nothing to send. Under a finger there is no
   // Shift, so Enter stays a new line on a phone.
   send?: () => void;
   editable?: boolean;
 }) {
+  const { height } = useWindowDimensions();
   const { colors, phone, say } = useScreen();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   useEffect(() => {
@@ -71,6 +75,7 @@ export function OwnBox({
       ref={input}
       testID={testID}
       multiline
+      numberOfLines={1}
       editable={editable}
       accessibilityLabel={label}
       placeholder={hint}
@@ -90,7 +95,7 @@ export function OwnBox({
       style={{
         ...type.body,
         ...growing,
-        ...(compact && { maxHeight: 3 * 21 + 18 }),
+        ...(compact && { maxHeight: phone && height < 760 ? 40 : 3 * 21 + 18 }),
         marginTop: 4,
         paddingVertical: 8,
         opacity: editable ? 1 : 0.5,
@@ -98,7 +103,7 @@ export function OwnBox({
         borderRadius: 9,
         borderWidth: 1,
         outlineWidth: 0,
-        borderColor: goes ? his.fill : focused ? colors.foreground : faded(colors.foregroundMuted, '66'),
+        borderColor: focused ? colors.foreground : faded(colors.foregroundMuted, '66'),
         backgroundColor: colors.surface0,
         color: colors.foreground,
       }}
@@ -113,14 +118,14 @@ export function OwnBox({
           flexWrap: 'wrap',
           alignItems: 'center',
           columnGap: 8,
-          marginTop: compact ? 3 : 10,
+          marginTop: compact ? 8 : 10,
         }}
       >
         <Words testID={`${testID}-label`} as="small" tone="muted">
           {label}
         </Words>
-        {beside}
-        {focused && !phone && !!send && (
+        {beside && <View style={{ position: 'absolute', right: 0, top: 0, height: 18 }}>{beside}</View>}
+        {focused && !phone && !beside && !!send && (
           <Words as="small" tone="muted" style={{ marginLeft: 'auto' }}>
             {say('enterSends')}
           </Words>

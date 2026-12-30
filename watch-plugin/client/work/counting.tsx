@@ -152,10 +152,10 @@ export const nameOfCount = (question: Question) => `question ${boxOf(question)}`
 // What he sent, in one line.
 function useTold() {
   const { say } = useScreen();
-  return ({ choice, said, words }: Given) => {
+  return ({ choice, said, words, from }: Given) => {
     const one = (text: string) => text.replace(/\s+/g, ' ').trim();
     if (choice === null) return say('youWroteBack', { answer: one(said) });
-    const letter = say('youChose', { letter: choice });
+    const letter = say(from ? 'instead' : 'youChose', { letter: choice });
     return words?.trim() ? `${letter}${say('comma')}${say('addedWords', { words: one(words) })}` : letter;
   };
 }

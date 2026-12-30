@@ -305,8 +305,10 @@ test('the pane and pill receive only the server rows for their project and relea
   })) as typeof import('../client/work/stopped.ts');
   let released = false;
   const got = { id: 'a', workspaceId: 'w', why: 'error', name: 'Oven', since: at(0) };
+  let finish = () => {};
   const stop = watch.start({
     subscribe: (stream: unknown, input: unknown, event: (value: unknown) => void) => {
+      finish = () => event({ rows: [], running: [] });
       assert.equal(stream, contract.stopUpdates);
       assert.equal(input, null);
       event(
@@ -323,6 +325,11 @@ test('the pane and pill receive only the server rows for their project and relea
   assert.deepEqual(read('w'), [got]);
   assert.ok(watch.isRunning('b'));
   assert.equal(watch.stand(), 'one');
+  const before = Date.now() - 1;
+  finish();
+  assert.equal(watch.isRunning('b'), false);
+  assert.ok(watch.isRunning('b', before));
+  assert.equal(watch.isRunning('b', Date.now() + 1), false);
   stop();
   assert.ok(released);
 });

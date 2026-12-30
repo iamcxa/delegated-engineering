@@ -957,9 +957,10 @@ test('a deadline cannot bring back a question that was taken away, answered or l
   }
 });
 
-test('clearing the letter beside the box keeps his own words, with nothing to send if it is empty', async () => {
+test('the clearing button appears only beside a supplement and keeps his words', async () => {
   const { box } = await rowsOf([row]);
-  for (const words of ['', 'Two coats']) {
+  assert.ok(!box(row, 'A', '').beside);
+  for (const words of ['Two coats', 'One']) {
     const clear = box(row, 'A', words).beside;
     assert.equal(clear?.props.short, 'unpick A');
     clear.props.onPress();

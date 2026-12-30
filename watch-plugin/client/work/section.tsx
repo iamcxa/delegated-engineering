@@ -72,6 +72,7 @@ export function Section({
   count,
   folds,
   stays,
+  question,
   testID,
   children,
 }: {
@@ -79,6 +80,7 @@ export function Section({
   count?: number;
   folds?: Folds;
   stays?: boolean;
+  question?: boolean;
   testID?: string;
   children?: ReactNode;
 }) {
@@ -96,7 +98,7 @@ export function Section({
           <View style={line}>{title}</View>
         )}
       </View>
-      {children && <View style={{ marginTop: phone && folds ? 10 : 4 }}>{children}</View>}
+      {children && <View style={{ marginTop: phone && (folds || question) ? 10 : 4 }}>{children}</View>}
     </View>
   );
 }

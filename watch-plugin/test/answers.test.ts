@@ -855,3 +855,45 @@ test('a delivery behind tool calls stays, but an older receipt beyond two pages 
     assert.equal(await wroteSince({ refetch: async () => result } as never, Date.parse(at(0))), false);
   }
 });
+
+test('editing a gone correction never substitutes another agent or reopens the archived asker', async t => {
+  const { folder } = await answersAt(t, async () => 'gone');
+  const by = agent;
+  const sent: string[] = [];
+  const seen: string[] = [];
+  const ref = (id: string) => {
+    seen.push(id);
+    return {
+      workspaceId: workspace,
+      refresh: async () => true,
+      current: () => ({ provider: 'codex' }),
+      send: async (text: string) => sent.push(text),
+      get archivedAt() {
+        return id === by && gone ? at(5) : null;
+      },
+    };
+  };
+  let gone = true;
+  const q = question({ by, answer: { choice: 'A', at: at(1), words: null, by }, waits: false });
+  const change = {
+    ...answer,
+    choice: 'B',
+    press: 'a'.repeat(32),
+    kind: 'answer' as const,
+    from: { choice: 'A', at: at(1), words: null, said: 'Red' },
+  };
+  const send = sendAnswer(
+    { agents: { ref } } as never,
+    async () => q,
+    async () => {
+      gone = true;
+      return '/demo/bin/de';
+    },
+  );
+  const again = () => send({ ...target, agent: by, drop: join(folder, 'drop') }, change, false);
+  assert.equal(await again(), 'gone');
+  gone = false;
+  assert.equal(await again(), 'gone');
+  assert.deepEqual(sent, []);
+  assert.deepEqual([...new Set(seen)], [by]);
+});

@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { View } from 'react-native';
 import { type Given, type Prior, currentAnswer } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
-import { clock, stepAt } from './model.ts';
-import { Words, softGround, useScreen } from './parts.tsx';
+import { calledOf, dayTime, stepAt } from './model.ts';
+import { Section } from './section.tsx';
+import { Words, useScreen } from './parts.tsx';
 import { awaitingReply } from './reach.ts';
 import { watch } from './stopped.ts';
 import { ChatButton } from './who.tsx';
@@ -16,7 +17,7 @@ export function ChangeNote({ question, prior }: { question: Question; prior: Pri
   if (!found) return null;
   const began = Date.parse(found.step.updated) > Date.parse(prior.at);
   return (
-    <Words as="note" tone="soft" style={{ marginVertical: 8 }}>
+    <Words as="note" tone="soft" style={{ marginBottom: 8 }}>
       {began
         ? say('workSince', { ticket: question.ticket ?? '', letter: prior.choice ?? say('wordsAnswer') })
         : say('noWorkSince')}
@@ -33,6 +34,7 @@ export function ChangeButton({ question, change }: { question: Question; change?
     return null;
   return (
     <IconButton
+      look="end"
       act="rewrite"
       testID="watch-change"
       word={say('correctAnswer')}
@@ -44,18 +46,19 @@ export function ChangeButton({ question, change }: { question: Question; change?
 
 type Round = { question: Question; row: Given; compact?: boolean };
 function Explanation({ question: { by }, row: { linked, from, choice, due }, compact }: Round) {
-  const { leftOf } = useAnswering();
-  const { say, conversation } = useScreen();
+  const { leftOf, readAt } = useAnswering();
+  const { say, conversation, work } = useScreen();
+  const name = calledOf(work, by, say) ?? say('anAgent');
   if (linked)
     return (
       <>
         <Words as="small" tone="muted">
-          {say('agentReplied')} · {clock(linked.at)}
+          {say('replyBy', { name })} · {dayTime(linked.at, work.at, say)}
         </Words>
         <Words lines={compact ? 3 : undefined}>{linked.answer}</Words>
       </>
     );
-  const stopped = by && !awaitingReply(watch.isRunning(by), leftOf(due));
+  const stopped = by && !awaitingReply(watch.isRunning(by, readAt), leftOf(due));
   if (!stopped)
     return (
       <Words tone="muted" as="note">
@@ -82,7 +85,7 @@ function Explanation({ question: { by }, row: { linked, from, choice, due }, com
 
 function Exchange(props: Round) {
   const { row, compact } = props;
-  const { say, colors } = useScreen();
+  const { say, colors, work } = useScreen();
   const { from, choice, said, words, at, kind } = row;
   const letter = choice ?? say('wordsAnswer');
   const name = from
@@ -97,13 +100,14 @@ function Exchange(props: Round) {
       {from && (
         <>
           <Words tone="muted" as="small">
-            {from.choice ? say('originally', { letter: from.choice }) : say('originalWords')} · {clock(from.at)}
+            {from.choice ? say('originally', { letter: from.choice }) : say('originalWords')} ·{' '}
+            {dayTime(from.at, work.at, say)}
           </Words>
           <Words lines={compact ? 1 : undefined}>{[from.said, from.words].filter(Boolean).join('\n')}</Words>
         </>
       )}
       <Words as="small" tone="muted" style={{ alignSelf: 'flex-end' }}>
-        {name} · {clock(at)}
+        {name} · {dayTime(at, work.at, say)}
       </Words>
       <View
         style={{
@@ -117,54 +121,62 @@ function Exchange(props: Round) {
       >
         <Words lines={compact ? 3 : undefined}>{[said, words].filter(Boolean).join('\n')}</Words>
       </View>
-      {(from || kind === 'ask') && <Explanation {...props} />}
+      {((from && !props.row.to && props.row.state === 'sent') || kind === 'ask') && (
+        <View style={{ gap: 4, marginTop: 8 }}>
+          <Explanation {...props} />
+        </View>
+      )}
     </View>
   );
 }
 
-export function QuestionTalk({ question, compact }: { question: Question; compact?: boolean }) {
-  const { colors, say } = useScreen();
+export function QuestionTalk({
+  question,
+  compact,
+  gone,
+  children,
+}: {
+  question: Question;
+  compact?: boolean;
+  gone?: Given;
+  children?: ReactNode;
+}) {
+  const { say } = useScreen();
   const { historyOf } = useAnswering();
   const [open, setOpen] = useState(false);
-  const history = historyOf(question);
+  const sent = historyOf(question);
+  const history = gone ? [...sent, gone] : sent;
   const latest = history.at(-1);
-  const prior = latest?.kind === 'answer' && !latest.from ? history.slice(0, -1) : history;
-  // A change already carries the original answer beside it.
-  const rows = prior.filter((row, i) => row.kind !== 'answer' || !!row.from || !prior[i + 1]?.from);
-  const last = rows.at(-1);
-  if (!last || (!last.from && last.kind !== 'ask' && rows.length === 1)) return null;
-  const fold = say(open ? 'foldQuestion' : 'earlierExchanges', { count: rows.length - 1 });
-  return (
-    <View
-      testID="watch-exchanges"
-      style={{
-        gap: 8,
-        marginVertical: 6,
-        padding: compact ? 0 : 10,
-        borderRadius: 9,
-        backgroundColor: compact ? undefined : softGround(colors),
-      }}
-    >
-      {!compact && (
-        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between' }}>
-          <Words bold as="note">
-            {say('askExchange')}
-          </Words>
-          {rows.length > 1 && (
-            <IconButton
-              act={open ? 'fold' : 'unfold'}
-              testID="watch-earlier"
-              look="small"
-              word={fold}
-              short={fold}
-              onPress={() => setOpen(!open)}
-            />
-          )}
-        </View>
+  const final = latest?.kind === 'answer' && !latest.from ? latest : undefined;
+  const rounds = history.filter(row => row.kind === 'ask' || row.from);
+  const last = rounds.at(-1);
+  if (!last) return null;
+  const fold = say(open ? 'foldQuestion' : 'earlierExchanges', { count: rounds.length - 1 });
+  const body = (
+    <View testID="watch-exchanges" style={{ gap: 12 }}>
+      {!compact && rounds.length > 1 && (
+        <IconButton
+          act={open ? 'fold' : 'unfold'}
+          testID="watch-earlier"
+          style={{ alignSelf: 'flex-start' }}
+          look="small"
+          word={fold}
+          short={fold}
+          onPress={() => setOpen(!open)}
+        />
       )}
-      {(open && !compact ? rows : [last]).map(row => (
-        <Exchange key={row.press ?? row.at} question={question} row={row} compact={compact} />
+      {(open && !compact ? rounds : [last]).map(row => (
+        <Exchange key={row.press ?? row.at} row={row} question={question} compact={compact} />
       ))}
+      {!compact && final && <Exchange row={final} question={question} />}
+      {children}
     </View>
+  );
+  return compact ? (
+    body
+  ) : (
+    <Section question name={say(question.waits ? 'yourAsk' : 'askExchange')}>
+      {body}
+    </Section>
   );
 }

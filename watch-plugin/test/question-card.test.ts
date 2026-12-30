@@ -84,7 +84,11 @@ async function onScreen(actions: Record<string, () => void> = {}, check = async 
         return children;
       },
     },
-    './waiting.tsx': { useSending: () => ({ buttons: 'controls' }), Ask: () => 'input' },
+    './waiting.tsx': {
+      useCancelChange: () => () => {},
+      useSending: () => ({ buttons: 'controls' }),
+      Ask: ({ compact }: { compact: (child: string) => unknown }) => compact('input'),
+    },
     './stopped.ts': { watch: { message: () => message } },
     './counting.tsx': { Counting: () => 'counting' },
     './grounds.tsx': { textOf: () => '' },

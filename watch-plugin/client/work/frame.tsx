@@ -194,12 +194,12 @@ const turns = {
 const line = { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' } as const;
 export type Beside = { before?: Pop; after?: Pop };
 // The way to the one before and after it, and at the right the one thing to do here.
-type Foot = { unit?: Word; beside?: Beside; act?: ReactNode };
-function FootBar({ unit, beside, act }: Foot) {
+type Foot = { unit?: Word; beside?: Beside; act?: ReactNode; spread?: boolean };
+function FootBar({ unit, beside, act, spread }: Foot) {
   const { phone } = useScreen();
   return (
     <View style={{ ...line, justifyContent: 'space-between', gap: phone ? 0 : 6 }}>
-      <View style={{ ...line, flexGrow: 1, gap: phone ? 0 : 4, marginLeft: phone ? -5 : -8 }}>
+      <View style={{ ...line, flexGrow: spread ? 0 : 1, gap: phone ? 0 : 4, marginLeft: phone ? -5 : -8 }}>
         {unit && beside && (
           <>
             <Turn testID="work-turn-before" to="previous" unit={unit} pop={beside.before} />
@@ -207,7 +207,7 @@ function FootBar({ unit, beside, act }: Foot) {
           </>
         )}
       </View>
-      {act && <View style={{ ...line, marginLeft: 'auto', maxWidth: '100%' }}>{act}</View>}
+      {act && <View style={{ ...line, marginLeft: 'auto', maxWidth: '100%', ...(spread && { flex: 1 }) }}>{act}</View>}
     </View>
   );
 }

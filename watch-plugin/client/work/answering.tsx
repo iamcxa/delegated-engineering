@@ -39,6 +39,7 @@ type Answering = {
   held: Given[];
   // How long until then by the host's clock, in milliseconds.
   leftOf: (due: number) => number;
+  readAt?: number;
   // The questions he answered from this panel, as they were then, in that order. `see`: he looks at what became of one.
   here: Question[];
   see: (question: Asked) => void;
@@ -272,7 +273,10 @@ export function AnsweringProvider({
   const backCall = useRpc(takeAnswerBack);
   const draftCall = useRpc(draftAnswer);
   const [here, setHere] = useState<Question[]>([]);
-  const without = (box: string) => (rows: Question[]) => rows.filter(row => nameOf(row) !== box);
+  const without = (box: string) => (rows: Question[]) => {
+    const rest = rows.filter(row => nameOf(row) !== box);
+    return rest.length === rows.length ? rows : rest;
+  };
   const take = (data: Timed<Kept>) => client.setQueryData(queryKey, data);
   const ask = () => timed(() => read({}));
   // How long is left, asked once more after a reply that took long. Nothing waits for it, and what was asked later stays.
@@ -315,6 +319,7 @@ export function AnsweringProvider({
     pickOf: question => of(optionOf(nameOf(question))),
     held: kept?.given.filter(row => row.state === 'held') ?? [],
     leftOf,
+    readAt: kept?.since,
     here,
     see: question => setHere(without(nameOf(question))),
     give: (question, { choice, words, ask, change }, to) => {
@@ -365,7 +370,7 @@ export function AnsweringProvider({
 
 export function useReach() {
   const { work } = useScreen();
-  const { isAtWork, of, pressedOf, resting, historyOf, leftOf } = useAnswering();
+  const { isAtWork, of, pressedOf, resting, historyOf, leftOf, readAt } = useAnswering();
   return (question: Question) => {
     const pressed = pressedOf(question);
     if (pressed)
@@ -374,7 +379,7 @@ export function useReach() {
     const asking = given?.kind === 'ask';
     const late = asking && lateReply(given, historyOf(question));
     const activity = asking
-      ? !late && !!question.by && awaitingReply(watch.isRunning(question.by), leftOf(given.due))
+      ? !late && !!question.by && awaitingReply(watch.isRunning(question.by, readAt), leftOf(given.due))
       : isAtWork(question);
     return { rest: resting.of(question), given, activity, late, reach: reachIn(work, question, given, !!activity) };
   };

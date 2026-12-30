@@ -77,9 +77,10 @@ export function collectReply(pane: string, row: Sent) {
   }
 }
 
-export function workPrompt(said: string, context: string, de: string, press: string) {
+export function workPrompt(said: string, context: string, de: string, press: string, brief = false) {
   if (!isAbsolute(de) || /[\r\n]/.test(de) || !/^[a-f0-9]{32}$/.test(press)) throw new Error('Invalid reply command');
   const command = `'${de.replaceAll("'", "'\\''")}' fleet reply ${press}`;
+  if (brief) return [said, '', context + ' Reply via stdin:', command, 'If unavailable, reply here.'].join('\n');
   return [
     said,
     '',

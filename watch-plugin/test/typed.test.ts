@@ -454,6 +454,7 @@ async function saidOf(kept: Given[], records: Question[], arrives = true) {
   return {
     ways: () => useWays().map(({ question, ways }) => [question, ...ways]),
     answer: (row: Question) => answering().give(row, { choice: null, words: 'As dark as you can' }),
+    here: () => answering().here,
     see: (row: Question) => answering().see(row),
   };
 }
@@ -492,6 +493,14 @@ test('an answer that did not arrive, or may not have, is said so until he looks 
     see(row);
     assert.deepEqual(ways(), []);
   }
+});
+
+test('opening a gone receipt again leaves the composer state alone', async () => {
+  const row = question();
+  const { here, see } = await saidOf([sentHere('gone')], [row]);
+  const before = here();
+  see(row);
+  assert.equal(here(), before);
 });
 
 test('beside what did not arrive stands the answer of another pane to take back, and alone once he looked', async () => {
@@ -1334,6 +1343,8 @@ test('the last correction is selected separately from the earlier board record',
   });
   const page = await popUpOf('AskedView', q, changed);
   assert.ok(page.includes('B') && page.includes('boardStill'));
+  const lost = await popUpOf('AskedView', q, { ...changed, state: 'gone', linked: undefined });
+  assert.ok(lost.includes('B') && lost.includes('work-hand') && lost.includes('nobody'));
 });
 test('a reply press also works on hosts without Web Crypto', async () => {
   const { replyPress } = (await compiled('answering.tsx', {

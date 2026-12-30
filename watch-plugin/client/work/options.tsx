@@ -7,9 +7,16 @@ import type { Word } from './words.ts';
 
 function Tag({ word }: { word: Word }) {
   const { colors, say } = useScreen();
+  const neutral = word === 'presentAnswer';
   return (
-    <View style={{ borderRadius: 5, paddingHorizontal: 6, backgroundColor: advice(colors).ground }}>
-      <Words as="small" bold style={{ color: advice(colors).ink }}>
+    <View
+      style={{
+        borderRadius: 5,
+        paddingHorizontal: 6,
+        backgroundColor: neutral ? colors.surface2 : advice(colors).ground,
+      }}
+    >
+      <Words as="small" bold style={{ color: neutral ? colors.foreground : advice(colors).ink }}>
         {say(word)}
       </Words>
     </View>
@@ -82,27 +89,32 @@ function Choice({
   goes?: Word;
   choose?: () => void;
 }) {
-  const { colors } = useScreen();
+  const { colors, phone } = useScreen();
   const line = faded(colors.foregroundMuted, '66');
   // The line is drawn inside, so that a thicker one moves nothing. Once he answered there is nothing to choose, so none.
   const edge = `inset 0 0 0 ${on ? 1.5 : 1}px ${on ? his.fill : line}`;
+  const selected = choose
+    ? { fill: his.fill, ink: his.on, ground: faded(his.fill, '1f') }
+    : { fill: colors.foreground, ink: colors.surface0, ground: colors.surface2 };
+  const background = choose ? undefined : colors.surface1;
   const style = {
     ...({ flexDirection: 'row', gap: 12, paddingVertical: 7, paddingHorizontal: 12, borderRadius: 9 } as const),
     boxShadow: choose && edge,
-    backgroundColor: on ? faded(his.fill, '1f') : choose ? undefined : colors.surface1,
+    ...(phone && own && { minHeight: 44, alignItems: 'center' as const }),
+    backgroundColor: on ? selected.ground : background,
   };
   const body = (
     <>
       <Letter
         own={own}
         text={letter ?? ''}
-        ink={on ? his.on : colors.foreground}
-        ground={on ? his.fill : colors.surface2}
+        ink={on ? selected.ink : colors.foreground}
+        ground={on ? selected.fill : colors.surface2}
       />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Name text={label} bold={!own || on} tag={tag} goes={goes} present={present} />
         {consequence && (
-          <Words as="small" tone={on && choose ? 'soft' : 'muted'}>
+          <Words as="small" tone={on ? 'soft' : 'muted'}>
             {consequence}
           </Words>
         )}
@@ -126,12 +138,14 @@ function Choice({
 // The options as he is shown them, before he answers and after. `choose`: he can still choose, his own words with them;
 // an empty one undoes it. `goes`: what the chosen one says goes out.
 export function Options({
+  compact,
   question: { options, recommend },
   chosen,
   current,
   goes,
   choose,
 }: {
+  compact?: boolean;
   question: Question;
   chosen: string | null;
   current?: string | null;
@@ -143,7 +157,7 @@ export function Options({
   const advice: Word = choose ? 'advises' : 'advised';
   const press = (choice: string) => choose && (() => choose(choice === chosen ? '' : choice));
   return (
-    <View accessibilityRole={choose && 'radiogroup'} style={{ gap: 8 }}>
+    <View accessibilityRole={choose && 'radiogroup'} style={{ gap: compact ? 6 : 8 }}>
       {options.map(option => {
         const { letter, label } = option;
         const advised = letter !== null && letter === recommend;

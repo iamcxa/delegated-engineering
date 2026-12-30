@@ -57,6 +57,9 @@ test('the command uses the shipped executable even in a folder with a quote', ()
   const press = pressId();
   const command = workPrompt('Bread?', 'Baking', de, press).split('\n').at(-2);
   assert.equal(command, `'/a baker'\\''s/bin/de' fleet reply ${press}`);
+  const prompt = workPrompt('Bread?', 'Baking', de, press, true).split('\n');
+  assert.equal(prompt[0], 'Bread?');
+  assert.equal(prompt.at(-2), command);
   assert.throws(() => workPrompt('Bread?', 'Baking', 'de', press));
 });
 

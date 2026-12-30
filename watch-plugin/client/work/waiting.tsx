@@ -12,7 +12,7 @@ import { AnswerRow, useWays } from './counting.tsx';
 import { FilesPart } from './files-part.tsx';
 import { PopView, besideOf, useGoOnTo, useStoodOn } from './frame.tsx';
 import { Asking, Background, Holds, QuestionQuiet } from './grounds.tsx';
-import { ago, answerText, calledOf, choiceOf, clock, inOwnWords, sayings, sending } from './model.ts';
+import { ago, answerText, calledOf, choiceOf, dayTime, inOwnWords, sayings, sending } from './model.ts';
 import { Options } from './options.tsx';
 import { Words, softGround, useScreen, type Pop } from './parts.tsx';
 import { headOf, isAnswered, isHeard, isHis, isListed, isUnknown, standingOf, type Reach } from './reach.ts';
@@ -155,13 +155,13 @@ export function Nobody({ question, given, text }: { question: Question; given: G
 }
 
 function Recorded({ question }: { question: Question }) {
-  const { say } = useScreen();
+  const { say, work } = useScreen();
   const answer = answerText(question);
   return (
     question.answer &&
     answer && (
       <>
-        <Small bits={[say('recorded', { time: clock(question.answer.at) })]} />
+        <Small bits={[say('recorded', { time: dayTime(question.answer.at, work.at, say) })]} />
         <Words tone="soft">{answer.words ?? answer.picked}</Words>
       </>
     )
@@ -263,8 +263,8 @@ export function Ask({
   const [asked, setAsked] = useState(0);
   const chosen = choiceOf(pickOf(question), draftOf(question));
   const { label, hint } = sayings(chosen, question.options.length > 0);
-  const unpick = chosen && chosen !== inOwnWords && say('unpick', { letter: chosen });
   const words = !!draftOf(question).trim();
+  const unpick = chosen && chosen !== inOwnWords && words && say('unpick', { letter: chosen });
   const { goes } = sending(chosen, words, question.options.length > 0);
   const choose = (choice: string) => {
     pick(question, choice);
@@ -278,7 +278,14 @@ export function Ask({
           {say(beside ? 'otherNotSent' : 'notSent')}
         </Words>
       )}
-      <Options question={question} current={prior?.choice} chosen={chosen} goes={goes} choose={choose} />
+      <Options
+        compact={!!compact}
+        question={question}
+        current={prior?.choice}
+        chosen={question.by ? pickOf(question) : chosen}
+        goes={prior ? 'changeToThis' : goes}
+        choose={choose}
+      />
     </>
   );
   const controls = (
@@ -293,6 +300,7 @@ export function Ask({
         beside={
           unpick && (
             <IconButton
+              style={{ height: 22, marginVertical: -2, paddingHorizontal: 4 }}
               act="clear"
               look="small"
               testID="work-unpick"
@@ -304,33 +312,48 @@ export function Ask({
         }
         hint={say(hint)}
         focus={asked}
-        goes={!!goes && words}
         send={send}
       />
       {unsavedOf(question) && <NotSaved />}
     </>
   );
   if (compact) return controls;
+  if (prior)
+    return (
+      <Section question name={say('correctAnswer')}>
+        {controls}
+      </Section>
+    );
   return (
     <>
       <Background question={question} />
       <FilesPart question={question} />
-      <Section name={say(prior ? 'correctAnswer' : 'yourAnswer')}>{controls}</Section>
+      <Section question name={say(prior ? 'correctAnswer' : 'yourAnswer')}>
+        {controls}
+      </Section>
     </>
   );
 }
 
 // What a press on the button sends, or why nothing can go out yet. `shut`: another answer to it is on its way.
 
+function sizes(phone: boolean, selected: boolean) {
+  if (!phone) return { ask: { height: 38 }, send: undefined };
+  return {
+    ask: { ...(selected ? { width: 90 } : { flex: 1 }), paddingHorizontal: 4 },
+    send: { flex: 1, paddingHorizontal: 6 },
+  };
+}
+
 export function useSending(question: Question, shut: boolean, after?: () => void, prior?: Prior) {
-  const { say } = useScreen();
+  const { say, phone } = useScreen();
   const { draftOf, pickOf, give } = useAnswering();
   const words = draftOf(question);
   const chosen = choiceOf(pickOf(question), words);
   const { off, does, short } = sending(chosen, !!words.trim(), question.options.length > 0);
   const label = question.options.find(({ letter }) => letter === chosen)?.label ?? '';
   const choice = chosen === inOwnWords ? null : chosen;
-  const both = question.by && !prior && !!words.trim();
+  const both = !!question.by && !prior && !!words.trim();
   const send = () => {
     give(question, { choice, words, change: prior?.at });
     after?.();
@@ -340,10 +363,13 @@ export function useSending(question: Question, shut: boolean, after?: () => void
     if (both && !choice) return say('asAnswer');
   })();
   const disabled = shut || !!off || (!!prior && !!choice && choice === prior.choice);
+  const size = sizes(phone, !!choice);
+  const plain = both && !choice;
   const button = (
     <IconButton
       act="send"
-      look="main"
+      look={plain ? 'end' : 'main'}
+      style={size.send}
       testID="work-send"
       word={action ?? say(shut ? 'cannotSendYet' : does, { letter: chosen, label })}
       short={action ?? say(short, { letter: chosen })}
@@ -353,10 +379,18 @@ export function useSending(question: Question, shut: boolean, after?: () => void
   );
   const ask = () => give(question, { choice: null, words, ask: true });
   const buttons = both ? (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' }}>
+    <View
+      style={{
+        flexDirection: 'row',
+        gap: 8,
+        ...(phone ? { width: '100%' } : { flexShrink: 1 }),
+        justifyContent: 'flex-end',
+      }}
+    >
       <IconButton
-        act="ask"
-        look={choice ? 'plain' : 'main'}
+        act="askMe"
+        look="end"
+        style={size.ask}
         testID="watch-ask"
         word={say('askFirst')}
         short={say('askFirst')}
@@ -368,23 +402,49 @@ export function useSending(question: Question, shut: boolean, after?: () => void
   ) : (
     button
   );
-  return { buttons, enter: disabled || both ? undefined : send };
+  return { buttons, both: !!both, enter: disabled || both ? undefined : send };
+}
+
+export function useCancelChange(question: Question, close: () => void) {
+  const { pick, boxOf } = useAnswering();
+  return () => {
+    pick(question, '');
+    boxOf(question).onChange?.('');
+    close();
+  };
 }
 export function ChangePage({ question, prior, cancel }: { question: Question; prior: Prior; cancel: () => void }) {
   const { say } = useScreen();
   const { buttons, enter } = useSending(question, false, cancel, prior);
   const { lostOf } = useAnswering();
+  const discard = useCancelChange(question, cancel);
   return (
     <PopView
       title={question.title ?? question.question ?? question.id}
       under={<Asking question={question} />}
       quiet={<QuestionQuiet question={question} />}
-      tools={
-        <IconButton act="close" testID="watch-cancel" word={say('cancel')} short={say('cancel')} onPress={cancel} />
-      }
-      foot={{ unit: 'unitQuestion', act: buttons }}
+      foot={{
+        unit: 'unitQuestion',
+        spread: true,
+        act: (
+          <View
+            style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}
+          >
+            <IconButton
+              act="close"
+              testID="watch-cancel"
+              word={say('keepAnswer')}
+              short={say('keepAnswer')}
+              onPress={discard}
+            />
+            {buttons}
+          </View>
+        ),
+      }}
     >
       <Ask question={question} prior={prior} send={enter} failed={lostOf(question)} beside={false} />
+      <Background question={question} />
+      <FilesPart question={question} />
       <QuestionTalk question={question} />
     </PopView>
   );
@@ -408,10 +468,14 @@ function Sent({ question, given, reach }: { question: Question; given: Given; re
   return (
     <>
       {!question.waits && <Unsent question={question} />}
-      {loud && <Section name={say(reach === 'before' ? 'unsent' : headOf(given))}>{after}</Section>}
+      {loud && (
+        <Section question name={say(reach === 'before' ? 'unsent' : headOf(given))}>
+          {after}
+        </Section>
+      )}
       <Background question={question} />
       <FilesPart question={question} />
-      <Section name={say(loud ? 'couldChoose' : 'yourAnswer')}>
+      <Section question name={say(loud ? 'couldChoose' : 'yourAnswer')}>
         {!loud && <View style={{ marginBottom: 8 }}>{counts ? <AnswerRow alone question={question} /> : after}</View>}
         <Options question={question} chosen={given.choice} />
       </Section>
@@ -478,12 +542,12 @@ export function WaitingView({ question, change }: { question: Question; change?:
   const { given, reach } = read;
   const turn = useTurn(question);
   const { away, sent, shut } = standOf(question, lost, given, reach);
-  const { buttons, enter } = useSending(question, shut, useGoOn(question));
+  const { buttons, enter, both } = useSending(question, shut, useGoOn(question));
   const { tools, box, note } = useQuestionTools(question, read, sent);
   const when = (answered: boolean) => {
     const time = ago(question.asked, work.at, say);
     if (!answered || !given) return phone ? time : say('waited', { time });
-    return !isUnknown(reach) && say('youAnsweredAt', { time: clock(given.at) });
+    return !isUnknown(reach) && say('youAnsweredAt', { time: dayTime(given.at, work.at, say) });
   };
   return (
     <PopView
@@ -495,6 +559,7 @@ export function WaitingView({ question, change }: { question: Question; change?:
       foot={{
         unit: 'unitQuestion',
         beside: turn && besideOf(turn.rows, turn.at, asPop),
+        spread: phone && both && !sent,
         act: !sent ? buttons : <ChangeButton question={question} change={change} />,
       }}
     >
@@ -510,7 +575,7 @@ export function WaitingView({ question, change }: { question: Question; change?:
           {given?.from && given.linked && !question.answer && <Status text={say('notRecorded')} />}
           {given?.kind === 'ask' && given.state === 'gone' && <Status loud text={say('nobody')} />}
           {given && away && !(given.from && given.linked) && (given.kind !== 'ask' || given.state !== 'sent') && (
-            <Section name={say(given.state === 'closed' ? 'unsent' : headOf(given))}>
+            <Section question name={say(given.state === 'closed' ? 'unsent' : headOf(given))}>
               <After question={question} given={given} reach={reach} />
             </Section>
           )}
