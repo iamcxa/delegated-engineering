@@ -67,6 +67,18 @@ const cases = {
     await (await link('goal', 'Unfinished')).tap()
     await until('the line is open again with his words', async () => await line(tab).count() === 1 && await line(tab).inputValue() === 'Half a bet')
   },
+  'undo of a card taken away': async ({ tab, press, openBoard }) => {
+    await openBoard('other')
+    await press('box')
+    await tab.locator('.product-map-card-actions button').last().tap()
+    await tab.getByRole('menuitem', { name: 'Remove' }).tap()
+    await until('the card is out of the map', () => !stored().box)
+    const undo = tab.locator('.card-gone button')
+    await undo.waitFor()
+    await tab.waitForTimeout(1000)
+    await undo.tap()
+    await until('the card is back', () => Boolean(stored().box))
+  },
 }
 const failed = []
 try {
