@@ -297,8 +297,10 @@ function useMade(of: Of): Record<'outputs' | 'moves', Entry[]> {
         }),
       ),
       ...moves
-        .filter(m =>
-          m.first ? m.unit.kind !== 'lone' && (m.stage !== 'not_started' || m.notes.length > 0) : !covered.has(m),
+        .filter(
+          m =>
+            !covered.has(m) &&
+            (!m.first || (m.unit.kind !== 'lone' && (m.stage !== 'not_started' || m.notes.length > 0))),
         )
         .map(
           (move): Entry => ({

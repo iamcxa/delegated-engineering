@@ -158,11 +158,6 @@ function standsStill(steps: Step[], { halted }: Asked) {
   );
 }
 const wholeStopped = (unit: Unit, { agents }: Asked) => agents?.some(row => row.unit?.id === unit.id && !row.step);
-function motionOf(unit: Unit, rest: Step[], asked: Asked) {
-  if (wholeStopped(unit, asked)) return 'halted';
-  if (isMoving(rest, asked)) return 'moving';
-  if (standsStill(rest, asked)) return 'halted';
-}
 function stateOf(work: Work, unit: Unit, asked: Asked): State {
   if (isOver(unit.state)) return 'done';
   const steps = stepsIn(unit);
@@ -173,11 +168,12 @@ function stepState(work: Work, unit: Unit, asked: Asked): State {
   const open = stepsIn(unit).filter(step => !isOver(step.state));
   const need = byNeed(unit, open, asked);
   if (need) return need;
+  if (wholeStopped(unit, asked)) return 'halted';
+  if (isMoving(open, asked)) return 'moving';
   const his = behindHim(open, everyKeyOf(asked));
   const rest = open.filter(step => !his(step));
   const has = (state: Step['state']) => rest.some(step => step.state === state);
-  const activity = motionOf(unit, rest, asked);
-  if (activity) return activity;
+  if (standsStill(rest, asked)) return 'halted';
   if (has('stuck')) return leftAlone(work, unit, rest) ? 'old' : 'stuck';
   if (has('silent')) return 'silent';
   if (has('announced')) return 'announced';
@@ -186,8 +182,7 @@ function stepState(work: Work, unit: Unit, asked: Asked): State {
   return recent(work, unit) ? 'next' : 'old';
 }
 
-// Every piece of work the panel shows, by what it does now, the newest move first. A step whose question stands in the
-// list above is his to move, so it neither moves nor is stuck. The state of each step is the record's; nothing here judges it again.
+// Every piece of work the panel shows, by what it does now, the newest move first.
 export function piecesOf(work: Work, place: Place, asked: Asked): Piece[] {
   if (place.kind === 'all' && place.missing) return [];
   const ids = place.kind === 'mine' ? [...place.whose.units.map(unit => unit.id), ...place.whose.over] : [];

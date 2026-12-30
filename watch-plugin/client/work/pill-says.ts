@@ -31,11 +31,8 @@ const joined = (parts: (string | number)[][]) =>
   parts.filter(part => part.length).flatMap((part, at) => (at ? [' · ', ...part] : part));
 
 function questionsIn(say: Say, { questions: { mine, others } }: Waits, led: boolean): (string | number)[] {
-  const count = mine.length + others.length;
-  if (!count) return [];
-  if (led) return others.length ? [count, say('pillAll')] : [`${say('waiting')} `, count];
-  if (!others.length) return [say('waiting')];
-  return mine.length ? [`${say('waiting')} · ${say('pillOthers', { count: others.length })}`] : [say('otherAgents')];
+  const here = led ? [`${say('waiting')} `, mine.length] : [say('waiting')];
+  return joined([mine.length ? here : [], others.length ? [say('pillOthers', { count: others.length })] : []]);
 }
 // For the five seconds to undo, that action comes before everything.
 function takingBack(say: Say, { id, action }: NonNullable<Waits['takes']>): Pill {
@@ -74,8 +71,8 @@ export function pillOf(say: Say, waits: Waits): Pill | undefined {
     takes,
   } = waits;
   if (takes) return takingBack(say, takes);
-  const count = questions.mine.length + questions.others.length;
-  if (!count && !held) return lesser(say, waits);
+  const count = questions.mine.length;
+  if (!count && !held && !questions.others.length) return lesser(say, waits);
   const question = questions.mine[0] ?? questions.others[0];
   const led = !!agent || !!work;
   const asked = questionsIn(say, waits, led);

@@ -37,10 +37,13 @@ test('the pill says what stands first in the pane, how many questions wait, and 
   const states: [Partial<Waits>, ReturnType<typeof says>][] = [
     [{}, undefined],
     [one, ['count', 1, '等你 | 打開 Q1 來回答', 'question shed#Q1']],
-    [both, ['count', 3, '等你 · 2 題是其他代理問的 | 打開 Q1 來回答', 'question shed#Q1']],
-    [far, ['count', 2, '其他代理問的 | 打開 Q7 來回答', 'question shed#Q7']],
+    [both, ['count', 1, '等你 · 2 題是其他代理問的 | 打開 Q1 來回答', 'question shed#Q1']],
+    [far, ['count', 0, '2 題是其他代理問的 | 打開 Q7 來回答', 'question shed#Q7']],
     [{ ...one, blocks }, ['stuck', 1, '1 件卡住 · 木工等你允許 · 等你 1 | 開對話', `agent ${short}`]],
-    [{ ...both, blocks }, ['stuck', 3, '1 件卡住 · 木工等你允許 · 3 題 | 開對話', `agent ${short}`]],
+    [
+      { ...both, blocks },
+      ['stuck', 1, '1 件卡住 · 木工等你允許 · 等你 1 · 2 題是其他代理問的 | 開對話', `agent ${short}`],
+    ],
     [
       { ...one, blocks: { count: 1, agent: waiting(long) } },
       ['stuck', 1, '1 件卡住 · 照顧院子最裡面那三個菜圃…等你允許 · 等你 1 | 開對話', `agent ${long}`],
@@ -312,9 +315,12 @@ test('the pill takes back the answer it counts down, not an older one to a quest
   notice = undefined;
   putting[0].rest = { ...reminder, due: 5000 };
   const visible = () => render().some(({ props }) => props.testID === 'work-pill');
-  assert.ok(!visible(), 'a different press is not his to undo and another officer’s question does not count');
+  const numbered = () => render().some(({ props }) => props.testID === 'pill-disc');
+  assert.ok(visible() && !numbered(), 'only other agents have questions so there is no number');
+  none.others.pop();
+  assert.ok(!visible(), 'a different press is not his to undo');
   none.waits.push(current);
-  assert.ok(visible(), 'clearing the filter makes that question count');
+  assert.ok(visible() && numbered(), 'clearing the filter makes that question count');
 });
 
 test('the pill uses the card count even when permissions have no recorded work', () => {

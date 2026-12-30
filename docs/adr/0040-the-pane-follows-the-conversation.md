@@ -22,8 +22,8 @@ Opening a practice marks only that practice seen. The list and its detail share 
 
 ## Consequences
 
-An officer with a parent who has never started a run on any board read here counts as a worker. A worker who starts a run counts as an officer. Its questions and stops leave its officer’s drawer and pill and appear with all agents shown. Both limits apply until the work register names an owner.
+An officer with a parent who has never started a run on any board read here counts as a worker. A worker who starts a run counts as an officer. Its questions and stops leave its officer’s drawer and pill count and appear with all agents shown. Both limits apply until the work register names an owner.
 
-The drawer can be empty while another conversation needs attention. The filter in the header shows whose work is visible. A stop reaching the person can be counted alongside questions without acquiring an answer button. The conversation pill keeps its separate counts.
+The drawer can be empty while another conversation needs attention. The filter in the header shows whose work is visible. A stop reaching the person can be counted alongside questions without acquiring an answer button. The pill counts this page’s questions and reports other agents’ questions in words. When only other agents have questions, it shows those words without a number badge.
 
 Placement uses the existing records. A dependency between steps does not establish a deliberate pause. The order in which records moved does not establish a priority or a limit on work. No placement, decision or new message is written by this view.

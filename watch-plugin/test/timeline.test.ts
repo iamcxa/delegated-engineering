@@ -486,3 +486,17 @@ test('first notes survive on a step and under a lone addition', async () => {
   first.notes = [];
   assert.equal((await moves()).rows.length, 1);
 });
+
+test('an activity or output at the first move carries the note without a second start', async () => {
+  const note = { at: made.at, text: 'dry' };
+  const step = stepOf('working', { id: 'T01', line: [{ at: made.at, by: agent, stage: 'working', notes: [note] }] });
+  const activity = { id: 'A1', ticket: 'T01', at: made.at, by: agent, text: 'Ready' };
+  for (const event of [{ outputs: [made] }, { activity: [activity] }]) {
+    const work = workOf({ purposes: [purposeOf('shed', [step], event)] });
+    const place = { kind: 'work', unit: model.everyUnit(work)[0] } as const;
+    const { rows } = await timelineOf(work, { place, step }, { popped: true });
+    assert.equal(rows.length, 1);
+    const found = view.moveFor(view.movesIn(work, place), { row: made, of: 'shed', board: 'shed', past: false });
+    assert.deepEqual(found?.notes, [note]);
+  }
+});

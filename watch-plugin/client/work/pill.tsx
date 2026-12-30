@@ -21,7 +21,7 @@ import { nameOf } from './model.ts';
 import { useNeedIn, useNeeding } from './needing.tsx';
 import { makerOf } from './open-agent.ts';
 import { faded, his, useScreen, type Screen } from './parts.tsx';
-import { pillOf, type To, type Waits } from './pill-says.ts';
+import { pillOf, type Pill, type To, type Waits } from './pill-says.ts';
 import { usePieces } from './pieces.ts';
 import { holdsWork, useFilterOff, useWork } from './reading.ts';
 import { useStack } from './stack.tsx';
@@ -80,7 +80,7 @@ function useWaits(footer: boolean) {
   });
   const waits: Waits = {
     blocks: { count, agent, work: piece && asWork(piece) },
-    questions: { mine: asked(round.waits), others: [] },
+    questions: { mine: asked(round.waits), others: asked(round.others) },
     takes: taking ?? (undo && { id: undo.question.id, action: restId(undo) }),
     needs,
   };
@@ -163,6 +163,19 @@ function Does({ left, children }: { left: number; children: ReactNode }) {
     </View>
   );
 }
+function Sign({ sign, count, danger, fresh }: Pick<Pill, 'sign' | 'count'> & { danger: string; fresh: boolean }) {
+  if (sign === 'stuck') return <Icon name="TriangleAlert" size={16} color={danger} />;
+  if (sign === 'count' && !count) return null;
+  return (
+    <Disc fresh={fresh}>
+      {sign === 'count' ? (
+        <Text style={{ ...text, fontWeight: '600', color: his.on, fontVariant: ['tabular-nums'] }}>{count}</Text>
+      ) : (
+        <Icon name={icons[sign === 'ask' ? 'askMe' : 'undo']} size={12} color={his.on} />
+      )}
+    </Disc>
+  );
+}
 type Named = { setAttribute?: (name: string, value: string) => void };
 function Face({ footer }: { footer: boolean }) {
   const { colors, phone, say } = useScreen();
@@ -206,17 +219,7 @@ function Face({ footer }: { footer: boolean }) {
         backgroundColor: hovered ? colors.surface2 : colors.surface1,
       })}
     >
-      {sign === 'stuck' ? (
-        <Icon name="TriangleAlert" size={16} color={colors.statusDanger} />
-      ) : (
-        <Disc fresh={fresh}>
-          {sign === 'count' ? (
-            <Text style={{ ...text, fontWeight: '600', color: his.on, fontVariant: ['tabular-nums'] }}>{count}</Text>
-          ) : (
-            <Icon name={icons[sign === 'ask' ? 'askMe' : 'undo']} size={12} color={his.on} />
-          )}
-        </Disc>
-      )}
+      <Sign sign={sign} fresh={fresh} count={count} danger={colors.statusDanger} />
       <Text numberOfLines={phone ? 2 : 1} style={{ ...words, flexShrink: 1 }}>
         {says.map((part, at) =>
           typeof part === 'number' ? (

@@ -495,3 +495,17 @@ test('midnight preserves recent minutes and hours before switching to calendar d
     'ago days 2',
   ]);
 });
+
+test('working with an open question stays in doing with later, dependent or no other steps', () => {
+  const current = signed('working', 'T1', { questions: ['shed#Q1'] });
+  for (const later of [[signed('todo', 'T2')], [signed('queued', 'T2', { waits_for_id: 'T1' })], []]) {
+    const work = workOf({ purposes: [purposeOf('shed', [current, ...later])] });
+    const rows = piecesOf(work, seen(work, false), { asks: new Set(['shed#Q1']) });
+    assert.deepEqual(
+      byLine(work, rows)
+        .get('doing')
+        ?.map(p => p.state),
+      ['moving'],
+    );
+  }
+});
