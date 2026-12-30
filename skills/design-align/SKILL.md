@@ -51,7 +51,7 @@ Put the questions from parts 2 and 3 and step 1 together in words. For a develop
 
 Before drawing, follow the [design-canvas extension](../../extensions/design-canvas/EXTENSION.md). Where present, use the Paseo Design canvas for versions, comments and the final design. Otherwise give him one self-contained HTML file per drawing.
 
-Rounds he has not approved stay out of git. Commit only the version he said yes to, with at most one picture per state that has to be seen.
+Commit only the version he approved, with at most one picture per required state.
 
 ## 5. Brief, skill, drawing, look
 
@@ -73,13 +73,17 @@ Rounds he has not approved stay out of git. Commit only the version he said yes 
 - facts in one data file;
 - `Not settled:` our proposals, marked as ours.
 
-**Draw.** Give the drawer the skill if any, brief, data and frame. Start any reading sessions yourself. Send the drawer only this round's opening and the shared instructions.
+**Draw.** Give the drawer the skill if any, brief, data and frame. Start any reading sessions yourself. Send only the applicable opening and shared instructions.
 
 > This round: the first picture. He agreed to what the screen holds. He has yet to approve any drawing. Draw only one person finishing one real task in three to five clickable steps. Leave all other states and widths for later.
 
 After Look, show him the first picture. His yes settles direction only. Wait for it before sending:
 
 > This round: the rest, he said yes to the first. Draw every state, theme and width named in the brief.
+
+When he questions the look or motion of a built screen, send only this round, for one yes:
+
+> This round: a built screen whose look or motion he questions. What it holds and does stays. Draw every state, theme and width named in the brief.
 
 Shared instructions:
 
