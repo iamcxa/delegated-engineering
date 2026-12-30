@@ -6,6 +6,7 @@ export type Seen = Pick<
   Awaited<ReturnType<Paseo['agents']['list']>>['entries'][number]['agent'],
   'id' | 'workspaceId' | 'title' | 'status' | 'updatedAt' | 'archivedAt' | 'pendingPermissions' | 'labels' | 'lastError'
 >;
+export type TurnStatus = 'running' | 'idle' | 'error' | 'canceled';
 type Stop = Stopped & { key: string; detail: string };
 type Notice = {
   parent: string;
@@ -13,6 +14,7 @@ type Notice = {
   state: 'checking' | 'sending' | 'sent' | 'failed' | 'uncertain';
 };
 const minute = 60_000;
+const noticeDelay = 3 * minute;
 const live = (row: Seen) => !row.archivedAt && row.status !== 'closed';
 const short = (text: string) => oneLine(text.trim(), 160);
 function quote(text: string) {
@@ -48,10 +50,10 @@ function stops(agent: Seen, previous: Map<string, string>): Stop[] {
   return [{ ...base, key, detail: agent.lastError ?? '', why: 'error', since: previous.get(key) ?? updatedAt }];
 }
 
-// Only requests open together at the attempt share its receipt. Retrying an error does not resolve it.
+// Only requests open together at the attempt share its receipt.
 export class ParentStops {
   private clocks = new Map<string, string>();
-  private failures = new Map<string, { since: string; detail: string }>();
+  private failures = new Map<string, { since: string; detail: string; retryAt?: number }>();
   private requested = new Map<string, string>();
   private resolved = new Set<string>();
   private notices = new Map<string, Notice>();
@@ -59,14 +61,22 @@ export class ParentStops {
   private due = Infinity;
   private closed = false;
 
-  turn(id: string, error?: string) {
+  turn(id: string, status: TurnStatus, error = '') {
+    const failure = this.failures.get(id);
+    if (status === 'running') {
+      if (failure) failure.retryAt = Date.now();
+      return;
+    }
     const key = `error/${id}`;
     this.resolved.delete(key);
-    if (error === undefined) {
+    const started = failure?.retryAt;
+    if (failure) delete failure.retryAt;
+    if (status === 'idle' || (started !== undefined && Date.now() - started >= noticeDelay)) {
       this.failures.delete(id);
       this.notices.delete(key);
       this.clocks.delete(key);
-    } else {
+    }
+    if (status === 'error') {
       const since = this.failures.get(id)?.since ?? this.clocks.get(key) ?? new Date().toISOString();
       this.failures.set(id, { since, detail: error });
     }
@@ -74,6 +84,8 @@ export class ParentStops {
 
   private current(agent: Seen) {
     if (agent.status !== 'error') this.resolved.delete(`error/${agent.id}`);
+    // The error update can precede the turn outcome.
+    else if (this.failures.get(agent.id)?.retryAt !== undefined) this.turn(agent.id, 'error', agent.lastError ?? '');
     return stops(agent, this.clocks)
       .filter(row => {
         if (this.resolved.has(row.key)) return false;
@@ -151,7 +163,8 @@ export class ParentStops {
     const since = Date.parse(row.since);
     const deadline = since + 13 * minute;
     const info = { name: parent?.title ?? null, detail: short(row.detail) };
-    if (!ready && !parent && this.waiting(deadline)) return;
+    // An incomplete list cannot establish a failed attempt. Leave the notice due.
+    if (!ready && !parent) return this.waiting(deadline) ? undefined : { ...info, failed: false };
     const previous = group.map(stop => this.notices.get(stop.key)).find(Boolean);
     if (!parent || !live(parent) || id === row.id || (previous && previous.parent !== id)) {
       const attempted = previous && ['uncertain', 'sending', 'sent'].includes(previous.state);
@@ -159,7 +172,7 @@ export class ParentStops {
       return this.result(receipt, deadline, info);
     }
     if (previous) return this.result(previous, deadline, info);
-    if (this.waiting(since + 3 * minute)) return;
+    if (this.waiting(since + noticeDelay)) return;
     const notice = this.record(group, id, 'checking');
     void this.tell(api, notice, group).then(() => {
       if (!this.closed) again();

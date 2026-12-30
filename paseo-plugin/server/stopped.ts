@@ -1,6 +1,6 @@
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import { stopUpdates, type StopSnapshot } from '../shared/stops.ts';
-import { ParentStops, type Seen } from './parent-stops.ts';
+import { ParentStops, type Seen, type TurnStatus } from './parent-stops.ts';
 import type { Paseo } from './send-answer.ts';
 
 type Agents = Paseo['agents'];
@@ -79,8 +79,9 @@ export function agentWatch() {
     }
   };
   return {
-    turn(id: string, status: 'running' | 'idle' | 'error', error?: string) {
-      if (status !== 'running') parents.turn(id, error);
+    turn(id: string, status: TurnStatus, error?: string) {
+      parents.turn(id, status, error);
+      if (status === 'canceled') return;
       const row = found.get(id);
       if (status !== 'error' && row?.status === 'error') {
         found.set(id, { ...row, status });
@@ -142,6 +143,7 @@ export function watchStops(server: PluginServerContext) {
     server.addHook?.('agent.turn.after', async ({ agent, outcome }, { paseo }) => {
       if (outcome.kind === 'failed') watch.turn(agent.id, 'error', outcome.error.message);
       if (outcome.kind === 'completed') watch.turn(agent.id, 'idle');
+      if (outcome.kind === 'canceled') watch.turn(agent.id, 'canceled');
       start(paseo);
     }),
   ];

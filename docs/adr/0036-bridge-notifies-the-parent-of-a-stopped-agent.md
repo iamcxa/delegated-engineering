@@ -16,11 +16,13 @@ Bridge may send one automatic message to the parent of an agent that has stopped
 
 The plugin server reads the parent ID from the agent's `paseo.parent-agent-id` label. An agent without this label still goes straight to the person. A parent must exist and be open. If it is missing, closed or archived, the person sees the stop immediately with a line explaining that Bridge could not notify the parent.
 
-The server uses agent updates even before the first complete list arrives. If it cannot establish whether a labelled parent exists because the list is unavailable, the person sees the stop within thirteen minutes.
+The server uses agent updates even before the first complete list arrives. If the list is unavailable and the parent is unknown, the person sees the stop within thirteen minutes. Bridge leaves the notice due and sends it once if the parent proves reachable while the stop still stands.
 
 With a reachable parent, Bridge checks both agents after three minutes and queues one English notice per worker. The notice identifies Bridge as the automatic sender and grants no approval. The plugin can name an agent as sender but has no system sender option. Bridge has no agent identity and never borrows one. The notice gives the worker's title and full ID, the start time and the oldest open request or error. It treats the worker's quoted words as data, marks shortened excerpts and asks the parent to check the stop, read the full text and act only within its own permissions. The parent can leave the decision to the person.
 
-The notice covers the requests open together at the attempt. While any of those remain open, Bridge sends no further permission notice for that worker. A reopened request gets a fresh clock even if its ID repeats. A retry or cancellation preserves the first error time and the receipt until a turn of that worker completes successfully.
+The notice covers the requests open together at the attempt. While any of those remain open, Bridge sends no further permission notice for that worker. A reopened request gets a fresh clock even if its ID repeats.
+
+A successful turn clears the worker's error time and receipt. A turn that runs for at least three minutes also clears them, so a subsequent failure starts a new stop. Shorter failed or canceled turns keep the first error time and receipt. Each turn is timed separately so a loop of quick retries cannot postpone the person's notice.
 
 A send has one minute to settle. A failure or timeout passes the stop to the person immediately without a retry. If delivery is uncertain, the row says the notice may not have arrived. At thirteen minutes from the oldest open request or the first failure, a remaining stop appears in the person's waiting list, stuck count and pill, with both titles and the request. A resolved stop leaves the list. A separate question or recorded block keeps its own standing.
 

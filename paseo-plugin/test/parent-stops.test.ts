@@ -25,7 +25,7 @@ const child = {
   pendingPermissions: [{ id: 'r', name: 'shell', description: 'Read the oven log' }],
 };
 
-async function host(t: TestContext, initial: object[], fault?: 'send' | 'list' | Promise<void>) {
+async function host(t: TestContext, initial: object[], fault?: 'send' | 'list' | 'first list' | Promise<void>) {
   t.mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: base });
   const sent: { id: string; message: string; options: object }[] = [];
   const hooks = new Map<string, (input: object, context: object) => Promise<void>>();
@@ -39,7 +39,7 @@ async function host(t: TestContext, initial: object[], fault?: 'send' | 'list' |
     agents: {
       list: async () => {
         reads++;
-        if (fault === 'list') throw new Error('no list');
+        if (fault === 'list' || (fault === 'first list' && reads === 1)) throw new Error('no list');
         return { entries: agents.map(agent => ({ agent })), pageInfo: { hasMore: false } };
       },
       subscribe: (hear: typeof update) => {
@@ -496,4 +496,74 @@ test('a retry seen during the final check does not silence the next error update
   await h.tick(9 * minute);
   assert.equal(h.sent.length, 1);
   assert.equal(h.rows()[0].since, at(0));
+});
+
+const offline = { ...child, status: 'error', pendingPermissions: [], lastError: 'No power' };
+
+async function retry(h: Awaited<ReturnType<typeof host>>, duration: number) {
+  await h.turn('before');
+  await h.change({ ...offline, status: 'running' });
+  await h.tick(duration);
+  await h.failedTurn(offline.lastError);
+  await h.change({ ...offline, updatedAt: new Date().toISOString() });
+}
+
+test('a turn of three minutes starts a fresh stop with its own notice and deadline', async t => {
+  const h = await host(t, [parent, offline]);
+  await h.connect();
+  await h.tick(14 * minute);
+  assert.equal(h.sent.length, 1);
+  await retry(h, 3 * minute);
+  assert.deepEqual(h.rows(), []);
+  await h.tick(3 * minute - 1);
+  assert.equal(h.sent.length, 1);
+  await h.tick(1);
+  assert.equal(h.sent.length, 2);
+  assert.ok(h.sent[1].message.includes(at(17)));
+  await h.tick(10 * minute - 1);
+  assert.deepEqual(h.rows(), []);
+  await h.tick(1);
+  assert.equal(h.rows()[0]?.since, at(17));
+});
+
+test('turns just under three minutes keep the first receipt and never add up to a reset', async t => {
+  const h = await host(t, [parent, offline]);
+  await h.connect();
+  await h.tick(4 * minute);
+  for (let i = 0; i < 3; i++) await retry(h, 3 * minute - 1);
+  assert.deepEqual(h.rows(), []);
+  await h.tick(3);
+  assert.equal(h.rows()[0]?.since, at(0));
+  assert.equal(h.sent.length, 1);
+});
+
+test('an overdue update stays visible without claiming a failed notice before the list recovers', async t => {
+  const old = { ...offline, updatedAt: at(-60) };
+  const h = await host(t, [parent, old], 'first list');
+  await h.connect();
+  await h.change(old);
+  const before = h.rows()[0];
+  await h.tick(minute);
+  await h.tick(minute);
+  assert.equal(before?.since, at(-60));
+  assert.equal(before.parent?.failed, false);
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0].id, parent.id);
+  assert.equal(h.rows()[0]?.parent?.failed, false);
+});
+
+test('a long retry before the first notice starts over even if the error update arrives before the hook', async t => {
+  const h = await host(t, [parent, offline]);
+  await h.connect();
+  await h.tick(minute);
+  await h.turn('before');
+  await h.change({ ...offline, status: 'running' });
+  await h.tick(30 * minute);
+  await h.change({ ...offline, updatedAt: at(31) });
+  await h.failedTurn(offline.lastError);
+  assert.equal(h.sent.length, 0);
+  assert.deepEqual(h.rows(), []);
+  await h.tick(3 * minute);
+  assert.equal(h.sent.length, 1);
+  assert.ok(h.sent[0].message.includes(at(31)));
 });
