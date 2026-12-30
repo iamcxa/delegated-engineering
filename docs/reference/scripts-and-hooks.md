@@ -147,7 +147,7 @@ Holds: exactly one read call and no writing command (`test_only_one_read_call_no
 Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a scan error; with a commit argument it scans that commit. Called by `.githooks/pre-push`. CI does not call it: `.github/workflows/private-markers.yml` holds its own copy of the pattern and scans the checked-out tree. A change to the pattern goes in both places. No test.
 
 ### Extension programs
-- `extensions/progress/sync.py` mirrors cards to the Paseo Progress panel after each Bash call (`scripts/test_progress_sync.py`, run by CI).
+- `extensions/progress/sync.py` mirrors cards to the Paseo Progress panel after each Bash call (`scripts/test_progress_sync.py`, run by CI). It reads the workspace’s board at most once when a card changes. The source can match the card’s workflow and slug, including archived cards. The title can match the whole slug unless the source names the same slug in another workflow. Only ASCII letters, digits, underscores and hyphens continue a slug. For a hand-written ticket number, the source can also name another card in the same project with the same non-empty owner. A non-match is cached for that workspace until the card changes.
 - `extensions/roborev/roborev_gate.py` runs one roborev review: exit 0 clean, 1 findings, 2 bad arguments, 3 incomplete; incomplete never counts as clean.
 - `extensions/adr/scripts/adr_lint.py` lints ADR files; exit 1 findings, 2 a bad base. Its tests (`extensions/adr/scripts/test_adr_lint.py`) are not run by CI.
 
