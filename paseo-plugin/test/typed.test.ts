@@ -792,3 +792,110 @@ test('the work box previews the chosen talk and sends only the draft he pressed 
   delete work.boards.agents[agent];
   assert.equal(useWorkBox(row).act, undefined);
 });
+
+async function workPage() {
+  const { loneOf } = await import('./work-harness.ts');
+  const talks = await import('../shared/work-talks.ts');
+  const ticket = loneOf('T7', 'working');
+  const work = workOf({
+    tickets: [ticket],
+    starts: { shared: at(1) },
+    people: { [agent]: { name: 'Baker', seat: null } },
+  });
+  const where = talks.onWork(work, ticket);
+  const row: import('../shared/work-talks.ts').Round = {
+    where,
+    agent,
+    talk: 'oven',
+    said: 'Warm?',
+    state: 'sent',
+    number: 1,
+    press: 'a'.repeat(32),
+    due: 0,
+    at: at(2),
+  };
+  const tied = {
+    rows: [row],
+    ready: true,
+    goingOf: () => undefined,
+    lostOf: () => false,
+    boxOf: () => ({ value: '' }),
+    unsaved: () => false,
+    fresh: () => false,
+  };
+  const nothing = () => undefined;
+  const modules = {
+    'react/jsx-runtime': jsx,
+    react: { useState: (value: unknown) => [value, nothing], useEffect: nothing, useRef: () => ({}) },
+    'react-native': { View: 'View' },
+    '@getpaseo/plugin/client/ui': { ScrollView: 'ScrollView' },
+    '@tanstack/react-query': { useQuery: () => ({}) },
+    '@getpaseo/plugin/client': { useRpc: () => nothing },
+    '../../shared/work-talks.ts': talks,
+    '../../shared/work.ts': await import('../shared/work.ts'),
+    '../../shared/need.ts': await import('../shared/need.ts'),
+    './model.ts': model,
+    './following.tsx': { useFollowing: () => ({ tied }) },
+    './parts.tsx': {
+      Words: 'Words',
+      useSight: nothing,
+      useScreen: () => ({ work, popped: true, colors: {}, workspaceId: 'bread', say: (word: string) => word }),
+    },
+    './acts.tsx': { CopyButton: ({ text }: { text: string }) => `copy ${text}` },
+    './frame.tsx': { PopView: 'PopView', useGoOnTo: nothing },
+    './answering.tsx': { useAnswering: () => ({}) },
+    './rows.tsx': { Row: ({ bits }: { bits: string[] }) => bits },
+    './writing.tsx': { OwnBox: 'OwnBox' },
+  };
+  const box = (await compiled('work-box.tsx', modules)) as { useWorkBox: (ticket: object) => { above: unknown } };
+  const views = (await compiled('work-conversation.tsx', { ...modules, './work-box.tsx': box })) as Record<
+    string,
+    (props: object) => unknown
+  >;
+  return {
+    ticket,
+    work,
+    row,
+    box: () => partsOf(box.useWorkBox(ticket).above),
+    summary: () => partsOf(views.WorkTalkRow({ rows: [row] })),
+    talk: () => partsOf(views.WorkConversation({ talk: { key: row.talk, agent }, where })),
+  };
+}
+
+test('a failed question can be seen and copied when the holder has gone', async () => {
+  const page = await workPage();
+  page.row.state = 'failed';
+  delete page.work.boards.agents[agent];
+  for (const word of ['workMissed', 'Warm?', 'copy Warm?', 'ownerGone']) assert.ok(page.box().includes(word), word);
+});
+
+test('the row of a sent question allows for an answer in chat', async () => {
+  const page = await workPage();
+  assert.ok(page.summary().includes('talkUnseen'));
+  assert.ok(!page.summary().includes('talkAsking'));
+});
+
+test('unreadable agents, a missing run and a new holder do not say the agent is gone', async () => {
+  const page = await workPage();
+  const boards = page.work.boards;
+  const other = boards.agents[agent];
+  boards.agents_read = false;
+  delete boards.agents[agent];
+  assert.ok(!page.box().includes('ownerGone'));
+  boards.agents_read = true;
+  boards.agents.other = other;
+  page.ticket.by = 'other';
+  assert.ok(page.talk().includes('ownerChanged'));
+  assert.ok(!page.talk().includes('ownerGone'));
+  boards.starts = { shared: at(5) };
+  assert.ok(!page.talk().includes('ownerGone'));
+  boards.starts = undefined;
+  assert.ok(!page.box().includes('ownerGone'));
+});
+
+test('the new run shows failed words for copying without continuing the old talk', async () => {
+  const page = await workPage();
+  page.row.state = 'failed';
+  page.work.boards.starts = { shared: at(8) };
+  for (const word of ['workMissed', 'Warm?', 'copy Warm?']) assert.ok(page.box().includes(word), word);
+});

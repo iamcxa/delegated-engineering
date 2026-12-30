@@ -15,6 +15,8 @@ import { useTaking } from './taking.tsx';
 import { useKept } from './stack.tsx';
 import { newestOf } from './talking.ts';
 import { TalkCount, useTalkBack } from './talk-count.tsx';
+import { missed } from '../../shared/work-talks.ts';
+import { statusOf } from './work-conversation.tsx';
 import { useTalkBits } from './talk.tsx';
 
 const page = 20;
@@ -44,10 +46,23 @@ export function useTalker(agents: Talks['agents'] = {}) {
 // An entry of the record as something he can go on from.
 export function useSaid(agents: Talks['agents'] = {}) {
   const nameOf = useTalker(agents);
-  return ({ id: key, agent, said, answer, asked: at, state, number }: Talk): Said => {
+  return ({ id: key, agent, said, answer, asked: at, state, number, where, about }: Talk): Said => {
     const closed = agents[agent]?.closed ?? false;
     const id = number === null ? undefined : `C${number}`;
-    return { kind: 'talk', id, key, agent, name: nameOf(agent), closed, said, answer, at, state };
+    return {
+      kind: 'talk',
+      where,
+      pieceTitle: (where && about) || undefined,
+      id,
+      key,
+      agent,
+      name: nameOf(agent),
+      closed,
+      said,
+      answer,
+      at,
+      state,
+    };
   };
 }
 
@@ -55,10 +70,23 @@ export function useSaid(agents: Talks['agents'] = {}) {
 // line of what came of it, the answer or his newest question, and a button that opens it ready to write.
 export function TalkRow({ talk, full }: { talk: Said; full?: boolean }) {
   const { open, say } = useScreen();
-  const { of } = useFollowing();
+  const { of, tied } = useFollowing();
   const bits = useTalkBits()(talk);
   const going = useTaking().of(talkThing(talk.key));
   const back = useTalkBack(talk);
+  if (talk.where) {
+    const last = tied.rows.filter(r => r.talk === talk.key && !missed(r)).at(-1);
+    return (
+      <Row
+        testID="work-discussion"
+        id={talk.id}
+        title={talk.pieceTitle ?? talk.said}
+        bits={[last && say(statusOf(last)), talk.name, clock(talk.at)]}
+        under={[talk.said]}
+        pop={{ kind: 'talk', talk }}
+      />
+    );
+  }
   if (going?.state === 'held') return <AwayCount last={going} id={talk.id} out="away" />;
   if (back) return <TalkCount talk={talk} />;
   const { answer, said } = newestOf(talk.answer, of(talk.key));

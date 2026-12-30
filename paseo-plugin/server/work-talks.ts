@@ -6,6 +6,7 @@ import { workspaceOf } from '../shared/need.ts';
 import {
   askWork,
   readWorkTalks,
+  seenWork,
   undoWork,
   draftWork,
   lookWork,
@@ -17,6 +18,7 @@ import {
   type Round,
   type Rounds,
 } from '../shared/work-talks.ts';
+import type { Talk } from '../shared/discussion.ts';
 import type { Work } from '../shared/work.ts';
 import { Kept, type Deliver } from './answers.ts';
 import { collectReply, dropFor, makeDrop, pressId } from './replies.ts';
@@ -49,7 +51,7 @@ const target = z.object({
   along: z.string(),
   drop: z.string(),
 });
-const row = given.extend({ target, press: z.string().regex(/^[a-f0-9]{32}$/) });
+const row = given.extend({ target, seen: z.literal(true).optional(), press: z.string().regex(/^[a-f0-9]{32}$/) });
 type Target = z.infer<typeof target>;
 type Fresh = (project: string) => Promise<Work>;
 
@@ -67,7 +69,11 @@ export const sendWork =
 const prefix = (project: string) => `${JSON.stringify(project)} `;
 const keyOf = (project: string, where: Aim['where']) => prefix(project) + locationKey(where);
 
+const previewKey = (project: string, { workspaceId, where, agent, talk, language }: Aim, de: string) =>
+  JSON.stringify([project, workspaceId, locationKey(where), agent, talk, language, de]);
+
 export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
+  private previews = new Map<string, { key: string; along: string }>();
   private pane: string;
   private numbers: TalkNumbers;
   constructor(pane: string, numbers: TalkNumbers, deliver: Deliver<Target>) {
@@ -79,6 +85,41 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
   protected lost(file: Parameters<WorkTalks['restore']>[0], entry: z.infer<typeof row>) {
     super.lost(file, entry);
     collectReply(this.pane, entry);
+  }
+  list(project: string): Talk[] {
+    const result = new Map<string, Talk>();
+    for (const r of this.file.given) {
+      const { agent, talk, where, along } = r.target;
+      if (r.target.project !== project || r.state !== 'sent' || result.has(talk)) continue;
+      // The first line of the enclosure names the piece as it was when he saw the preview.
+      const about = along.split('\n', 1)[0].replace(/^[^·]*· /, '');
+      result.set(talk, {
+        id: talk,
+        where,
+        about,
+        agent,
+        said: r.said,
+        asked: r.at,
+        sent: new Date(r.due).toISOString(),
+        answer: null,
+        settled: null,
+        state: 'asking',
+        via: 'bridge',
+        before: null,
+        error: null,
+        number: null,
+      });
+    }
+    return [...result.values()];
+  }
+  mark(project: string, press: string) {
+    const entry = this.file.given.find(r => r.press === press && r.target.project === project);
+    if (!entry || !collectReply(this.pane, entry)) return false;
+    if (!entry.seen)
+      this.step(() => {
+        entry.seen = true;
+      });
+    return true;
   }
   async rounds(project: string, refused = false): Promise<Rounds> {
     const given = this.file.given.filter(r => r.target.project === project);
@@ -101,6 +142,7 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
         due,
         state,
         unsure,
+        seen: r.seen,
         at: r.at,
         number: numbers[talk] ?? null,
         reply: collectReply(this.pane, r),
@@ -113,7 +155,8 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
       .map(([k, v]) => [k.slice(start.length), v]);
     return { rows, drafts: Object.fromEntries(mine), now, refused };
   }
-  async preview(work: Work, project: string, aim: Aim, de: string, press = pressId()) {
+  async preview(work: Work, project: string, aim: Aim, de: string) {
+    const press = pressId();
     const prior = aim.talk
       ? (await this.rounds(project)).rows.filter(
           r =>
@@ -125,19 +168,26 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
       : [];
     if (aim.talk && !prior.length) throw new Error('No such talk here');
     const along = workPrompt('', enclosure(work, aim, prior), de, press).slice(2);
+    // A box can be abandoned or split without ever sending its preview.
+    const oldest = this.previews.keys().next().value;
+    if (this.previews.size >= 256 && oldest) this.previews.delete(oldest);
+    this.previews.set(press, { key: previewKey(project, aim, de), along });
     return { press, along };
   }
   async ask(work: Work, project: string, input: z.infer<typeof askWork.input>, de: string) {
-    const { agent, where, said, along, press, talk } = input;
-    const checked = await this.preview(work, project, input, de, press);
-    if (checked.along !== along) throw new Error('The preview changed');
+    const { agent, where, said, press, talk } = input;
+    const saved = this.previews.get(press);
+    if (!saved || saved.key !== previewKey(project, input, de) || saved.along !== input.along)
+      throw new Error('Unknown preview');
+    if (!recipient(work, input)) throw new Error('The recipient changed');
+    this.previews.delete(press);
     const aim = {
       key: keyOf(project, where),
       asked: where.run,
       project,
       where,
       agent,
-      along,
+      along: saved.along,
       talk: talk ?? `work-${press}`,
       drop: dropFor(press),
       tiedBy: 'captain' as const,
@@ -179,8 +229,11 @@ export function registerWorkTalks(server: PluginServerContext, pane: string, num
     const project = await tools.project(ctx, workspaceId);
     return store.rounds(project, (await store.look(press)).refused);
   });
+  server.handle(seenWork, async ({ workspaceId, press }, ctx) =>
+    store.mark(await tools.project(ctx, workspaceId), press),
+  );
   server.handle(undoWork, async ({ workspaceId, press }, ctx) =>
     store.undo(await tools.project(ctx, workspaceId), press),
   );
-  return () => store.stop();
+  return store;
 }

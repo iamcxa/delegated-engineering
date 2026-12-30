@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { View } from 'react-native';
+import { isThere } from '../../shared/work.ts';
 import { locate, missed, type Location, type Round } from '../../shared/work-talks.ts';
 import { Counting, NumberedLine } from './counting.tsx';
 import { useFollowing } from './following.tsx';
@@ -28,7 +29,7 @@ function Answer({ row, full }: { row: Round; full: boolean }) {
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Words as="note" tone="muted" style={{ flex: 1 }}>
-          {say(row.state === 'sending' ? 'onItsWay' : row.unsure ? 'unsure' : 'noLink')}
+          {say(row.state === 'sending' ? 'onItsWay' : row.unsure ? 'unsure' : 'talkUnseen')}
         </Words>
         {row.state === 'sent' && <Chat agent={row.agent} />}
       </View>
@@ -54,6 +55,12 @@ function useUndo(row: Round) {
     counts: row.state === 'held' ? { left: tied.left(row) } : undefined,
     back: { word: say('takeBack'), press: () => tied.undo(row.press) },
   };
+}
+
+export function statusOf(row: Round) {
+  if (row.reply) return 'talkAnswered';
+  if (row.state === 'sent') return row.unsure ? 'unsure' : 'talkUnseen';
+  return 'onItsWay';
 }
 
 export function WorkTalkRow({ rows }: { rows: Round[] }) {
@@ -94,7 +101,7 @@ export function WorkTalkRow({ rows }: { rows: Round[] }) {
       </View>
     );
   const bits = [
-    say(last.reply ? 'talkAnswered' : 'talkAsking'),
+    say(statusOf(last)),
     name,
     dayTime(last.at, work.at, say),
     rows.length > 1 && say('rounds', { count: rows.length }),
@@ -148,11 +155,11 @@ export function WorkConversation({ talk, where }: { talk: Said; where: Location 
     if (tied.ready && !rows.length) back(null, true);
   }, [tied.ready, rows.length, back]);
   const content = rows.map(r => <Exchange key={r.press} row={r} />);
-  const head = { title: talk.said, bits: [talk.name], end: true, children: content };
+  const head = { title: talk.pieceTitle ?? talk.said, bits: [talk.name], end: true, children: content };
   if (!found || found.agent !== talk.agent)
     return (
       <PopView {...head}>
-        <Words as="note">{say('ownerGone')}</Words>
+        {found?.agent && isThere(work.boards.agents[found.agent]) && <Words as="note">{say('ownerChanged')}</Words>}
         {content}
       </PopView>
     );

@@ -31,6 +31,24 @@ function recent(row: Lone | Purpose | Step, steps: Step[]) {
     .slice(0, 3);
 }
 
+// Keep the newest suffix intact so a question never goes along without its linked answer.
+function history(prior: Round[], zh: boolean) {
+  const omitted = zh ? '更早的問答已省略。' : 'Older rounds omitted.';
+  let left = 64 * 1024 - Buffer.byteLength(omitted) - 1;
+  const newest: string[] = [];
+  for (let i = prior.length - 1; i >= 0; i--) {
+    const { said, reply } = prior[i];
+    const text = [`${zh ? '先前問過' : 'Previously asked'} · ${said}`, reply?.answer].filter(Boolean).join('\n');
+    left -= Buffer.byteLength(text) + 1;
+    if (left < 0) {
+      newest.push(omitted);
+      break;
+    }
+    newest.push(text);
+  }
+  return newest.reverse();
+}
+
 export function enclosure(work: Work, aim: Aim, prior: Round[]) {
   const found = recipient(work, aim);
   if (!found) throw new Error('The recipient changed');
@@ -50,7 +68,7 @@ export function enclosure(work: Work, aim: Aim, prior: Round[]) {
     ),
     `${zh ? '負責' : 'Owner'} · ${name}`,
     ...recent(step ?? row, steps).map(e => `${e.at} · ${e.text}`),
-    ...prior.flatMap(r => [`${zh ? '先前問過' : 'Previously asked'} · ${r.said}`, r.reply?.answer]),
+    ...history(prior, zh),
   ];
   return lines.filter(Boolean).join('\n');
 }

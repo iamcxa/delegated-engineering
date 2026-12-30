@@ -295,6 +295,7 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     const hung = hungOn(await followUps(context).rows(project?.root), data);
     const away = takenAway(context).all(project?.root).rows;
     const hidden = away.filter(row => row.kind === 'talk' && isAway(row)).map(({ key }) => key);
+    if (project) hung.from.push(...workTalks.list(project.root));
     return talksOf(data, asked, { ...hung, hidden: new Set(hidden) }, talks => numbers.of(talks));
   });
   server.handle(followRead, async ({ workspaceId }, context) => {
@@ -330,7 +331,7 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     if (!read.ok) throw new Error(read.why);
     return read.data;
   };
-  const stopWorkTalks = registerWorkTalks(server, join(homedir(), FIXED_STATE, '..', 'pane'), numbers, {
+  const workTalks = registerWorkTalks(server, join(homedir(), FIXED_STATE, '..', 'pane'), numbers, {
     project: async (context, id) => {
       const [project] = await rootsOf(context, id, false);
       mustRun();
@@ -528,7 +529,7 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     try {
       keptAnswers?.stop();
     } finally {
-      stopWorkTalks();
+      workTalks.stop();
       keptFollowUps?.stop();
       keptTellings?.stop();
       keptAway?.stop();

@@ -52,6 +52,7 @@ const round = z.object({
   due: z.number(),
   state: z.enum(answerStates),
   unsure: z.boolean().optional(),
+  seen: z.literal(true).optional(),
   reply: z.object({ answer: z.string(), at: z.string() }).optional(),
 });
 export type Round = z.infer<typeof round>;
@@ -70,6 +71,7 @@ export const askWork = defineRpc({
   output: rounds,
 });
 export const lookWork = defineRpc({ name: 'work.talk.look', input: workspace.extend({ press }), output: rounds });
+export const seenWork = defineRpc({ name: 'work.talk.seen', input: workspace.extend({ press }), output: z.boolean() });
 export const undoWork = defineRpc({ name: 'work.talk.undo', input: workspace.extend({ press }), output: rounds });
 export const draftWork = defineRpc({
   name: 'work.talk.draft',

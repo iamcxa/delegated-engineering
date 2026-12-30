@@ -59,3 +59,16 @@ test('the command uses the shipped executable even in a folder with a quote', ()
   assert.equal(command, `'/a baker'\\''s/bin/de' fleet reply ${press}`);
   assert.throws(() => workPrompt('Bread?', 'Baking', 'de', press));
 });
+
+test('oversize files are ignored both before and after collection', t => {
+  const { pane, drop, press, target, row, file } = fixture(t);
+  const answer = { press, ...target, answer: 'ready', at: new Date().toISOString() };
+  const oversized = JSON.stringify(answer).padEnd(65537);
+  writeFileSync(join(drop, 'answer.json'), oversized, { mode: 0o600 });
+  assert.equal(collectReply(pane, row), undefined);
+  assert.equal(existsSync(file), false);
+  writeFileSync(join(drop, 'answer.json'), JSON.stringify(answer));
+  assert.equal(collectReply(pane, row)?.answer, 'ready');
+  writeFileSync(file, oversized);
+  assert.equal(collectReply(pane, row), undefined);
+});

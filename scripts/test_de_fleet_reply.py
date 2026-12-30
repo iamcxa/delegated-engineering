@@ -50,6 +50,16 @@ class FleetReply(unittest.TestCase):
         self.assertEqual(self.reply(words), 0)
         self.assertEqual(self.reply("Different"), 1)
 
+    def test_oversize_utf8_answer_can_be_shortened_and_retried(self):
+        result = subprocess.run([DE, "fleet", "reply", PRESS], cwd=self.project, env=self.env,
+                                input=("麵" * 22000).encode(), capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+        self.assertIn(b"shorter", result.stderr)
+        self.assertIn(b"same command", result.stderr)
+        self.assertFalse(self.file.exists())
+        self.assertEqual(self.reply("麵" * 20000), 0)
+
     def test_never_recreate_a_purged_drop_or_use_a_public_one(self):
         self.drop.chmod(0o755)
         self.assertEqual(self.reply(), 1)

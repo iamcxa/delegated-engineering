@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import {
@@ -8,6 +8,7 @@ import {
   lookWork,
   missed,
   readWorkTalks,
+  seenWork,
   undoWork,
   type Aim,
   type Preview,
@@ -21,6 +22,7 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
   const client = useQueryClient();
   const queryKey = ['work-rounds', hostId, workspaceId];
   const read = useRpc(readWorkTalks);
+  const seen = useRpc(seenWork);
   const ask = useRpc(askWork);
   const look = useRpc(lookWork);
   const undo = useRpc(undoWork);
@@ -48,8 +50,27 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
     query.data,
     ({ rows }, key) => rows.filter(r => locationKey(r.where) === key).at(-1)?.press,
   );
-  const [seen, setSeen] = useState(new Set<string>());
-  const mark = useCallback((id: string) => setSeen(old => (old.has(id) ? old : new Set(old).add(id))), []);
+  const mark = useCallback(
+    (press: string) => {
+      void seen({ workspaceId, press }).then(
+        saved => {
+          if (!saved) return;
+          const key = ['work-rounds', hostId, workspaceId];
+          client.setQueryData<Rounds>(
+            key,
+            data =>
+              data && {
+                ...data,
+                rows: data.rows.map(row => (row.press === press ? { ...row, seen: true as const } : row)),
+              },
+            { updatedAt: client.getQueryState(key)?.dataUpdatedAt },
+          );
+        },
+        () => undefined,
+      );
+    },
+    [client, hostId, workspaceId, seen],
+  );
   return {
     ready: !!query.data,
     rows: query.data?.rows ?? [],
@@ -57,7 +78,7 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
     goingOf,
     lostOf,
     mark,
-    fresh: (r: Round) => !!r.reply && !seen.has(r.press),
+    fresh: (r: Round) => !!r.reply && !r.seen,
     unsaved: (key: string) => !!typed[key]?.failed,
     left: (r: Round) => leftBy(r.due, query.data?.now, query.dataUpdatedAt),
     send: (aim: Aim, preview: Preview, said: string) => {

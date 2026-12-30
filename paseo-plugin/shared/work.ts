@@ -205,6 +205,10 @@ type There = { workspaceId?: string | null; archivedAt?: string | null };
 // Whether an agent is there to read an answer: open, and where a workspace is asked for, not known to be in another.
 export const isThere = (agent: There | undefined, workspace?: string) =>
   !!agent && !agent.archivedAt && (!workspace || !agent.workspaceId || agent.workspaceId === workspace);
+// Whether the agents, as a read of the boards lists them, say that this one is not in that workspace any more.
+export const hasLeft = ({ agents, agents_read }: Work['boards'], id: string, workspace?: string) =>
+  id in agents ? !isThere(agents[id], workspace) : agents_read;
+
 // Whether the one an answer is for is there: the agent he named, else the asker, who works on the board only from its
 // own workspace.
 export const hasReader = (agents: Record<string, There>, { by, workspace }: Question, to?: string | null) =>

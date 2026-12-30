@@ -343,7 +343,7 @@ What is read, placed and refused is held by `scripts/test_de_fleet_discussion.py
 
 ### `de fleet reply <press>`
 
-From the project that received a question in Bridge, pipe the answer on standard input to the exact command in the message. It names the copy of `de` beside the panel. The caller's `PASEO_AGENT_ID` must match the recipient of that press. The command leaves a private reply for the pane to collect. Repeating the same bytes succeeds. A different answer to that press is refused. Exit 0 means recorded, 1 refused, 2 wrong arguments or an I/O error. If the command fails, answer in the conversation.
+From the project that received a question in Bridge, pipe the answer on standard input to the exact command in the message. It names the copy of `de` beside the panel. The caller's `PASEO_AGENT_ID` must match the recipient of that press. The command leaves a private reply for the pane to collect. Both the UTF-8 input and its complete JSON record must fit in 64 KiB. On a size refusal, shorten the answer and retry the same command. Repeating the same bytes succeeds. A different answer to that press is refused. Exit 0 means recorded, 1 refused, 2 wrong arguments or an I/O error. If the command cannot run, answer in the conversation.
 
 See ADR 0035 and `scripts/test_de_fleet_reply.py`.
 

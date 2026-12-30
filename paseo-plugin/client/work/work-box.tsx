@@ -4,9 +4,9 @@ import { ScrollView } from '@getpaseo/plugin/client/ui';
 import { useRpc } from '@getpaseo/plugin/client';
 import { useQuery } from '@tanstack/react-query';
 import { workspaceOf } from '../../shared/need.ts';
-import { isThere, type Lone, type Purpose, type Step } from '../../shared/work.ts';
+import { hasLeft, isThere, type Lone, type Purpose, type Step } from '../../shared/work.ts';
 import { locationKey, missed, onWork, owner, prepareWork, type Aim } from '../../shared/work-talks.ts';
-import { IconButton } from './acts.tsx';
+import { CopyButton, IconButton } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
 import { useFollowing } from './following.tsx';
 import { calledOf } from './model.ts';
@@ -39,7 +39,8 @@ function Unavailable({ agent, workspace }: { agent: string | null; workspace?: s
     id => id !== agent && workspace && agents[id].workspaceId === workspace && isThere(agents[id]),
   );
   const name = calledOf(work, agent, say) ?? say('holder');
-  const reason = !agent ? 'noOwner' : isThere(agents[agent]) ? 'ownerElse' : 'ownerGone';
+  const gone = agent && work.boards.agents_read && hasLeft(work.boards, agent);
+  const reason = !agent ? 'noOwner' : gone ? 'ownerGone' : 'ownerElse';
   return (
     <View>
       <Words as="note" tone="muted">
@@ -65,6 +66,7 @@ function useTarget(row: Lone | Purpose, step?: Step, fixed?: string) {
   const agent = owner(row, step);
   const workspace = workspaceOf(row.board);
   const available = agent && where.run && isThere(work.boards.agents[agent], workspace);
+  const unknown = !where.run || (agent && !work.boards.agents_read && !isThere(work.boards.agents[agent]));
   const here = tied.rows.filter(r => locationKey(r.where) === key);
   const last = here.at(-1);
   const prior = here.filter(r => !missed(r) && r.agent === agent && (!fixed || r.talk === fixed)).at(-1);
@@ -85,8 +87,34 @@ function useTarget(row: Lone | Purpose, step?: Step, fixed?: string) {
     retry: false,
   });
 
-  const failed = tied.lostOf(key) || (last && missed(last));
-  return { agent, workspace, available, aim, preview, key, prior, talk, setSplit, box, locked, written, failed };
+  const failed = tied.rows
+    .filter(
+      r =>
+        missed(r) &&
+        r.where.board === where.board &&
+        r.where.piece === where.piece &&
+        (!where.step || r.where.step === where.step) &&
+        (!fixed || r.talk === fixed),
+    )
+    .reverse();
+  const lost = tied.lostOf(key);
+  return {
+    agent,
+    workspace,
+    available,
+    aim,
+    preview,
+    key,
+    prior,
+    talk,
+    setSplit,
+    box,
+    locked,
+    written,
+    failed,
+    lost,
+    unknown,
+  };
 }
 
 type Target = ReturnType<typeof useTarget>;
@@ -150,12 +178,42 @@ function Along({ target, name, fixed }: { target: Target; name: string; fixed?: 
   );
 }
 
+function Failed({ target: { failed, lost, box } }: { target: Target }) {
+  const { say } = useScreen();
+  if (!failed.length && !lost) return null;
+  const rows = failed.map(({ said, press }) => ({ said, press }));
+  if (lost && box.value) rows.unshift({ said: box.value, press: 'draft' });
+  return (
+    <ScrollView style={{ maxHeight: 120 }} keyboardShouldPersistTaps="handled">
+      <Words as="note" tone="danger">
+        {say('workMissed')}
+      </Words>
+      {rows.map(({ press, said }) => (
+        <View key={press} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
+          <Words as="note" style={{ flex: 1 }}>
+            {said}
+          </Words>
+          <CopyButton text={said} does="copyWritten" side="above" testID="work-ask-copy" />
+        </View>
+      ))}
+    </ScrollView>
+  );
+}
+
 export function useWorkBox(row: Lone | Purpose, step?: Step, fixed?: string) {
   const { say, work } = useScreen();
   const { tied } = useFollowing();
   const target = useTarget(row, step, fixed);
-  const { agent, workspace, available, aim, preview, key, talk, box, locked, written, failed } = target;
-  if (!available) return { above: <Unavailable agent={agent} workspace={workspace} /> };
+  const { agent, workspace, available, aim, preview, key, talk, box, locked, written, unknown } = target;
+  if (!available)
+    return {
+      above: (
+        <>
+          <Failed target={target} />
+          {!unknown && <Unavailable agent={agent} workspace={workspace} />}
+        </>
+      ),
+    };
   const name = calledOf(work, agent, say) ?? say('holder');
   const hint = say(talk ? 'goOnHint' : step ? 'askStep' : 'askPiece', { name });
   const send =
@@ -166,11 +224,7 @@ export function useWorkBox(row: Lone | Purpose, step?: Step, fixed?: string) {
       : undefined;
   const above = (
     <View style={{ paddingBottom: 8 }}>
-      {failed && (
-        <Words as="note" tone="danger">
-          {say('workMissed')}
-        </Words>
-      )}
+      <Failed target={target} />
       {written && <Along target={target} name={name} fixed={fixed} />}
       {tied.ready && (
         <OwnBox

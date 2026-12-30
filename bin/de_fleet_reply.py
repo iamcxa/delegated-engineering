@@ -10,6 +10,14 @@ from pathlib import Path
 
 from de_fleet_discussion import holds
 
+MAX_BYTES = 64 * 1024
+
+
+def bounded(data):
+    if len(data) > MAX_BYTES:
+        raise ValueError("reply exceeds 64 KiB including its record, send a shorter answer with the same command")
+    return data
+
 
 def check_press(watcher, pane, press):
     talks = json.loads((pane / "work-talks.json").read_bytes())
@@ -31,7 +39,8 @@ def check_press(watcher, pane, press):
 
 def recorded(path, answer):
     try:
-        kept = json.loads(path.read_bytes())
+        with path.open("rb") as stream:
+            kept = json.loads(bounded(stream.read(MAX_BYTES + 1)))
     except FileNotFoundError:
         return False
     if kept["answer"] != answer:
@@ -52,8 +61,9 @@ def publish(pane, press, target, answer):
         data = {"press": press, "agent": target["agent"], "project": target["project"],
                 "answer": answer, "at": datetime.now(timezone.utc).isoformat()}
         # A hard link publishes a complete answer only while the name is still free.
-        with tempfile.NamedTemporaryFile(dir=drop, mode="w", encoding="utf-8") as draft:
-            json.dump(data, draft)
+        payload = bounded(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        with tempfile.NamedTemporaryFile(dir=drop) as draft:
+            draft.write(payload)
             draft.flush()
             os.fsync(draft.fileno())
             try:
@@ -76,7 +86,7 @@ def reply(watcher, args):
     pane = Path(scratch) if scratch else Path.home() / ".local/state/delegated-engineering/pane"
     try:
         target = check_press(watcher, pane, args[0])
-        answer = sys.stdin.buffer.read().decode("utf-8")
+        answer = bounded(sys.stdin.buffer.read(MAX_BYTES + 1)).decode("utf-8")
         if not answer.strip():
             raise ValueError("the answer is empty")
         publish(pane, args[0], target, answer)

@@ -112,7 +112,7 @@ test('a new run, another holder or another workspace stops delivery and restores
   assert.deepEqual(sent, []);
 });
 
-test('preview follows the piece or its step exactly and a stale preview never goes out', async t => {
+test('new activity cannot change or refuse the previewed step question', async t => {
   const { store, work, aim, sent, later } = fixture(t);
   const step = stepOf('done', {
     id: 'T8',
@@ -132,9 +132,68 @@ test('preview follows the piece or its step exactly and a stale preview never go
   const preview = await store.preview(work, project, part, de);
   assert.match(preview.along, /Step T8 · Mix[\s\S]*Mixed/);
   assert.doesNotMatch(preview.along, /Packed/);
-  whole.title = 'Another label';
-  await assert.rejects(store.ask(work, project, { ...part, ...preview, said: 'Ready?' }, de));
-  assert.deepEqual((await store.rounds(project)).rows, []);
+  whole.steps[0].activity.push({ id: 'A3', at: at(5), by: agent, text: 'Cooling' });
+  const input = { ...part, ...preview, said: 'Ready?' };
+  await assert.rejects(store.ask(work, project, { ...input, along: 'different' }, de));
+  await assert.rejects(store.ask(work, project, { ...input, where: about.where }, de));
+  await store.ask(work, project, input, de);
+  t.after(() => rmSync(dropFor(preview.press), { force: true, recursive: true }));
   await later();
-  assert.deepEqual(sent, []);
+  assert.deepEqual(sent, [`Ready?\n\n${preview.along}`]);
+});
+
+test('only the newest whole rounds fit in the next preview', async t => {
+  const { store, work, aim, send, later } = fixture(t);
+  const first = await send('Old batch?');
+  await later();
+  const second = await send('New batch?', first.row.talk);
+  await later();
+  const answer = '麵'.repeat(12000);
+  for (const { press, drop } of [first, second]) {
+    writeFileSync(join(drop, 'answer.json'), JSON.stringify({ press, agent, project, answer, at: at(8) }), {
+      mode: 0o600,
+    });
+  }
+  const { along } = await store.preview(work, project, { ...aim, talk: first.row.talk }, de);
+  assert.ok(Buffer.byteLength(along) < 64 * 1024);
+  assert.ok(along.includes('New batch?') && along.includes(answer));
+  assert.ok(!along.includes('Old batch?'));
+  assert.match(along, /omitted/);
+});
+
+test('only reading a linked answer in its project survives reopening', async t => {
+  const { store, open, send, later } = fixture(t);
+  const first = await send('Warm?');
+  await later();
+  await store.mark(project, first.press);
+  writeFileSync(
+    join(first.drop, 'answer.json'),
+    JSON.stringify({ press: first.press, agent, project, answer: 'Yes', at: at(7) }),
+    { mode: 0o600 },
+  );
+  await store.mark('/elsewhere', first.press);
+  assert.ok(!(await store.rounds(project)).rows[0].seen);
+  await store.mark(project, first.press);
+  store.stop();
+  assert.equal((await open().rounds(project)).rows[0].seen, true);
+});
+
+test('a new run keeps one discussion under the original title and out of the reused ticket', async t => {
+  const { store, open, send, later, work, ticket } = fixture(t);
+  const first = await send('Hot?');
+  await later();
+  ticket.title = 'Cooling';
+  await send('Ready?', first.row.talk);
+  await later();
+  store.stop();
+  ticket.title = 'Another oven';
+  work.boards.starts = { [board]: at(9) };
+  const reopened = open();
+  const list = reopened.list(project);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].about, 'Oven');
+  assert.deepEqual(list[0].where, first.row.where);
+  assert.deepEqual(reopened.list('/other'), []);
+  const { talksHere } = await import('../shared/work-talks.ts');
+  assert.deepEqual(talksHere((await reopened.rounds(project)).rows, onWork(work, ticket)), []);
 });

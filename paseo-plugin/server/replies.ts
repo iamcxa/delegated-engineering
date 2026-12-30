@@ -17,7 +17,8 @@ type Sent = { press: string; state: string; target: { agent: string; project: st
 function read(path: string) {
   try {
     const info = lstatSync(path);
-    if (!info.isFile() || info.uid !== process.getuid?.() || (info.mode & 0o777) !== 0o600) return;
+    if (info.size > 64 * 1024 || !info.isFile() || info.uid !== process.getuid?.() || (info.mode & 0o777) !== 0o600)
+      return;
     return JSON.parse(readFileSync(path, 'utf8'));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
