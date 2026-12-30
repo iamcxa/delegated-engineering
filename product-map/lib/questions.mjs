@@ -38,7 +38,7 @@ function read(map) {
   return kept
 }
 
-// Two programs write here: the service a question and whether its answer was opened, the command an answer. Each reads what is there only once it holds the lock. The service also says in which repositories the map lies, for the time when its checkout is moved or gone.
+// Two programs write here: the service a question and whether its answer was opened, the command an answer. Each reads what is there only once it holds the lock. The service also says in which repositories the map lies, for the time when its checkout is moved or gone; when it finds none, Git may only have failed, and what is known stays.
 export async function changeQuestions(map, change, lies) {
   const named = questionsFile(map), folder = dirname(named)
   // Before the lock too, which would be laid beside what a link points to.
@@ -50,7 +50,7 @@ export async function changeQuestions(map, change, lies) {
   return withMapLock(file, async () => {
     const { entries, repositories } = read(map), result = change(entries), next = join(folder, `.${randomUUID()}.next`)
     try {
-      writeFileSync(next, `${JSON.stringify({ version: VERSION, map: realpathSync(map), repositories: lies ?? repositories, entries }, null, 1)}\n`, { flag: 'wx', mode: 0o600, flush: true })
+      writeFileSync(next, `${JSON.stringify({ version: VERSION, map: realpathSync(map), repositories: lies?.length ? lies : repositories, entries }, null, 1)}\n`, { flag: 'wx', mode: 0o600, flush: true })
       renameSync(next, file)
     } finally { rmSync(next, { force: true }) }
     return result

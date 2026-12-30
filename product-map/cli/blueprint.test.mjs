@@ -1938,7 +1938,7 @@ test('an answer goes to the question it names, once, and none is lost when sever
   copyFileSync(file, mapFile)
   const ids = Array.from({ length: 6 }, (_, at) => `board-${at}`)
   const asked = { agent: 'near', asked: new Date().toISOString(), sent: null, settled: null, answer: null, state: 'asking', via: 'board', about: null, before: null, cards: [], board: 'star' }
-  await atHome(() => changeQuestions(mapFile, (all) => { all.push(...ids.map((id) => ({ ...asked, id, said: `Why ${id}?`, opened: true, error: 'x' }))) }))
+  await atHome(() => changeQuestions(mapFile, (all) => { all.push(...ids.map((id) => ({ ...asked, id, said: `Why ${id}?`, opened: true, error: 'x' }))) }, ['its project']))
   const env = { ...process.env, HOME: join(dir, 'home') }
   const answer = (input, ...args) => parsed(spawnSync(process.execPath, [script, '--map', mapFile, 'answer', ...args], { encoding: 'utf8', input, env }))
   const kept = (id) => atHome(() => readQuestions(mapFile)).find((one) => one.id === id)
@@ -1955,6 +1955,10 @@ test('an answer goes to the question it names, once, and none is lost when sever
     child.stdin.end(`to-${id}\n`)
   })))
   assert.deepEqual(ids.map((id) => [kept(id).answer, kept(id).state, kept(id).opened, Boolean(kept(id).error)]), ids.map((id) => [`to-${id}\n`, 'answered', false, false]))
+
+  // No repository found, as when Git fails: the known one stays.
+  await atHome(() => changeQuestions(mapFile, () => {}, []))
+  assert.deepEqual(JSON.parse(readFileSync(atHome(() => questionsFile(mapFile)), 'utf8')).repositories, ['its project'])
 
   const second = answer('Another', '--question', ids[0])
   assert.deepEqual([second.code, kept(ids[0]).answer], [1, `to-${ids[0]}\n`])
