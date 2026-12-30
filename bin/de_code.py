@@ -195,18 +195,18 @@ def new_faults(old, new):
             rows = pending
 
 def copied_lines(pairs, text):
-    covered = defaultdict(dict)
+    covered = defaultdict(set)
     for pair in pairs:
         for path, start, end in pair:
-            covered[path].update(enumerate(text[path][start - 1:end], start))
+            covered[path].update(range(start, min(end, len(text[path])) + 1))
     return covered
 
 def new_copy_lines(old, new, before, after):
     aligned = {head + offset: base + offset for base, head, size in
                SequenceMatcher(None, old, new, autojunk=False).get_matching_blocks()
                for offset in range(1, size + 1)}
-    fresh = after.keys() - {line for line in after if aligned.get(line) in before}
-    return fresh, after.keys() - aligned.keys()
+    fresh = after - {line for line in after if aligned.get(line) in before}
+    return fresh, after - aligned.keys()
 
 def copy_faults(old, new, base_files, head_files, renames):
     old_paths = {path for pair in old for path, _, _ in pair}
@@ -220,7 +220,7 @@ def copy_faults(old, new, base_files, head_files, renames):
     fresh = {}
     for path, lines in sorted(after.items()):
         origin = origins[path]
-        had = before.get(origin, {})
+        had = before.get(origin, set())
         gain = len(lines) - len(had)
         if gain < COPY_MIN_LINES:
             continue
