@@ -9,7 +9,7 @@ import { useAnswering } from './answering.tsx';
 import { Counting, NumberedLine } from './counting.tsx';
 import { useGoOnTo, useShow } from './frame.tsx';
 import { calledOf, dayTime, sameDay, stepAt, timeOf } from './model.ts';
-import { Press, Words, softGround, useScreen } from './parts.tsx';
+import { Press, Words, faded, softGround, useScreen } from './parts.tsx';
 import { Small } from './rows.tsx';
 
 type Later = { question: Question; rest: Rest };
@@ -34,7 +34,7 @@ export function RestLine({ rows }: { rows: Later[] }) {
         alignSelf: 'flex-start',
         alignItems: 'center',
         gap: 6,
-        marginTop: 8,
+        marginTop: -4, // Eight below the card, within the twelve between cards.
         paddingHorizontal: 8,
         borderRadius: 9,
         minHeight: phone ? 44 : 32,
@@ -125,8 +125,9 @@ function RestTimes({ question }: { question: Question }) {
                 : undefined
             }
             onPress={() => void choose(until)}
+            hover={softGround(colors)}
             style={{
-              backgroundColor: softGround(colors),
+              backgroundColor: faded(colors.foregroundMuted, '0a'),
               paddingVertical: 8,
               paddingHorizontal: 12,
               borderRadius: 9,

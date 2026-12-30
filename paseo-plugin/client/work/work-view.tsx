@@ -84,10 +84,7 @@ export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?
   const thing = pieceThing(id);
   const { tool, box } = useAwayTool(thing, {
     number: unit.kind === 'lone' ? unit.row.id : null,
-    first: usePieceAway()(
-      piece,
-      waits.length + [...asked.rests.keys()].filter(key => steps.some(step => step.questions.includes(key))).length,
-    ),
+    first: usePieceAway()(piece, waits.length),
   });
   const away = useAwayFoot(thing);
   const goThere = () => {

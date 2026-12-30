@@ -177,9 +177,9 @@ export function useAsked() {
     told,
     noted,
     gone,
-    // Those of these steps that wait for him.
+    // A resting question can still be answered from the piece or step it belongs to.
     rowsOf: (steps: Of[]) =>
-      waits.filter(({ key }) => asks.has(key) && steps.some(step => step.questions.includes(key))),
+      waits.filter(({ key }) => (asks.has(key) || rests.has(key)) && steps.some(step => step.questions.includes(key))),
     halted,
     pressed: useNeeding().told,
     dropped: new Set(all.filter(isTaken).map(({ key }) => key)),
@@ -477,14 +477,11 @@ export function WaitingCard() {
         calls={calls}
         fresh={fresh}
         foot={
-          <>
-            {resting.length > 0 && <RestLine rows={resting} />}
-            {needs > 0 && (
-              <Words testID="work-needs" as="note" tone="muted" style={{ paddingVertical: 6 }}>
-                {say('needsNotAsked', { count: needs })}
-              </Words>
-            )}
-          </>
+          needs > 0 && (
+            <Words testID="work-needs" as="note" tone="muted" style={{ paddingVertical: 6 }}>
+              {say('needsNotAsked', { count: needs })}
+            </Words>
+          )
         }
       >
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
@@ -509,6 +506,7 @@ export function WaitingCard() {
           ))}
         </Asks>
       )}
+      {resting.length > 0 && <RestLine rows={resting} />}
     </View>
   );
 }

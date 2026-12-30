@@ -218,7 +218,7 @@ async function rowsOf(
     },
     leave: (id: string) => taken.delete(id),
     stuck,
-    asked: () => (waiting as { useAsked: () => view.Asked }).useAsked(),
+    asked: () => (waiting as { useAsked: typeof import('../client/work/waiting-list.tsx').useAsked }).useAsked(),
     states: (asked: view.Asked) => view.piecesOf(work, everywhere, asked).map(({ state }) => state),
     round: () => round,
     // What the bar of a question's pop-up says.
@@ -753,6 +753,7 @@ test('a resting question leaves the count, the pill and both turns, stays in its
   assert.ok(!page.includes(row.id));
   assert.deepEqual([...shown.asked().asks], [first.key, last.key]);
   assert.deepEqual(shown.states(shown.asked()), ['resting']);
+  assert.deepEqual(shown.asked().rowsOf(purposes[0].steps), [row], 'still answerable on the waiting step');
   assert.deepEqual(shown.beside(last), [first.id, last.id]);
   assert.equal(shown.after(first), last.id);
   assert.ok(shown('AsksView').includes('putOffList 1'));
