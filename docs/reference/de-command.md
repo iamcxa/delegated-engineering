@@ -2,6 +2,7 @@
 claims:
   - bin/de
   - bin/de_*.py
+  - skills/design-draw/*.md
   - .code-checks.json
   - ruff.toml
   - workflow-core/writer
@@ -121,6 +122,8 @@ Checks a product's information architecture index, `<root>/docs/ia/README.md`, a
 Holds (`scripts.test_de_ia`): `test_indexed_product_passes`, `test_screen_without_entry` (a longer name does not count), `test_a_screens_cell_holds_only_backticked_design_folders` (a sub-path, a bare name, text around an entry, an empty cell: exit 2), `test_screens_entries_are_compared_as_a_set_of_folders` (`` `design/search-filters` `` does not list `design/search`), `test_an_index_entry_with_a_space_exits_two`, `test_a_table_without_a_screens_column_exits_two` (no `Screens` header, rows with no header, no separator row), `test_an_escaped_pipe_anywhere_in_the_index_exits_two`, `test_a_header_naming_two_screens_columns_exits_two`, `test_every_row_and_separator_has_as_many_cells_as_its_header` (each exits 2 naming the line), `test_unlisted_breakpoints_in_html_and_css` (`1600px` does not list `600px`), `test_range_syntax`, `test_anything_but_plain_table_rows_exits_two_naming_the_line` (prose, fences, indented lines, list items, comments, rows without an end pipe: exit 2 and the line number), `test_headings_and_blank_lines_are_allowed_in_the_index`, `test_commented_out_media_rule_does_not_create_breakpoint`, `test_quoted_comment_markers_preserve_active_width`, `test_a_css_string_is_not_a_media_rule`, `test_css_tokens_are_case_insensitive_and_equals_is_a_range`, `test_widths_are_compared_as_numbers`, `test_a_design_value_ends_its_folder_at_a_delimiter`, `test_a_design_value_not_in_the_form_exits_two` (a placeholder Design value such as `none` or `<approved path>` exits 2), `test_folder_with_trailing_period_is_its_own_screen`, `test_a_card_folder_ends_at_its_first_space`, `test_html_text_and_comments_never_reach_the_css_scan` (CSS comes only from `<style>` contents, `style` attributes and `.css` files), `test_no_index_still_lists_what_to_index`, `test_which_lines_name_a_screen` (walk reports are not screens), `test_unreadable_root_or_usage_exits_two`.
 
 ### `de design story [<file>]`
+
+The three design commands print the instructions in `skills/design-draw/story.md`, `draw.md` and `look.md` respectively. The story checker reads its placeholders from the same text.
 
 With no file, prints what to write in `story.md` before a screen is drawn, where earlier wishes are kept and that `de design draw` comes next, and exits 0. With a file, prints `ok`, exit 0, or one line per gap, exit 1. A file that cannot be read (missing, a folder, not UTF-8), an option or more than one argument prints the reason to stderr, exit 2.
 

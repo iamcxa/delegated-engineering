@@ -318,10 +318,7 @@ class DesignLookTests(Folder):
         return sorted(self.log.read_text().splitlines())
 
     def how_to_look(self):
-        sys.path.insert(0, str(ROOT / 'bin'))
-        self.addCleanup(sys.path.remove, str(ROOT / 'bin'))
-        import de_design
-        return de_design.LOOK.splitlines()
+        return (ROOT / 'skills/design-draw/look.md').read_text(encoding='utf-8').splitlines()
 
     def test_two_pictures_a_step_and_one_phone_picture_all_at_once(self):
         status, output = self.look(peers=7)
