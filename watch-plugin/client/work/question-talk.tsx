@@ -41,7 +41,7 @@ export function ChangeButton({ question, change }: { question: Question; change?
 }
 
 type Round = { question: Question; row: Given; compact?: boolean };
-function Explanation({ question: { by }, row: { linked, due, from, choice }, compact }: Round) {
+function Explanation({ question: { by }, row: { linked, due, from, choice, at }, compact }: Round) {
   const { say, conversation, work } = useScreen();
   if (linked)
     return (
@@ -52,7 +52,8 @@ function Explanation({ question: { by }, row: { linked, due, from, choice }, com
         <Words lines={compact ? 3 : undefined}>{linked.answer}</Words>
       </>
     );
-  const stopped = by && Date.parse(work.at) > due && !watch.isRunning(by);
+  const updated = by && Date.parse(watch.message(by) ?? '') >= Date.parse(at);
+  const stopped = by && (updated || Date.parse(work.at) > due) && !watch.isRunning(by);
   if (!stopped)
     return (
       <Words tone="muted" as="note">

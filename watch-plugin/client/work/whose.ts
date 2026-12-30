@@ -86,7 +86,7 @@ export function lineOf(work: Work, open: string, live?: Maker) {
 
 // A stop can arrive before the board read knows its worker. Traverse the known links once,
 // starting at the open conversation. A repeated ID cannot add another visit to the set.
-function workersOf(work: Work, open: string, stopped: Stopped[]) {
+export function workersOf(work: Work, open: string, stopped: Stopped[]) {
   const parents = new Map(Object.entries(work.boards.agents).map(([id, agent]) => [id, agent.parent]));
   for (const row of stopped) if (row.parent?.id) parents.set(row.id, row.parent.id);
   const children = new Map<string, string[]>();

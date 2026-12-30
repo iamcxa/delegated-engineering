@@ -33,13 +33,26 @@ export function Letter({ own, text, ink, ground }: Marked) {
 }
 
 // `goes`: at its right end, what goes out when he sends it.
-function Name({ text, bold, tag, goes }: { text: string | null; bold: boolean; tag?: Word; goes?: Word }) {
+function Name({
+  text,
+  bold,
+  tag,
+  goes,
+  present,
+}: {
+  present?: boolean;
+  text: string | null;
+  bold: boolean;
+  tag?: Word;
+  goes?: Word;
+}) {
   const { say } = useScreen();
   return (
     <View style={{ flexDirection: 'row', gap: 10 }}>
       <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8 }}>
         <Words style={{ lineHeight: 20, fontWeight: bold ? '600' : '500' }}>{text}</Words>
         {tag && <Tag word={tag} />}
+        {present && <Tag word="presentAnswer" />}
       </View>
       {goes && (
         <Words testID="work-goes" as="small" tone="soft" style={{ lineHeight: 20 }}>
@@ -56,6 +69,7 @@ function Choice({
   own,
   on,
   tag,
+  present,
   goes,
   choose,
 }: {
@@ -64,6 +78,7 @@ function Choice({
   own?: boolean;
   on: boolean;
   tag?: Word;
+  present?: boolean;
   goes?: Word;
   choose?: () => void;
 }) {
@@ -85,7 +100,7 @@ function Choice({
         ground={on ? his.fill : colors.surface2}
       />
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Name text={label} bold={!own || on} tag={tag} goes={goes} />
+        <Name text={label} bold={!own || on} tag={tag} goes={goes} present={present} />
         {consequence && (
           <Words as="small" tone={on && choose ? 'soft' : 'muted'}>
             {consequence}
@@ -138,7 +153,8 @@ export function Options({
             option={option}
             on={letter !== null && letter === chosen}
             goes={letter !== null && letter === chosen ? goes : undefined}
-            tag={current && current === letter ? 'presentAnswer' : advised ? advice : undefined}
+            tag={advised ? advice : undefined}
+            present={letter !== null && letter === current}
             choose={letter === null ? undefined : press(letter)}
           />
         );

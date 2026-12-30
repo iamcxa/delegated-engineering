@@ -8,6 +8,7 @@ let current: StopSnapshot = { rows: [], running: [] };
 const heard = new Set<() => void>();
 export const watch = {
   now: () => current.rows,
+  message: (id: string) => current.messages?.[id],
   isRunning: (id: string) => current.running.includes(id),
   stand: () => current.stand,
   hear: (tell: () => void) => {

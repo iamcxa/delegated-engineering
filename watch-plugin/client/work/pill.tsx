@@ -15,6 +15,7 @@ import { useCalm } from './calm.ts';
 import { jumps, useNew } from './calling.tsx';
 import { useEnd } from './counting.tsx';
 import { Drain } from './drain.tsx';
+import { ForCard, Footer } from './question-card.tsx';
 import { Held } from './held.tsx';
 import { nameOf } from './model.ts';
 import { useNeedIn, useNeeding } from './needing.tsx';
@@ -67,7 +68,9 @@ function useWaits() {
     resting.here.some(row => boxOf(row) === boxOf(question) && row.until === rest.until && row.due === rest.due),
   );
   const [taking] = here.flatMap(row =>
-    held.filter(given => boxOf(given) === boxOf(row)).map(given => ({ id: row.id, action: idOf(given) })),
+    held
+      .filter(given => !given.kind && boxOf(given) === boxOf(row))
+      .map(given => ({ id: row.id, action: idOf(given) })),
   );
   const needs = all.his.flatMap(piece => {
     const found = piece.state === 'needs' && inNeed(piece);
@@ -295,6 +298,7 @@ function Loaded({
   const place = placeOf(work, whoseOf(work, agentId, live, stopped), off, useFocusedPiece(workspaceId));
   const screen: Screen = {
     ...{ work, place, stopped, old, open, stepAside, chinese, workspaceId, off },
+    conversation: agentId,
     ...{ colors: theme.colors, say: sayIn(chinese), wide: true, phone: layout.compact },
     line: lineOf(work, agentId, live).map(({ id }) => id),
   };
@@ -306,6 +310,7 @@ function Loaded({
   };
   return (
     <Held screen={screen} hostId={host.id} openAgent={openAgent} stacked={stacked} scrolled={scrolled} over={still}>
+      {(client as Newer).addChatFooterItem && <ForCard agentId={agentId} />}
       <Face />
     </Held>
   );
@@ -324,9 +329,16 @@ export function pillFor(client: PluginClientContext) {
 }
 
 type Newer = {
+  addChatFooterItem?: (item: { id: string; Component: typeof Footer }) => () => void;
   addComposerPillItem?: (item: { id: string; title: string; Component: ReturnType<typeof pillFor> }) => () => void;
 };
 // Paseo 0.19 has no such place; there the pane alone says what waits.
 export function addPill(client: PluginClientContext, title: string) {
-  return (client as Newer).addComposerPillItem?.({ id: 'work-waits', title, Component: pillFor(client) }) ?? (() => {});
+  const host = client as Newer;
+  const pill = host.addComposerPillItem?.({ id: 'work-waits', title, Component: pillFor(client) });
+  const footer = host.addChatFooterItem?.({ id: 'watch-question', Component: Footer });
+  return () => {
+    footer?.();
+    pill?.();
+  };
 }

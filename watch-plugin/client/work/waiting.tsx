@@ -252,7 +252,7 @@ export function Ask({
   send,
 }: {
   question: Question;
-  compact?: boolean;
+  compact?: (choices: ReactNode) => ReactNode;
   prior?: Prior;
   failed: boolean;
   beside: boolean;
@@ -270,7 +270,7 @@ export function Ask({
     pick(question, choice);
     if (choice === inOwnWords) setAsked(asked + 1);
   };
-  const controls = (
+  const choices = (
     <>
       {prior && <ChangeNote question={question} prior={prior} />}
       {failed && (
@@ -279,7 +279,13 @@ export function Ask({
         </Words>
       )}
       <Options question={question} current={prior?.choice} chosen={chosen} goes={goes} choose={choose} />
+    </>
+  );
+  const controls = (
+    <>
+      {compact ? compact(choices) : choices}
       <OwnBox
+        compact={!!compact}
         box={boxOf(question)}
         testID="work-own-words"
         label={compact ? say('cardWords', { id: question.id }) : say(label, { letter: chosen })}

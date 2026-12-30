@@ -196,6 +196,18 @@ test('Paseo without a place for the pill starts the plugin all the same', async 
   );
   assert.deepEqual(added, ['work-waits']);
   remove();
+  assert.equal(added.length, 0);
+  const stop = addPill(
+    {
+      addChatFooterItem: ({ id }: { id: string }) => {
+        added.push(id);
+        return () => added.pop();
+      },
+    },
+    'Waiting',
+  );
+  assert.deepEqual(added, ['watch-question']);
+  stop();
   assert.deepEqual(added, []);
 });
 

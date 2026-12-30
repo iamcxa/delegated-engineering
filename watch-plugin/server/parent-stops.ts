@@ -5,7 +5,7 @@ import { oneLine, type Paseo } from './send-answer.ts';
 export type Seen = Pick<
   Awaited<ReturnType<Paseo['agents']['list']>>['entries'][number]['agent'],
   'id' | 'workspaceId' | 'title' | 'status' | 'updatedAt' | 'archivedAt' | 'pendingPermissions' | 'labels' | 'lastError'
->;
+> & { lastUserMessageAt?: string | null };
 export type TurnStatus = 'running' | 'idle' | 'error' | 'canceled';
 type Stop = Stopped & { key: string; detail: string; description?: string; command?: string };
 type Notice = {

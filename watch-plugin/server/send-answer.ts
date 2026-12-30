@@ -87,7 +87,7 @@ export const sendAnswer =
     const agent = asker ?? (await reached(paseo, answer.to));
     if (!agent) return 'gone';
     if (answer.kind === 'ask' || answer.from) {
-      return linkedAnswer(asker, target, answer, openQuestion, de);
+      return linkedAnswer(asker, question.by, target, answer, openQuestion, de);
     }
     if (!(await openQuestion(target))) return 'closed';
     if (!asker) {
@@ -118,12 +118,13 @@ function contextFor({ id, title }: AnswerTarget, { from: before }: Answer) {
 }
 async function linkedAnswer(
   agent: Agent | undefined,
+  by: string | null,
   target: AnswerTarget,
   answer: Answer,
   openQuestion: Parameters<typeof sendAnswer>[1],
   de?: () => Promise<string>,
 ): ReturnType<Deliver> {
-  if (!agent) return 'gone';
+  if (!agent || by !== target.agent) return 'gone';
   const { drop } = target;
   if (!drop || !answer.press || !de) return 'failed';
   const cmd = await de();

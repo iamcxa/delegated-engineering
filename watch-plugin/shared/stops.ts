@@ -19,6 +19,11 @@ const stopped = z.object({
     .optional(),
 });
 export type Stopped = z.infer<typeof stopped>;
-const snapshot = z.object({ rows: z.array(stopped), running: z.array(z.string()), stand: z.string().optional() });
+const snapshot = z.object({
+  messages: z.record(z.string(), z.string()).optional(),
+  rows: z.array(stopped),
+  running: z.array(z.string()),
+  stand: z.string().optional(),
+});
 export type StopSnapshot = z.infer<typeof snapshot>;
 export const stopUpdates = defineSubscription({ name: 'work.stops', input: z.null(), event: snapshot });

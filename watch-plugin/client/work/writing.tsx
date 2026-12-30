@@ -26,6 +26,7 @@ export function OwnBox({
   box: { value, onChange, onOpen, onSave, onLeave },
   label,
   named,
+  compact,
   beside,
   hint,
   testID,
@@ -38,6 +39,7 @@ export function OwnBox({
   label: string;
   // Its label stands above it.
   named?: boolean;
+  compact?: boolean;
   beside?: ReactNode;
   hint: string;
   testID: string;
@@ -88,6 +90,7 @@ export function OwnBox({
       style={{
         ...type.body,
         ...growing,
+        ...(compact && { maxHeight: 3 * 21 + 18 }),
         marginTop: 4,
         paddingVertical: 8,
         opacity: editable ? 1 : 0.5,
@@ -104,7 +107,15 @@ export function OwnBox({
   if (!named) return field;
   return (
     <View>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, marginTop: 10 }}>
+      <View
+        style={{
+          flexDirection: 'row',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          columnGap: 8,
+          marginTop: compact ? 3 : 10,
+        }}
+      >
         <Words testID={`${testID}-label`} as="small" tone="muted">
           {label}
         </Words>

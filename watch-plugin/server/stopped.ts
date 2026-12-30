@@ -43,7 +43,10 @@ export function agentWatch() {
     const rows = parents.read(found, api, publish, ready);
     const running = all.filter(row => row.status === 'running').map(row => row.id);
     const stand = ready ? short(all.map(asRead).sort().join()) : undefined;
-    const next = { rows, running, stand };
+    const messages = Object.fromEntries(
+      all.flatMap(row => (row.lastUserMessageAt ? [[row.id, row.lastUserMessageAt]] : [])),
+    );
+    const next = { rows, running, stand, ...(Object.keys(messages).length && { messages }) };
     if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
     snapshot = next;
     for (const tell of heard) tell();
