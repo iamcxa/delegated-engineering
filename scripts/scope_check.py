@@ -28,11 +28,19 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
+from datetime import datetime
+from typing import Optional, TypedDict, Union, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import learn  # noqa: E402  (the guard finds trunk, workflow pages and cards the way learn.py does)
+import learn as _learn  # noqa: E402  (the guard finds trunk, workflow pages and cards the way learn.py does)
 import past_failures  # noqa: E402
 import state_root  # noqa: E402
+
+learn = cast(past_failures.Learn, _learn)
+ToolInput = TypedDict("ToolInput", {"command": Optional[str]}, total=False)
+ToolCall = TypedDict("ToolCall", {"tool_name": Optional[str], "tool_input": Optional[ToolInput], "cwd": Optional[str]}, total=False)
+Artifact = TypedDict("Artifact", {"uri": str, "rev": str})
+GateIndex = TypedDict("GateIndex", {"artifacts": list[Artifact]})
 
 LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(Inputs|Outputs|Crosses|Contract|Order|Shortest path|Does not touch|Why not shorter):(?:\*\*)?[ \t]*(.*)$", re.M)
 PROOF = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?(Proved by|Proofs|Proof):(?:\*\*)?[ \t]*(.*)$", re.M)
@@ -40,11 +48,11 @@ SEARCH = re.compile(r"(?<![A-Za-z0-9_-])(?:grep|rg|ripgrep)(?![A-Za-z0-9_-])")
 CONTRACT = re.compile(r"(.+?)[ \t]*->[ \t]*(.+?):[ \t]*\S")
 
 
-def place(text):
+def place(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("`", "")).strip().lower()
 
 
-def unfenced(text):
+def unfenced(text: str) -> str:
     """The text with the lines of fenced code blocks blanked: an example is not a field and its headings are not sections."""
     out, fence = [], None
     for line in text.splitlines():
@@ -60,12 +68,13 @@ def unfenced(text):
     return "\n".join(out)
 
 
-def lacks(text):
+def lacks(text: str) -> Optional[list[str]]:
     """None when the card has no `## Scope`; otherwise the list of what it does not state."""
     found = re.search(r"^## Scope[ \t]*$(.*?)(?=^#{1,2}[ \t]|\Z)", unfenced(text), re.M | re.S)
     if not found:
         return None
-    lines, stated = {}, {}
+    lines: dict[str, list[str]] = {}
+    stated: dict[str, int] = {}
     for name, value in LINE.findall(found.group(1)):
         stated[name] = stated.get(name, 0) + 1
         if value.strip():
@@ -82,9 +91,9 @@ def lacks(text):
         if len({place(n) for n in names}) < 2 or not all(names) or ";" in crosses or any(place(n) == "none" for n in names):
             out.append("Crosses: must be `none` or `<place>, <place>[, ...]`, at least two places")
         else:
-            stated = [{place(m.group(1)), place(m.group(2))} for m in map(CONTRACT.match, lines.get("Contract", [])) if m]
+            contracts = [{place(m.group(1)), place(m.group(2))} for m in map(CONTRACT.match, lines.get("Contract", [])) if m]
             for x, y in zip(names, names[1:]):
-                if {place(x), place(y)} not in stated:
+                if {place(x), place(y)} not in contracts:
                     out.append(f"Contract: {x} -> {y}: is missing (a boundary named in Crosses:)")
     for name, value in PROOF.findall(found.group(1)):
         if SEARCH.search(value):
@@ -92,7 +101,7 @@ def lacks(text):
     return out
 
 
-def check(path, root="."):
+def check(path: Union[Path, str], root: Union[Path, str] = ".") -> tuple[int, str]:
     path = Path(path)
     if not path.is_file():
         return 2, f"{path}: no such card"
@@ -110,11 +119,14 @@ def check(path, root="."):
 SPACEDOCK = re.compile(r"(?:.*/)?spacedock|\$\{?SPACEDOCK_BIN(?::-[^}]*)?\}?")
 
 
-def prepares(call):
+def prepares(call: ToolCall) -> list[tuple[Path, Optional[str], str]]:
     """[(directory it runs in, --workflow-dir or None, slug)] for each `spacedock gate prepare <slug>` in a Bash call."""
-    if (call.get("tool_name") or "Bash") != "Bash":
+    tool_name: Optional[str] = call.get("tool_name")
+    if (tool_name or "Bash") != "Bash":
         return []
-    command = str((call.get("tool_input") or {}).get("command") or "")
+    payload: ToolInput = call.get("tool_input") or {}
+    raw_command: Optional[str] = payload.get("command")
+    command = str(raw_command or "")
     try:
         lexer = shlex.shlex(command.replace("\n", " ; "), posix=True, punctuation_chars=";&|")
         lexer.whitespace_split = True
@@ -122,13 +134,14 @@ def prepares(call):
     except ValueError:
         words = command.split()
     words = [x for part in words for x in (part.split("=", 1) if part.startswith("--workflow-dir=") else [part])]
-    segments = [[]]
+    segments: list[list[str]] = [[]]
     for w in words:
         if re.fullmatch(r"[;&|]+", w):
             segments.append([])
         else:
             segments[-1].append(w)
-    where, found = Path(call.get("cwd") or ".").resolve(), []
+    cwd: Optional[str] = call.get("cwd")
+    where, found = Path(cwd or ".").resolve(), []
     for seg in segments:
         env = False
         while seg and (re.fullmatch(r"[A-Za-z_]\w*=.*", seg[0]) or seg[0] == "env" or (env and seg[0].startswith("-"))):
@@ -145,15 +158,16 @@ def prepares(call):
     return found
 
 
-def dev_pages(root):
+def dev_pages(root: Path) -> list[Path]:
     return [p for p in learn.task_pages(root) if (learn.stages(p) or [""])[0] == "scope"]
 
 
-def guard(call):
+def guard(call: ToolCall) -> tuple[int, str]:
     hits = prepares(call)
     if not hits:
         return 0, ""
-    cwd = Path(call.get("cwd") or ".").resolve()
+    raw_cwd: Optional[str] = call.get("cwd")
+    cwd = Path(raw_cwd or ".").resolve()
     root = Path(learn.git(cwd, "rev-parse", "--show-toplevel") or cwd)
     pages = [(p, p.parent.resolve()) for p in learn.task_pages(root)]
     why = []
@@ -177,13 +191,13 @@ def guard(call):
             "commit it, then prepare the gate.") if why else (0, "")
 
 
-def cards_dir(top, page):
+def cards_dir(top: Path, page: Path) -> tuple[Path, bool]:
     """(the folder holding a workflow page's cards, whether that is a split-root state checkout), as Spacedock reports them."""
     entity, backend = state_root.resolve(top, page.parent.resolve().relative_to(top).as_posix(), "scope_check.py")
-    return entity, backend == "split-root"
+    return entity, backend == state_root.SPLIT_ROOT
 
 
-def find_card(entity, slug):
+def find_card(entity: Path, slug: str) -> Optional[Path]:
     for base in (entity, entity / "_archive"):
         for card in (base / f"{slug}.md", base / slug / "index.md"):
             if card.is_file():
@@ -191,7 +205,7 @@ def find_card(entity, slug):
     return None
 
 
-def reviewed(top, folder, slug, n, state=None):
+def reviewed(top: Path, folder: str, slug: str, n: int, state: Optional[Path] = None) -> tuple[str, Optional[str], str]:
     """(commit, the card text, why not) for the artifact the gate room records for scope attempt n; no text when it cannot be proved to be this card."""
     roots = [(state, "")] if state else [(top, f"{folder}/")]
     for root, prefix in roots:
@@ -205,10 +219,13 @@ def reviewed(top, folder, slug, n, state=None):
     else:
         return "-", None, ""
     try:
-        items = json.loads(room.read_text())["artifacts"]
+        index: GateIndex = json.loads(room.read_text())
+        items = index["artifacts"]
         uri, rev = items[0]["uri"], items[0]["rev"]
-        sha, path = re.fullmatch(r"git-root://[^/]+/([0-9a-f]{7,40})/(.+)", uri).groups()
-    except (ValueError, KeyError, IndexError, AttributeError, TypeError):
+        matched = re.fullmatch(r"git-root://[^/]+/([0-9a-f]{7,40})/(.+)", uri)
+        assert matched is not None
+        sha, path = matched.group(1), matched.group(2)
+    except (ValueError, KeyError, IndexError, AttributeError, TypeError, AssertionError):
         return "-", None, ""
     names = [f"{slug}.md", f"_archive/{slug}.md", f"{slug}/index.md", f"_archive/{slug}/index.md"]
     sources = ([(state, names)] if state else []) + [(top, [f"{folder}/{x}" for x in names])]  # a gate recorded before the move names the trunk's commit
@@ -222,14 +239,14 @@ def reviewed(top, folder, slug, n, state=None):
     return sha[:7], None, "the gate's artifact is not this card"
 
 
-def audit(root):
+def audit(root: Union[Path, str]) -> list[str]:
     top = Path(learn.git(root, "rev-parse", "--show-toplevel") or root).resolve()
     rows = []
     for page in dev_pages(top):
         folder = page.parent.resolve().relative_to(top).as_posix()
         entity, split = cards_dir(top, page)
         state = entity if split else None
-        bases = [(entity, state, "."), (entity / "_archive", state, ".")] if split else \
+        bases = [(entity, entity, "."), (entity / "_archive", entity, ".")] if split else \
             [(page.parent, top, folder), (page.parent / "_archive", top, folder)]
         seen = set()
         for base, repo, where in bases:
@@ -247,15 +264,15 @@ def audit(root):
                     out = lacks(text) if text is not None else None
                     what = f"unknown ({why or 'the gate room does not record the card as it was prepared'})" if text is None else \
                         "no ## Scope in the card at that commit" if out is None else "; ".join(out) or "ok"
-                    rows.append((learn.stamp(log.splitlines()[0]), f"{folder}/{slug}  attempt {n}  {sha}  {what}"))
+                    rows.append((cast(datetime, learn.stamp(log.splitlines()[0])), f"{folder}/{slug}  attempt {n}  {sha}  {what}"))  # git log %aI
     return [row for _, row in sorted(rows, key=lambda r: r[0])]
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
     args = argv[1:]
     if args[:1] == ["guard"]:
         try:
-            code, why = guard(json.load(sys.stdin))
+            code, why = guard(cast(ToolCall, json.load(sys.stdin)))
         except Exception as error:  # a guard that crashes shut would refuse every prepare, so it passes and says so
             print(f"scope_check.py guard could not judge this call ({type(error).__name__}: {error}); it was let through",
                   file=sys.stderr)
