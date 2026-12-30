@@ -249,7 +249,7 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
     if (typeof type === 'function') return rows(type(props));
     return type === 'Row' || type === 'Counting' || type === 'More' ? [props] : props ? rows(props.children) : [];
   };
-  const read = () => rows(StuckCard());
+  const cardRows = () => rows(StuckCard());
   const progress = () => rows(PieceRow({ piece: groups.open[0] }))[0];
   const page = async (write?: true | string) => {
     const focus: unknown[][] = [];
@@ -275,7 +275,7 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
     const view = WorkView({ whole: groups.open[0].unit, write });
     return { focus, buttons: rows(view).map(button => button.act?.props.short) };
   };
-  return { read, visits, blocks, rows, StuckRows, progress, pages, ask, sent, rounds, undone, page };
+  return { cardRows, visits, blocks, rows, StuckRows, progress, pages, ask, sent, rounds, undone, page };
 }
 
 test('three rows fold in place, conversations open for stops and reports open the piece', async () => {
@@ -286,8 +286,8 @@ test('three rows fold in place, conversations open for stops and reports open th
   ];
   const work = workOf({ tickets });
   const stopped = [stop('c', 'error'), stop('x')];
-  const { read, visits, blocks, rows, StuckRows } = await rowFixture(work, stopped);
-  const first = read();
+  const { cardRows, visits, blocks, rows, StuckRows } = await rowFixture(work, stopped);
+  const first = cardRows();
   assert.deepEqual(
     rows(StuckRows({ blocks })).map(row => row.id ?? row.text ?? row.title),
     first.map(row => row.id ?? row.text ?? row.title),
@@ -304,7 +304,7 @@ test('three rows fold in place, conversations open for stops and reports open th
   assert.deepEqual(visits, ['x', 'c']);
   first[3].onPress?.();
   assert.deepEqual(
-    read()
+    cardRows()
       .slice(2, 4)
       .map(r => r.pop?.id),
     ['shared#T2', 'shared#T1'],
@@ -313,8 +313,8 @@ test('three rows fold in place, conversations open for stops and reports open th
 
 test('a program can mark work signed by an agent without speaking for it', async () => {
   for (const say of [zh, en]) {
-    const { read } = await rowFixture(workOf({ tickets: [alarm] }), [], say);
-    const [row] = read();
+    const { cardRows } = await rowFixture(workOf({ tickets: [alarm] }), [], say);
+    const [row] = cardRows();
     assert.equal(row.reason?.props.text, 'Oven offline');
     assert.equal(reasonOf(alarm, say), 'Oven offline');
     assert.ok(row.bits?.includes(say === zh ? '程式發現的' : 'Reported by a program'));
@@ -330,8 +330,8 @@ test('both kinds of whole work put the step in the small line', async () => {
     ],
   });
   for (const say of [zh, en]) {
-    const { read } = await rowFixture(work, [stop('a')], say);
-    const rows = read();
+    const { cardRows } = await rowFixture(work, [stop('a')], say);
+    const rows = cardRows();
     const whole = say === zh ? '整件' : 'Whole';
     assert.deepEqual(
       rows.map(row => [row.id, row.title]),
@@ -460,10 +460,10 @@ test('a whole with no unique step is marked once without marking any step', () =
 });
 
 test('a permission and a separate recorded block on the same work both stand', async () => {
-  const { read, blocks } = await rowFixture(twoSteps('b', 'stuck'), [stop('a')]);
+  const { cardRows, blocks } = await rowFixture(twoSteps('b', 'stuck'), [stop('a')]);
   assert.equal(blocks.count, 2);
   assert.deepEqual(
-    read().map(row => row.reason?.props.text),
+    cardRows().map(row => row.reason?.props.text),
     ['在等你允許它動手', '「No heat」'],
   );
 });
@@ -486,8 +486,8 @@ test('an escalated stop gives the request and both titles, never a seat', async 
   const work = workOf({ people: { a: { seat: 'build', name: 'Oven' } } });
   for (const say of [zh, en]) {
     const parent = { name: 'Bakery', detail: 'Read the oven log', failed: true };
-    const { read } = await rowFixture(work, [{ ...stop('a'), name: 'Oven', parent }], say);
-    const [row] = read();
+    const { cardRows } = await rowFixture(work, [{ ...stop('a'), name: 'Oven', parent }], say);
+    const [row] = cardRows();
     assert.match(row.title ?? '', /Oven/);
     assert.match(row.bits?.join(' ') ?? '', /Bakery/);
     assert.match(row.reason?.props.text ?? '', /Read the oven log/);
@@ -498,16 +498,19 @@ test('an escalated stop gives the request and both titles, never a seat', async 
 test('a send that threw may still have reached the parent', async () => {
   for (const say of [zh, en]) {
     const parent = { name: 'Bakery', detail: 'Read the oven log', failed: true, uncertain: true };
-    const { read } = await rowFixture(workOf({}), [{ ...stop('a'), name: 'Oven', parent }], say);
-    assert.match(read()[0].bits?.join(' ') ?? '', say === zh ? /可能沒收到通知/ : /may not have received the notice/i);
+    const { cardRows } = await rowFixture(workOf({}), [{ ...stop('a'), name: 'Oven', parent }], say);
+    assert.match(
+      cardRows()[0].bits?.join(' ') ?? '',
+      say === zh ? /可能沒收到通知/ : /may not have received the notice/i,
+    );
   }
 });
 
 test('only the chat button on a mapped permission or error opens the conversation', async () => {
   const work = workOf({ tickets: [loneOf('T2', 'working', { by: 'a' })] });
   for (const why of ['permission', 'error'] as const) {
-    const { read, visits } = await rowFixture(work, [stop('a', why)]);
-    const [row] = read();
+    const { cardRows, visits } = await rowFixture(work, [stop('a', why)]);
+    const [row] = cardRows();
     assert.deepEqual([row.pop?.id, row.onPress, row.act?.props.act], ['shared#T2', undefined, 'talk']);
     row.act?.props.onPress();
     assert.deepEqual(visits, ['a']);
@@ -518,7 +521,9 @@ test('a worker asks in plain words with the command in the small line only as a 
   for (const say of [zh, en]) {
     const parent = { name: 'Bakery', failed: false, detail: '' };
     const row = async (extra: object) =>
-      (await rowFixture(workOf({}), [{ ...stop('a'), name: 'Oven', parent: { ...parent, ...extra } }], say)).read()[0];
+      (
+        await rowFixture(workOf({}), [{ ...stop('a'), name: 'Oven', parent: { ...parent, ...extra } }], say)
+      ).cardRows()[0];
     assert.equal((await row({ detail: 'Read the oven log' })).reason?.props.text, 'Read the oven log');
     const command = await row({ command: 'ls cakes' });
     assert.equal(command.reason?.props.text, say === zh ? '想執行一個指令' : 'Wants to run a command');
@@ -533,14 +538,14 @@ test('a worker asks in plain words with the command in the small line only as a 
 test('ask it focuses the box on the piece, while a program has nobody to ask', async () => {
   for (const say of [zh, en]) {
     const work = workOf({ tickets: [loneOf('T3', 'stuck', { note: 'Out of flour' })] });
-    const { read, pages, sent } = await rowFixture(work, [], say);
-    const [row] = read();
+    const { cardRows, pages, sent } = await rowFixture(work, [], say);
+    const [row] = cardRows();
     assert.equal(row.act?.props.short, say === zh ? '問它' : 'Ask it');
     row.act?.props.onPress();
     assert.deepEqual(pages, [{ kind: 'work', id: 'shared#T3', write: true }]);
     assert.deepEqual(sent, []);
     const program = await rowFixture(workOf({ tickets: [alarm] }), [], say);
-    assert.equal(program.read()[0].act?.props.act, 'open');
+    assert.equal(program.cardRows()[0].act?.props.act, 'open');
   }
 });
 
@@ -564,7 +569,7 @@ for (const [state, say, button, said] of [
     const work = workOf({ tickets: [loneOf('T8', state, { state_since: at(0) })], starts: { shared: at(0) } });
     const fixture = await rowFixture(work, [], say);
     const { ask, rounds, sent, undone } = fixture;
-    const row = () => (quiet ? fixture.progress() : fixture.read()[0]);
+    const row = () => (quiet ? fixture.progress() : fixture.cardRows()[0]);
     assert.equal(row().act?.props.short, button);
     row().act?.props.onPress();
     assert.deepEqual(sent, [said]);
@@ -613,8 +618,8 @@ test('the focused box on the whole work addresses the blocked step when two agen
     stepOf('stuck', { id: 'T8', note: 'Flour ran out' }),
     stepOf('stuck', { id: 'T9', by: 'b', note: 'Sugar ran out' }),
   ]);
-  const { page, read, pages } = await rowFixture(workOf({ purposes: [purpose] }), []);
-  read()[0].act?.props.onPress();
+  const { page, cardRows, pages } = await rowFixture(workOf({ purposes: [purpose] }), []);
+  cardRows()[0].act?.props.onPress();
   assert.deepEqual(pages, [{ kind: 'work', id: 'Bake', write: 'T8' }]);
   const { focus } = await page('T8');
   assert.deepEqual(focus, [[purpose, purpose.steps[0], undefined, true]]);
@@ -683,4 +688,13 @@ test('the real box lets the row retry its restored question without displacing a
   assert.deepEqual(sent, [said]);
   draft.value = 'Keep these words';
   assert.ok(!usePieceAsk(piece).act);
+});
+
+test('an untitled worker uses its registered name on both the card and the page, never its raw seat', async () => {
+  const { calledOf } = await import('../client/work/model.ts');
+  const work = workOf({ people: { a: { name: null, seat: 'bake' } } }, { names: { bake: 'Bakery' } });
+  const { cardRows } = await rowFixture(work, [{ ...stop('a'), name: null }]);
+  assert.deepEqual([cardRows()[0].title, calledOf(work, 'a', zh)], ['Bakery', 'Bakery']);
+  delete work.names.bake;
+  assert.equal(cardRows()[0].title, zh('unnamed'));
 });

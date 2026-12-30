@@ -73,7 +73,8 @@ const titleOf = ({ boards }: Work, by: string | null) =>
   by ? boards.agents[by]?.name || boards.people[by]?.name : undefined;
 export function whoOf(work: Work, by: string | null, owner?: string | null) {
   if (!by) return owner ? (work.names[owner] ?? owner) : undefined;
-  return titleOf(work, by) || work.names[by] || undefined;
+  const seat = work.boards.agents[by]?.seat ?? work.boards.people[by]?.seat;
+  return titleOf(work, by) || work.names[by] || (seat && work.names[seat]) || undefined;
 }
 
 // The title may be the first words of the conversation. A seat can pass to another agent.
