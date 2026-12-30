@@ -16,10 +16,10 @@ import { Course, useWay, Since } from './course.tsx';
 import { Stretch } from './track.tsx';
 import { useLive } from './live.ts';
 import { servedBy } from './served.ts';
-import { askedBy, lineOfPiece, lines, movesOf, type Line, type Piece } from './view.ts';
+import { askedBy, byAgent, byLine, lines, movesOf, type Line, type Piece } from './view.ts';
 import { useAsked } from './waiting-list.tsx';
 import { useIds } from './stands.tsx';
-import { ago, clock, lastOf, signersOf, calledOf } from './model.ts';
+import { ago, clock, lastOf, calledOf } from './model.ts';
 import { Small } from './rows.tsx';
 import { Empty, Row, type Bit } from './rows.tsx';
 import { asBits, signOf, usePieceStands } from './stands.tsx';
@@ -275,35 +275,63 @@ function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<strin
     </View>
   );
 }
-function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
-  const { work, say, wide, colors, incomplete } = useScreen();
-  const goal = useGoal();
-  const groups = new Map<Line, Piece[]>(lines.map(line => [line, []]));
-  for (const piece of pieces) {
-    const at = lineOfPiece(work, piece);
-    if (at) groups.get(at.line)?.push(piece);
-  }
-  const active = groups.get('doing') ?? [];
-  const stuck = active.filter(p => p.state === 'stuck').length;
-  const bets = new Set(active.map(p => goal(p).bet?.id));
+function Places({
+  groups,
+  bets,
+  combined,
+}: {
+  groups: Map<Line, Piece[]>;
+  bets: Set<string | undefined>;
+  combined?: boolean;
+}) {
+  const { colors, say, phone } = useScreen();
+  const [open, set] = useState(false);
+  const rest = lines.slice(1).filter(line => groups.get(line)?.length);
+  const folds = rest.map(line => <Fold key={line} line={line} rows={groups.get(line) ?? []} bets={bets} />);
+  if (!combined || !rest.length) return folds;
+  const summary = rest
+    .map(line => `${say(lineNames[line])} ${say('pieceCount', { count: groups.get(line)?.length ?? 0 })}`)
+    .join(' · ');
   return (
-    <View style={{ borderBottomWidth: 1, borderColor: colors.border }}>
-      <View
-        style={{
-          flexDirection: wide ? 'row' : 'column',
-          alignItems: wide ? 'baseline' : 'flex-start',
-          gap: wide ? 12 : 4,
-          marginVertical: 4,
-        }}
+    <>
+      <Press
+        testID="work-agent-places"
+        open={open}
+        hover={colors.surface2}
+        onPress={() => set(!open)}
+        style={{ flexDirection: 'row', alignItems: 'center', minHeight: phone ? 44 : 36, gap: 6 }}
       >
-        <Words bold style={{ fontSize: 18, lineHeight: 28 }}>
-          {agent ?? say('progress')}
+        <Words tone="muted" lines={1} style={{ flex: 1 }}>
+          {summary}
         </Words>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-          <Words as="note" bold>
+        <Arrow to={open ? 'up' : 'down'} />
+      </Press>
+      {open && folds}
+    </>
+  );
+}
+function Heading({ agent, active }: { agent?: string; active: Piece[] }) {
+  const { wide, say, incomplete } = useScreen();
+  const stuck = active.filter(p => p.state === 'stuck').length;
+  const side = wide || !!agent;
+  return (
+    <View
+      style={{
+        flexDirection: side ? 'row' : 'column',
+        alignItems: side ? 'baseline' : 'flex-start',
+        gap: side ? 12 : 4,
+        marginVertical: 4,
+      }}
+    >
+      <Words bold lines={1} style={agent ? { flexShrink: 1 } : { fontSize: 18, lineHeight: 28 }}>
+        {agent ?? say('progress')}
+      </Words>
+      {(!!active.length || (!agent && !incomplete)) && (
+        <View style={{ flexDirection: 'row', gap: 5 }}>
+          <Words as={agent ? 'small' : 'body'} tone={agent ? 'muted' : 'plain'} bold={!agent}>
             {say('barMoving')}
           </Words>
-          <Words as="note" tone="muted">
+          <Words as={agent ? 'small' : 'body'} tone="muted">
             {say('pieceCount', { count: active.length })}
           </Words>
           {!!stuck && (
@@ -312,21 +340,38 @@ function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
             </Words>
           )}
         </View>
-      </View>
-      {!active.length && !incomplete && <Empty text={say(pieces.length ? 'noneDoing' : 'emptyWork')} />}
+      )}
+    </View>
+  );
+}
+function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
+  const { work, say, colors, incomplete, place } = useScreen();
+  const goal = useGoal();
+  const groups = byLine(work, pieces);
+  const active = groups.get('doing') ?? [];
+  const bets = new Set(active.map(p => goal(p).bet?.id));
+  const helped = place.kind === 'mine' && place.whose.worker?.unit;
+  return (
+    <View style={{ borderBottomWidth: 1, borderColor: colors.border }}>
+      <Heading agent={agent} active={active} />
+      {!active.length && !agent && !incomplete && <Empty text={say(pieces.length ? 'noneDoing' : 'emptyWork')} />}
       {active.map((piece, i) => {
         const prev = i ? goal(active[i - 1]).bet : undefined;
         return (
-          <View key={piece.unit.id} style={{ paddingBottom: i === active.length - 1 ? 8 : 0 }}>
+          <View
+            key={piece.unit.id}
+            style={{
+              paddingBottom: i === active.length - 1 ? 8 : 0,
+              backgroundColor: helped === piece.unit.id ? colors.surface1 : undefined,
+            }}
+          >
             {(!prev || prev !== goal(piece).bet) && <Reason piece={piece} />}
             <PieceRow piece={piece} active />
             {piece.state !== 'moving' && piece.unit.kind === 'purpose' && <RestCourse piece={piece} />}
           </View>
         );
       })}
-      {lines.slice(1).map(line => (
-        <Fold key={line} line={line} rows={groups.get(line) ?? []} bets={bets} />
-      ))}
+      <Places groups={groups} bets={bets} combined={!!agent} />
     </View>
   );
 }
@@ -344,13 +389,7 @@ export function ProgressPart() {
   const { open, today } = usePieces();
   const pieces = [...open, ...today];
   if (place.kind !== 'all' || !pieces.length) return <Block pieces={pieces} />;
-  const by = new Map<string, Piece[]>();
-  for (const piece of pieces) {
-    const id = signersOf(piece.unit.row).holds ?? '';
-    const list = by.get(id) ?? [];
-    list.push(piece);
-    by.set(id, list);
-  }
+  const by = byAgent(work, pieces);
   return (
     <View testID="work-progress">
       <Words bold style={{ fontSize: 18, lineHeight: 28 }}>

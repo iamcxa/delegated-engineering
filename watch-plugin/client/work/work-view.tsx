@@ -22,7 +22,7 @@ import { useKept } from './stack.tsx';
 import { signOf, usePieceStands, type Stands } from './stands.tsx';
 import { reportOf } from './step.tsx';
 import { TimelinePart } from './timeline.tsx';
-import { lineOfPiece, movesOf, piecesOf, type Piece } from './view.ts';
+import { pageOrder, lineOfPiece, movesOf, piecesOf, type Piece } from './view.ts';
 import { AskBlock, useAsked } from './waiting-list.tsx';
 import { Quiet } from './who.tsx';
 
@@ -121,12 +121,13 @@ export function WorkView({
   write?: true | string;
 }) {
   const { id } = whole;
-  const { say, work } = useScreen();
+  const { say, work, place } = useScreen();
   const asked = useAsked();
   const { openAgent } = useAnswering();
   const nameOfStopped = useStoppedName();
   const stops = asked.agents.filter(agent => agent.unit?.id === id);
-  const { open: rows } = usePieces();
+  const { open, today } = usePieces();
+  const rows = pageOrder(work, place, [...open, ...today]);
   const pieceStands = usePieceStands();
 
   const [piece] = piecesOf(work, { kind: 'work', unit: whole }, asked);

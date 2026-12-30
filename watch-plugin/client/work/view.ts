@@ -7,13 +7,15 @@ import {
   lastOf,
   leftAlone,
   nameOf,
+  pieceNumber,
+  signersOf,
   recent,
   sameDay,
   stepsIn,
   toldOnce,
   type Unit,
 } from './model.ts';
-import { inConversation, type Whose } from './whose.ts';
+import { ownerOf, inConversation, type Whose } from './whose.ts';
 import { nameOfNeed, needOf } from '../../shared/need.ts';
 import type { Say, Word } from './words.ts';
 
@@ -61,7 +63,12 @@ type Told = { name: string; note?: Word; args?: Record<string, string> };
 // Whose work the filter names, and the line under it when that is not simply the open agent's own.
 export function namedOf(work: Work, whose: Mine, say: Say): Told {
   const name = calledOf(work, whose.id, say) || whose.name || say('titled', { name: say('untitled') });
-  if (whose.kind === 'above') return { name, note: 'filterAbove', args: { name } };
+  if (whose.kind === 'above') {
+    const unit = whose.units.find(u => u.id === whose.worker?.unit);
+    const task = unit && (pieceNumber(unit.row) ?? nameOf(unit.row));
+    const worker = whose.worker?.name ?? say('unnamed');
+    return { name, note: task ? 'helpsTask' : 'filterAbove', args: { worker, name, ...(task ? { task } : {}) } };
+  }
   const { units, over, signed } = whose;
   const all = [...units.map(unit => unit.id), ...over];
   const only = all.length === 1 && everyUnit(work).find(unit => unit.id === all[0]);
@@ -322,4 +329,28 @@ export function lineOfPiece(work: Work, piece: Piece): { line: Line; reason: Sta
     return { line: 'waiting', reason };
   if (reason === 'next' || (reason === 'old' && piece.steps.every(s => !s.started))) return { line: 'next', reason };
   return { line: 'doing', reason };
+}
+
+export function byAgent(work: Work, pieces: Piece[]) {
+  const groups = new Map<string, Piece[]>();
+  for (const piece of pieces) {
+    const signer = signersOf(piece.unit.row).holds;
+    const id = signer ? ownerOf(work, signer).id : '';
+    const rows = groups.get(id) ?? [];
+    rows.push(piece);
+    groups.set(id, rows);
+  }
+  return groups;
+}
+export function byLine(work: Work, pieces: Piece[]) {
+  const groups = new Map<Line, Piece[]>(lines.map(line => [line, []]));
+  for (const piece of pieces) {
+    const at = lineOfPiece(work, piece);
+    if (at) groups.get(at.line)?.push(piece);
+  }
+  return groups;
+}
+export function pageOrder(work: Work, place: Place, pieces: Piece[]) {
+  const groups = place.kind === 'all' ? [...byAgent(work, pieces).values()] : [pieces];
+  return groups.flatMap(group => [...byLine(work, group).values()].flat());
 }

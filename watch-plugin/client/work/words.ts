@@ -1,6 +1,7 @@
 import { defineTranslations } from '@getpaseo/plugin/client';
 
 const chinese = {
+  helpsTask: '{{worker}} 幫 {{name}} 做 {{task}}',
   yesterdayShort: '昨天',
   addedBy: '{{name}}加的',
   youAdded: '你說要做的',
@@ -181,7 +182,7 @@ const chinese = {
   onlyPutAbove: '只看派它的{{name}}',
   seeAll: '所有代理',
   filterNone: '這個對話沒有紀錄，先給你看全部',
-  filterAbove: '這個對話自己沒有紀錄，這是派它的{{name}}的',
+  filterAbove: '{{worker}} 幫 {{name}} 做事',
   filterLabel: '這個對話在做這件事',
   filterOver: '這件事已經做完',
   close: '關閉',
@@ -628,6 +629,7 @@ const chinese = {
 };
 type Words = Record<keyof typeof chinese, string>;
 const english: Words = {
+  helpsTask: '{{worker}} helps {{name}} with {{task}}',
   yesterdayShort: 'Yesterday',
   addedBy: 'Added by {{name}}',
   youAdded: 'You asked for this',
@@ -811,7 +813,7 @@ const english: Words = {
   onlyPutAbove: 'Only {{name}}, which sent it',
   seeAll: 'All agents',
   filterNone: 'This conversation has no record; here is everything',
-  filterAbove: 'This conversation has no record of its own; this is that of {{name}}, which sent it',
+  filterAbove: '{{worker}} helps {{name}}',
   filterLabel: 'This conversation works on it',
   filterOver: 'This work is finished',
   close: 'Close',

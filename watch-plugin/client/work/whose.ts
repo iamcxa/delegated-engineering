@@ -47,12 +47,21 @@ export type Own = {
 };
 
 const rank = ['waiting', 'stuck', 'working', 'silent', 'announced', 'paused', 'todo', 'queued'];
-export function ownOf(work: Work, id: string, agent: Maker): Own | undefined {
+export function ownOf(
+  work: Work,
+  id: string,
+  agent: Maker,
+  workers = new Set([id]),
+  live?: { id: string; agent: Maker },
+): Own | undefined {
   const steps = placedSteps(work);
-  const signed = steps.filter(({ step }) => step.by === id);
-  const named = labelled(steps, agent);
+  const signed = steps.filter(({ step }) => step.by && workers.has(step.by));
+  const named = [...workers].flatMap(worker => {
+    const maker = worker === id ? agent : worker === live?.id ? live.agent : work.boards.agents[worker];
+    return maker && (maker.task || maker.ticket) ? labelled(steps, maker) : [];
+  });
   const mine = [...new Set([...signed, ...named])];
-  const waiting = work.boards.questions.filter(row => row.waits && row.by === id);
+  const waiting = work.boards.questions.filter(row => row.waits && row.by && workers.has(row.by));
   if (!mine.length && !waiting.length) return undefined;
   // Work that another board tells is found there under its own name.
   const ids = new Set(mine.map(({ unit, row }) => row.same_as ?? unit));
@@ -72,7 +81,14 @@ export function ownOf(work: Work, id: string, agent: Maker): Own | undefined {
 }
 
 export type Whose =
-  | ({ kind: 'own' | 'above'; id: string; name: string | null; others: Question[]; workers?: Set<string> } & Own)
+  | ({
+      kind: 'own' | 'above';
+      id: string;
+      name: string | null;
+      others: Question[];
+      workers?: Set<string>;
+      worker?: { name: string | null; unit?: string };
+    } & Own)
   | { kind: 'none' };
 
 // The open agent and those above it, the nearest first.
@@ -104,25 +120,34 @@ export function workersOf(work: Work, open: string, stopped: Stopped[]) {
 export const inConversation = (whose: Pick<Exclude<Whose, { kind: 'none' }>, 'id' | 'workers'>, id: string | null) =>
   id !== null && (id === whose.id || !!whose.workers?.has(id));
 
-// Whose work the panel shows for an open conversation: the agent's own, else that of the nearest agent above it that
-// has a record. `live` is what Paseo says of the open agent now; the read may be older than the agent.
-export function whoseOf(work: Work, open: string, live?: Maker, stopped: Stopped[] = []): Whose {
-  const { questions } = work.boards;
-  const workers = workersOf(work, open, stopped);
+function helping(work: Work, id: string, agent: Maker) {
+  const steps = placedSteps(work);
+  const labels = labelled(steps, agent);
+  const active = steps.filter(s => s.step.by === id && !['done', 'skipped'].includes(s.step.state));
+  const ids = new Set((labels.length ? labels : active).map(s => s.row.same_as ?? s.unit));
+  const name = agent.name ?? work.boards.agents[id]?.name ?? work.boards.people[id]?.name ?? null;
+  return { name, unit: ids.size === 1 ? [...ids][0] : undefined };
+}
+export function ownerOf(work: Work, open: string, live?: Maker) {
   const line = lineOf(work, open, live);
-  const match = line.map(({ id, agent }) => ({ id, agent, own: ownOf(work, id, agent) })).find(row => row.own);
-  const { id, agent } = match ?? line[0];
-  const mine = (row: Question) => inConversation({ id, workers }, row.by);
-  const waiting = questions.filter(row => row.waits && mine(row));
-  if (!match && !waiting.length && !stopped.some(row => workers.has(row.id))) return { kind: 'none' };
+  return line[line.length - 1];
+}
+export function whoseOf(work: Work, open: string, live?: Maker, stopped: Stopped[] = []): Whose {
+  const { id, agent } = ownerOf(work, open, live);
+  const workers = workersOf(work, id, stopped);
+  for (const worker of workersOf(work, open, stopped)) workers.add(worker);
+  const own = ownOf(work, id, agent, workers, live ? { id: open, agent: live } : undefined);
+  if (!own && !stopped.some(row => workers.has(row.id))) return { kind: 'none' };
+  const others = work.boards.questions.filter(q => q.waits && !(q.by && workers.has(q.by)));
+  const worker = id === open ? undefined : helping(work, open, live ?? work.boards.agents[open]);
   return {
-    kind: id === open ? 'own' : 'above',
+    kind: worker ? 'above' : 'own',
     id,
     name: agent.name,
     workers,
-    others: questions.filter(row => row.waits && !mine(row)),
-    ...(match?.own ?? { units: [], over: [], steps: [], signed: false }),
-    waiting,
+    worker,
+    others,
+    ...(own ?? { units: [], over: [], steps: [], signed: false, waiting: [] }),
   };
 }
 

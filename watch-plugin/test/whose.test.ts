@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agentOf } from '../client/work/open-agent-tab.ts';
-import { asItIs, inOrder, isGone, nextIn, placed, roundOf, turnIn, whoseOf } from '../client/work/whose.ts';
+import { ownOf, asItIs, inOrder, isGone, nextIn, placed, roundOf, turnIn, whoseOf } from '../client/work/whose.ts';
 import type { Maker, Question } from '../shared/work.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
@@ -34,15 +34,15 @@ test('a ticket label counts only on the board of the agent above, and only for a
   const other = purposeOf('other', [signedBy('T02', stranger)]);
   const boards = { purposes: [shed, other], questions: [wait('Q1')] };
   const seen = (more: Partial<Maker>) => {
-    const whose = whoseOf(workOf({ ...boards, agents: { [worker]: maker({ ticket: 'T02', ...more }) } }), worker);
-    return whose.kind === 'own' ? [whose.units.map(unit => unit.id), whose.signed] : whose.kind;
+    const own = ownOf(workOf(boards), worker, maker({ ticket: 'T02', ...more }));
+    return own ? [own.units.map(u => u.id), own.signed] : 'none';
   };
   assert.deepEqual(seen({ parent: agent }), [['shed'], false]);
   assert.equal(seen({ parent: null }), 'none');
-  assert.equal(seen({ parent: agent, created: at(5) }), 'above');
+  assert.equal(seen({ parent: agent, created: at(5) }), 'none');
 });
 
-test('an agent without a record shows the nearest one above it that has one, by that one’s name', () => {
+test('a cyclic parent chain ends and a worker shows the owner by name', () => {
   const agents = {
     [worker]: maker({ parent: helper }),
     [helper]: maker({ parent: agent }),
@@ -220,4 +220,21 @@ test('an unsigned parent still sees a worker question and a worker stop', () => 
     },
   ]);
   assert.ok(halted.kind === 'own' && halted.workers?.has(worker));
+});
+
+test('a signed worker sees its owner, the task it helps with and sibling questions', () => {
+  const agents = {
+    [agent]: maker({ name: 'Builder' }),
+    [worker]: maker({ parent: agent, name: 'Painter' }),
+    [helper]: maker({ parent: agent }),
+  };
+  const board = workOf({
+    agents,
+    purposes: [shed, purposeOf('roof', [signedBy('T03', worker)])],
+    questions: [wait('a'), wait('b', { by: helper }), wait('c', { by: stranger })],
+  });
+  const page = whoseOf(board, worker);
+  assert.ok(page.kind === 'above');
+  assert.deepEqual([page.id, page.worker, ids(page.waiting)], [agent, { name: 'Painter', unit: 'roof' }, ['a', 'b']]);
+  assert.deepEqual(page.units.map(u => u.id).sort(), ['roof', 'shed']);
 });

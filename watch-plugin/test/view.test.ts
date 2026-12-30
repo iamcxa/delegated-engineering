@@ -375,3 +375,25 @@ test('a piece of work is held by who is at the step it is at, and by nobody wher
   );
   for (const state of ['done', 'skipped', 'unfinished'] as const) assert.deepEqual(alone(state), [undefined, [agent]]);
 });
+
+test('piece paging follows each agent and the displayed lines', async () => {
+  const { pageOrder } = await import('../client/work/view.ts');
+  const work = workOf({
+    tickets: [
+      loneOf('T3', 'todo', { by: worker }),
+      loneOf('T2', 'working', { by: agent }),
+      loneOf('T1', 'todo', { by: agent }),
+    ],
+  });
+  const place = seen(work, true);
+  const rows = piecesOf(work, place, { asks: new Set() });
+  assert.deepEqual(
+    pageOrder(work, place, rows).map(p => p.unit.row.id),
+    ['T3', 'T2', 'T1'],
+  );
+  const mine = seen(work, false);
+  assert.deepEqual(
+    pageOrder(work, mine, rows.slice().reverse()).map(p => p.unit.row.id),
+    ['T2', 'T1', 'T3'],
+  );
+});

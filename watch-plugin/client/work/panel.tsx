@@ -76,24 +76,50 @@ function Notice({ retry, talks }: { retry?: () => void; talks?: Talks }) {
   );
 }
 function Filter({ setOff }: { setOff: (v: boolean) => void }) {
-  const { place, work, say, colors } = useScreen();
+  const { place, work, say, colors, wide } = useScreen();
   const mine = place.kind === 'mine';
   const whose = mine ? place.whose : place.kind === 'all' ? place.back : undefined;
   const name = whose && namedOf(work, whose, say).name;
   const only = say('onlyName', { name: name ?? '' });
   if (place.kind === 'all' && place.missing) return null;
-  if (!name && !mine) return <Words as="note">{say('seeAll')}</Words>;
+  if (!mine)
+    return (
+      <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center', maxWidth: '100%' }}>
+        {(wide || !name) && <Words>{say('seeAll')}</Words>}
+        {!!name && (
+          <IconButton
+            act="only"
+            look="small"
+            testID="work-put"
+            word={only}
+            short={only}
+            onPress={() => setOff(false)}
+            style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 22, flexShrink: 1 }}
+          />
+        )}
+      </View>
+    );
   return (
     <IconButton
-      act={mine ? 'only' : 'all'}
+      act="only"
       look="small"
-      testID={mine ? 'work-clear' : 'work-put'}
-      word={mine ? say('onlyClear') : only}
-      short={mine ? only : say('seeAll')}
-      onPress={() => setOff(mine)}
+      testID="work-clear"
+      word={say('onlyClear')}
+      short={only}
+      onPress={() => setOff(true)}
       style={{ borderRadius: 22, maxWidth: '100%', backgroundColor: colors.surface2, flexShrink: 1 }}
     />
   );
+}
+function Explanation() {
+  const { place, work, say } = useScreen();
+  if (place.kind !== 'mine') return null;
+  const { note, args } = namedOf(work, place.whose, say);
+  return note ? (
+    <Words as="small" tone="muted">
+      {say(note, args)}
+    </Words>
+  ) : null;
 }
 function Header({ setOff, children }: { setOff: (v: boolean) => void; children: ReactNode }) {
   const { wide, work, colors, practices, say, open, phone } = useScreen();
@@ -149,6 +175,7 @@ function Header({ setOff, children }: { setOff: (v: boolean) => void; children: 
         </View>
       )}
       {children}
+      <Explanation />
     </View>
   );
 }
@@ -224,7 +251,12 @@ function usePlace(
   if (turn.current.agent !== agent.id) turn.current = { count: turn.current.count + 1, agent: agent.id };
   const whose = work && agent.id ? whoseOf(work, agent.id, agent.live, stopped) : undefined;
   const place = work && placeOf(work, whose, off);
-  const line = work && agent.id ? lineOf(work, agent.id, agent.live).map(({ id }) => id) : [];
+  const line =
+    place?.kind === 'mine'
+      ? [place.whose.id]
+      : work && agent.id
+        ? lineOf(work, agent.id, agent.live).map(({ id }) => id)
+        : [];
   return { agent, place, line, off, filter, count: turn.current.count };
 }
 

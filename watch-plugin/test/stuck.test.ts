@@ -464,7 +464,7 @@ test('the progress heading counts one piece when another step is moving', async 
     react: { useState: () => [] },
     'react/jsx-runtime': await import('react/jsx-runtime'),
     './parts.tsx': { useScreen: () => ({ work, place: all, say: zh }) },
-    './view.ts': { courseOf: () => undefined },
+    './view.ts': await import('../client/work/view.ts'),
     './model.ts': await import('../client/work/model.ts'),
     './pieces.ts': { usePieces: () => ({ ...groups, blocks }) },
     './taking.tsx': { useTaking: () => ({}) },
