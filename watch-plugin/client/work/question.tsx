@@ -98,7 +98,7 @@ function useAmong(question: Question, turn?: Turn, among?: AskedOf) {
   const asked = useAskedOf({ ...among, limit }, !!among);
   const rows = (among && asked?.rows) || [];
   const at = rows.findIndex(row => row.key === question.key);
-  const short = !!asked && rows.length < asked.found && at >= rows.length - 2;
+  const short = !!asked && at >= 0 && rows.length === limit && rows.length < asked.found && at >= rows.length - 2;
   useEffect(() => {
     if (short) setLimit(limit + 50);
   });

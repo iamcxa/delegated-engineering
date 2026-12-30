@@ -143,6 +143,45 @@ test('a box opened before the host answered stays as it was, and the next one sh
   assert.equal(box().value, 'kept before');
 });
 
+test('a question advances only its own full page once while the old rows stay in view', async () => {
+  const rows = Array.from({ length: 20 }, (_, i) => question({ key: String(i), waits: false }));
+  const work = workOf({ questions: rows });
+  let limit = 20;
+  let page = rows.slice(0, 1);
+  const { AskedView } = (await compiled('question.tsx', {
+    react: { useEffect: (effect: () => void) => effect() },
+    'react/jsx-runtime': jsx,
+    './model.ts': model,
+    './whose.ts': whose,
+    '../../shared/answer.ts': shapes,
+    './parts.tsx': { useScreen: () => ({ say: (key: string) => key, work }) },
+    './answering.tsx': { useReach: () => () => ({}), useOwnWords: () => () => undefined },
+    './stack.tsx': {
+      useKept: () => [
+        limit,
+        (value: number) => {
+          limit = value;
+        },
+      ],
+    },
+    './asked.tsx': { useAskedOf: () => ({ rows: page, found: 24 }) },
+    './frame.tsx': { besideOf: () => undefined },
+  })) as typeof import('../client/work/question.tsx');
+  const last = rows[19];
+  AskedView({ question: last });
+  assert.equal(limit, 20);
+  const among = { find: '' };
+  AskedView({ question: last, among });
+  assert.equal(limit, 20);
+  page = rows;
+  AskedView({ question: rows[0], among });
+  assert.equal(limit, 20);
+  AskedView({ question: last, among });
+  assert.equal(limit, 70);
+  AskedView({ question: last, among });
+  assert.equal(limit, 70);
+});
+
 test('an answered question shows what he sent beside what the agent noted, when the two differ', async () => {
   const noted = { choice: null, words: 'He wants it dark', by: agent, at: at(5) };
   const row = question({ waits: false, options: [], answer: noted });
