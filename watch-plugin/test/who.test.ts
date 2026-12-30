@@ -176,7 +176,7 @@ async function conversationPanel(chinese: boolean) {
       props: { onPress?: () => void; act?: unknown; under?: string[]; bits: unknown[] };
     };
   };
-  const show = (focusedTabId: string, compact = false, popped = false) => {
+  const show = (focusedTabId: string, compact = false, popped = false, inline = true) => {
     state.focusedTabId = focusedTabId;
     held = WorkPanel({
       layout: { compact },
@@ -185,7 +185,7 @@ async function conversationPanel(chinese: boolean) {
       workspaceId: 'w',
       navigation: { openAgent: ({ agentId }: { agentId: string }) => actions.push(agentId) },
     }).props.children.props;
-    held = { ...held, screen: { ...held.screen, popped } };
+    held = { ...held, screen: { ...held.screen, popped, width: inline ? 580 : undefined } };
     const stopped = StoppedRow({ row: { id: agent, why: 'error', since: work.at } }).props;
     const button = ChatButton({ by: agent, word: 'Open', testID: 'chat' }).props;
     return { who: Who({ by: agent }).props, other: Who({ by: helper }).props, stopped, button };
@@ -197,7 +197,7 @@ test('the visible conversation alone is plain text on both the signer and stoppe
   for (const chinese of [true, false]) {
     const { show, actions } = await conversationPanel(chinese);
     const { who, other, stopped, button } = show('chat');
-    const here = chinese ? '就在左邊這個對話' : 'This is the conversation on your left';
+    const here = chinese ? '就是這個對話' : 'This conversation';
     assert.equal(who.go, undefined);
     assert.ok(who.name?.startsWith('painter'));
     assert.equal(other.name, 'joiner');
@@ -221,9 +221,13 @@ test('a phone or covered conversation keeps the action and hides the Explorer', 
   assert.deepEqual(actions, ['aside', agent, 'hide', 'aside', agent, 'hide']);
 });
 
-test('a desktop pop-up still steps aside for the conversation underneath it', async () => {
+test('a sheet leaves the conversation visible and a window covering it can step aside', async () => {
   const { show, actions } = await conversationPanel(false);
-  const { who, stopped, button } = show('chat', false, true);
+  const sheet = show('chat', false, true);
+  assert.equal(sheet.who.go, undefined);
+  assert.equal(sheet.stopped.onPress, undefined);
+  assert.equal(sheet.button.children, 'This conversation');
+  const { who, stopped, button } = show('chat', false, true, false);
   assert.ok(who.go && stopped.onPress && button.onPress);
   who.go.press();
   assert.deepEqual(actions, ['aside', agent]);

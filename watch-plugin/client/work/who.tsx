@@ -134,7 +134,7 @@ export function Who({ by, gone, as, style }: { by: string | null; gone: string; 
   const words = { before: kept(before), name, after: kept(after) };
   // Let the whole attribution yield space to the longer sentence, including in English.
   if (as === 'askedByName' && by === conversation)
-    return <Mild mark="agent" name={words.before + name + words.after} after={` · ${say('thisChat')}`} />;
+    return <Mild mark="agent" name={words.before + name + words.after} after={` · ${say('chatBeside')}`} />;
   if (here) return <Mild mark="agent" name={words.before + name + words.after} after={`\u00a0· ${here}`} />;
   if (!press) return <Mild mark="agent" {...words} style={style} />;
   const go = {
