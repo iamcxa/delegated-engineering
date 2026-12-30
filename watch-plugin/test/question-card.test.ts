@@ -174,12 +174,13 @@ test('the quiet row follows a correction back to the first choice while the boar
 
 test('a reopened question shows its failed change only in the open row', async () => {
   const actions: Record<string, () => void> = {};
-  const draw = await onScreen(actions);
-  draw({
+  const draw = await onScreen(actions, undefined, mine, false);
+  const page = draw({
     waits: [mine],
     sent: { ...given, state: 'gone', choice: 'B', from: { choice: 'A', at: at(1), said: 'Red', words: null } },
   });
   assert.equal(actions['watch-receipt'], undefined);
+  assert.ok(page.includes(sayIn(true)('youChose', { letter: 'B' })));
 });
 
 test('a countdown cannot hide behind more questions', async () => {

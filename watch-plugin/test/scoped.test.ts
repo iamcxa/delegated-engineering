@@ -10,6 +10,7 @@ import { WorkCommand } from '../server/work.ts';
 import { boxOf, giveAnswer, holdFor, readAnswers } from '../shared/answer.ts';
 import { awayDo, awayRead, pieceThing, questionThing, talkThing, type AllTaken } from '../shared/away.ts';
 import { followAsk } from '../shared/follow-up.ts';
+import { pieceMove } from '../shared/work.ts';
 import { needTell } from '../shared/need.ts';
 import { stopUpdates } from '../shared/stops.ts';
 import { askWork, onWork, prepareWork } from '../shared/work-talks.ts';
@@ -22,7 +23,7 @@ async function host(t: TestContext) {
   setEnv(t, { HOME: home, TMPDIR: home });
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse(at(5)) });
   const board = `garden:${workspace}`;
-  const row = question({ board, key: board + '#Q1' });
+  const row = question({ board, key: `${board}#Q1` });
   const ticket = loneOf('T1', 'working', { board, needs: { what: 'choose a pot', since: at(1) } });
   const work = workOf({
     tickets: [ticket],
@@ -43,7 +44,7 @@ async function host(t: TestContext) {
   const reads: string[] = [];
   function session(name: string, signal?: AbortSignal, visible = true) {
     const check = () => {
-      if (signal?.aborted) throw new Error('expired ' + name);
+      if (signal?.aborted) throw new Error(`expired ${name}`);
     };
     return {
       workspaces: {
@@ -247,3 +248,26 @@ test('a hidden holder blocks the act even when the former holder is visible', as
   assert.equal((await last()).act, 'away');
   assert.deepEqual(recipients, [agent]);
 });
+
+for (const act of ['first', 'request'] as const) {
+  const input = { workspaceId: workspace, id: 'P2', act, owner: agent };
+  test(`${act} requires write access and a visible owner before the hold`, async t => {
+    const { call, flush } = await host(t);
+    const change = t.mock.method(WorkCommand.prototype, 'move', async () => ({ why: null }));
+    await assert.rejects(call(pieceMove, input, false), /workspace.write/);
+    await assert.rejects(call(pieceMove, input, true, false), /visible/);
+    assert.deepEqual(await flush(), []);
+    assert.equal(change.mock.callCount(), 0);
+  });
+  test(`${act} records once and tells its owner from the sending window after the handler returns`, async t => {
+    const { call, listen, flush, recipients } = await host(t);
+    const change = t.mock.method(WorkCommand.prototype, 'move', async () => ({ why: null }));
+    const end = listen('caller');
+    await call(pieceMove, input);
+    assert.equal(change.mock.callCount(), 0);
+    assert.deepEqual(await flush(), ['caller']);
+    assert.deepEqual(recipients, [agent]);
+    assert.equal(change.mock.callCount(), 1);
+    end();
+  });
+}

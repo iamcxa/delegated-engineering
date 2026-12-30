@@ -286,6 +286,20 @@ function phoneBit(
 ) {
   return [states.find(Boolean) || asker || time];
 }
+function compactDetails(
+  { say, conversation, phone, work }: Screen,
+  question: Question,
+  states: ReturnType<ReturnType<typeof useWaitBit>>,
+  given?: Given,
+) {
+  const asker = conversation !== question.by && calledOf(work, question.by, say);
+  const time = say('waited', { time: ago(question.asked, work.at, say) });
+
+  const chosen = given?.from && given.state === 'gone' && given.choice;
+  return phone
+    ? phoneBit(states, asker, time)
+    : [chosen ? say('youChose', { letter: chosen }) : questionPiece(work, question), ...states, asker, time];
+}
 function Folded({
   question,
   show,
@@ -297,15 +311,14 @@ function Folded({
   lead: boolean;
   divider: boolean;
 }) {
-  const { say, colors, work, phone, conversation } = useScreen();
+  const screen = useScreen();
+  const { say, colors, phone } = screen;
   const read = useReach()(question);
   const mine = isHis(standingOf(question, read));
   const states = useWaitBit()(question);
   if (read.rest?.state === 'putOff') return <RestCount question={question} rest={read.rest} />;
-  const asker = conversation !== question.by && calledOf(work, question.by, say);
-  const time = say('waited', { time: ago(question.asked, work.at, say) });
   const page = pageOnly(read);
-  const details = phone ? phoneBit(states, asker, time) : [questionPiece(work, question), ...states, asker, time];
+  const details = compactDetails(screen, question, states, read.given);
   const layout = phone ? ({ flexDirection: 'row', alignItems: 'center', gap: 6 } as const) : {};
   const action = page ? say('cardPage') : say('answer');
   return (

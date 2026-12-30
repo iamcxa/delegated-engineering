@@ -1,3 +1,4 @@
+import { PiecePresses, changePiece } from './server/piece-press.ts';
 import { background, Senders } from './server/senders.ts';
 import { watchStops } from './server/stopped.ts';
 import { Resting } from './server/resting.ts';
@@ -45,7 +46,7 @@ import {
 } from './server/follow-ups.ts';
 import { followAsk, followBack, followDraft, followLook, followRead } from './shared/follow-up.ts';
 import { discussionRead } from './shared/discussion.ts';
-import { hasLeft, pieceMove, workRead } from './shared/work.ts';
+import { hasLeft, pieceMove, pieceState, workRead } from './shared/work.ts';
 import { pictureRead } from './shared/picture.ts';
 import { pictureOf, withPictures } from './server/pictures.ts';
 import { askedOf } from './server/asked.ts';
@@ -179,11 +180,26 @@ export default function contribute(server: PluginServerContext) {
     }
     return found;
   });
+  const presses = new PiecePresses();
+  server.handle(pieceState, ({ workspaceId, undo }, context) => {
+    const press = presses.of(context, workspaceId);
+    if (undo) press.undo(undo);
+    return press.read() ?? null;
+  });
   server.handle(pieceMove, async (input, context) => {
     const [project] = await rootsOf(context, input.workspaceId);
     if (!project) throw new Error('No project for this workspace');
+    const read = await work.boards(project.root);
+    const closed =
+      input.act === 'request' &&
+      read.ok &&
+      hasLeft(read.data.boards, input.owner) &&
+      read.data.register?.pieces.some(p => p.id === input.id && p.owner === input.owner) === true;
+    const send = await senders.forPress(context, closed ? null : input.owner);
     mustRun();
-    return work.move(project.root, input);
+    const press = presses.of(context, input.workspaceId);
+    press.start(input, changePiece(work, project.root, background(server, context.paseo), send, closed));
+    return press.read() ?? null;
   });
   server.handle(workRead, async ({ workspaceId, open = [], agents }, context) => {
     const [project] = await rootsOf(context, workspaceId);
@@ -407,6 +423,7 @@ export default function contribute(server: PluginServerContext) {
   });
   return () => {
     stopped = true;
+    presses.stop();
     stopWatching();
     try {
       keptAnswers?.stop();

@@ -267,7 +267,15 @@ export const moveRequest = z.object({
   owner: z.string().min(1),
 });
 export type PieceMove = z.infer<typeof moveRequest>;
-export const pieceMove = defineRpc({ name: 'work.piece', input: moveRequest, output: z.object({ why: text }) });
+const pendingPiece = moveRequest.extend({ until: z.number().optional(), why: z.string().optional() });
+export type PendingPiece = z.infer<typeof pendingPiece>;
+const pressState = pendingPiece.nullable();
+export const pieceMove = defineRpc({ name: 'work.piece', input: moveRequest, output: pressState });
+export const pieceState = defineRpc({
+  name: 'work.piece.state',
+  input: z.object({ workspaceId: z.string(), undo: pendingPiece.optional() }),
+  output: pressState,
+});
 
 export const workRead = defineRpc({
   name: 'work.read',

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { PiecePress } from '../client/work/piece-press.ts';
+import { PiecePress } from '../server/piece-press.ts';
 import { movePiece } from '../server/work.ts';
 import { moveRequest } from '../shared/work.ts';
 

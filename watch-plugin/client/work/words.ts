@@ -1,6 +1,7 @@
 import { defineTranslations } from '@getpaseo/plugin/client';
 
 const chinese = {
+  recordedUnconfirmed: '已登記，沒能確認代理收到通知',
   alsoWaits: '也等你 {{ids}}',
   startedStep: '開始步驟 {{n}}：{{name}}',
   pauseDate: '{{month}} 月 {{date}} 日再問你',
@@ -666,6 +667,7 @@ const chinese = {
 };
 type Words = Record<keyof typeof chinese, string>;
 const english: Words = {
+  recordedUnconfirmed: 'Recorded. Could not confirm delivery to the agent.',
   alsoWaits: 'Also waiting for you on {{ids}}',
   startedStep: 'Started step {{n}} – {{name}}',
   pauseDate: 'Ask again on {{month}}/{{date}}',

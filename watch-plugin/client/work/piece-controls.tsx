@@ -1,31 +1,63 @@
-import { useSyncExternalStore } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import { View } from 'react-native';
-import { pieceMove, type PieceMove, type Registered, type Work } from '../../shared/work.ts';
+import {
+  pieceMove,
+  pieceState,
+  type PendingPiece,
+  type PieceMove,
+  type Registered,
+  type Work,
+} from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
-import { PiecePress } from './piece-press.ts';
+
 import { useScreen, Words } from './parts.tsx';
 import type { Say } from './words.ts';
 
-const hosts = new Map<string, PiecePress>();
 export function usePieceChanges(host: string, workspaceId: string) {
   const send = useRpc(pieceMove);
+  const status = useRpc(pieceState);
   const client = useQueryClient();
-  const press = hosts.get(host) ?? new PiecePress();
-  hosts.set(host, press);
-  const current = useSyncExternalStore(press.hear, press.read, press.read);
-  const act = (row: Registered, action: PieceMove['act']) => {
-    if (!row.owner || row.legacy) return;
-    press.start({ workspaceId, id: row.id, owner: row.owner, act: action }, async move => {
-      try {
-        return (await send(move)).why;
-      } finally {
-        await client.invalidateQueries({ queryKey: ['work', host] });
-      }
-    });
+  const queryKey = ['work-press', host, workspaceId];
+  const [attempt, set] = useState<PendingPiece>();
+  const refresh = () => client.invalidateQueries({ queryKey: ['work', host] });
+  const query = useQuery({
+    queryKey,
+    networkMode: 'always',
+    retry: false,
+    queryFn: async () => {
+      const state = await status({ workspaceId });
+      const previous = client.getQueryData<PendingPiece | null>(queryKey);
+      if (previous && previous.why === undefined && (!state || state.why !== undefined)) void refresh();
+      return state;
+    },
+    refetchInterval: q => {
+      const row = q.state.data;
+      if (!row || row.why !== undefined) return false;
+      return row.until ? Math.max(300, row.until - Date.now() + 100) : 600;
+    },
+  });
+  const current = attempt ?? query.data;
+  const perform = async (move: PendingPiece, undo = false) => {
+    set(move);
+    try {
+      await client.cancelQueries({ queryKey });
+      const result = undo ? await status({ workspaceId, undo: move }) : await send(move);
+      client.setQueryData(queryKey, result);
+      set(undefined);
+    } catch (error) {
+      set({ ...move, until: undefined, why: error instanceof Error ? error.message : '' });
+    }
   };
-  return { current, act, undo: press.undo };
+  const act = (row: Registered, action: PieceMove['act']) => {
+    if (row.owner && !row.legacy) void perform({ workspaceId, id: row.id, owner: row.owner, act: action });
+  };
+  const undo = () => {
+    if (attempt) set(undefined);
+    else if (current) void perform(current, true);
+  };
+  return { current, act, undo };
 }
 export type Changes = ReturnType<typeof usePieceChanges>;
 
@@ -51,7 +83,7 @@ export function Refusal() {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14 }}>
       <Words tone="danger" as="note" style={{ flex: 1 }}>
-        {move.id} · {move.why || say('moveFailed')}
+        {move.id} · {move.why === 'recorded' ? say('recordedUnconfirmed') : move.why || say('moveFailed')}
       </Words>
       <IconButton
         act="close"
@@ -90,7 +122,7 @@ export function PieceControls({ row }: { row: Registered }) {
       {first && (
         <IconButton
           act="wake"
-          look="small"
+          look="end"
           off={off}
           testID={`work-first-${row.id}`}
           word={say('firstNamed', { id: row.id })}
@@ -100,7 +132,7 @@ export function PieceControls({ row }: { row: Registered }) {
       )}
       <IconButton
         act="hand"
-        look="small"
+        look="end"
         off={off}
         testID={`work-request-${row.id}`}
         word={say('requestNamed', { id: row.id })}
