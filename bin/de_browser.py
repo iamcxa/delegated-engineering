@@ -335,7 +335,8 @@ def cli_options(args: list[str]) -> tuple[Optional[str], dict[str, str], list[st
         if arg == "--":
             if command is None:
                 raise ValueError("unrecognised browser option")
-            break
+            # 0.32.0 still parses global flags after this marker.
+            continue
         name, separator, value = arg.partition("=")
         following = args[index + 1] if index + 1 < len(args) else ""
         if separator and name not in ("--restore", "--cdp-headers", "--capabilities", "--observe"):
@@ -346,10 +347,10 @@ def cli_options(args: list[str]) -> tuple[Optional[str], dict[str, str], list[st
             if following and not following.startswith("-") and following not in COMMANDS:
                 next(tail)
         elif name in VALUE_FLAGS:
-            if not separator and following and (not following.startswith("-") or name == "--args"):
+            if not separator and index + 1 < len(args):
                 value = args[next(tail)]
             # A trailing "-p" in a text operand has no provider value.
-            if value or command is None:
+            if value or command is None or index + 1 < len(args):
                 flags[name] = value
             if name == "--config":
                 configs.append(value)
@@ -377,6 +378,8 @@ def browser_settings(args: list[str]) -> tuple[str, str, Optional[bool]]:
     for path in paths:
         try:
             config = json.loads(path.read_text())
+            if not isinstance(config, dict):
+                raise ValueError("invalid browser configuration")
             if (any(config.get(key) for key in ("cdp", "provider", "profile"))
                     or not is_off(config.get("autoConnect"))):
                 raise ValueError("use a locally launched browser without an existing profile or connection")
