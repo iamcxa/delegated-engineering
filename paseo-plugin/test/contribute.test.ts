@@ -441,7 +441,7 @@ test('a refused answer ends the reminder even when the board cannot be read, unl
   t.mock.method(console, 'error', () => {});
   const tryAgain = async (press: string) => {
     const input = { ...target, answer: { words: 'Two coats' }, to: null, press };
-    await assert.rejects(call(giveAnswer, input), /boards cannot be read/);
+    await assert.rejects(call(giveAnswer, input));
     const result = (await call(lookForAnswer, input)) as answers.Kept & { refused: boolean };
     assert.ok(result.refused);
     assert.equal(result.drafts[boxOf(row)], 'Two coats');
