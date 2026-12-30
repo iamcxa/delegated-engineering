@@ -50,6 +50,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ github.event.pull_request.head.sha }}
+      - name: Type-check the dispatch modules
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/mypy"
+          "$RUNNER_TEMP/mypy/bin/python" -m pip install mypy==1.18.2
+          time "$RUNNER_TEMP/mypy/bin/python" -m mypy
       - name: Refuse new code faults
         if: github.event_name == 'pull_request'
         env:
