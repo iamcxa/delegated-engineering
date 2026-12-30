@@ -40,7 +40,8 @@ import { cardDoors } from './CardFace'
 import { GoalsBet, monthDay } from './GoalsBet'
 import { guardCards, waitWithReplays } from './cards'
 import { choosePages, joinLevels, levelsOf, linked, onReplayBeside, showBox, showColumn, takeWay, workOn, type On } from './levels'
-import { drawnCards, useLooking, wordsOf, type Shown as Told } from './looking'
+import { drawnCards, selectedThings, useLooking, wordsOf, type Shown as Told } from './looking'
+import { cardsOf } from './talks'
 import { AskPanel, HeldQuestion, useAsking, type About } from './AskPanel'
 import { LevelHeading } from './LevelHeading'
 import { GoneLine, HeldNote, LeftLine, type Taking } from './TakenAway'
@@ -1446,7 +1447,7 @@ export function ProductMapBoard({ editor, switching, loadError, reload, map, bin
  const [agreed, setAgreed] = useState<{ bet: string; by: HTMLElement } | null>(null)
  const overBoard = useRef<HTMLDivElement>(null)
  const agreedBet = agreed ? goalsRead.record?.bets.find(bet => bet.id === agreed.bet) : undefined
- cardDoors(editor).current = { agreed: (bet, by) => setAgreed(now => now?.bet === bet ? null : { bet, by }), days: bet => { setAgreed(null); showDays(bet) }, undo: card => { const added = columnsOf(editor).added.get(); if (added?.card === card) void undoAdd(added) }, half: openLine }
+ cardDoors(editor).current = { agreed: (bet, by) => setAgreed(now => now?.bet === bet ? null : { bet, by }), days: bet => { setAgreed(null); showDays(bet) }, undo: card => { const added = columnsOf(editor).added.get(); if (added?.card === card) void undoAdd(added) }, half: openLine, asked: openAsked }
  const switchView = (next: View) => {
   if (next === viewRef.current) return
   if (next === 'list' || next === 'time') {
@@ -1539,20 +1540,30 @@ export function ProductMapBoard({ editor, switching, loadError, reload, map, bin
    const shape = editor.getShape(id), card = projectedNoteMeta(shape)?.card
    return !shape ? [] : card ? [{ name: names(card), kind: kindOf(card), says: <CardSays says={says[card]} locale={userLocale} /> }] : [{ name: wordsOf(editor, shape) || mt('ask.wordless'), kind: '' }]
   })
+  const cards = [...new Set(selectedThings(editor).flatMap(cardsOf))]
   const n = rows.length, boards = path.map(cardOfPage).filter(id => id !== star).map(names), kinds = new Set(rows.map(({ kind }) => kind)), kind = kinds.size === 1 ? rows[0].kind : undefined
   const what = !n ? mt('ask.screen') : kind === '' ? mt('ask.drawing') : n > 1 ? mt('ask.several', { n, kind: kind ?? '' }) : mt('ask.one', { kind: kind! })
   return {
-   board: path.at(-1)!, key: chosen.join(), what, rows,
+   board: path.at(-1)!, key: chosen.join(), cards: cards.length ? cards : [cardOfPage(path.at(-1)!)], what, rows,
    kind: !n ? mt('type.boardFallback') : kind || mt(kind === '' ? 'ask.yourDrawing' : 'ask.yourPick'), name: n === 1 ? rows[0].name : n ? what : boards.at(-1) ?? what,
    where: boards.join(' › '),
   }
  }
  const asking = useAsking(about, report, map)
  useEffect(() => { if (view !== 'board' || detail) asking.close() }, [view, detail])
- const openAsk = () => {
-  if (detailDirtyRef.current) { setPendingSwitch({ run: () => { closeDetail(); asking.show() } }); return }
+ useEffect(() => { columnsOf(editor).marks.set(asking.marks) }, [editor, asking.marks])
+ const openAsk = (show = () => asking.show()) => {
+  if (detailDirtyRef.current) { setPendingSwitch({ run: () => { closeDetail(); show() } }); return }
   if (detailRef.current) closeDetail()
-  asking.show()
+  show()
+ }
+ function openAsked(id: TLShapeId) {
+  const { card } = projectedNoteMeta(editor.getShape(id))!
+  openAsk(() => {
+   workOn(editor, editor.getAncestorPageId(id)!)
+   editor.select(id)
+   asking.show(card)
+  })
  }
  const agentHeld = detailHeld || createForm !== null || line !== undefined || isBusy
  useEffect(() => {

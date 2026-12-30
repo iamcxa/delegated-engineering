@@ -84,6 +84,9 @@ export const MAP_ICONS = {
  shortcuts: { labelKey: 'icon.shortcuts', glyph: 'svg' },
  ask: { labelKey: 'icon.ask', glyph: 'svg' },
  send: { labelKey: 'ask.send', glyph: 'svg' },
+ talk: { labelKey: 'ask.mark.had', glyph: 'svg' },
+ external: { labelKey: 'ask.open', glyph: 'svg' },
+ chevron: { labelKey: 'icon.more', glyph: 'svg' },
  undo: { labelKey: 'icon.undo', glyph: 'svg' },
  redo: { labelKey: 'icon.redo', glyph: 'svg' },
  lock: { labelKey: 'icon.lock', glyph: 'svg' },
@@ -448,6 +451,12 @@ function iconSvgPaths(name: MapIconName): ReactNode {
    return <path d="m5 12 5 5L20 7" />
   case 'ask':
    return <path d="M4 4h16v12H9l-5 4zM12 7v6M9 10h6" />
+  case 'talk':
+   return <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+  case 'external':
+   return <path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+  case 'chevron':
+   return <path d="M6 9l6 6 6-6" />
   case 'send':
    return <path d="M21 3 3 10l7 4 4 7zM10 14 21 3" />
   case 'close':

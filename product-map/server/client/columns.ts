@@ -1,6 +1,7 @@
 import { atom, computed, type Atom, type Computed, type Editor, type TLPageId, type TLShapeId } from 'tldraw'
 import { MINDMAP_CARD_X, pageId, projectedNoteMeta, star } from '../../lib/product-map.mjs'
 import type { Face } from '../../lib/timeline.mjs'
+import type { Mark } from './talks.ts'
 import { kindOf, spaceOf } from './cards.ts'
 import { isDrawing, levelsOf } from './levels.ts'
 
@@ -19,7 +20,7 @@ export type Refused = { card: string; board: string; key: string; text: string; 
 const LINE = 34
 const GAP = 12
 
-type Own = { sent: Atom<string | undefined>; line: Atom<{ board: string; height: number } | undefined>; drafts: Atom<Record<string, string>>; added: Atom<Added | undefined>; gone: Atom<Gone | undefined>; refused: Atom<Refused | undefined>; faces: Atom<Record<string, Face>>; open: Atom<boolean>; seek: Atom<boolean>; goals: Computed<Column>; hidden: Computed<ReadonlySet<TLShapeId>> }
+type Own = { sent: Atom<string | undefined>; line: Atom<{ board: string; height: number } | undefined>; drafts: Atom<Record<string, string>>; added: Atom<Added | undefined>; gone: Atom<Gone | undefined>; refused: Atom<Refused | undefined>; faces: Atom<Record<string, Face>>; marks: Atom<Record<string, Mark>>; open: Atom<boolean>; seek: Atom<boolean>; goals: Computed<Column>; hidden: Computed<ReadonlySet<TLShapeId>> }
 const byEditor = new WeakMap<Editor, Own>()
 export function columnsOf(editor: Editor): Own {
  let own = byEditor.get(editor)
@@ -37,6 +38,8 @@ export function columnsOf(editor: Editor): Own {
    refused: atom<Refused | undefined>('card that stays', undefined),
    // What each goal, bet and waiting piece says on its card, as the timeline reads it.
    faces: atom<Record<string, Face>>('card faces', {}),
+   // Where he asked something on the whiteboard, and whether it is answered.
+   marks: atom<Record<string, Mark>>('questions at cards', {}, { isEqual: (a, b) => JSON.stringify(a) === JSON.stringify(b) }),
    open: atom('the other goals are unfolded', false),
    seek: atom('he looks for a card', false),
    goals,
