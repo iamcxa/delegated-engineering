@@ -1,4 +1,5 @@
 // see docs/adr/0028-the-de-panel-may-send-answers-and-keep-words.md
+import { makeDrop, workPrompt } from './replies.ts';
 import type { PluginHandlerContext } from '@getpaseo/plugin/server';
 import { guessFor, settling, type AnswerTarget, type Given } from '../shared/answer.ts';
 import { isAway, isThere, type Question } from '../shared/work.ts';
@@ -46,7 +47,7 @@ export async function tell(agent: Agent, text: string, asker = false, stops = fa
 // Whether another answer may follow one that went out: when nobody is there to have got that one, as the screen says; or
 // when it named no option, since it may have been a question of his own.
 export const mayFollow = (boards: Parameters<typeof isAway>[0], question: Question, last: Given) =>
-  last.choice === null || (!last.unsure && isAway(boards, question, last.to));
+  last.kind === 'ask' || (!last.kind && last.choice === null) || (!last.unsure && isAway(boards, question, last.to));
 
 // A permission may have cleared since the send. The current turn alone cannot tell us whether the message joined it.
 export async function isAtWork(paseo: Paseo, id: string, since: number) {
@@ -71,13 +72,20 @@ export { hasLeft } from '../shared/work.ts';
 // it only while the asker cannot be reached. `openQuestion` reads the board afresh: first to learn who asked, and again
 // as the last thing before it goes out, because the question may be answered or replaced while the agents are looked up.
 export const sendAnswer =
-  (paseo: Paseo, openQuestion: (target: AnswerTarget) => Promise<Question | undefined>): Deliver =>
+  (
+    paseo: Paseo,
+    openQuestion: (target: AnswerTarget, changing?: boolean) => Promise<Question | undefined>,
+    de?: () => Promise<string>,
+  ): Deliver =>
   async (target, answer, had) => {
-    const question = await openQuestion(target);
+    const question = await openQuestion(target, !!answer.from);
     if (!question) return 'closed';
     const asker = await reached(paseo, question.by, target.workspace);
     const agent = asker ?? (await reached(paseo, answer.to));
     if (!agent) return 'gone';
+    if (answer.kind === 'ask' || answer.from) {
+      return linkedAnswer(asker, target, answer, openQuestion, de);
+    }
     if (!(await openQuestion(target))) return 'closed';
     if (!asker) {
       await tell(agent, handOverText(target, answer));
@@ -86,3 +94,45 @@ export const sendAnswer =
     if (!had) await tell(asker, answerText(target.id, answer), true);
     return 'asker';
   };
+
+function conflict({ answer: board }: Question, { from }: Answer) {
+  if (!board || !from || board.at === from.at) return false;
+  return board.choice !== from.choice || (!from.choice && board.words !== from.said);
+}
+function contextFor({ id, title }: AnswerTarget, { from: before }: Answer) {
+  return before
+    ? [
+        'The user changed their answer to Progress question ' + id + '.',
+        'Previous answer: ' + JSON.stringify(before),
+        'Record the replacement on that question. Explain what needs redoing, including if you could not update the record.',
+      ].join('\n')
+    : 'The user asks about Progress question ' +
+        id +
+        ' (' +
+        JSON.stringify(title) +
+        '). Leave it open. This is not an answer.';
+}
+async function linkedAnswer(
+  agent: Agent | undefined,
+  target: AnswerTarget,
+  answer: Answer,
+  openQuestion: Parameters<typeof sendAnswer>[1],
+  de?: () => Promise<string>,
+): ReturnType<Deliver> {
+  if (!agent) return 'gone';
+  const { drop } = target;
+  if (!drop || !answer.press || !de) return 'failed';
+  const cmd = await de();
+  const fresh = await openQuestion(target, !!answer.from);
+  if (!fresh || fresh.by !== target.agent) return 'closed';
+  if (conflict(fresh, answer)) return 'closed';
+  const text = workPrompt(
+    answer.from ? answerText(target.id, answer) : answer.said,
+    contextFor(target, answer),
+    cmd,
+    answer.press,
+  );
+  makeDrop(drop);
+  await tell(agent, text, true);
+  return 'asker';
+}

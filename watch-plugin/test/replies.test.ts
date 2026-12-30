@@ -72,3 +72,17 @@ test('oversize files are ignored both before and after collection', t => {
   writeFileSync(file, oversized);
   assert.equal(collectReply(pane, row), undefined);
 });
+
+test('the question reply command works without a work talk and rejects a duplicate press across files', t => {
+  const { pane, press, target, row } = fixture(t);
+  const env = { ...process.env, HOME: pane, DE_TEST_PANE_DIR: pane, PASEO_AGENT_ID: target.agent };
+  const send = () =>
+    execFileSync(resolve('../bin/de'), ['fleet', 'reply', press], { input: 'At dusk.', env, cwd: pane, stdio: 'pipe' });
+  const save = (file: string) =>
+    writeFileSync(join(pane, file), JSON.stringify({ version: 1, given: [{ ...row, kind: 'ask' }] }));
+  save('answers.json');
+  send();
+  assert.equal(collectReply(pane, row)?.answer, 'At dusk.');
+  save('work-talks.json');
+  assert.throws(send, /no outstanding question/);
+});

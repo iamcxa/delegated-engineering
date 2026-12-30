@@ -1,5 +1,5 @@
 import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server';
-import { isAbsolute, join } from 'node:path';
+import { join } from 'node:path';
 import { z } from 'zod';
 import { given, idIn } from '../shared/answer.ts';
 import { workspaceOf } from '../shared/need.ts';
@@ -23,25 +23,12 @@ import {
 import type { Talk } from '../shared/discussion.ts';
 import type { Work, Step } from '../shared/work.ts';
 import { Kept, type Deliver } from './answers.ts';
-import { collectReply, dropFor, makeDrop, pressId } from './replies.ts';
+import { workPrompt, collectReply, dropFor, makeDrop, pressId } from './replies.ts';
 import { reached, tell, type Paseo } from './send-answer.ts';
 import type { TalkNumbers } from './talk-numbers.ts';
 import { recipient, enclosure } from './work-context.ts';
 
-export function workPrompt(said: string, context: string, de: string, press: string) {
-  if (!isAbsolute(de) || /[\r\n]/.test(de) || !/^[a-f0-9]{32}$/.test(press)) throw new Error('Invalid reply command');
-  const command = `'${de.replaceAll("'", "'\\''")}' fleet reply ${press}`;
-  return [
-    said,
-    '',
-    context,
-    '',
-    'Send your answer to Watch on stdin with this command:',
-    command,
-    'If the command cannot run, answer in this chat as usual.',
-  ].join('\n');
-}
-
+export { workPrompt } from './replies.ts';
 const target = z.object({
   key: z.string(),
   asked: z.string(),

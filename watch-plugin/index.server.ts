@@ -8,9 +8,11 @@ import { Practices, practiceCommand } from './server/practices.ts';
 import { projectPractices } from './shared/practices.ts';
 import { DeTool } from './server/de.ts';
 import { homedir } from 'node:os';
+import { dropFor } from './server/replies.ts';
 import { Answers } from './server/answers.ts';
 import { isAtWork, mayFollow, sendAnswer } from './server/send-answer.ts';
 import {
+  currentAnswer,
   boxOf,
   draftAnswer,
   giveAnswer,
@@ -75,11 +77,16 @@ export default function contribute(server: PluginServerContext) {
       throw new Error('No open question');
     return rests.put(row, row.until);
   });
+  const de = async () => {
+    const tool = await command.tool();
+    if (!('de' in tool)) throw new Error(tool.why);
+    return tool.de;
+  };
   let keptAnswers: Answers | undefined;
   const answers = ({ paseo }: PluginHandlerContext) => {
     mustRun();
     const path = join(pane, 'answers.json');
-    const deliver = sendAnswer(paseo, target => work.openQuestion(target));
+    const deliver = sendAnswer(paseo, (target, changing) => work.openQuestion(target, changing), de);
     keptAnswers ??= new Answers(path, deliver, Date.now, target => rests.answered(target));
     return keptAnswers;
   };
@@ -94,23 +101,49 @@ export default function contribute(server: PluginServerContext) {
     const [project] = await rootsOf(context, workspaceId);
     const read = project && (await work.boards(project.root));
     if (!read?.ok) throw new Error('The boards cannot be read');
-    return { ...answerTo(read.data, key, asked, answer, to), boards: read.data.boards };
+    return { ...answerTo(read.data, key, asked, answer, to), boards: read.data.boards, project: project.root };
   };
   server.handle(giveAnswer, async (input, context) => {
     const { press } = input;
     const still = answers(context).asItStood(input);
-    const { question, target, answer, boards } = await pressedOn(input, context);
-    return answers(context).give(target, answer, last => mayFollow(boards, question, last), { press, still });
+    const { question, target, answer, boards, project } = await pressedOn(input, context);
+    const store = answers(context);
+    const { kind, change } = input;
+    if (kind === 'ask' || change) {
+      const last = (await store.read()).given.find(row => boxOf(row) === boxOf(question));
+      const from = change ? currentAnswer(question, last) : undefined;
+      const valid =
+        kind === 'ask'
+          ? !change && question.waits && !answer.choice
+          : kind === 'answer' && !!from && from.at === change;
+      if (!question.by || input.to || !/^[0-9a-f]{32}$/.test(press) || !valid) {
+        return store.look(press, { ...answer, ...target, kind });
+      }
+      return store.give(
+        { ...target, project, agent: question.by, drop: dropFor(press) },
+        { ...answer, kind, from },
+        prior => !!change || mayFollow(boards, question, prior),
+        { press, still },
+      );
+    }
+    return store.give(target, { ...answer, kind }, last => mayFollow(boards, question, last), { press, still });
   });
   server.handle(lookForAnswer, async (input, context) => {
     const { press, key, asked, answer: own, to } = input;
     const { choice, words = null } = 'choice' in own ? own : { ...own, choice: null };
-    const found = await answers(context).look(press, { key, asked, said: words ?? '', choice, words });
+    const found = await answers(context).look(press, {
+      key,
+      asked,
+      kind: input.kind,
+      said: words ?? '',
+      choice,
+      words,
+    });
     // The boards may take a while, and he is told at once. The one he named may be gone by now, which changes nothing.
     if (found.refused) {
       mustRun();
       void pressedOn({ ...input, to: null }, context)
-        .then(({ target, answer }) => answers(context).lose(press, target, { ...answer, to }))
+        .then(({ target, answer }) => answers(context).lose(press, target, { ...answer, kind: input.kind, to }))
         .catch(error => console.error('An answer that did not arrive could not be noted', error));
     }
     return found;
@@ -229,11 +262,7 @@ export default function contribute(server: PluginServerContext) {
       return read.data;
     },
     fresh: freshWork,
-    de: async () => {
-      const tool = await command.tool();
-      if (!('de' in tool)) throw new Error(tool.why);
-      return tool.de;
-    },
+    de,
   });
   let keptTellings: Tellings | undefined;
   const tellings = ({ paseo }: PluginHandlerContext) => {

@@ -14,8 +14,8 @@ function holds({ answer, by }: Question, { choice, said, words, to, due, unsure 
 // Whether what he sent named no option while the records still have the question open. It may have been a question of his
 // own, so the question stays among those that wait for him: `going` while it is on its way, `asking` while the agent seems
 // to be at it, `back` from then on.
-export const isBack = ({ waits, answer }: Question, given?: Pick<Given, 'choice'>) =>
-  waits && !answer && given?.choice === null;
+export const isBack = ({ waits, answer }: Question, given?: Pick<Given, 'choice' | 'kind'>) =>
+  waits && !answer && given?.choice === null && given.kind !== 'answer';
 
 // How far an answer got: Progress alone can say that the agent has it, by holding a record of it.
 // `taking`: he pressed, and the host has not said yet that it holds the answer. `unheard`: its reply got lost. `otherwise`: it went out, and the board
@@ -28,6 +28,7 @@ export type Reach =
 export function reachOf(question: Question, given: Given | undefined, there: boolean, atWork = false): Reach {
   if (!given) return 'open';
   const { state, unsure } = given;
+  if (given.kind === 'ask') return askReach(given, there);
   const kept = state === 'closed' && question.waits && !question.answer;
   if (kept) return 'back';
   if (state === 'held' || state === 'failed' || !isBack(question, given)) return asAnswer(question, given, there);
@@ -89,5 +90,16 @@ export const isOpen = ({ waits, answer }: Question, reach: Reach, going: boolean
 
 const onItsWay: Reach[] = ['held', 'sent'];
 // What a waiting step's agent has to go on with: the first of its questions, once he has answered every one of them.
-export const takenUp = <Row extends { reach: Reach }>(state: Step['state'], asked: Row[]): Row | undefined =>
-  state === 'waiting' && asked.every(({ reach }) => onItsWay.includes(reach)) ? asked[0] : undefined;
+export const takenUp = <Row extends { reach: Reach; given?: Given }>(
+  state: Step['state'],
+  asked: Row[],
+): Row | undefined =>
+  state === 'waiting' && asked.every(({ reach, given }) => given?.kind !== 'ask' && onItsWay.includes(reach))
+    ? asked[0]
+    : undefined;
+
+function askReach({ state, linked, unsure }: Given, there: boolean): Reach {
+  if (state === 'held' || state === 'failed') return state;
+  if (state === 'gone' || state === 'closed' || linked || unsure || !there) return 'back';
+  return state === 'sending' ? 'going' : 'asking';
+}

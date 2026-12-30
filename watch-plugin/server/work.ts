@@ -71,10 +71,12 @@ export class WorkCommand {
   }
 
   // The question as the board has it now, while it still waits for an answer.
-  async openQuestion({ folder, key, asked }: AnswerTarget) {
+  async openQuestion({ folder, key, asked }: AnswerTarget, changing = false) {
     const read = await this.fresh(folder);
     if (!read.ok) throw new Error(read.why);
-    return read.data.boards.questions.find(row => row.key === key && row.asked === asked && row.waits);
+    return read.data.boards.questions.find(
+      row => row.key === key && row.asked === asked && (row.waits || (changing && !!row.answer)),
+    );
   }
 
   private part(root: string, part: Part, agents?: string): Promise<Read> {

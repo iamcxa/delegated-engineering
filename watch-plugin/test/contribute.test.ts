@@ -535,3 +535,33 @@ for (const undo of [true, false]) {
     assert.ok(!page().lost);
   });
 }
+
+test('only an agent question takes an ask or a change, and a simultaneous press retains its own text', async t => {
+  const { row, call, cleanup } = await pluginAt(t);
+  const input = {
+    workspaceId: workspace,
+    key: row.key,
+    asked: row.asked,
+    to: null,
+    answer: { words: 'Later?' },
+    kind: 'ask',
+  };
+  const press = async (n: string, more = {}) =>
+    (await call(giveAnswer, { ...input, ...more, press: n.repeat(32) })) as answers.Kept & { refused: boolean };
+  const by = row.by;
+  row.by = null;
+  assert.equal((await press('a')).refused, true);
+  row.by = by;
+  row.answer = { at: row.asked, choice: null, words: 'Soon', by };
+  row.waits = false;
+  const change = { kind: 'answer', change: row.asked };
+  const first = await press('b', change);
+  assert.equal(first.given[0].from?.said, 'Soon');
+  const second = await press('c', { ...change, answer: { words: 'Tomorrow' } });
+  assert.equal(second.refused, true);
+  assert.equal(second.drafts[boxOf(row)], 'Tomorrow');
+  const sent = { ...first.given[0], state: 'sent' as const, linked: { answer: 'Done', at: row.asked } };
+  assert.equal(answers.currentAnswer(row, sent)?.said, 'Soon');
+  assert.equal(answers.currentAnswer({ ...row, answer: null }, sent), undefined);
+  cleanup();
+});

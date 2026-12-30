@@ -1,5 +1,6 @@
 // see docs/adr/0028-the-de-panel-may-send-answers-and-keep-words.md
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { collectReply } from './replies.ts';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import {
@@ -18,9 +19,9 @@ import {
 // What an entry is for. An answer names its question; a follow-up names what he goes on from.
 type Aim = Pick<AnswerTarget, 'key' | 'asked'>;
 type Entry<Target> = Given & { target: Target };
-type Wrote = Pick<Given, 'key' | 'asked' | 'said' | 'choice' | 'words'>;
+type Wrote = Pick<Given, 'kind' | 'key' | 'asked' | 'said' | 'choice' | 'words'>;
 type Sent = Exclude<Given['state'], 'held' | 'sending'>;
-export type Answer = Pick<Given, 'said' | 'choice' | 'words' | 'to'>;
+export type Answer = Pick<Given, 'kind' | 'from' | 'press' | 'said' | 'choice' | 'words' | 'to'>;
 // `had`: the asker was sent this same answer before, option and words alike, and now it goes to another. `asker`: it went to the asker, whoever he named.
 export type Deliver<Target = AnswerTarget> = (target: Target, answer: Answer, had: boolean) => Promise<Sent | 'asker'>;
 
@@ -34,14 +35,14 @@ export class Unsure extends Error {
 }
 
 const fileOf = <Row>(row: z.ZodType<Row>) =>
-  z.object({
+  z.looseObject({
     version: z.literal(1).default(1),
     given: z.array(row),
     // Every text of a box, and every option chosen beside it, in the order they came. The last one stands there, an empty
     // one says it was cleared, and none is ever removed: which of two panes wrote later cannot be known.
     drafts: z.record(z.string(), z.array(z.string())),
   });
-type File<Row> = Omit<z.infer<ReturnType<typeof fileOf>>, 'given'> & { given: Row[] };
+type File<Row> = { version: 1; given: Row[]; drafts: Record<string, string[]> };
 
 // Keeps his words exactly, holds each entry for a few seconds so that he can take it back, then sends it once.
 // A step is on disk before it counts, and one is over before the next begins:
@@ -106,14 +107,19 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
   // `again`: whether a new one may follow one that went out. `still`: whether what that was judged by still stands.
   async give(
     target: Target,
-    { said, choice = null, words = null, to = null }: Partial<Answer> & Pick<Answer, 'said'>,
+    { said, choice = null, words = null, to = null, kind, from }: Partial<Answer> & Pick<Answer, 'said'>,
     again: (last: Row) => boolean = () => false,
     { press, still = () => true }: { press?: string; still?: () => boolean } = {},
   ) {
     // A press counts once: one that has its row already, also a failed one, comes in too late.
     const late = this.shut.has(press ?? '') || this.file.given.some(row => press && row.press === press);
     if (late) return { ...(await this.read()), refused: true };
-    const row = this.rowOf(target, { said, choice, words, to }, 'held', press);
+    const row = this.rowOf(
+      target,
+      { said, choice, words, to, ...(kind && { kind }), ...(from && { from }) },
+      'held',
+      press,
+    );
     const last = this.last(target);
     const going = last?.state === 'held' || last?.state === 'sending';
     const refused = going || !still() || (last?.state === 'sent' && !again(last));
@@ -124,7 +130,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
         if (refused) return this.restore(file, row);
         if (this.usesDraft(row)) {
           const box = this.boxOf(row);
-          for (const name of [box, optionOf(box)]) this.put(file, name, '');
+          for (const name of row.kind === 'ask' ? [box] : [box, optionOf(box)]) this.put(file, name, '');
         }
         file.given.push(row);
       });
@@ -252,8 +258,13 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     const parts = ['key', 'asked', 'said', 'choice', 'words'] as const;
     // The same words to the asker itself may be the same question once more.
     const had =
+      !row.from &&
+      row.kind !== 'ask' &&
       (row.to !== null || row.choice !== null) &&
-      given.find(other => other.state === 'sent' && !other.to && parts.every(part => other[part] === row[part]));
+      given.find(
+        other =>
+          other.kind !== 'ask' && other.state === 'sent' && !other.to && parts.every(part => other[part] === row[part]),
+      );
     let end: Sent | 'asker' = 'failed';
     let unsure: true | undefined;
     try {
@@ -312,7 +323,9 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
   }
 }
 
-const answer = given.extend({ target: answerTarget });
+const answer = given
+  .extend({ target: answerTarget.loose(), from: given.shape.from.unwrap().loose().optional() })
+  .loose();
 export class Answers extends Kept<AnswerTarget> {
   // Sending or failing makes the question leave its rest. Taking the answer back only restores the draft.
   constructor(path: string, deliver: Deliver, now?: () => number, endRest?: (target: Aim) => void) {
@@ -321,7 +334,25 @@ export class Answers extends Kept<AnswerTarget> {
       return deliver(target, row, had);
     };
     super(path, answer, send, now);
+    this.pane = dirname(path);
     this.onFailure = endRest;
+  }
+
+  private pane: string;
+  override async read(): Promise<Shown> {
+    const kept = await super.read();
+    const history = this.file.given.map(row => {
+      const shown = given.parse(row);
+      delete shown.linked;
+      const { project, agent, drop } = row.target;
+      if (project && agent && drop && row.press) {
+        const reply = collectReply(this.pane, { press: row.press, state: row.state, target: { project, agent, drop } });
+        if (reply) shown.linked = reply;
+      }
+      return shown;
+    });
+    const latest = new Map(history.map(row => [boxOf(row), row]));
+    return { ...kept, given: [...latest.values()], history: history.filter(row => row.state === 'sent') };
   }
 
   protected boxOf(aim: Aim) {

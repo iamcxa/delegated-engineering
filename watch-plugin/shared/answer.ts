@@ -1,3 +1,4 @@
+import type { Question } from './work.ts';
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 
@@ -10,7 +11,17 @@ export const settling = 8_000;
 export const guessFor = 600_000;
 export const answerStates = ['held', 'sending', 'sent', 'gone', 'closed', 'failed'] as const;
 // What he pressed or wrote, exactly. Progress holds what the asking agent noted, and agents reword it.
+const prior = z.object({
+  choice: z.string().nullable(),
+  said: z.string(),
+  words: z.string().nullable(),
+  at: z.string(),
+});
+export type Prior = z.infer<typeof prior>;
 export const given = z.object({
+  kind: z.enum(['ask', 'answer']).optional(),
+  from: prior.optional(),
+  linked: z.object({ answer: z.string(), at: z.string() }).optional(),
   key: z.string(),
   asked: z.string(),
   said: z.string(),
@@ -34,6 +45,9 @@ const even = (text: string | null) => (text ?? '').replace(/\s+/g, ' ').trim();
 export const sameWords = (one: string | null, other: string | null) => even(one) === even(other);
 
 export const answerTarget = z.object({
+  agent: z.string().optional(),
+  project: z.string().optional(),
+  drop: z.string().optional(),
   key: z.string(),
   id: z.string(),
   title: z.string(),
@@ -46,7 +60,12 @@ export type AnswerTarget = z.infer<typeof answerTarget>;
 // `drafts`: what he wrote, by the `boxOf` a question, and the letter of the option he chose, by `optionOf` that box;
 // neither is sent yet.
 // `now`: the host's clock, which `due` is told by; that of the screen may be another.
-const kept = z.object({ given: z.array(given), drafts: z.record(z.string(), z.string()), now: z.number() });
+const kept = z.object({
+  history: z.array(given).optional(),
+  given: z.array(given),
+  drafts: z.record(z.string(), z.string()),
+  now: z.number(),
+});
 // A board may give the key of a question it removed to another one, so a question is its key and the time it was asked.
 export const boxOf = ({ key, asked }: Pick<Given, 'key' | 'asked'>) => `${key} ${asked}`;
 export const optionOf = (box: string) => `${box} option`;
@@ -61,6 +80,8 @@ const written = z.string().regex(/\S/);
 const answer = z.union([z.object({ choice: z.string(), words: written.optional() }), z.object({ words: written })]);
 export type Said = z.infer<typeof answer>;
 const pressed = z.object({
+  kind: z.enum(['ask', 'answer']).optional(),
+  change: z.string().optional(),
   workspaceId: z.string(),
   key: z.string(),
   asked: z.string(),
@@ -98,3 +119,17 @@ export const lookAtWork = defineRpc({
   output: z.object({ at: z.array(z.union([z.boolean(), z.literal('queued')])) }),
 });
 export const readAnswers = defineRpc({ name: 'work.answer.read', input: z.object({}), output: kept });
+
+// A reply explains the change. Only the board can confirm that it was recorded.
+export function currentAnswer(q: Question, last?: Given): Prior | undefined {
+  const a = q.answer;
+  if (a) {
+    const said = a.choice ? (q.options.find(o => o.letter === a.choice)?.label ?? a.choice) : (a.words ?? '');
+    return { at: a.at, choice: a.choice, said, words: a.choice ? a.words : null };
+  }
+  if (last?.kind === 'answer' && last.state === 'sent' && !last.unsure && !last.linked && !last.from) {
+    const { at, choice, said, words } = last;
+    return { at, choice, said, words };
+  }
+  return undefined;
+}

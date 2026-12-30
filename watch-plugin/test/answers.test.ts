@@ -729,3 +729,44 @@ test('a turn begun at or before the send only shows that the agent is at work, w
     ['queued', 'queued', 'queued', 'queued', true],
   );
 });
+
+test('a legacy answer and future fields survive an ask, a second window and a restart', async t => {
+  const { answers, path } = await recording(t);
+  const old = { ...target, asked: at(1), nextTarget: 'new' };
+  const legacy = {
+    key: old.key,
+    asked: old.asked,
+    at: at(2),
+    due: 1,
+    state: 'sent',
+    said: 'blue',
+    choice: null,
+    to: null,
+    target: old,
+    nextRow: true,
+  };
+  await mkdir(join(path, '..'), { recursive: true });
+  await writeFile(path, JSON.stringify({ version: 1, nextFile: 5, given: [legacy], drafts: { [optionOf(k)]: ['A'] } }));
+  const before = (await answers.read()).given[0];
+  assert.equal(before.kind, undefined);
+  assert.equal(reachOf({ ...question(), waits: true, answer: null }, before, true, true), 'asking');
+  await answers.give(target, { said: 'How soon?', kind: 'ask' });
+  assert.equal((await answers.read()).drafts[optionOf(k)], 'A');
+  for (const kind of ['ask', 'answer'] as const) {
+    const refused = await answers.give(target, { said: 'Later', kind });
+    assert.equal(refused.refused, true);
+    assert.equal(refused.drafts[k], 'Later');
+  }
+  t.mock.timers.tick(holdFor);
+  await settle(async () => (await answers.read()).given[1]?.state === 'sent');
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  assert.deepEqual([saved.nextFile, saved.given[0].nextRow, saved.given[0].target.nextTarget], [5, true, 'new']);
+  const restored = new Answers(path, async () => 'sent');
+  const row = (await restored.read()).given[1];
+  assert.equal(row.kind, 'ask');
+  assert.notEqual(
+    reachOf({ ...question(), answer: { by: null, at: at(30), words: row.said, choice: null } }, row, true),
+    'received',
+  );
+  restored.stop();
+});

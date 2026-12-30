@@ -20,10 +20,15 @@ def bounded(data):
 
 
 def check_press(watcher, pane, press):
-    talks = json.loads((pane / "work-talks.json").read_bytes())
-    if talks["version"] != 1:
-        raise ValueError("unknown version of work-talks.json")
-    rows = [row for row in talks["given"] if row["press"] == press]
+    rows = []
+    for name in ("work-talks.json", "answers.json"):
+        try:
+            talks = json.loads((pane / name).read_bytes())
+        except FileNotFoundError:
+            continue
+        if talks.get("version", 1) != 1:
+            raise ValueError(f"unknown version of {name}")
+        rows.extend(row for row in talks["given"] if row.get("press") == press)
     # The agent can run before Paseo returns from send.
     if len(rows) != 1 or rows[0]["state"] not in ("sending", "sent"):
         raise ValueError("no outstanding question for this press")
