@@ -125,7 +125,7 @@ test('what may have been read too early, and who could not be read, is read agai
   assert.deepEqual([await ran(), await ran()], [1, 1], 'Paseo did not say who is there');
 });
 
-test('a file that cannot be looked at costs no read, and the next one tries again', async t => {
+test('while a file cannot be checked each look reads again, and what was read is kept once it can be', async t => {
   const { root } = await projectWithBoard(t, [
     { type: 'run.start', title: 'Paint the shed' },
     { type: 'ticket.add', id: 'T1', title: 'Sand it', status: 'done' },
