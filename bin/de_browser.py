@@ -325,6 +325,35 @@ COMMANDS = frozenset("""
 """.split())
 
 
+def value_option(args: list[str], index: int, tail: Any, name: str, separator: str,
+                 value: str, command: Optional[str], plugin_subcommand: Optional[str],
+                 flags: dict[str, str], configs: list[str]) -> None:
+    # These options belong to the command in 0.45.1, so its parser can still
+    # interpret the next token as a global option.
+    if ((name == "--state" and command == "wait") or
+            (name == "--capabilities" and command in ("plugin", "plugins")
+             and plugin_subcommand in ("add", "install"))):
+        return
+    if not separator and index + 1 < len(args):
+        value = args[next(tail)]
+    if name == "--args" and "--user-data-dir" in value:
+        raise ValueError("use a temporary browser profile")
+    # A trailing "-p" in a text operand has no provider value.
+    if value or command is None or index + 1 < len(args):
+        flags[name] = value
+    if name == "--config":
+        configs.append(value)
+
+
+def bool_option(args: list[str], tail: Any, name: str, separator: str,
+                value: str, following: str, flags: dict[str, str]) -> None:
+    if not separator and following in ("true", "false"):
+        value = args[next(tail)]
+    flags[name] = value if separator or value else "true"
+    if name == "--auto-connect" and flags[name] != "false":
+        raise ValueError("use a locally launched browser without an existing profile or connection")
+
+
 def cli_options(args: list[str]) -> tuple[Optional[str], dict[str, str], list[str]]:
     command = None
     plugin_subcommand = None
@@ -348,27 +377,10 @@ def cli_options(args: list[str]) -> tuple[Optional[str], dict[str, str], list[st
             if following and not following.startswith("-") and following not in COMMANDS:
                 next(tail)
         elif name in VALUE_FLAGS:
-            # These options belong to the command in 0.45.1, so its parser
-            # can still interpret the next token as a global option.
-            if ((name == "--state" and command == "wait") or
-                    (name == "--capabilities" and command in ("plugin", "plugins")
-                     and plugin_subcommand in ("add", "install"))):
-                continue
-            if not separator and index + 1 < len(args):
-                value = args[next(tail)]
-            if name == "--args" and "--user-data-dir" in value:
-                raise ValueError("use a temporary browser profile")
-            # A trailing "-p" in a text operand has no provider value.
-            if value or command is None or index + 1 < len(args):
-                flags[name] = value
-            if name == "--config":
-                configs.append(value)
+            value_option(args, index, tail, name, separator, value, command,
+                         plugin_subcommand, flags, configs)
         elif name in BOOL_FLAGS:
-            if not separator and following in ("true", "false"):
-                value = args[next(tail)]
-            flags[name] = value if separator or value else "true"
-            if name == "--auto-connect" and flags[name] != "false":
-                raise ValueError("use a locally launched browser without an existing profile or connection")
+            bool_option(args, tail, name, separator, value, following, flags)
         elif not arg.startswith("-") and command is None:
             command = arg
         elif (not arg.startswith("-") and command in ("plugin", "plugins")
