@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   belongsTo,
+  byLine,
   courseOf,
   groupedBy,
   homeOf,
@@ -14,6 +15,7 @@ import {
   placeOf,
 } from '../client/work/view.ts';
 import { clock, everyUnit, lastDoing, overWord, signersOf, whenOf, whoOf } from '../client/work/model.ts';
+import { blocksOf } from '../client/work/halts.ts';
 import { inOrder, whoseOf } from '../client/work/whose.ts';
 import type { Maker, Question, Step, Work } from '../shared/work.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf } from './work-harness.ts';
@@ -396,4 +398,30 @@ test('piece paging follows each agent and the displayed lines', async () => {
     pageOrder(work, mine, rows.slice().reverse()).map(p => p.unit.row.id),
     ['T2', 'T1', 'T3'],
   );
+});
+
+test('a worker taking over a stuck piece keeps it on the owner page and in the pill until work resumes', () => {
+  const agents = { [worker]: maker({ parent: agent }), [stranger]: maker() };
+  const mark = { by: agent, text: 'The paint is wet' };
+  const other = loneOf('T2', 'stuck', { by: stranger });
+  const line = [{ at: at(1), by: agent, stage: 'blocked', notes: [] }];
+  for (const [by, state] of [
+    [agent, 'stuck'],
+    [worker, 'stuck'],
+    [worker, 'working'],
+  ] as const) {
+    const ticket = loneOf('T1', state, { by, line, mark: state === 'stuck' ? mark : null });
+    const work = workOf({ agents, tickets: [ticket, other] });
+    const place = seen(work, false);
+    assert.equal(place.kind, 'mine');
+    const { open } = groupedBy(work, piecesOf(work, place, { asks: new Set() }));
+    const doing = byLine(work, open).get('doing');
+    assert.deepEqual(
+      doing?.map(piece => piece.unit.id),
+      ['shared#T1'],
+    );
+    const blocks = blocksOf(place, [], open);
+    assert.equal(blocks.count, state === 'stuck' ? 1 : 0);
+    if (state === 'stuck') assert.equal(blocks.pieces[0].unit.id, doing?.[0].unit.id);
+  }
 });
