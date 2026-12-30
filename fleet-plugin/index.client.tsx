@@ -176,7 +176,7 @@ export default function contribute(client: PluginClientContext) {
         {group('卡住', stuck, false)}
       </View>
       <Text style={[small, { color: mutedOn(canvas) }]}>
-        其他機器只讀取權限請求。{unread.length ? ' 未讀取：' + unread.join('、') : ''}
+        其他機器的「等你」只包含權限請求。{unread.length ? ' 未讀取：' + unread.join('、') : ''}
       </Text>
     </ScrollView>;
   }
