@@ -1,3 +1,4 @@
+import type { Stopped } from '../../shared/stops.ts';
 import type { Lone, Maker, Purpose, Question, Step, Work } from '../../shared/work.ts';
 import { isAway, receiptOf } from '../../shared/work.ts';
 import { daysBetween, openUnits, type Unit } from './model.ts';
@@ -71,7 +72,8 @@ export function ownOf(work: Work, id: string, agent: Maker): Own | undefined {
 }
 
 export type Whose =
-  ({ kind: 'own' | 'above'; id: string; name: string | null; others: Question[] } & Own) | { kind: 'none' };
+  | ({ kind: 'own' | 'above'; id: string; name: string | null; others: Question[]; workers?: Set<string> } & Own)
+  | { kind: 'none' };
 
 // The open agent and those above it, the nearest first.
 export function lineOf(work: Work, open: string, live?: Maker) {
@@ -82,16 +84,38 @@ export function lineOf(work: Work, open: string, live?: Maker) {
   return [...line].map(([id, agent]) => ({ id, agent }));
 }
 
+// A stop can arrive before the board read knows its worker. Traverse the known links once,
+// starting at the open conversation. A repeated ID cannot add another visit to the set.
+function workersOf(work: Work, open: string, stopped: Stopped[]) {
+  const parents = new Map(Object.entries(work.boards.agents).map(([id, agent]) => [id, agent.parent]));
+  for (const row of stopped) if (row.parent?.id) parents.set(row.id, row.parent.id);
+  const children = new Map<string, string[]>();
+  for (const [id, parent] of parents) {
+    if (!parent) continue;
+    const group = children.get(parent) ?? [];
+    group.push(id);
+    children.set(parent, group);
+  }
+  const workers = new Set([open]);
+  for (const id of workers) for (const child of children.get(id) ?? []) workers.add(child);
+  return workers;
+}
+
+export const inConversation = (whose: Pick<Exclude<Whose, { kind: 'none' }>, 'id' | 'workers'>, id: string | null) =>
+  id !== null && (id === whose.id || !!whose.workers?.has(id));
+
 // Whose work the panel shows for an open conversation: the agent's own, else that of the nearest agent above it that
 // has a record. `live` is what Paseo says of the open agent now; the read may be older than the agent.
-export function whoseOf(work: Work, open: string, live?: Maker): Whose {
+export function whoseOf(work: Work, open: string, live?: Maker, stopped: Stopped[] = []): Whose {
   const { questions } = work.boards;
   for (const { id, agent } of lineOf(work, open, live)) {
     const own = ownOf(work, id, agent);
     if (own) {
-      const mine = new Set(own.waiting);
-      const others = questions.filter(row => row.waits && !mine.has(row));
-      return { kind: id === open ? 'own' : 'above', id, name: agent.name, others, ...own };
+      const workers = workersOf(work, open, stopped);
+      const mine = (row: Question) => inConversation({ id, workers }, row.by);
+      const waiting = questions.filter(row => row.waits && mine(row));
+      const others = questions.filter(row => row.waits && !mine(row));
+      return { kind: id === open ? 'own' : 'above', id, name: agent.name, workers, others, ...own, waiting };
     }
   }
   return { kind: 'none' };

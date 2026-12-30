@@ -11,7 +11,7 @@ import type { Paseo } from '../server/send-answer.ts';
 import { holdFor } from '../shared/answer.ts';
 import * as shapes from '../shared/need.ts';
 import { askMeText, nameOfNeed, type Told } from '../shared/need.ts';
-import { compiled } from './compiled.ts';
+import { compiled, textReader } from './compiled.ts';
 import { agent, at, loneOf, purposeOf, stepOf, workOf, workspace } from './work-harness.ts';
 
 const needs = { what: 'pick a red', since: at(1) };
@@ -180,17 +180,11 @@ async function partOf(state?: Told['state'], away = false) {
   const needing = NeedingProvider({ children: null }).props.value;
   const { NeedPart } = (await compiled('need.tsx', {
     ...{ 'react/jsx-runtime': jsx, 'react-native': { View: 'View' }, '../../shared/need.ts': shapes },
-    ...{ './model.ts': model, './needing.tsx': { useNeeding }, './counting.tsx': { Counting: 'Counting' } },
+    ...{ './model.ts': model, './needing.tsx': { useNeeding }, './counting.tsx': { Counting: () => 'counts down' } },
     './acts.tsx': { IconButton: () => 'button' },
     './parts.tsx': { Words: 'Words', useScreen: () => screen },
   })) as { NeedPart: (props: object) => unknown };
-  const read = (node: unknown): string[] => {
-    if (typeof node === 'string') return [node];
-    if (Array.isArray(node)) return node.flatMap(read);
-    const { type, props } = (node || {}) as { type?: unknown; props?: { children?: unknown } };
-    if (type === 'Counting') return ['counts down'];
-    return typeof type === 'function' ? read(type(props)) : read(props?.children ?? []);
-  };
+  const read = textReader();
   return read(NeedPart({ inNeed: { need, said, away } }));
 }
 

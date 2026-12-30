@@ -472,6 +472,7 @@ export function WaitingCard() {
   const words = useOthersWords();
   const { agents, others: stuck } = useStuck();
   const lacking = useOthersNeed();
+  const otherCount = others.length + stuck.length + lacking.length;
   const needs = usePieces().his.filter(({ state }) => state === 'needs').length;
   const reach = useReach();
   const arrivals = [...waits, ...others].map(row => arrivalOf(row, reach(row).rest));
@@ -508,10 +509,10 @@ export function WaitingCard() {
           </Words>
         )}
       </Asks>
-      {others.length + stuck.length + lacking.length > 0 && (
+      {otherCount > 0 && (
         <Asks testID="work-others" rows={others} fresh={fresh} lead={lead} foot={<OthersNeed pieces={lacking} />}>
           <View style={{ marginBottom: 4 }}>
-            <Heading name={words.head} count={others.length} />
+            <Heading name={words.head} count={otherCount} />
           </View>
           {stuck.map(row => (
             <StoppedRow key={row.id} row={row} />

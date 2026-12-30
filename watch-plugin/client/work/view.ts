@@ -13,7 +13,7 @@ import {
   toldOnce,
   type Unit,
 } from './model.ts';
-import type { Whose } from './whose.ts';
+import { inConversation, type Whose } from './whose.ts';
 import { nameOfNeed, needOf } from '../../shared/need.ts';
 import type { Say, Word } from './words.ts';
 
@@ -35,7 +35,7 @@ export function placeOf(work: Work, whose: Whose | undefined, off: boolean, open
 // is about.
 export function belongsTo(place: Place): (question: Question) => boolean {
   if (place.kind === 'all') return () => true;
-  if (place.kind === 'mine') return row => row.by === place.whose.id;
+  if (place.kind === 'mine') return row => inConversation(place.whose, row.by);
   const { unit } = place;
   const hung = new Set(stepsIn(unit).flatMap(step => step.questions));
   const own = unit.kind === 'purpose' && unit.row.own_board;

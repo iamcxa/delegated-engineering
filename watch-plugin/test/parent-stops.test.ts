@@ -169,14 +169,28 @@ test('resolving a request cancels its timer and a new request gets its own clock
   assert.deepEqual(h.rows(), []);
 });
 
+async function checkUnreachable(h: Awaited<ReturnType<typeof host>>) {
+  assert.equal(h.rows()[0].parent?.failed, true);
+  await h.tick(4 * minute);
+  assert.equal(h.sent.length, 0);
+}
+
 test('a missing, closed or archived parent makes the stop visible immediately', async t => {
   const h = await host(t, [child, parent]);
   await h.connect();
   assert.deepEqual(h.rows(), []);
   await h.change({ ...parent, status: 'closed' });
-  assert.equal(h.rows()[0].parent?.failed, true);
-  await h.tick(4 * minute);
-  assert.equal(h.sent.length, 0);
+  await checkUnreachable(h);
+});
+
+test('the stop keeps the archived parent title and ID from the existing list', async t => {
+  const h = await host(t, [child, { ...parent, archivedAt: at(0) }]);
+  await h.connect();
+  const owner = h.rows()[0].parent;
+  assert.deepEqual(
+    [owner?.id, owner?.name, owner?.failed, h.lookups(), h.reads()],
+    [parent.id, parent.title, true, 0, 1],
+  );
 });
 
 test('a failed send hands the stop to the person once and never retries it', async t => {
@@ -245,9 +259,7 @@ test('the final check catches a missed answer or an archived parent before sendi
 test('a child whose parent is missing is never held back', async t => {
   const h = await host(t, [child]);
   await h.connect();
-  assert.equal(h.rows()[0].parent?.failed, true);
-  await h.tick(4 * minute);
-  assert.equal(h.sent.length, 0);
+  await checkUnreachable(h);
 });
 
 test('a new permission starts its own clock even when the agent timestamp is older', async t => {

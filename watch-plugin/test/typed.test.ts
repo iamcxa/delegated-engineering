@@ -10,7 +10,7 @@ import * as shapes from '../shared/answer.ts';
 import type { Given } from '../shared/answer.ts';
 import type { Question } from '../shared/work.ts';
 import * as away from '../shared/away.ts';
-import { compiled } from './compiled.ts';
+import { compiled, textReader } from './compiled.ts';
 import { agent, at, question, workOf } from './work-harness.ts';
 
 const { reachIn } = reaches;
@@ -51,6 +51,13 @@ async function paneWith(save: Save, reading = false) {
   return { now, hosted, answered, close: () => close() };
 }
 const turn = () => new Promise(resolve => setImmediate(resolve));
+
+const noAway = { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined };
+const questionWork = (questions: Question[]) => workOf({ questions, people: { [agent]: { name: null, seat: null } } });
+const openAnswer = (nothing: () => null) => ({
+  useReach: () => () => ({ reach: 'open' }),
+  useAnswering: () => ({ draftOf: () => 'Dark', pickOf: () => '', lostOf: nothing, give: nothing }),
+});
 
 test('what he typed last is saved when the pane closes, and once', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
@@ -141,13 +148,7 @@ test('an answered question shows what he sent beside what the agent noted, when 
   const row = question({ waits: false, options: [], answer: noted });
   const work = workOf({ questions: [row] });
   const parts = { Words: 'Words', useScreen: () => ({ colors: {}, say: (key: string) => key, work }) };
-  type Node = { type: unknown; props: { children?: unknown } };
-  const read = (node: unknown): string[] => {
-    if (typeof node === 'string') return [node];
-    if (Array.isArray(node)) return node.flatMap(read);
-    const { type, props } = (node || {}) as Node;
-    return typeof type === 'function' ? read(type(props)) : read(props?.children ?? []);
-  };
+  const read = textReader();
   for (const [said, shown] of [
     ['As dark as you can', ['youSent', 'As dark as you can', 'youWroteNoted', noted.words]],
     [` ${noted.words}\n`, ['youWrote', ` ${noted.words}\n`]],
@@ -227,7 +228,7 @@ async function popUpOf(
     './grounds.tsx': { Asking: nothing, Background: nothing, Holds: nothing, QuestionQuiet: nothing },
     ...{ './earlier.tsx': { Earlier: nothing } },
     '../../shared/away.ts': away,
-    './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
+    './away.tsx': noAway,
     './waiting-list.tsx': {
       useAsker: () => () => 'agent',
       useRound: () => ({ waits: [], others: [], sent: [] }),
@@ -587,19 +588,16 @@ test('after he sent an answer the next question comes by itself, and with none l
       './parts.tsx': {
         useScreen: () => ({
           ...{ colors: {}, say: (key: string) => key, place: {} },
-          work: workOf({ questions: [...rows], people: { [agent]: { name: null, seat: null } } }),
+          work: questionWork([...rows]),
         }),
       },
-      './answering.tsx': {
-        useReach: () => () => ({ reach: 'open' }),
-        useAnswering: () => ({ draftOf: () => 'Dark', pickOf: () => '', lostOf: nothing, give: nothing }),
-      },
+      './answering.tsx': openAnswer(nothing),
       './frame.tsx': {
         ...{ PopView: 'PopView', besideOf: nothing, useStoodOn: nothing },
         useGoOnTo: () => (pop: unknown) => opened.push(pop),
       },
       '../../shared/away.ts': away,
-      './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
+      './away.tsx': noAway,
       './waiting-list.tsx': {
         useAsker: () => () => 'agent',
         useRound: () => ({ waits: [...rows], others: [], sent: [] }),
@@ -637,20 +635,17 @@ test('the next question is the first that still waits by the newest read, in the
       './parts.tsx': {
         useScreen: () => ({
           ...{ colors: {}, say: (key: string) => key, place: { kind: 'all' } },
-          work: workOf({ questions: reading, people: { [agent]: { name: null, seat: null } } }),
+          work: questionWork(reading),
         }),
       },
-      './answering.tsx': {
-        useReach: () => () => ({ reach: 'open' }),
-        useAnswering: () => ({ draftOf: () => 'Dark', pickOf: () => '', lostOf: nothing, give: nothing }),
-      },
+      './answering.tsx': openAnswer(nothing),
       './frame.tsx': {
         ...{ PopView: 'PopView', besideOf: nothing, useStoodOn: nothing },
         useGoOnTo: () => (pop: { question: Question } | null) => pop && opened.push(pop),
       },
       './counting.tsx': { useWays: () => [] },
       '../../shared/away.ts': away,
-      './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
+      './away.tsx': noAway,
       './taking.tsx': { useIsTaken: () => () => false },
     };
     type Provider = (props: object) => { props: { value: object } };
@@ -707,7 +702,7 @@ async function talkWith(row?: Row, asking?: Row) {
     react: { useState: (value: unknown) => [value, nothing] },
     ...{ 'react/jsx-runtime': jsx, './model.ts': model, './talking.ts': talking },
     '../../shared/away.ts': away,
-    './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
+    './away.tsx': noAway,
     './parts.tsx': {
       Words: 'Words',
       useScreen: () => ({ colors: {}, say: (key: string) => key, work: workOf({ people }) }),

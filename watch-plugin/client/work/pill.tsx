@@ -292,7 +292,7 @@ function Loaded({
   const stacked = useStack(0, scrolled);
   const { open, stack, stepAside } = stacked;
   ask(stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : [])));
-  const place = placeOf(work, whoseOf(work, agentId, live), off, useFocusedPiece(workspaceId));
+  const place = placeOf(work, whoseOf(work, agentId, live, stopped), off, useFocusedPiece(workspaceId));
   const screen: Screen = {
     ...{ work, place, stopped, old, open, stepAside, chinese, workspaceId, off },
     ...{ colors: theme.colors, say: sayIn(chinese), wide: true, phone: layout.compact },

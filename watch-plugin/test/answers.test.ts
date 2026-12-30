@@ -40,12 +40,17 @@ const stateOf = async (answers: Answers) => (await answers.read()).given[0]?.sta
 const idOf = (row: Given) => idIn(boxOf(row), row);
 const takeBack = async (answers: Answers) => answers.takeBack(idOf((await answers.read()).given[0]));
 
-test('his words go out after the hold, exactly as he wrote them, and stay kept', async t => {
+async function recording(t: TestContext) {
   const sent: Answer[] = [];
   const { answers, path } = await answersAt(t, async (_, { said, choice, words, to }) => {
     sent.push({ said, choice, words, to });
     return 'sent';
   });
+  return { sent, answers, path };
+}
+
+test('his words go out after the hold, exactly as he wrote them, and stay kept', async t => {
+  const { sent, answers, path } = await recording(t);
   await answers.give(target, { said: words });
   t.mock.timers.tick(holdFor - 1);
   assert.deepEqual([sent.length, await stateOf(answers)], [0, 'held']);
@@ -104,11 +109,7 @@ test('an option that could not be sent does not come back as words of his own', 
 });
 
 test('an option and his own words go out together, and both stand again when he takes them back', async t => {
-  const sent: Answer[] = [];
-  const { answers, path } = await answersAt(t, async (_, { said, choice, words, to }) => {
-    sent.push({ said, choice, words, to });
-    return 'sent';
-  });
+  const { sent, answers, path } = await recording(t);
   const both = { said: 'Dark red', choice: 'A', words, to: null };
   await answers.draft(optionOf(k), 'A');
   await answers.draft(k, words);

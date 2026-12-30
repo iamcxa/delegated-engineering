@@ -9,6 +9,7 @@ const stopped = z.object({
   since: z.string(),
   parent: z
     .object({
+      id: z.string().optional(),
       name: z.string().nullable(),
       failed: z.boolean(),
       uncertain: z.boolean().optional(),

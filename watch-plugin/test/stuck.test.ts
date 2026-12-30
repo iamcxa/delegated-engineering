@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { dayTime } from '../client/work/model.ts';
 import type { Round } from '../shared/work-talks.ts';
 import { sayIn } from '../client/work/words.ts';
 import type { Stopped } from '../client/work/stopped.ts';
 import { type Place, groupedBy, inTurn, piecesOf } from '../client/work/view.ts';
 import { blocksOf, reasonOf, stopsOf, quietOf } from '../client/work/halts.ts';
-import { agent, at, loneOf, purposeOf, stepOf, workOf, workspace } from './work-harness.ts';
+import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
 const all = { kind: 'all', missing: false } as const;
 const stop = (id: string, why: Stopped['why'] = 'permission'): Stopped => ({
@@ -373,18 +373,21 @@ test('a hidden piece does not reappear as a stopped agent of someone else', () =
   assert.deepEqual([blocks.count, blocks.others.length], [0, 0]);
 });
 
-test('stuck marks supply their own reason and signer, even without a stage', async t => {
+async function paint(t: TestContext, events: object[]) {
   const { projectWithBoard } = await import('./work-harness.ts');
   const { endpoint } = await import('./fleet-harness.ts');
   const { workRead } = await import('../shared/work.ts');
-  const { root } = await projectWithBoard(t, [
-    { type: 'run.start', title: 'Paint' },
+  const { root } = await projectWithBoard(t, [{ type: 'run.start', title: 'Paint' }, ...events]);
+  return (await endpoint([root])(workRead)).work;
+}
+
+test('stuck marks supply their own reason and signer, even without a stage', async t => {
+  const work = await paint(t, [
     { type: 'ticket.add', id: 'T1', title: 'Door', stage: 'sand', status: 'working' },
     { type: 'ticket.add', id: 'T2', title: 'Gate', status: 'working' },
     { type: 'stuck.set', id: 'S1', ticket: 'T1', text: 'No brush' },
     { type: 'stuck.set', id: 'S2', ticket: 'T2', by: undefined, text: 'No paint' },
   ]);
-  const { work } = await endpoint([root])(workRead);
   const steps = work?.boards.purposes[0].steps ?? [];
   assert.deepEqual(
     steps.map(step => reasonOf(step, zh)),
@@ -475,15 +478,10 @@ test('a permission and a separate recorded block on the same work both stand', a
 });
 
 test('a signed activity after a stop also shows that a replacement took over', async t => {
-  const { projectWithBoard } = await import('./work-harness.ts');
-  const { endpoint } = await import('./fleet-harness.ts');
-  const { workRead } = await import('../shared/work.ts');
-  const { root } = await projectWithBoard(t, [
-    { type: 'run.start', title: 'Paint' },
+  const work = await paint(t, [
     { type: 'ticket.add', id: 'T1', title: 'Gate', status: 'working' },
     { type: 'activity.add', id: 'A1', ticket: 'T1', by: agent.replaceAll('1', '2'), text: 'Second coat', ts: at(9) },
   ]);
-  const { work } = await endpoint([root])(workRead);
   assert.ok(work);
   assert.equal(stopsOf(work, [stop(agent, 'error')]).agents[0].unit, undefined);
 });
@@ -499,6 +497,20 @@ test('an escalated stop gives the request and both titles, never a seat', async 
     assert.match(row.reason?.props.text ?? '', /Read the oven log/);
     assert.match(row.bits?.join(' ') ?? '', say === zh ? /無法通知/ : /could not notify/i);
   }
+});
+
+test('a stop supplies a parent missing from the board and can still use its title from the board', async () => {
+  const { whoseOf } = await import('../client/work/whose.ts');
+  const { placeOf, belongsTo } = await import('../client/work/view.ts');
+  const work = workOf({
+    tickets: [loneOf('T2', 'stuck', { by: agent })],
+    people: { [agent]: { name: 'Bakery', seat: null } },
+  });
+  const worker = { ...stop('a'), parent: { id: agent, name: null, detail: 'Read the oven log', failed: true } };
+  const place = placeOf(work, whoseOf(work, agent, undefined, [worker]), false);
+  assert.equal(belongsTo(place)(question({ by: 'a' })), true);
+  const { cardRows } = await rowFixture(work, [worker]);
+  assert.ok(cardRows()[0].bits?.includes('無法通知派工的代理「Bakery」'));
 });
 
 test('a send that threw may still have reached the parent', async () => {

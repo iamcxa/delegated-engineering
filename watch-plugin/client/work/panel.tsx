@@ -269,7 +269,12 @@ function Pages({ visit, alone, children, ...ways }: Ways & { visit: string; alon
 
 // Which work the panel shows, and the ways to other work. Each conversation he opens begins a new turn, without what
 // he had opened in the one before; a filter he took off stays off until he puts it back.
-function usePlace(workspaceId: string, work: Work | undefined, compact: boolean) {
+function usePlace(
+  workspaceId: string,
+  work: Work | undefined,
+  compact: boolean,
+  stopped: ReturnType<typeof useStopped>,
+) {
   const agent = useOpenAgent(workspaceId, compact);
   const [off, setOff] = useFilterOff(workspaceId);
   const turn = useRef<{ count: number; agent?: string; first?: string }>({ count: 0 });
@@ -278,7 +283,7 @@ function usePlace(workspaceId: string, work: Work | undefined, compact: boolean)
   const [look, setLook] = useState<Look>({ turn: count, visit: 0 });
   const { opened, visit }: Look = look.turn === count ? look : { turn: count, visit: 0 };
   if (work && !agent.id) turn.current.first ??= atFirst(work, workspaceId);
-  const whose = work && agent.id ? whoseOf(work, agent.id, agent.live) : undefined;
+  const whose = work && agent.id ? whoseOf(work, agent.id, agent.live, stopped) : undefined;
   const place = work && placeOf(work, whose, off, opened === undefined ? turn.current.first : opened);
   const behind = work && placeOf(work, whose, off, null);
   const goTo = (next: string | null) => setLook({ turn: count, visit: visit + 1, opened: next });
@@ -314,7 +319,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
   const { query, work, old, ask } = useWork(host.id, workspaceId);
   const practices = usePracticeBook(host.id, workspaceId, !!work);
   const stopped = useStopped(workspaceId);
-  const shown = usePlace(workspaceId, work, layout.compact);
+  const shown = usePlace(workspaceId, work, layout.compact, stopped);
   const { place, behind, off, line, count, show } = shown;
   useSharePiece(workspaceId, place?.kind === 'work' ? place.unit.id : undefined);
   const scrolled = useRef(0);

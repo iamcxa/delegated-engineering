@@ -24,7 +24,9 @@ The notice covers the requests open together at the attempt. While any of those 
 
 A successful turn clears the worker's error time and receipt. A turn that runs for at least three minutes also clears them, so a subsequent failure starts a new stop. Shorter failed or canceled turns keep the first error time and receipt. Each turn is timed separately so a loop of quick retries cannot postpone the person's notice.
 
-A send has one minute to settle. A failure or timeout passes the stop to the person immediately without a retry. If delivery is uncertain, the row says the notice may not have arrived. At thirteen minutes from the oldest open request or the first failure, a remaining stop appears in the person's waiting list, stuck count and pill, with both titles and the request. A resolved stop leaves the list. A separate question or recorded block keeps its own standing.
+A send has one minute to settle. A failure or timeout passes the stop to the person immediately without a retry. If delivery is uncertain, the row says the notice may not have arrived. At thirteen minutes from the oldest open request or the first failure, a remaining stop appears in the person's waiting list with both titles and the request.
+
+The pane's stuck count and the pill's stuck count follow the same filter. The open conversation includes its agent and the workers it started, following known parent IDs through successive generations. Their questions follow the same filter. A stop outside it appears in the other agents' group, whose heading counts all its rows. With the filter off or in the fallback view, both counts include every stop and stuck piece. A resolved stop leaves the list. A separate question or recorded block keeps its own standing.
 
 The server holds the clocks and receipts in memory. No new file is written. Only the server chooses the recipient and text. Clients subscribe to the result. A client cannot supply a message or ask for one to go out.
 

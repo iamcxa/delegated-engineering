@@ -59,24 +59,29 @@ test('the screen gets every step and the waiting question', async t => {
   );
 });
 
-test('the boards are read anew only when a file or an agent changed, and now and then', async t => {
-  const start = { type: 'run.start', title: 'Paint the shed' };
-  const step = (id: string) => ({ type: 'ticket.add', id, title: id, status: 'done' });
-  const { home, root } = await projectWithBoard(t, [start, step('T1')]);
+function countedWork() {
   let runs = 0;
   const work = new WorkCommand(async () => {
     runs += 1;
     return { de };
   });
+  return { work, count: () => runs };
+}
+
+test('the boards are read anew only when a file or an agent changed, and now and then', async t => {
+  const start = { type: 'run.start', title: 'Paint the shed' };
+  const step = (id: string) => ({ type: 'ticket.add', id, title: id, status: 'done' });
+  const { home, root } = await projectWithBoard(t, [start, step('T1')]);
+  const { work, count } = countedWork();
   // A second after the board was written.
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 1000 });
   const read = async (seconds: number, agents = 'one') => {
     t.mock.timers.setTime(Date.now() + seconds * 1000);
-    const before = runs;
+    const before = count();
     const found = await work.read(root, agents);
     assert.ok(found.ok);
     const { at, boards } = found.data;
-    const ran = runs - before;
+    const ran = count() - before;
     // The command has the real clock, so only what was kept says how old it is here.
     return { ran, late: ran ? 0 : (Date.now() - Date.parse(at)) / 1000, steps: boards.purposes[0].steps.length };
   };
@@ -133,18 +138,14 @@ test('while a file cannot be checked each look reads again, and what was read is
   const map = join(root, 'docs/plan/.spacedock-state/blueprint/map.json');
   await mkdir(dirname(map), { recursive: true });
   await symlink(map, map);
-  let runs = 0;
-  const work = new WorkCommand(async () => {
-    runs += 1;
-    return { de };
-  });
+  const { work, count } = countedWork();
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 60_000 });
   const ran = async (seconds: number) => {
     t.mock.timers.setTime(Date.now() + seconds * 1000);
-    const before = runs;
+    const before = count();
     const found = await work.read(root);
     assert.equal(found.ok && found.data.boards.purposes.length, 1);
-    return runs - before;
+    return count() - before;
   };
   assert.deepEqual([await ran(0), await ran(1)], [2, 2]);
   await rm(map);

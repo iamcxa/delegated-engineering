@@ -4,7 +4,7 @@ import * as reaches from '../client/work/reach.ts';
 import * as jsx from 'react/jsx-runtime';
 import * as answers from '../shared/answer.ts';
 import * as followUps from '../shared/follow-up.ts';
-import { compiled } from './compiled.ts';
+import { compiled, paneHooks } from './compiled.ts';
 import { at, question, workOf } from './work-harness.ts';
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -45,24 +45,7 @@ const places = {
 // The real provider in one pane, with its state held here instead of by React. `look`: what each look at the host gives.
 async function paneAt(t: TestContext, place: (typeof places)[keyof typeof places], look: (() => object)[]) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
-  const held: unknown[] = [];
-  let next = 0;
-  const slotFor = (first: unknown) => {
-    const slot = next++;
-    if (!(slot in held)) held[slot] = first;
-    return slot;
-  };
-  const react = {
-    ...{ createContext: () => ({ Provider: 'Provider' }), useEffect: () => {} },
-    useRef: (current: unknown) => held[slotFor({ current })],
-    useState: (first: unknown) => {
-      const slot = slotFor(first);
-      return [
-        held[slot],
-        (change: unknown) => (held[slot] = typeof change === 'function' ? change(held[slot]) : change),
-      ];
-    },
-  };
+  const { react, begin } = paneHooks();
   const host = { data: place.none as object };
   const presses: string[] = [];
   const modules = {
@@ -94,7 +77,7 @@ async function paneAt(t: TestContext, place: (typeof places)[keyof typeof places
   const views =
     place.file === 'answering.tsx' ? own : await compiled(place.file, { ...modules, './answering.tsx': own });
   const pane = () => {
-    next = 0;
+    begin();
     const { [place.provider]: provider } = views as Record<string, (props: object) => { props: { value: Pane } }>;
     return provider({ hostId: 'host', workspaceId: 'w' }).props.value;
   };

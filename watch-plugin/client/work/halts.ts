@@ -2,7 +2,7 @@ import type { Step, Work } from '../../shared/work.ts';
 import { ago, dayTime, isActive, isOver, openUnits, stepsIn, type Unit } from './model.ts';
 import type { Stopped } from './stopped.ts';
 import type { Piece, Place } from './view.ts';
-import { labelled, placedSteps } from './whose.ts';
+import { inConversation, labelled, placedSteps } from './whose.ts';
 import type { Say } from './words.ts';
 
 export type Halt = Stopped & { unit?: Unit; step?: Step };
@@ -47,6 +47,11 @@ export function stopsOf(work: Work, stopped: Stopped[]) {
   const find = findUnit(work);
   for (const row of [...stopped].sort((a, b) => Number(a.why === 'error') - Number(b.why === 'error'))) {
     const agent: Halt = { ...row, ...find(row) };
+    const parent = row.parent;
+    if (parent?.id && !parent.name) {
+      const name = work.boards.agents[parent.id]?.name || work.boards.people[parent.id]?.name;
+      if (name) agent.parent = { ...parent, name };
+    }
     agents.push(agent);
     if (agent.step && !halted.has(agent.step)) halted.set(agent.step, agent);
   }
@@ -74,20 +79,15 @@ export function reasonOf(step: Step, say: Say) {
 export const blockedStep = (piece: Piece) => piece.steps.find(step => step.state === 'stuck') ?? piece.steps[0];
 
 // Count each stopped agent even without a piece, and each separate block reported by the board.
-export function blocksOf(place: Place, stopped: Halt[], open: Piece[], conversation?: string) {
+export function blocksOf(place: Place, stopped: Halt[], open: Piece[]) {
   const visible = new Set(open.map(piece => piece.unit.id));
-  const present = stopped.filter(row => !row.unit || visible.has(row.unit.id));
-  const agents = present.filter(
-    row =>
-      place.kind === 'all' ||
-      (place.kind === 'work'
-        ? row.unit?.id === place.unit.id
-        : row.id === place.whose.id || row.id === conversation || !!row.unit),
-  );
-  const others =
-    place.kind === 'mine'
-      ? stopped.filter(row => row.id !== place.whose.id && row.id !== conversation && !agents.includes(row))
-      : [];
+  const mine = (row: Halt) => place.kind === 'mine' && inConversation(place.whose, row.id);
+  const agents = stopped.filter(row => {
+    if (place.kind === 'mine' && row.id !== place.whose.id) return mine(row);
+    if (row.unit && !visible.has(row.unit.id)) return false;
+    return place.kind !== 'work' || row.unit?.id === place.unit.id;
+  });
+  const others = place.kind === 'mine' ? stopped.filter(row => !mine(row)) : [];
   const rank = (piece: Piece) => Number(!wordsOf(blockedStep(piece)));
   const pieces = open
     .filter(

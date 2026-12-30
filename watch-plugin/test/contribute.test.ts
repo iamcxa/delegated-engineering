@@ -24,7 +24,7 @@ import { followAsk, followLook } from '../shared/follow-up.ts';
 import { pictureRead } from '../shared/picture.ts';
 import * as reminders from '../shared/resting.ts';
 import * as model from '../client/work/model.ts';
-import { compiled } from './compiled.ts';
+import { compiled, paneHooks } from './compiled.ts';
 import { setEnv } from './fleet-harness.ts';
 import { question, workOf, workspace } from './work-harness.ts';
 
@@ -203,21 +203,7 @@ type Pane = {
 // The panel's own calls to the plugin, from one pane, with its state held here instead of by React.
 type Call = (rpc: unknown, input: object) => Promise<unknown>;
 function hooksOn(call: Call) {
-  const held: unknown[] = [];
-  let next = 0;
-  const slotFor = (first: unknown) => {
-    const slot = next++;
-    if (!(slot in held)) held[slot] = first;
-    return slot;
-  };
-  const react = {
-    ...{ createContext: () => ({ Provider: 'Provider' }), useEffect: () => {} },
-    useRef: (current: unknown) => held[slotFor({ current })],
-    useState: (first: unknown) => {
-      const slot = slotFor(first);
-      return [held[slot], (to: unknown) => (held[slot] = typeof to === 'function' ? to(held[slot]) : to)];
-    },
-  };
+  const { react, begin } = paneHooks();
   const cache: Record<string, { data?: object; dataUpdatedAt?: number }> = {};
   const setQueryData = ([name]: string[], data: object | ((old?: object) => object)) => {
     cache[name] = { data: typeof data === 'function' ? data(cache[name]?.data) : data, dataUpdatedAt: Date.now() };
@@ -234,9 +220,7 @@ function hooksOn(call: Call) {
   };
   return {
     modules,
-    begin: () => {
-      next = 0;
-    },
+    begin,
   };
 }
 
@@ -337,13 +321,18 @@ test('a resting question accepts an answer, rests again on undo and loses its re
   assert.deepEqual((await read()).rows, []);
 });
 
+async function putOff(t: TestContext, call: Call, row: ReturnType<typeof question>) {
+  const target = { workspaceId: workspace, key: row.key, asked: row.asked };
+  const until = Date.now() + 3600000;
+  await call(reminders.restPut, { ...target, until });
+  t.mock.timers.tick(holdFor);
+  return { target, until };
+}
+
 for (const failure of ['restart during hold', 'lost press', 'write failure'] as const) {
   test(`a failed answer ends its reminder and waits again after a ${failure}`, async t => {
     const { call, cleanup, start, home, give, row, sentLater } = await pluginAt(t);
-    const target = { workspaceId: workspace, key: row.key, asked: row.asked };
-    const until = Date.now() + 3600000;
-    await call(reminders.restPut, { ...target, until });
-    t.mock.timers.tick(holdFor);
+    const { target, until } = await putOff(t, call, row);
     if (failure === 'restart during hold') {
       await give('first');
       t.mock.timers.tick(1000);
@@ -436,10 +425,7 @@ test('a refused reminder without a future time of its own has a reminder failure
 test('a refused answer ends the reminder even when the board cannot be read, unless another answer is held', async t => {
   const { call, cleanup, give, row } = await pluginAt(t);
   t.after(cleanup);
-  const target = { workspaceId: workspace, key: row.key, asked: row.asked };
-  const until = Date.now() + 3600000;
-  await call(reminders.restPut, { ...target, until });
-  t.mock.timers.tick(holdFor);
+  const { target, until } = await putOff(t, call, row);
   const {
     given: [held],
   } = (await give('first')) as answers.Kept;

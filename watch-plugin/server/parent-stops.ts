@@ -166,6 +166,7 @@ export class ParentStops {
     const since = Date.parse(row.since);
     const deadline = since + 13 * minute;
     const info = {
+      id,
       name: parent?.title ?? null,
       detail: short(row.description ?? row.detail),
       ...(row.command && { command: short(row.command) }),

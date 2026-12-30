@@ -13,21 +13,10 @@ import { isAtWork, mayFollow, tell, type Paseo } from '../server/send-answer.ts'
 import * as answers from '../shared/answer.ts';
 import type { Given } from '../shared/answer.ts';
 import { work, type Question } from '../shared/work.ts';
-import { compiled } from './compiled.ts';
-import { agent, at, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
+import { compiled, textReader } from './compiled.ts';
+import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
-type Props = { title?: string; testID?: string; children?: unknown; foot?: unknown; tools?: unknown; label?: string };
-type Node = { type: unknown; props: Props };
-// The words on the screen from top to bottom, a button by its name.
-const read = (node: unknown): string[] => {
-  if (typeof node === 'string') return [node];
-  if (Array.isArray(node)) return node.flatMap(read);
-  const { type, props } = (node || {}) as Node;
-  if (typeof type === 'function') return read(type(props));
-  return [props?.label ?? [], props?.title ?? [], props?.tools ?? [], props?.children ?? [], props?.foot ?? []].flatMap(
-    read,
-  );
-};
+const read = textReader(['label', 'title', 'tools', 'children', 'foot']);
 
 const other = '2'.repeat(8);
 const people = { [agent]: { name: null, seat: 'paint' }, [other]: { name: null, seat: 'join' } };
@@ -492,6 +481,75 @@ test('every row that counted down stays on the card until all of them fold toget
   assert.deepEqual(folding, ['folds', 'Q1', 'folds', 'Q2', 'folds', 'Q3', 'Q4']);
   t.mock.timers.tick(350);
   assert.deepEqual(idsAfter(['Q1', 'Q2', 'Q3'], []), ['Q4']);
+});
+
+test('the other agents heading counts a stop even when no question waits', async () => {
+  const shown = await rowsOf([]);
+  shown.stuck.others.push({ id: 'far' });
+  assert.equal(numberIn(shown.page(), 'otherAgents'), 1);
+});
+
+test('the pane and pill count the open conversation and its workers and group their questions together', async () => {
+  const { blocksOf, stopsOf } = await import('../client/work/halts.ts');
+  const { pillOf } = await import('../client/work/pill-says.ts');
+  const maker = (parent: string) => ({ parent, name: null, created: null, task: null, ticket: null });
+  const agents = {
+    helper: maker(agent),
+    oven: maker('helper'),
+    far: maker(other),
+    loop: maker('far'),
+    [other]: maker('loop'),
+  };
+  const tickets = ['T1', 'T2'].map(id => loneOf(id, 'stuck', { by: agent }));
+  tickets.push(loneOf('T3', 'working', { by: 'oven' }));
+  const questions = ['helper', 'oven', 'far'].map((by, i) => question({ by, id: `Q${i}`, key: `shed#Q${i}` }));
+  const boards = { agents, tickets, questions };
+  const work = workOf(boards);
+  const stopped = ['helper', 'oven', 'far', 'alone'].map(id => ({
+    id,
+    name: id,
+    workspaceId: workspace,
+    why: 'permission' as const,
+    since: at(1),
+  }));
+  const asked = stopsOf(work, stopped);
+  for (const [open, off, count] of [
+    [agent, false, 4],
+    [agent, true, 6],
+    ['missing', false, 6],
+  ] as const) {
+    const place = view.placeOf(work, whose.whoseOf(work, open), off);
+    const pieces = view.piecesOf(work, place, { ...asked, asks: new Set() });
+    const blocks = blocksOf(place, asked.agents, view.groupedBy(work, pieces).open);
+    const first = blocks.agents[0];
+    const piece = blocks.pieces[0]?.unit;
+    const pill = pillOf(sayIn(true), {
+      blocks: {
+        count: blocks.count,
+        work: piece && { id: piece.id, name: piece.row.title },
+        agent: first && { id: first.id, name: first.id, halt: '' },
+      },
+      questions: { mine: [], others: [] },
+      needs: [],
+    });
+    const shown = await rowsOf(questions, place, { reach: 'open' }, boards);
+    Object.assign(shown.stuck, blocks);
+    const page = shown.page();
+    const mine = place.kind === 'mine';
+    assert.deepEqual([blocks.count, pill?.says[0]], [count, `${count} 件卡住`]);
+    assert.deepEqual(
+      page.filter(line => line.startsWith('stopped ')),
+      mine ? ['stopped far', 'stopped alone'] : [],
+    );
+    assert.equal(numberIn(page, 'otherAgents'), mine ? 3 : 0);
+    assert.deepEqual(
+      shown
+        .round()
+        .waits.map(row => row.by)
+        .sort(),
+      mine ? ['helper', 'oven'] : ['far', 'helper', 'oven'],
+    );
+  }
 });
 
 test('what is stuck leads before every question, and an agent of others stands with their questions', async () => {
