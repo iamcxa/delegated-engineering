@@ -40,7 +40,8 @@ def plain(title):
 
 
 def when(text):
-    return datetime.fromisoformat(text)
+    # Python before 3.11 takes no Z.
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
 
 
 def zoned(text):

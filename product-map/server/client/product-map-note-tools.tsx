@@ -309,7 +309,7 @@ class ProductMapNoteShapeUtil extends NoteShapeUtil {
    <SharedParentsBadge parents={parents} className="product-map-card-shared" stopPropagation />
    <CardFace card={card.card} doors={cardDoors(this.editor)} title={card.renderedText} face={face} offer={half ? chosen ? undefined : 'half' : added.get()?.card === card.card ? 'undo' : undefined} parts={parts.length ? partsWords(parts) : undefined} says={saysSignal(this.editor).get()[card.card]}
     workload={workload} locale={locale} />
-   {mark && <button type="button" className="ask-mark" data-says={mark.says} onPointerDown={event => event.stopPropagation()} onClick={() => cardDoors(this.editor).current?.asked(shape.id)}><MapIcon name="talk" />{t(`ask.mark.${mark.says}`, { n: mark.n }, locale)}</button>}
+   {mark && <button type="button" className="ask-mark" data-says={mark.says} onPointerDown={event => event.stopPropagation()} onTouchEnd={event => event.stopPropagation()} onClick={() => cardDoors(this.editor).current?.asked(shape.id)}><MapIcon name="talk" />{t(`ask.mark.${mark.says}`, { n: mark.n }, locale)}</button>}
   </CardBox>
  }
 }

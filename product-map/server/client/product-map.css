@@ -1044,7 +1044,12 @@ body:has(.product-map-room .tl-theme__dark) .map-shared-surface { color-scheme: 
 .ask-mark .map-icon { width: 12px; height: 12px; }
 .ask-mark[data-says="new"] { background: var(--ia-accent); color: var(--ia-accent-ink); font-weight: 600; }
 [data-look="taken"] > .ask-mark[data-says="new"] { background: var(--ia-panel); color: var(--ia-accent); }
-@media (max-width: 700px) { .product-map-ask form { bottom: -16px; margin: 8px -16px -16px; padding: 12px 16px 16px; } }
+@media (max-width: 700px) {
+ .product-map-ask form { bottom: -16px; margin: 8px -16px -16px; padding: 12px 16px 16px; }
+ /* The board ends these cards beyond a phone's right edge. */
+ [data-space="pieces"] > .ask-mark { right: auto; left: 10px; }
+ [data-space="pieces"]:has(> .ask-mark) > .card-lines { padding-left: 118px; }
+}
 @media (prefers-reduced-motion: reduce) { .ask-turn { animation: none; } .ask-back::before { animation-timing-function: steps(5); } }
 .ask-other { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ask-other { margin-top: 16px; padding: 8px 10px; border: 1px dashed var(--ia-muted); border-radius: 8px; }
