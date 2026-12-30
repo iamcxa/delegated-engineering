@@ -26,7 +26,7 @@ const given: answers.Given = {
   words: null,
 };
 
-async function onScreen(actions: Record<string, () => void> = {}, check = async () => true) {
+async function onScreen(actions: Record<string, () => void> = {}, check = async () => true, board = mine) {
   const hooks = paneHooks();
   const { begin, react } = hooks;
   let waits = [mine, child, other];
@@ -35,7 +35,7 @@ async function onScreen(actions: Record<string, () => void> = {}, check = async 
   let sent: answers.Given | undefined;
   let draft = '';
   const work = workOf({
-    questions: waits,
+    questions: [board, child, other],
     agents: { helper: { parent: agent, name: 'Helper', task: null, ticket: null, created: null } },
   });
   const of = (q: Question) => (q.key === mine.key ? sent : undefined);
@@ -152,6 +152,19 @@ test('the quiet row goes when the page is opened and it shows the sent change be
   actions['watch-receipt']();
   assert.deepEqual(draw({ sent, waits }), []);
 });
+test('the quiet row follows a correction back to the first choice while the board still says A', async () => {
+  const board = question({ waits: false, answer: { choice: 'A', at: at(1), by: agent, words: null } });
+  const draw = await onScreen({}, undefined, board);
+  const from = { choice: 'A', at: at(1), said: 'Red', words: null };
+  const waiting = (letter: string) => sayIn(true)('waitChange', { letter });
+  for (const [index, choice] of ['B', 'C', 'B'].entries()) {
+    const sent = { ...given, state: 'sent' as const, choice, from, at: at(index + 2) };
+    const page = draw({ sent, waits: [] });
+    assert.ok(page.includes(waiting(choice)));
+    assert.ok(!page.includes(waiting(choice === 'B' ? 'C' : 'B')));
+  }
+});
+
 test('a countdown cannot hide behind more questions', async () => {
   const draw = await onScreen();
   const waits = [mine, child, ...['first', 'second', 'rest'].map(key => question({ key }))];

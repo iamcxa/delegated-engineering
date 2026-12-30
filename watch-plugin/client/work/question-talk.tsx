@@ -53,7 +53,7 @@ function Explanation({ question: { by }, row: { linked, from, choice, due }, com
     return (
       <>
         <Words as="small" tone="muted">
-          {say('replyBy', { name })} · {dayTime(linked.at, work.at, say)}
+          {say(from ? 'explanationBy' : 'replyBy', { name })} · {dayTime(linked.at, work.at, say)}
         </Words>
         <Words lines={compact ? 3 : undefined}>{linked.answer}</Words>
       </>
@@ -70,15 +70,7 @@ function Explanation({ question: { by }, row: { linked, from, choice, due }, com
       <Words as="note" tone="muted">
         {say('noLinkedReply')}
       </Words>
-      {by === conversation ? (
-        !compact && (
-          <Words as="note" tone="soft">
-            {say('thisChat')}
-          </Words>
-        )
-      ) : (
-        <ChatButton testID="watch-open-chat" by={by} word={say('goToShort')} />
-      )}
+      {by !== conversation && <ChatButton testID="watch-open-chat" by={by} word={say('goToShort')} />}
     </View>
   );
 }
@@ -158,7 +150,7 @@ export function QuestionTalk({
         <IconButton
           act={open ? 'fold' : 'unfold'}
           testID="watch-earlier"
-          style={{ alignSelf: 'flex-start' }}
+          style={{ alignSelf: 'flex-start', marginLeft: -10 }}
           look="small"
           word={fold}
           short={fold}

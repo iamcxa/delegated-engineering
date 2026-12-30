@@ -9,7 +9,7 @@ import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
 import { Counting } from './counting.tsx';
 import { QuestionQuiet, textOf } from './grounds.tsx';
 import { LaterBox, RestCount } from './later.tsx';
-import { ago, calledOf, dayTime } from './model.ts';
+import { ago, calledOf, dayTime, nameOf, stepAt } from './model.ts';
 import { Words, Press, ScreenProvider, useScreen, his, type Screen } from './parts.tsx';
 import { ChangeButton, QuestionTalk } from './question-talk.tsx';
 import { isListed, isHis, standingOf } from './reach.ts';
@@ -78,7 +78,7 @@ function Heading({ question, fold }: { question: Question; fold?: () => void }) 
       <Words tone={mine ? 'his' : 'muted'} style={{ width: 50 }} as="note" bold>
         {question.id}
       </Words>
-      <Words as="title" style={{ flex: 1 }} lines={question.title ? 1 : 3} bold>
+      <Words as="title" style={{ flex: 1 }} lines={3} bold>
         {question.title ?? question.question}
       </Words>
       {fold && (
@@ -91,7 +91,7 @@ function Heading({ question, fold }: { question: Question; fold?: () => void }) 
       )}
     </>
   );
-  const style = { ...line, gap: 0 };
+  const style = { ...line, alignItems: 'flex-start' as const, gap: 0, paddingVertical: 10 };
   return fold ? (
     <Press testID="watch-fold" onPress={fold} style={style}>
       {head}
@@ -159,40 +159,47 @@ function Body({ children }: { children: ReactNode }) {
   const [size, resize] = useState(0);
   const [height, measure] = useState(0);
   const [offset, scroll] = useState(0);
+  const { phone } = useScreen();
+  // The last option is 44 high, with a 6 gap above. Clip inside the option above it instead of in that gap.
+  const hidden = size - height;
+  const trim = phone && height >= 118 && hidden >= 44 - 12 && hidden <= 44 + 6 + 12;
   return (
-    <View style={{ flexShrink: 1, minHeight: 94 }}>
-      <ScrollView
-        testID="watch-body"
-        keyboardShouldPersistTaps="handled"
-        nestedScrollEnabled
-        onContentSizeChange={(_, h) => resize(h)}
-        onLayout={event => measure(event.nativeEvent.layout.height)}
-        onScroll={event => scroll(event.nativeEvent.contentOffset.y)}
-        scrollEventThrottle={32}
-        style={{ flexShrink: 1, flexGrow: 0 }}
-      >
-        {children}
-      </ScrollView>
-      {offset > 1 && <Fade top />}
-      {height > 0 && size - height - offset > 1 && <Fade top={false} />}
+    <View style={{ flexShrink: 1, minHeight: 94 }} onLayout={event => measure(event.nativeEvent.layout.height)}>
+      <View style={{ flexShrink: 1, marginBottom: trim ? 24 : 0 }}>
+        <ScrollView
+          testID="watch-body"
+          keyboardShouldPersistTaps="handled"
+          nestedScrollEnabled
+          onContentSizeChange={(_, h) => resize(h)}
+          onScroll={event => scroll(event.nativeEvent.contentOffset.y)}
+          scrollEventThrottle={32}
+          style={{ flexShrink: 1, flexGrow: 0 }}
+        >
+          {children}
+        </ScrollView>
+        {offset > 1 && <Fade top />}
+        {height > 0 && hidden + (trim ? 24 : 0) - offset > 1 && <Fade top={false} />}
+      </View>
     </View>
   );
 }
 
 function Expanded({
+  divider,
   question,
   prior,
   more,
   pending,
   fold,
 }: {
+  divider: boolean;
   more: number;
   pending?: ReactNode;
   question: Question;
   prior?: Prior;
   fold: () => void;
 }) {
-  const { say, phone, open } = useScreen();
+  const { say, phone, open, colors } = useScreen();
   const [later, setLater] = useState(false);
   const cancel = useCancelChange(question, fold);
   const { lostOf, historyOf } = useAnswering();
@@ -221,20 +228,18 @@ function Expanded({
       onPress={cancel}
     />
   ) : (
-    !later && (
-      <IconButton
-        act="later"
-        look="small"
-        style={{ paddingHorizontal: 2 }}
-        testID="watch-later"
-        word={say('askLater')}
-        short={say('askLater')}
-        onPress={() => setLater(true)}
-      />
-    )
+    <IconButton
+      act="later"
+      look="small"
+      style={{ paddingHorizontal: 2 }}
+      testID="watch-later"
+      word={say('askLater')}
+      short={say('askLater')}
+      onPress={() => setLater(!later)}
+    />
   );
   return (
-    <View testID="watch-open" style={{ flexShrink: 1 }}>
+    <View testID="watch-open" style={{ flexShrink: 1, borderTopWidth: divider ? 1 : 0, borderColor: colors.border }}>
       <Heading question={question} fold={prior ? undefined : fold} />
       {later ? (
         <Body>
@@ -281,6 +286,10 @@ function phoneBit(
 ) {
   return [states.find(Boolean) || asker || time];
 }
+function stepLabel(work: Screen['work'], { board, ticket, ticket_title }: Question) {
+  const step = ticket && stepAt(work, board, ticket)?.step;
+  return [ticket, step ? nameOf(step) : ticket_title].filter(Boolean).join(' ');
+}
 function Folded({
   question,
   show,
@@ -298,9 +307,9 @@ function Folded({
   const states = useWaitBit()(question);
   if (read.rest?.state === 'putOff') return <RestCount question={question} rest={read.rest} />;
   const asker = conversation !== question.by && calledOf(work, question.by, say);
-  const time = ago(question.asked, work.at, say);
+  const time = say('waited', { time: ago(question.asked, work.at, say) });
   const page = pageOnly(read);
-  const details = phone ? phoneBit(states, asker, time) : [question.ticket, ...states, asker, time];
+  const details = phone ? phoneBit(states, asker, time) : [stepLabel(work, question), ...states, asker, time];
   const layout = phone ? ({ flexDirection: 'row', alignItems: 'center', gap: 6 } as const) : {};
   const action = page ? say('cardPage') : say('answer');
   return (
@@ -332,14 +341,21 @@ function Folded({
           <Small lines={1} bits={details} />
         </View>
       </View>
-      <IconSign act={page ? 'open' : 'reply'} look={lead && mine ? 'lead' : 'end'} word={action} short={action} />
+      <IconSign
+        style={phone ? { height: 34 } : undefined}
+        act={page ? 'open' : 'reply'}
+        look={lead && mine ? 'lead' : 'end'}
+        word={action}
+        short={action}
+      />
     </Press>
   );
 }
 function More({ count }: { count: number }) {
-  const { say, open } = useScreen();
+  const { say, open, colors } = useScreen();
   return (
     <Press style={{ ...line }} testID="watch-more" onPress={() => open({ kind: 'asks' })}>
+      <Icon name="List" size={14} color={colors.foregroundMuted} />
       <Words as="note" tone="muted">
         {say('moreQuestions', { count })}
       </Words>
@@ -375,7 +391,7 @@ function CompactRows({
 }
 
 function Pending({ question, given, undo }: { question: Question; given: Given; undo: () => void }) {
-  const { say } = useScreen();
+  const { say, colors } = useScreen();
   const { leftOf, takeBack } = useAnswering();
   const held = given.state === 'held' && given.due > 0;
   const letter = given.choice ?? say('wordsAnswer');
@@ -385,18 +401,33 @@ function Pending({ question, given, undo }: { question: Question; given: Given; 
       testID="watch-count"
       name={boxOf(question)}
       alone
-      style={{ height: 56 }}
+      style={{ minHeight: 56 }}
       counts={held ? { left: leftOf(given.due), grows: true } : undefined}
-      line={() => (
-        <View style={{ flex: 1 }}>
-          <Words bold lines={1}>
-            {question.id} · {question.title ?? question.question}
-          </Words>
-          <Words as="note" tone="muted" lines={1}>
-            {held ? say('inSeconds', { count: holdFor / 1000 }) : say('going')} · {text}
-          </Words>
-        </View>
-      )}
+      line={() =>
+        given.kind === 'ask' ? (
+          <View style={{ flex: 1, alignItems: 'flex-end', marginRight: 8 }}>
+            <View
+              style={{ borderRadius: 12, paddingHorizontal: 12, paddingVertical: 7, backgroundColor: colors.surface2 }}
+            >
+              <Words lines={3}>{given.said}</Words>
+            </View>
+          </View>
+        ) : (
+          <View style={{ flex: 1, flexDirection: 'row', marginRight: 8 }}>
+            <Words as="note" tone="muted" style={{ width: 50 }} bold>
+              {question.id}
+            </Words>
+            <View style={{ flex: 1 }}>
+              <Words bold lines={1} tone="soft">
+                {question.title ?? question.question}
+              </Words>
+              <Words as="small" tone="muted" lines={1}>
+                {held ? say('inSeconds', { count: holdFor / 1000 }) : say('going')} · {text}
+              </Words>
+            </View>
+          </View>
+        )
+      }
       back={{
         word: say('takeBack'),
         press: () => {
@@ -449,25 +480,30 @@ function Quiet({
           {question.id}
         </Words>
         <View style={{ flex: 1 }}>
-          <Words bold lines={1}>
+          <Words bold lines={1} tone="soft">
             {question.title ?? question.question}
           </Words>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 5 }}>
-            <Words as="small" tone={gone ? 'danger' : 'muted'}>
+            <Words as="small" tone="muted">
               {pending ? say('waitChange', { letter }) : label}
             </Words>
             {gone && (
-              <Words as="small" tone="danger">
-                · {say('nobodyGot')}
-              </Words>
+              <>
+                <Words as="small" tone="muted">
+                  ·
+                </Words>
+                <Words as="small" tone="danger">
+                  {say('nobodyGot')}
+                </Words>
+              </>
             )}
             {!!answered && (
               <Words as="small" tone="muted">
-                · {say('agentReplied')}
+                · {say('agentExplained')}
               </Words>
             )}
             <Words as="small" tone="muted">
-              {dayTime(given.at, work.at, say)}
+              · {dayTime(given.at, work.at, say)}
             </Words>
           </View>
           {answered && (
@@ -627,7 +663,17 @@ function useCard(agentId: string, rows: Question[]) {
     select,
   };
 }
-function Frame({ needed, expanded, children }: { needed: boolean; expanded: boolean; children: ReactNode }) {
+function Frame({
+  needed,
+  expanded,
+  trailingRows,
+  children,
+}: {
+  needed: boolean;
+  expanded: boolean;
+  trailingRows: boolean;
+  children: ReactNode;
+}) {
   const { colors, phone } = useScreen();
   const { height } = useWindowDimensions();
   const limit = phone ? Math.max(333, height - 334) : Math.max(465, height - 245);
@@ -654,7 +700,7 @@ function Frame({ needed, expanded, children }: { needed: boolean; expanded: bool
           maxHeight: expanded ? limit : undefined,
           paddingHorizontal: phone ? 12 : 15,
           paddingTop: expanded ? 4 : 0,
-          paddingBottom: expanded ? (phone ? 8 : 16) : 0,
+          paddingBottom: expanded ? (phone ? 8 : trailingRows ? 4 : 16) : 0,
         }}
       >
         {children}
@@ -687,7 +733,7 @@ function Card({ agentId, rows }: { agentId: string; rows: Question[] }) {
   const separate = !!(below.length || count) && !folded;
 
   return (
-    <Frame expanded={!!visible} needed={needed}>
+    <Frame expanded={!!visible} needed={needed} trailingRows={separate}>
       {quiet && !changing && (
         <View style={{ borderBottomWidth: rows.length ? 1 : 0, borderColor: colors.border }}>
           <Quiet question={quiet} dismiss={dismiss} change={prior => setEdit({ question: quiet, prior })} />
@@ -703,6 +749,7 @@ function Card({ agentId, rows }: { agentId: string; rows: Question[] }) {
       )}
       {visible && (
         <Expanded
+          divider={above.length > 0}
           key={boxOf(visible)}
           question={visible}
           more={inline}
@@ -715,7 +762,7 @@ function Card({ agentId, rows }: { agentId: string; rows: Question[] }) {
           fold={() => (changing ? setEdit(undefined) : select(''))}
         />
       )}
-      {separate && <View style={{ height: phone ? 4 : 12 }} />}
+      {separate && visible && <View style={{ height: phone ? 4 : 12 }} />}
       <CompactRows rows={below} count={count} show={show} first={folded} lead={folded} />
     </Frame>
   );

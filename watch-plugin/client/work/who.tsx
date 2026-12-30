@@ -145,13 +145,19 @@ export function Who({ by, gone, as, style }: { by: string | null; gone: string; 
   return <Mild mark="talk" {...words} after={`${words.after}\u00a0· ${say('goToShort')}`} go={go} style={style} />;
 }
 
-// The one line under what a page is about: who, where it belongs, since when. It never takes a second line.
-export function Quiet({ children }: { children: ReactNode }) {
+export function Quiet({ children, wrap }: { children: ReactNode; wrap?: boolean }) {
   const { phone } = useScreen();
   return (
     <View
       testID="work-quiet"
-      style={{ flexDirection: 'row', alignItems: 'center', gap: phone ? 6 : 8, marginTop: 8, marginLeft: -2 }}
+      style={{
+        flexDirection: 'row',
+        alignItems: 'center',
+        flexWrap: phone && wrap ? 'wrap' : 'nowrap',
+        gap: phone ? 6 : 8,
+        marginTop: 8,
+        marginLeft: -2,
+      }}
     >
       {children}
     </View>

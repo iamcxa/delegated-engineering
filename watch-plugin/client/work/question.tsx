@@ -152,12 +152,14 @@ export function TakenView({ question }: { question: Question }) {
 }
 
 const neverOut: Given['state'][] = ['closed', 'gone', 'failed'];
+function replacementOf(given?: Given) {
+  return given?.from && (given.state === 'sent' || given.state === 'gone') && !given.unsure ? given : undefined;
+}
 function Chosen({ question }: { question: Question }) {
   const { say } = useScreen();
   const { given, reach } = useReach()(question);
   const { answer } = question;
-  const replacement =
-    given?.from && (given.state === 'sent' || given.state === 'gone') && !given.unsure ? given : undefined;
+  const replacement = replacementOf(given);
   return (
     <>
       <OwnWords question={question} />
@@ -189,6 +191,7 @@ export function AskedView({
   const beside = useAmong(question, turn, among);
   const { given } = useReach()(question);
   const gone = given?.from && given.state === 'gone' ? given : undefined;
+  const shown = replacementOf(given) ?? question.answer;
   const { answer, by, title, id } = question;
   // The records may hold an answer that this read did not bring.
   const never = !answer && work.boards.questions.includes(question);
@@ -202,7 +205,7 @@ export function AskedView({
       quiet={
         <QuestionQuiet
           question={question}
-          when={answer && say('youAnsweredAt', { time: dayTime(answer.at, work.at, say) })}
+          when={shown && say('youAnsweredAt', { time: dayTime(shown.at, work.at, say) })}
         />
       }
       foot={{

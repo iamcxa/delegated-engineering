@@ -66,7 +66,7 @@ export function QuestionQuiet({
   const { say, work, conversation } = useScreen();
   const { board, by, ticket, ticket_title: title } = question;
   return (
-    <Quiet>
+    <Quiet wrap={!card}>
       {isGone(work, question) ? (
         <Mild mark="agent" name={say(by ? 'askedGone' : 'askedByNobody')} />
       ) : card && by === conversation ? (

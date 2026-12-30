@@ -374,20 +374,21 @@ export class Answers extends Kept<AnswerTarget> {
       row.asked === target.asked &&
       row.choice === null;
     const known = () => choice !== null || !this.file.given.some(row => isUnknown(row) && sameWords(row.said, said));
-    const repeated = () =>
-      (answer.kind === 'ask' || !!answer.from) &&
-      this.file.given.some(
-        row =>
-          boxOf(row) === boxOf(target) &&
-          row.state === 'sent' &&
-          !row.unsure &&
-          row.kind === answer.kind &&
-          row.from?.at === answer.from?.at &&
-          row.choice === choice &&
-          sameWords(row.said, said) &&
-          sameWords(row.words, answer.words ?? null) &&
-          !this.linked(row),
-      );
+    const sentHere = (row: Entry<AnswerTarget>) => row.state === 'sent' && boxOf(row) === boxOf(target);
+    const matches = (row: Entry<AnswerTarget>) =>
+      !row.unsure &&
+      row.kind === answer.kind &&
+      row.from?.at === answer.from?.at &&
+      row.choice === choice &&
+      sameWords(row.said, said) &&
+      sameWords(row.words, answer.words ?? null) &&
+      !this.linked(row);
+    const repeated = () => {
+      if (answer.kind === 'ask') return this.file.given.some(row => sentHere(row) && matches(row));
+      if (!answer.from) return false;
+      const last = this.file.given.filter(row => row.from && sentHere(row)).at(-1);
+      return !!last && matches(last);
+    };
     return super.give(target, answer, again, { press, still: () => still() && known() && !repeated() });
   }
 }

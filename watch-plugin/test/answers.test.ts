@@ -794,6 +794,52 @@ for (const kind of ['ask', 'answer'] as const)
     const different = kind === 'ask' ? { ...entry, said: words } : { ...entry, words: 'Two coats' };
     assert.ok(!(await answers.give(target, different, () => true)).refused);
   });
+type PressEntry = Partial<Answer> & Pick<Answer, 'said'>;
+async function threePresses(t: TestContext, first: PressEntry, second: PressEntry, middle: 'gone' | 'sent' = 'sent') {
+  const sent: string[] = [];
+  const { answers } = await answersAt(t, async (_, row) => {
+    sent.push(row.said);
+    return sent.length === 2 ? middle : 'sent';
+  });
+  const press = async (entry: PressEntry, state: 'gone' | 'sent') => {
+    const { refused } = await answers.give(target, entry, () => true);
+    if (refused) return false;
+    t.mock.timers.tick(holdFor);
+    await settle(async () => (await stateOf(answers)) === state);
+    return true;
+  };
+  assert.ok(await press(first, 'sent'));
+  assert.ok(await press(second, middle));
+  const accepted = await press(first, 'sent');
+  return { accepted, sent, latest: (await answers.read()).given[0] };
+}
+
+const correction = (choice: string, said: string): PressEntry => ({
+  kind: 'answer',
+  from: { choice: 'A', said: 'Red', at: at(-1), words: null },
+  choice,
+  said,
+});
+
+test('reverting a sent correction sends the first choice again and makes it the latest receipt', async t => {
+  const { accepted, sent, latest } = await threePresses(t, correction('B', 'Blue'), correction('C', 'Green'));
+  assert.ok(accepted);
+  assert.deepEqual(sent, ['Blue', 'Green', 'Blue']);
+  assert.deepEqual([latest.state, latest.choice, latest.linked], ['sent', 'B', undefined]);
+});
+
+test('an intervening ask does not permit repeating an unanswered ask', async t => {
+  const { accepted, sent } = await threePresses(t, { kind: 'ask', said: 'When?' }, { kind: 'ask', said: 'Where?' });
+  assert.equal(accepted, false);
+  assert.deepEqual(sent, ['When?', 'Where?']);
+});
+
+test('an intervening gone correction does not permit repeating the last sent correction', async t => {
+  const { accepted, sent } = await threePresses(t, correction('B', 'Blue'), correction('C', 'Green'), 'gone');
+  assert.equal(accepted, false);
+  assert.deepEqual(sent, ['Blue', 'Green']);
+});
+
 test('an unsure ask does not bar an answer with the same words', async t => {
   const { answers, path } = await recording(t);
   await mkdir(join(path, '..'), { recursive: true });

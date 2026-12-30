@@ -967,8 +967,10 @@ test('the clearing button appears only beside a supplement and keeps his words',
     const plain = box(row);
     assert.ok(!plain.beside);
     assert.equal(plain.send, undefined, 'Enter never decides between asking and answering');
-    assert.equal(!!box({ ...row, by: null }, '', words).send, !!words);
-    assert.equal(plain.label.trim(), words ? 'wordsOwn own' : 'wordsYours');
+    assert.equal(plain.label, 'wordsYours');
+    const withoutAgent = box({ ...row, by: null }, '', words);
+    assert.equal(!!withoutAgent.send, !!words);
+    assert.equal(withoutAgent.label, 'wordsOwn own');
   }
   assert.ok(!box(row, model.inOwnWords, '').beside);
 });
@@ -1111,7 +1113,7 @@ test('two explicit buttons share the text but only the answer sends the picked l
       }),
     },
   })) as typeof import('../client/work/waiting.tsx');
-  type Button = { props: { look: string; onPress: () => void; short: string } };
+  type Button = { props: { look: string; style: { height: number }; onPress: () => void; short: string } };
   const choices = () => {
     const { buttons, enter } = useSending(row, false);
     assert.equal(enter, undefined);
@@ -1119,6 +1121,10 @@ test('two explicit buttons share the text but only the answer sends the picked l
   };
   const plain = choices();
   assert.equal(plain[0].props.look, plain[1].props.look);
+  assert.deepEqual(
+    plain.map(b => b.props.style.height),
+    [38, 38],
+  );
   assert.deepEqual(
     plain.map(b => b.props.short),
     ['先問它', '當作回答送出'],

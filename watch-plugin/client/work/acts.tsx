@@ -112,7 +112,7 @@ function Face(props: { act?: Act; look: Look; short: string; tone?: Tone; alone?
           tone={tone ?? 'soft'}
           bold={own || look === 'row' || look === 'end'}
           lines={1}
-          style={{ flexShrink: 1, ...(own && !off && { color, opacity: 1 }) }}
+          style={{ flexShrink: 1, ...(own && (off ? { opacity: 0.5 } : { color, opacity: 1 })) }}
         >
           {short}
         </Words>
@@ -199,7 +199,19 @@ export function IconButton({
 }
 
 // Looks like a button and is a part of one: the whole row takes the press.
-export function IconSign({ act, word, short, look }: { act: Act; word: string; short: string; look: Look }) {
+export function IconSign({
+  act,
+  word,
+  short,
+  look,
+  style,
+}: {
+  act: Act;
+  word: string;
+  short: string;
+  look: Look;
+  style?: ViewStyle;
+}) {
   const { phone } = useScreen();
   const { ref, onHoverIn, onHoverOut } = useHint({ word: phone ? undefined : word, side: 'left' });
   return (
@@ -210,7 +222,7 @@ export function IconSign({ act, word, short, look }: { act: Act; word: string; s
       accessibilityLabel={word}
       onPointerEnter={onHoverIn}
       onPointerLeave={onHoverOut}
-      style={{ flexShrink: 0, ...useGround(look) }}
+      style={{ flexShrink: 0, ...useGround(look), ...style }}
     >
       <Face act={act} look={look} short={short} />
     </View>

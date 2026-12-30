@@ -23,11 +23,19 @@ function Tag({ word }: { word: Word }) {
   );
 }
 
-type Marked = { own?: boolean; text?: string; ink: string; ground: string };
-export function Letter({ own, text, ink, ground }: Marked) {
+type Marked = { present?: boolean; own?: boolean; text?: string; ink: string; ground: string };
+export function Letter({ own, text, ink, ground, present }: Marked) {
+  const { colors } = useScreen();
   const circle = { width: 22, height: 22, marginTop: -1, borderRadius: 11, backgroundColor: ground };
   return (
-    <View style={{ ...circle, alignItems: 'center', justifyContent: 'center' }}>
+    <View
+      style={{
+        ...circle,
+        ...(present && { borderWidth: 1.5, borderColor: colors.foreground }),
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
       {own ? (
         <Icon name="Pencil" size={13} color={ink} />
       ) : (
@@ -106,6 +114,7 @@ function Choice({
   const body = (
     <>
       <Letter
+        present={present}
         own={own}
         text={letter ?? ''}
         ink={on ? selected.ink : colors.foreground}

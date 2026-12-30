@@ -242,6 +242,13 @@ function After({ question, given, reach }: { question: Question; given: Given; r
   );
 }
 
+function useWritingLabel(question: Question, chosen: string, compact: boolean, prior?: Prior) {
+  const { say } = useScreen();
+  const { label, hint } = sayings(chosen, question.options.length > 0);
+  if (compact) return { label: say('cardWords', { id: question.id }), hint };
+  return { label: question.by && !prior ? say('wordsYours') : say(label, { letter: chosen }), hint };
+}
+
 // `beside`: another answer of his stands above, so the one that `failed` is told apart from it.
 export function Ask({
   question,
@@ -258,11 +265,11 @@ export function Ask({
   beside: boolean;
   send?: () => void;
 }) {
-  const { say } = useScreen();
+  const { say, work, conversation } = useScreen();
   const { boxOf, draftOf, pickOf, pick, unsavedOf } = useAnswering();
   const [asked, setAsked] = useState(0);
   const chosen = choiceOf(pickOf(question), draftOf(question));
-  const { label, hint } = sayings(chosen, question.options.length > 0);
+  const { label, hint } = useWritingLabel(question, chosen, !!compact, prior);
   const words = !!draftOf(question).trim();
   const unpick = chosen && chosen !== inOwnWords && words && say('unpick', { letter: chosen });
   const { goes } = sending(chosen, words, question.options.length > 0);
@@ -270,11 +277,12 @@ export function Ask({
     pick(question, choice);
     if (choice === inOwnWords) setAsked(asked + 1);
   };
+  const warning = compact ? { marginTop: 0, marginBottom: 8 } : { marginTop: 12 };
   const choices = (
     <>
       {prior && <ChangeNote question={question} prior={prior} />}
       {failed && (
-        <Words testID="work-not-sent" as="note" tone="danger" style={{ marginTop: 12 }}>
+        <Words testID="work-not-sent" as="note" tone="danger" style={warning}>
           {say(beside ? 'otherNotSent' : 'notSent')}
         </Words>
       )}
@@ -295,7 +303,7 @@ export function Ask({
         compact={!!compact}
         box={boxOf(question)}
         testID="work-own-words"
-        label={compact ? say('cardWords', { id: question.id }) : say(label, { letter: chosen })}
+        label={label}
         named
         beside={
           unpick && (
@@ -324,11 +332,17 @@ export function Ask({
         {controls}
       </Section>
     );
+  const worker = question.by !== conversation && calledOf(work, question.by, say);
   return (
     <>
       <Background question={question} />
       <FilesPart question={question} />
-      <Section question name={say(prior ? 'correctAnswer' : 'yourAnswer')}>
+      <Section question name={say('yourAnswer')}>
+        {worker && (
+          <Words as="note" tone="soft" style={{ marginBottom: 8 }}>
+            {say('sentWorker', { name: worker })}
+          </Words>
+        )}
         {controls}
       </Section>
     </>
@@ -338,7 +352,7 @@ export function Ask({
 // What a press on the button sends, or why nothing can go out yet. `shut`: another answer to it is on its way.
 
 function sizes(phone: boolean, selected: boolean) {
-  if (!phone) return { ask: { height: 38 }, send: undefined };
+  if (!phone) return { ask: { height: 38 }, send: selected ? undefined : { height: 38 } };
   return {
     ask: { ...(selected ? { width: 90 } : { flex: 1 }), paddingHorizontal: 4 },
     send: { flex: 1, paddingHorizontal: 6 },
@@ -414,7 +428,7 @@ export function useCancelChange(question: Question, close: () => void) {
   };
 }
 export function ChangePage({ question, prior, cancel }: { question: Question; prior: Prior; cancel: () => void }) {
-  const { say } = useScreen();
+  const { say, work } = useScreen();
   const { buttons, enter } = useSending(question, false, cancel, prior);
   const { lostOf } = useAnswering();
   const discard = useCancelChange(question, cancel);
@@ -422,7 +436,9 @@ export function ChangePage({ question, prior, cancel }: { question: Question; pr
     <PopView
       title={question.title ?? question.question ?? question.id}
       under={<Asking question={question} />}
-      quiet={<QuestionQuiet question={question} />}
+      quiet={
+        <QuestionQuiet question={question} when={say('youAnsweredAt', { time: dayTime(prior.at, work.at, say) })} />
+      }
       foot={{
         unit: 'unitQuestion',
         spread: true,
@@ -522,7 +538,7 @@ function useQuestionTools(question: Question, read: ReturnType<ReturnType<typeof
     {
       list: standing === 'rests' ? null : list,
       menu: phone || (!!back && back !== 'asks'),
-      question: standing === 'open' || standing === 'rests' ? question : undefined,
+      question: standing === 'open' || standing === 'rests' || standing === 'noted' ? question : undefined,
       wake: standing === 'rests' && rest ? () => void resting.end(question, rest.until) : undefined,
     },
   );
