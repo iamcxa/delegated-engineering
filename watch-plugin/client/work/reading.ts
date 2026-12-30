@@ -5,7 +5,9 @@ import { workRead, type Work } from '../../shared/work.ts';
 import { watch } from './stopped.ts';
 
 const every = 20_000;
-export const holdsWork = ({ boards }: Work) =>
+export const holdsWork = ({ boards, register }: Work) =>
+  !!register?.pieces.some(r => !r.legacy) ||
+  !!register?.failed.length ||
   boards.purposes.length + boards.tickets.length + boards.questions.length > 0;
 
 // The questions that stand open in the pane or over the conversation, by whoever shows them: one read serves both.

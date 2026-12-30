@@ -43,7 +43,14 @@ function Retry({ retry }: { retry: () => void }) {
 function Notice({ retry, talks }: { retry?: () => void; talks?: Talks }) {
   const { work, say, colors } = useScreen();
   const [more, set] = useState(false);
-  const failed = [...work.failed, ...(talks?.why === null ? talks.failed : [])];
+  const failed = [
+    ...new Set([
+      ...work.failed,
+      ...(work.register?.failed ?? []),
+      ...(work.register?.warnings ?? []),
+      ...(talks?.why === null ? talks.failed : []),
+    ]),
+  ];
   const messages = [
     retry && say('oldSince', { time: !sameDay(work.at, new Date().toISOString()) ? clock(work.at) : timeOf(work.at) }),
     !work.boards.agents_read && say('agentsUnread'),
@@ -305,7 +312,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
     off,
     open,
     width,
-    incomplete: query.isError || !!work?.failed.length || !work?.boards.agents_read,
+    incomplete: query.isError || !!work?.register?.failed.length || !!work?.failed.length || !work?.boards.agents_read,
     seeAll: () => shown.filter(true),
     stopped,
     practices,

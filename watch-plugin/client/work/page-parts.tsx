@@ -23,6 +23,7 @@ export function HolderOf({ unit }: { unit: Unit }) {
   const { say } = useScreen();
   const { holds, signers } = signersOf(unit.row);
   const name = useSigners()(unit) ?? '';
+  if (unit.record) return <HeldBy by={unit.record.owner} />;
   const [one, more] = signers;
   if (holds || !one) return <HeldBy by={holds ?? null} />;
   const style = { maxWidth: 262 };

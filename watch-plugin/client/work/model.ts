@@ -1,5 +1,6 @@
 import { whoOf } from '../../shared/work.ts';
-import type { Lone, Outcome, Piece, Purpose, Question, Step, Work } from '../../shared/work.ts';
+import { withRecords } from './register.ts';
+import type { Registered, Lone, Outcome, Piece, Purpose, Question, Step, Work } from '../../shared/work.ts';
 import { ahead, isActive, isOver, urgency } from '../../shared/signers.ts';
 import type { Say, Word } from './words.ts';
 
@@ -8,7 +9,7 @@ export { ahead, isActive, isAt, isOver, signersOf } from '../../shared/signers.t
 type Named = { name: string | null; title: string };
 export const nameOf = (row: Named) => row.name ?? row.title;
 export const pieceNumber = (row: Purpose | Lone) =>
-  !('steps' in row) || /^T[0-9]+$/.test(row.id) ? row.id : undefined;
+  !('steps' in row) || /^[TP][0-9]+$/.test(row.id) ? row.id : undefined;
 export function pieceTitle(row: Purpose | Lone) {
   return [pieceNumber(row), nameOf(row)].filter(Boolean).join(' ');
 }
@@ -100,9 +101,10 @@ export function calledOf(work: Work, by: string | null, _say: Say) {
   return whoOf(work, by);
 }
 
-export type Unit =
+export type Unit = { record?: Registered } & (
   | { kind: 'purpose'; id: string; row: Purpose; state: Step['state'] }
-  | { kind: 'lone'; id: string; row: Lone; state: Step['state'] };
+  | { kind: 'lone'; id: string; row: Lone; state: Step['state'] }
+);
 const left = ({ state }: Step) => state === 'unfinished';
 export function everyUnit(work: Work): Unit[] {
   const state = (row: Purpose) =>
@@ -113,16 +115,16 @@ export function everyUnit(work: Work): Unit[] {
         : row.steps.length && !counted(row.steps).all
           ? 'skipped'
           : 'done';
-  return [
+  return withRecords(work, [
     ...work.boards.purposes.map((row): Unit => ({ kind: 'purpose', id: row.id, row, state: state(row) })),
     ...work.boards.tickets.map((row): Unit => ({ kind: 'lone', id: `${row.board}#${row.id}`, row, state: row.state })),
-  ];
+  ]);
 }
 // Every purpose once: one with a board of its own is not told again from the shared board.
 export function toldOnce(work: Work): Unit[] {
   const own = new Set(work.boards.purposes.filter(row => row.own_board && row.outcome).map(row => row.outcome));
   return everyUnit(work).filter(
-    ({ kind, row }) => !row.same_as && !(kind === 'lone' && row.outcome && own.has(row.outcome)),
+    ({ kind, row, record }) => !!record || (!row.same_as && !(kind === 'lone' && row.outcome && own.has(row.outcome))),
   );
 }
 export const openUnits = (work: Work) => toldOnce(work).filter(unit => !isOver(unit.state));

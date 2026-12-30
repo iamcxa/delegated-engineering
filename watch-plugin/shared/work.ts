@@ -41,6 +41,7 @@ const webAddress = text.transform(value => (value && /^https?:\/\//i.test(value)
 const attached = { path: text, url: webAddress, open: text, gone: z.boolean(), too_big: z.boolean().default(false) };
 export const deliverable = z.object({ id: z.string(), at: time, by, title: text, ticket: text, ...attached });
 export const step = z.object({
+  piece_id: z.string().optional(),
   id: z.string(),
   title: z.string(),
   state: z.enum([
@@ -90,6 +91,7 @@ export const step = z.object({
 });
 const served = { outcome: text, bet: text, name, why, same_as: text.default(null) };
 export const purpose = z.object({
+  piece_id: z.string().optional(),
   id: z.string(),
   title: z.string(),
   own_board: z.boolean(),
@@ -170,7 +172,52 @@ export const maker = person
   .extend({ seat: text.optional() })
   .extend({ created: text, parent: text, task: text, ticket: text });
 
+const waitFor = z.object({
+  question: z.string().optional(),
+  asked: time.optional(),
+  piece: z.string().optional(),
+  day: text.optional(),
+});
+const registered = z.object({
+  id: z.string(),
+  title: z.string(),
+  owner: text,
+  place: z.enum(['doing', 'next', 'waiting', 'paused', 'done']),
+  order: z.number(),
+  at: time,
+  legacy: z.boolean(),
+  quiet: z.boolean().optional(),
+  link: z.object({ board: z.string(), run: time, ticket: text }).nullish(),
+  wait: waitFor.nullish(),
+  until: text.optional(),
+  agreed: text.optional(),
+  allowed: text.optional(),
+  requested: z.object({ at: time, to: z.string() }).nullish(),
+  released: waitFor.extend({ reason: z.string() }).nullish(),
+});
+export type Registered = z.infer<typeof registered>;
+const register = z.object({
+  pieces: z.array(registered),
+  failed: z.array(z.string()),
+  warnings: z.array(z.string()).optional(),
+  cut: z.boolean(),
+  events: z.array(
+    z.object({
+      v: z.number(),
+      kind: z.string(),
+      at: time,
+      by: z.string(),
+      id: z.string(),
+      ids: z.array(z.string()).optional(),
+      owner: text.optional(),
+      to: text.optional(),
+      swap: text.optional(),
+    }),
+  ),
+});
+
 export const work = z.object({
+  register: register.optional(),
   at: time,
   outcomes: z.array(outcome),
   loose: z.array(piece),

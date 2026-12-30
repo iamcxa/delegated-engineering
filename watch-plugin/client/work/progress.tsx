@@ -389,7 +389,7 @@ export function ProgressPart() {
   const { open, today } = usePieces();
   const pieces = [...open, ...today];
   if (place.kind !== 'all' || !pieces.length) return <Block pieces={pieces} />;
-  const by = byAgent(work, pieces);
+  const by = byAgent(work, pieces, place.back?.id);
   return (
     <View testID="work-progress">
       <Words bold style={{ fontSize: 18, lineHeight: 28 }}>

@@ -394,7 +394,7 @@ test('piece paging follows each agent and the displayed lines', async () => {
   const rows = piecesOf(work, place, { asks: new Set() });
   assert.deepEqual(
     pageOrder(work, place, rows).map(p => p.unit.row.id),
-    ['T3', 'T2', 'T1'],
+    ['T2', 'T1', 'T3'],
   );
   const mine = seen(work, false);
   assert.deepEqual(

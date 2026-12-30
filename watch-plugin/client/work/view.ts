@@ -165,6 +165,11 @@ function motionOf(unit: Unit, rest: Step[], asked: Asked) {
 }
 function stateOf(work: Work, unit: Unit, asked: Asked): State {
   if (isOver(unit.state)) return 'done';
+  const steps = stepsIn(unit);
+  if (!steps.length) return unit.state === 'working' ? 'moving' : 'next';
+  return stepState(work, unit, asked);
+}
+function stepState(work: Work, unit: Unit, asked: Asked): State {
   const open = stepsIn(unit).filter(step => !isOver(step.state));
   const need = byNeed(unit, open, asked);
   if (need) return need;
@@ -191,7 +196,9 @@ export function piecesOf(work: Work, place: Place, asked: Asked): Piece[] {
       ? [place.unit]
       : place.kind === 'mine'
         ? everyUnit(work).filter(unit => ids.includes(unit.id))
-        : toldOnce(work).filter(unit => unit.kind === 'lone' || unit.row.finished || unit.row.steps.length);
+        : toldOnce(work).filter(
+            unit => unit.record || unit.kind === 'lone' || unit.row.finished || unit.row.steps.length,
+          );
   return units
     .map(unit => ({ unit, state: stateOf(work, unit, asked), steps: stepsIn(unit) }))
     .sort((a, b) => Date.parse(lastOf(b.unit)) - Date.parse(lastOf(a.unit)));
@@ -231,7 +238,7 @@ const stands: Record<Exclude<State, 'done'>, Exclude<Stand, 'today'>> = {
 };
 export function standOf(work: Work, { unit, state }: Piece): Stand | undefined {
   if (state !== 'done') return stands[state];
-  const at = doneAt(unit);
+  const at = unit.record?.at ?? doneAt(unit);
   return at && sameDay(at, work.at) ? 'today' : undefined;
 }
 const reading: Stand[] = ['his', 'stuck', 'moving', 'waits'];
@@ -332,6 +339,8 @@ export type Line = (typeof lines)[number];
 // A paused step depends on another step. It says nothing about a decision to pause the whole piece.
 export function lineOfPiece(work: Work, piece: Piece): { line: Line; reason: State } | undefined {
   const reason = piece.state;
+  const record = piece.unit.record;
+  if (record && record.place !== 'done') return { line: record.quiet ? 'waiting' : record.place, reason };
   if (reason === 'done') return standOf(work, piece) === 'today' ? { line: 'today', reason } : undefined;
   if (['his', 'lost', 'resting', 'noting', 'told', 'dropped', 'announced', 'paused'].includes(reason))
     return { line: 'waiting', reason };
@@ -339,15 +348,17 @@ export function lineOfPiece(work: Work, piece: Piece): { line: Line; reason: Sta
   return { line: 'doing', reason };
 }
 
-export function byAgent(work: Work, pieces: Piece[]) {
+export function byAgent(work: Work, pieces: Piece[], open?: string) {
   const groups = new Map<string, Piece[]>();
   for (const piece of pieces) {
     const signer = signersOf(piece.unit.row).holds;
-    const id = signer ? ownerOf(work, signer).id : '';
+    const id = piece.unit.record ? (piece.unit.record.owner ?? '') : signer ? ownerOf(work, signer).id : '';
     const rows = groups.get(id) ?? [];
     rows.push(piece);
     groups.set(id, rows);
   }
+  const first = open && ownerOf(work, open).id;
+  if (first && groups.has(first)) return new Map([[first, groups.get(first) ?? []], ...groups]);
   return groups;
 }
 export function byLine(work: Work, pieces: Piece[]) {
@@ -356,9 +367,11 @@ export function byLine(work: Work, pieces: Piece[]) {
     const at = lineOfPiece(work, piece);
     if (at) groups.get(at.line)?.push(piece);
   }
+  for (const rows of groups.values())
+    rows.sort((a, b) => (a.unit.record?.order ?? Infinity) - (b.unit.record?.order ?? Infinity));
   return groups;
 }
 export function pageOrder(work: Work, place: Place, pieces: Piece[]) {
-  const groups = place.kind === 'all' ? [...byAgent(work, pieces).values()] : [pieces];
+  const groups = place.kind === 'all' ? [...byAgent(work, pieces, place.back?.id).values()] : [pieces];
   return groups.flatMap(group => [...byLine(work, group).values()].flat());
 }

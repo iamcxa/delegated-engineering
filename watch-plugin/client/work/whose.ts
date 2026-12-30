@@ -1,7 +1,8 @@
 import type { Stopped } from '../../shared/stops.ts';
 import type { Lone, Maker, Purpose, Question, Step, Work } from '../../shared/work.ts';
 import { isAway, receiptOf } from '../../shared/work.ts';
-import { daysBetween, openUnits, type Unit } from './model.ts';
+import { boundaries } from './register.ts';
+import { everyUnit, daysBetween, openUnits, type Unit } from './model.ts';
 
 type Placed = { unit: string; row: Purpose | Lone; board: string; step: Step };
 export function placedSteps(work: Work): Placed[] {
@@ -60,11 +61,17 @@ export function ownOf(
     const maker = worker === id ? agent : worker === live?.id ? live.agent : work.boards.agents[worker];
     return maker && (maker.task || maker.ticket) ? labelled(steps, maker) : [];
   });
-  const mine = [...new Set([...signed, ...named])];
+  const unitsHere = everyUnit(work);
+  const assigned = unitsHere.filter(u => u.record?.owner === id);
+  const scope = new Map(unitsHere.filter(u => u.record).map(u => [u.id, u.record?.owner]));
+  const mine = [...new Set([...signed, ...named, ...steps.filter(step => scope.get(step.unit) === id)])].filter(
+    step => !scope.has(step.unit) || scope.get(step.unit) === id,
+  );
   const waiting = work.boards.questions.filter(row => row.waits && row.by && workers.has(row.by));
-  if (!mine.length && !waiting.length) return undefined;
+  if (!mine.length && !waiting.length && !assigned.length) return undefined;
   // Work that another board tells is found there under its own name.
   const ids = new Set(mine.map(({ unit, row }) => row.same_as ?? unit));
+  for (const unit of assigned) ids.add(unit.id);
   const by = new Set(signed.map(({ unit, row }) => row.same_as ?? unit));
   const units = openUnits(work)
     .filter(unit => ids.has(unit.id))
@@ -75,7 +82,7 @@ export function ownOf(
     units,
     over: [...ids].filter(unit => !open.has(unit)).sort((a, b) => moved(b) - moved(a)),
     steps: mine.map(({ board, step }) => ({ board, id: step.id })),
-    signed: signed.length > 0 || waiting.length > 0,
+    signed: assigned.length > 0 || signed.length > 0 || waiting.length > 0,
     waiting,
   };
 }
@@ -95,12 +102,13 @@ export type Whose =
 export function lineOf(work: Work, open: string, live?: Maker) {
   const unknown: Maker = { name: null, created: null, parent: null, task: null, ticket: null };
   const line = new Map<string, Maker>();
+  const { owners, assigned } = boundaries(work, everyUnit);
   let id: string | null = open;
   while (id && !line.has(id)) {
     const agent: Maker = (id === open && live) || work.boards.agents[id] || unknown;
     line.set(id, agent);
-    if (work.boards.starters?.includes(id) || !agent.parent || !work.boards.agents[agent.parent]) break;
-    id = agent.parent;
+    const parent: string | null = assigned.get(id) ?? (owners.has(id) ? null : agent.parent);
+    id = parent && work.boards.agents[parent] ? parent : null;
   }
   return [...line].map(([id, agent]) => ({ id, agent }));
 }
@@ -110,9 +118,11 @@ export function lineOf(work: Work, open: string, live?: Maker) {
 export function workersOf(work: Work, open: string, stopped: Stopped[]) {
   const parents = new Map(Object.entries(work.boards.agents).map(([id, agent]) => [id, agent.parent]));
   for (const row of stopped) if (row.parent?.id) parents.set(row.id, row.parent.id);
+  const { owners, assigned } = boundaries(work, everyUnit);
+  for (const [id, owner] of assigned) parents.set(id, owner);
   const children = new Map<string, string[]>();
   for (const [id, parent] of parents) {
-    if (!parent || work.boards.starters?.includes(id)) continue;
+    if (!parent || (owners.has(id) && !assigned.has(id))) continue;
     const group = children.get(parent) ?? [];
     group.push(id);
     children.set(parent, group);
