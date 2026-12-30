@@ -165,7 +165,7 @@ export default function contribute(server: PluginServerContext) {
     const still = answers(context).asItStood(input);
     const [root] = await rootsOf(context, input.workspaceId);
     const pressed = await pressedOn(input, root, context);
-    const { question, target, answer, boards, project, asker } = pressed;
+    const { question, target, answer, boards, project } = pressed;
     const store = answers(context);
     const { kind, change } = input;
     const last = (await store.read()).given.find(row => boxOf(row) === boxOf(question));
@@ -176,13 +176,14 @@ export default function contribute(server: PluginServerContext) {
       if (!question.by || (input.to && !hand) || !/^[0-9a-f]{32}$/.test(press) || !valid) {
         return store.look(press, { ...answer, ...target, kind });
       }
-      const send = await senders.forPress(context, asker, input.to);
-      return store.give(
+      const { send, missing } = await recipient(context, pressed, input.to);
+      const result = await store.give(
         { ...target, project, agent: question.by, drop: dropFor(press) },
         { ...answer, kind, from },
         prior => !!change || mayFollow(boards, question, last ?? prior),
         { press, still, send },
       );
+      return { ...result, missing };
     }
     const { send, missing } = await recipient(context, pressed, input.to);
     const result = await store.give(target, { ...answer, kind }, prior => mayFollow(boards, question, last ?? prior), {

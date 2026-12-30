@@ -68,6 +68,7 @@ const kept = z.object({
 });
 // A board may give the key of a question it removed to another one, so a question is its key and the time it was asked.
 export const boxOf = ({ key, asked }: Pick<Given, 'key' | 'asked'>) => `${key} ${asked}`;
+export const inOwnWords = 'own';
 export const optionOf = (box: string) => `${box} option`;
 // One of the answers that stood for a box, by the press it came from; two of them may have the same time. Older ones kept
 // no press.

@@ -1,11 +1,11 @@
 import type { Step, Work } from '../../shared/work.ts';
 import { ago, dayTime, isActive, isOver, openUnits, stepsIn, type Unit } from './model.ts';
-import type { Stopped } from './stopped.ts';
+import { noticeDelay, type Stopped } from '../../shared/stops.ts';
 import type { Piece, Place } from './view.ts';
 import { inConversation, labelled, placedSteps } from './whose.ts';
 import type { Say } from './words.ts';
 
-export type Halt = Stopped & { unit?: Unit; step?: Step };
+export type Halt = Stopped & { unit?: Unit; step?: Step; observed?: number };
 export function whyOf(row: Stopped, say: Say) {
   const detail = row.detail ?? row.parent?.detail;
   if (row.why === 'permission') {
@@ -48,7 +48,7 @@ function findUnit(work: Work) {
   };
 }
 
-export function stopsOf(work: Work, stopped: Stopped[]) {
+export function stopsOf(work: Work, stopped: Stopped[], observed?: number) {
   const halted = new Map<Step, Halt>();
   const agents: Halt[] = [];
   const quiet: Halt[] = [];
@@ -62,7 +62,7 @@ export function stopsOf(work: Work, stopped: Stopped[]) {
       if (name) agent.parent = { ...parent, name };
     }
     if (parent?.waiting) {
-      quiet.push(agent);
+      quiet.push({ ...agent, observed });
       continue;
     }
     agents.push(agent);
@@ -76,7 +76,10 @@ export const parentLines = (piece: Piece, now: string, say: Say) =>
 export function parentWords(row: Halt, now: string, say: Say) {
   const name = row.parent?.name || say('unnamed');
   const why = row.why === 'error' ? say('haltError').trim() : say('parentPermission', { name });
-  return [why, ago(row.since, now, say), row.parent?.waiting === 'notified' && say('notifiedParent', { name })]
+  const notified = row.parent?.waiting === 'notified';
+  const clock = row.observed ?? Date.parse(now);
+  const until = notified ? Math.max(clock, Date.parse(row.since) + noticeDelay) : clock;
+  return [why, ago(row.since, new Date(until).toISOString(), say), notified && say('notifiedParent', { name })]
     .filter(Boolean)
     .join(' · ');
 }

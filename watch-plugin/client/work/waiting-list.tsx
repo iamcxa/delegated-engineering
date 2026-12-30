@@ -155,7 +155,8 @@ export function useAsked() {
   const asks = new Set<string>();
   const gone = new Set<string>();
   const rests = new Map<string, Later>();
-  const { halted, agents, quiet } = stopsOf(work, stopped);
+  const { resting } = useAnswering();
+  const { halted, agents, quiet } = stopsOf(work, stopped, resting.now);
   const waitingForAgent = (given: Given | undefined, reach: Reach) => given?.kind === 'ask' && reach === 'held';
   waits.forEach(row => {
     const read = reachOf(row);

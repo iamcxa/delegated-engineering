@@ -10,6 +10,7 @@ import {
   given,
   holdFor,
   idIn,
+  inOwnWords,
   optionOf,
   sameWords,
   type AnswerTarget,
@@ -134,10 +135,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     try {
       this.step(() => {
         if (refused) return this.restore(file, row);
-        if (this.usesDraft(row)) {
-          const box = this.boxOf(row);
-          for (const name of row.kind === 'ask' ? [box] : [box, optionOf(box)]) this.put(file, name, '');
-        }
+        if (this.usesDraft(row)) this.clearSent(file, row);
         file.given.push(row);
       });
     } catch (error) {
@@ -189,6 +187,15 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
       this.restore(file, row);
     });
     return this.read();
+  }
+
+  private clearSent(file: File<Row>, row: Row) {
+    const box = this.boxOf(row);
+    const clear = (key: string, sent: string | null) => {
+      if (!row.from || file.drafts[key]?.at(-1) === sent) this.put(file, key, '');
+    };
+    clear(box, row.choice === null ? row.said : row.words);
+    if (row.kind !== 'ask') clear(optionOf(box), row.choice ?? inOwnWords);
   }
 
   async draft(box: string, text: string) {

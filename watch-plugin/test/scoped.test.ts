@@ -7,7 +7,16 @@ import contribute from '../index.server.ts';
 import { DeTool } from '../server/de.ts';
 import { DiscussionCommand } from '../server/discussion.ts';
 import { WorkCommand } from '../server/work.ts';
-import { boxOf, giveAnswer, holdFor, readAnswers, type Given } from '../shared/answer.ts';
+import {
+  boxOf,
+  draftAnswer,
+  giveAnswer,
+  holdFor,
+  inOwnWords,
+  optionOf,
+  readAnswers,
+  type Given,
+} from '../shared/answer.ts';
 import { awayDo, awayRead, pieceThing, questionThing, talkThing, type AllTaken } from '../shared/away.ts';
 import { followAsk } from '../shared/follow-up.ts';
 import { pieceMove } from '../shared/work.ts';
@@ -179,7 +188,8 @@ test('only the sending window can supply a live author, even when another window
 
 for (const seated of [false, true])
   test(`a deleted asker leaves a copyable answer${seated ? ' for one explicit hand-over' : ' with nobody else'}`, async t => {
-    const { call, flush, give, agents, cached, recipients } = await host(t);
+    const { call, flush, give, agents, cached, recipients, row } = await host(t);
+    row.workspace = cached.questions[0].workspace = 'archived';
     if (seated) agents.other = cached.agents.other = { ...agents[agent], seat: 'paint' };
     delete agents[agent];
     delete cached.agents[agent];
@@ -212,6 +222,49 @@ test('an asker deleted after the kept read leaves a recoverable answer on the fi
   assert.deepEqual(await flush(), []);
   assert.equal(((await call(readAnswers, {})) as { given: Given[] }).given[0].state, 'gone');
 });
+
+async function correction(t: TestContext) {
+  const h = await host(t);
+  for (const q of [h.row, h.cached.questions[0]]) {
+    q.waits = false;
+    q.answer = { at: at(1), choice: 'A', by: agent, words: null };
+  }
+  return {
+    ...h,
+    give: { ...h.give, press: 'b'.repeat(32), kind: 'answer', change: at(1), answer: { words: 'Two coats' } },
+  };
+}
+
+test('a change clears only the draft sent before the board lookup', async t => {
+  const { call, give, row } = await correction(t);
+  const box = boxOf(row);
+  await call(draftAnswer, { box, text: give.answer.words });
+  await call(draftAnswer, { box: optionOf(box), text: inOwnWords });
+  const pending = call(giveAnswer, give);
+  await call(draftAnswer, { box, text: 'Keep the edges dry' });
+  await pending;
+  const { drafts, given } = (await call(readAnswers, {})) as { drafts: Record<string, string>; given: Given[] };
+  assert.equal(given[0].said, give.answer.words);
+  assert.deepEqual(drafts, { [box]: 'Keep the edges dry' });
+});
+
+for (const kind of ['ask', 'change'])
+  test(`a recent deletion leaves the ${kind} with its writer`, async t => {
+    const { call, give, agents, flush, row, hidden } = kind === 'ask' ? await host(t) : await correction(t);
+    const input =
+      kind === 'ask' ? { ...give, kind, press: 'a'.repeat(32), answer: { words: 'How many coats?' } } : give;
+    hidden.add(agent);
+    await assert.rejects(call(giveAnswer, input));
+    hidden.clear();
+    delete agents[agent];
+    const reply = (await call(giveAnswer, input)) as { missing?: boolean };
+    assert.equal(reply.missing, true);
+    assert.deepEqual(await flush(), []);
+    const { drafts, given } = (await call(readAnswers, {})) as { drafts: Record<string, string>; given: Given[] };
+    assert.equal(given[0].state, 'gone');
+    if (kind === 'ask') assert.equal(drafts[boxOf(row)], 'How many coats?');
+    else assert.equal(given[0].said, 'Two coats');
+  });
 
 test('a seated agent in a different project cannot receive the hand-over', async t => {
   const { call, give, agents, cached } = await host(t);

@@ -1,3 +1,4 @@
+import { inOwnWords } from '../../shared/answer.ts';
 import { whoOf } from '../../shared/work.ts';
 import { withRecords } from './register.ts';
 import type { Registered, Lone, Outcome, Piece, Purpose, Question, Step, Work } from '../../shared/work.ts';
@@ -266,7 +267,7 @@ export const backgroundOf = (question: Question) =>
 export const firstOf = (text: string) => /^[^\n]*?(?:[。！？]|[.!?](?=\s))/.exec(text)?.[0] ?? text.split('\n')[0];
 
 // Answering in his own words is a choice like the letters, and what he does when he writes and chooses nothing.
-export const inOwnWords = 'own';
+export { inOwnWords };
 export const choiceOf = (picked: string, words: string) => picked || (words.trim() ? inOwnWords : '');
 
 // What the box says of the answer as it stands: a letter, his own words or nothing chosen yet.

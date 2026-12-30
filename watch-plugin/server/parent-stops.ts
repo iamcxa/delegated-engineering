@@ -1,5 +1,5 @@
 // See ADR 0036. Only facts from the host enter a notice. The screen supplies neither words nor a receiver.
-import type { Stopped } from '../shared/stops.ts';
+import { noticeDelay, type Stopped } from '../shared/stops.ts';
 import { oneLine, type Paseo } from './send-answer.ts';
 
 export type Seen = Pick<
@@ -14,7 +14,6 @@ type Notice = {
   state: 'checking' | 'sending' | 'sent' | 'failed' | 'uncertain';
 };
 const minute = 60_000;
-const noticeDelay = 3 * minute;
 const live = (row: Seen) => !row.archivedAt && row.status !== 'closed';
 const short = (text: string) => oneLine(text.trim(), 160);
 function quote(text: string) {

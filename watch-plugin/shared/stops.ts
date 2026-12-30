@@ -1,6 +1,8 @@
 import { defineSubscription } from '@getpaseo/plugin';
 import { z } from 'zod';
 
+export const noticeDelay = 3 * 60_000;
+
 const stopped = z.object({
   id: z.string(),
   workspaceId: z.string(),

@@ -220,6 +220,9 @@ test('a worker waits quietly at its piece before and after the parent notice', a
   await h.tick(minute);
   const [unplaced] = stopsOf(workOf(), h.all()).quiet;
   assert.equal(unplaced.unit, undefined);
+  assert.equal(parentWords(unplaced, at(2), sayIn(true)), '等 Bakery 允許 · 3 分鐘 · 通知 Bakery 了');
+  const [later] = stopsOf(work, h.all(), Date.parse(at(4))).quiet;
+  assert.equal(parentWords(later, at(2), sayIn(true)), '等 Bakery 允許 · 4 分鐘 · 通知 Bakery 了');
   assert.equal(parentWords(unplaced, at(5), sayIn(true)), '等 Bakery 允許 · 5 分鐘 · 通知 Bakery 了');
   await h.tick(10 * minute);
   assert.deepEqual([read().agents.length, read().quiet.length, h.sent.length], [1, 0, 1]);

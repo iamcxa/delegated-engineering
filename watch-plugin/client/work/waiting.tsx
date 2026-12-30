@@ -91,12 +91,12 @@ export function Unsent({ question, held }: { question: Question; held?: Given })
 // Nobody has his words, or the one that got them is gone: he can copy them or, while the question waits, name another
 // agent. Nothing goes out by itself.
 export function Nobody({ question, given, text }: { question: Question; given: Given; text: string }) {
-  const { say, work } = useScreen();
+  const { say, work, workspaceId } = useScreen();
   const { give } = useAnswering();
   const goOn = useGoOn(question);
   const [handing, setHanding] = useState(false);
   const people = given.kind !== 'ask' && (question.waits || given.from) ? Object.entries(work.boards.agents) : [];
-  const near = useProjectWorkspaces(question.workspace);
+  const near = useProjectWorkspaces(workspaceId);
   const others = people.filter(
     ([id, agent]) => id !== question.by && agent.seat && agent.workspaceId && near.has(agent.workspaceId),
   );
@@ -374,14 +374,12 @@ export function useSending(question: Question, shut: boolean, after?: () => void
   const label = question.options.find(({ letter }) => letter === chosen)?.label ?? '';
   const choice = chosen === inOwnWords ? null : chosen;
   const both = !!question.by && !prior && !!words.trim();
+  const showMissing = () => {
+    if (!after) open(asPop(question));
+    else if (prior) after();
+  };
   const send = () => {
-    give(
-      question,
-      { choice, words, change: prior?.at },
-      undefined,
-      after,
-      after ? undefined : () => open(asPop(question)),
-    );
+    give(question, { choice, words, change: prior?.at }, undefined, after, showMissing);
   };
   const action = (() => {
     if (prior && !off) return say(choice ? 'instead' : 'replaceWords', { letter: chosen });
@@ -402,7 +400,7 @@ export function useSending(question: Question, shut: boolean, after?: () => void
       onPress={send}
     />
   );
-  const ask = () => give(question, { choice: null, words, ask: true });
+  const ask = () => give(question, { choice: null, words, ask: true }, undefined, undefined, showMissing);
   const buttons = both ? (
     <View
       style={{

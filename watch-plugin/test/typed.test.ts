@@ -11,7 +11,7 @@ import type { Given } from '../shared/answer.ts';
 import type { Question } from '../shared/work.ts';
 import * as away from '../shared/away.ts';
 import { compiled, textReader } from './compiled.ts';
-import { accepted, agent, at, question, workOf } from './work-harness.ts';
+import { accepted, agent, at, question, workOf, workspace } from './work-harness.ts';
 
 const { reachIn } = reaches;
 
@@ -241,13 +241,13 @@ async function popUpOf(
     questions: [row],
     people:
       seated === undefined
-        ? { [agent]: { name: null, seat: null }, other: { name: 'Other', seat: 'paint', workspaceId: row.workspace } }
+        ? { [agent]: { name: null, seat: null }, other: { name: 'Other', seat: 'paint', workspaceId: workspace } }
         : {},
     agents: seated
       ? {
           other: {
             name: 'Painter',
-            workspaceId: seated === 'elsewhere' ? 'elsewhere' : row.workspace,
+            workspaceId: seated === 'elsewhere' ? 'elsewhere' : workspace,
             seat: 'paint',
             created: null,
             parent: null,
@@ -262,10 +262,10 @@ async function popUpOf(
   const shared = {
     react: { useState: (value: unknown) => [value, nothing], useEffect: nothing },
     'react/jsx-runtime': jsx,
-    './stopped.ts': { useProjectWorkspaces: () => new Set([row.workspace]) },
+    './stopped.ts': { useProjectWorkspaces: (id: string) => new Set([id]) },
     './parts.tsx': {
       ...{ Words: 'Words', softGround: nothing },
-      useScreen: () => ({ colors: {}, say: (key: string) => key, work, place: {} }),
+      useScreen: () => ({ colors: {}, say: (key: string) => key, work, workspaceId: workspace, place: {} }),
     },
     ...{ './model.ts': model, './reach.ts': reaches, './whose.ts': whose, '../../shared/answer.ts': shapes },
     './answering.tsx': {
@@ -1401,11 +1401,11 @@ test('a failed preset stops showing on the page and progress row when the stop o
   assert.ok(!ask(row.said).failed);
 });
 
-test('a deleted asker offers copy and only offers hand-over with a seated agent', async () => {
+test('an archived workspace leaves hand-over to seated agents in the open project only', async () => {
   for (const seated of [true, false, 'elsewhere'] as const) {
     const shown = await popUpOf(
       'WaitingView',
-      question(),
+      question({ workspace: 'archived' }),
       sentHere('gone', { kind: 'answer', choice: 'A', words: 'Two coats' }),
       '',
       undefined,
