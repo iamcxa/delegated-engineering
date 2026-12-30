@@ -1,8 +1,8 @@
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { ScreenProvider } from './parts.tsx';
-import { whenOf, clock, daysBetween } from './model.ts';
+import { clock, daysBetween } from './model.ts';
 import { useLive } from './live.ts';
-import { useHint } from './hints.tsx';
+import { Moment } from './pulse.tsx';
 import type { Entry } from './entries.tsx';
 import { useState } from 'react';
 import { View } from 'react-native';
@@ -143,24 +143,9 @@ export function TimelinePart(of: Of) {
   );
 }
 const marks = { question: 'CircleHelp', output: 'Package', talk: 'MessageSquareText', move: 'Circle' } as const;
-function Time({ at }: { at: string }) {
-  const { work, say } = useScreen();
-  const { ref, onHoverIn, onHoverOut } = useHint({ word: clock(at), side: 'left' });
-  return (
-    <View
-      ref={ref}
-      {...{ onMouseEnter: onHoverIn, onMouseLeave: onHoverOut }}
-      style={{ position: 'absolute', top: 8, right: 0, pointerEvents: 'auto' }}
-    >
-      <Words as="small" tone="muted">
-        {whenOf(at, work.at, say)}
-      </Words>
-    </View>
-  );
-}
 function Rail({ rows }: { rows: Entry[] }) {
   const screen = useScreen();
-  const { colors, wide } = screen;
+  const { colors } = screen;
   const live = useLive();
   const current = rows.find(e => e.step && live(e.step));
   return (
@@ -170,7 +155,7 @@ function Rail({ rows }: { rows: Entry[] }) {
         return (
           <View
             key={item && typeof item === 'object' && 'key' in item ? item.key : entry.at}
-            style={{ paddingLeft: 22, paddingRight: wide ? 86 : 62 }}
+            style={{ paddingLeft: 22 }}
           >
             {i > 0 && (
               <View
@@ -206,7 +191,9 @@ function Rail({ rows }: { rows: Entry[] }) {
               />
             </View>
             {item}
-            <Time at={entry.at} />
+            <View style={{ position: 'absolute', top: 8, right: 0 }}>
+              <Moment at={entry.at} />
+            </View>
           </View>
         );
       })}

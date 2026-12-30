@@ -76,7 +76,34 @@ export function Name({ quiet, lines, children }: { quiet?: boolean; lines?: numb
   );
 }
 
-const endStyle = (reason: ReactNode): ViewStyle => ({ alignSelf: reason ? 'flex-start' : 'center' });
+function endBelow({
+  timeline,
+  drawer,
+  popped,
+  wide,
+  phone,
+}: {
+  timeline?: boolean;
+  drawer?: number;
+  popped?: boolean;
+  wide: boolean;
+  phone: boolean;
+}) {
+  return !(timeline || drawer !== undefined || popped || wide || phone);
+}
+function timelineStyle(wide: boolean) {
+  return { minHeight: 54, paddingRight: wide ? 92 : 76 };
+}
+function End({ reason, children }: { reason: ReactNode; children: ReactNode }) {
+  const { timeline } = useScreen();
+  return (
+    <View
+      style={timeline ? { position: 'absolute', right: 8, top: 31 } : { alignSelf: reason ? 'flex-start' : 'center' }}
+    >
+      {children}
+    </View>
+  );
+}
 
 // The one row of every list: the number, the name of the thing itself, a small line with its state, who and when, and at
 // the right end one thing to do. A press opens the pop-up, or does what `onPress` says.
@@ -133,13 +160,13 @@ export function Row({
   lit?: ViewStyle | false;
   testID?: string;
 }) {
-  const { open, phone, popped, wide, shut } = useScreen();
+  const { open, phone, popped, wide, shut, timeline } = useScreen();
   const left = useLeft();
   const see = useSight(left !== null && left === (pop ? keyOf(pop) : mark));
   const press = onPress ?? (pop && (() => open(pop)));
   const end = act || (press && !beside && <Goes does={does} to={to} />);
   // Words at the end take the room of the title in a narrow pane, so they stand under it there.
-  const below = drawer === undefined && !popped && !wide && !phone && !!(act || does);
+  const below = endBelow({ timeline, drawer, popped, wide, phone }) && Boolean(act ?? does);
   const body = (
     <>
       {lead ?? (id !== undefined && <Numeral id={id} tone={tone} broad={broad} />)}
@@ -151,7 +178,7 @@ export function Row({
         <Lines drawer={drawer} bits={bits} sign={sign} under={under} full={!!reason} />
         {below && <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>{end}</View>}
       </View>
-      {!below && end && <View style={endStyle(reason)}>{end}</View>}
+      {!below && end && <End reason={reason}>{end}</End>}
     </>
   );
   return (
@@ -159,13 +186,24 @@ export function Row({
       <Ground
         testID={testID}
         press={press}
-        style={[rowStyle, drawerStyle(drawer, phone), lit, !!beside && { flex: 1, minWidth: 0, marginRight: 0 }]}
+        style={[
+          rowStyle,
+          timeline && timelineStyle(wide),
+          drawerStyle(drawer, phone),
+          lit,
+          !!beside && { flex: 1, minWidth: 0, marginRight: 0 },
+        ]}
       >
         {body}
       </Ground>
-      {beside}
+      <Beside>{beside}</Beside>
     </View>
   );
+}
+function Beside({ children }: { children: ReactNode }) {
+  const { timeline } = useScreen();
+  if (!children || !timeline) return children;
+  return <View style={{ position: 'absolute', top: 23, right: -6 }}>{children}</View>;
 }
 const drawerStyle = (drawer: number | undefined, phone: boolean) =>
   drawer !== undefined && { paddingVertical: 4, minHeight: phone ? 52 : 47 };

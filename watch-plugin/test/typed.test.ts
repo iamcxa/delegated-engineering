@@ -1131,6 +1131,7 @@ test('a stuck piece keeps its reason, one ask box and one copy of the failed sen
   };
   const { WorkView } = (await compiled('work-view.tsx', {
     ...shared,
+    './progress.tsx': { lineNames: { doing: 'barMoving' } },
     './work-box.tsx': workBox,
     './stands.tsx': await compiled('stands.tsx', shared),
     './frame.tsx': {

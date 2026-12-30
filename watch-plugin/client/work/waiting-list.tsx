@@ -2,7 +2,6 @@ import type { Rest } from '../../shared/resting.ts';
 import { stopsOf } from './halts.ts';
 import { RestCount, RestLine } from './later.tsx';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { View } from 'react-native';
 import { boxOf, type Given } from '../../shared/answer.ts';
 import type { Question, Step } from '../../shared/work.ts';
 import { IconSign } from './acts.tsx';
@@ -12,7 +11,7 @@ import { Card } from './card.tsx';
 import { AnswerRow, useWays } from './counting.tsx';
 import { Folds, foldTime } from './drain.tsx';
 import { PopView } from './frame.tsx';
-import { ago, calledOf, dayTime, recordIn } from './model.ts';
+import { ago, calledOf, dayTime, recordIn, stepAt, pieceTitle } from './model.ts';
 import { useScreen } from './parts.tsx';
 import { isAnswered, isBack, isHis, isListed, isNoted, standingOf, type Noted, type Reach } from './reach.ts';
 import { Empty, QuestionRow, type Bit } from './rows.tsx';
@@ -328,7 +327,8 @@ function useWaitingBits(
       !over && time,
       ...(returned ? states : []),
     ];
-  const piece = question.ticket && [question.ticket, question.ticket_title].filter(Boolean).join(' ');
+  const parent = question.ticket && stepAt(work, question.board, question.ticket);
+  const piece = parent ? pieceTitle(parent.at.row) : question.ticket_title;
   return [piece, place.kind === 'all' && question.by && asker, ...states, !over && say('waited', { time })];
 }
 export function WaitingRow({ question, lead, drawer }: { question: Question; lead?: boolean; drawer?: number }) {
@@ -376,24 +376,16 @@ export function WaitingRow({ question, lead, drawer }: { question: Question; lea
 
 // What waits for him in one piece of work or step, on a ground of its own.
 export function AskBlock({ questions }: { questions: Question[] }) {
-  const { colors, say } = useScreen();
+  const { say } = useScreen();
   const reach = useReach();
   if (!questions.length) return null;
   const lead = questions.find(row => standingOf(row, reach(row)) === 'open');
   return (
-    <View
-      testID="work-ask"
-      role="region"
-      accessibilityLabel={say('waiting')}
-      style={{
-        ...{ backgroundColor: colors.surface1, borderRadius: 12, marginHorizontal: -8, marginTop: 12 },
-        ...{ paddingHorizontal: 16, paddingVertical: 4 },
-      }}
-    >
+    <Section testID="work-ask" name={say('waiting')} count={questions.length}>
       {questions.map(question => (
-        <WaitingRow key={question.key} question={question} lead={question === lead} />
+        <WaitingRow key={question.key} question={question} lead={question === lead} drawer={questions.length} />
       ))}
-    </View>
+    </Section>
   );
 }
 
@@ -469,13 +461,15 @@ export function WaitingCard({ height = 900 }: { height?: number } = {}) {
   const arrivals = waits.map(row => arrivalOf(row, reach(row).rest));
   const arrived = useNew(arrivals);
   const fresh = new Set(waits.filter((_, i) => arrived.includes(arrivals[i])).map(q => q.key));
-  const later = resting.filter(({ question }) => belongsTo(place)(question));
+  const here = belongsTo(place);
+  const later = resting.filter(({ question }) => here(question));
   const empty = say(incomplete ? 'waitingUnknown' : place.kind === 'mine' ? 'waitingNone' : 'waitingEmpty');
   const rows = useFolding(waits);
   return (
     <Card
       count={count}
-      fresh={!!fresh.size}
+      fresh={fresh.size}
+      arrival={agents.length + rows.findIndex(({ question }) => fresh.has(question.key))}
       height={height}
       empty={empty}
       later={shut => later.length > 0 && <RestLine rows={later} shut={shut} />}
@@ -492,6 +486,20 @@ export function WaitingCard({ height = 900 }: { height?: number } = {}) {
         ...went.map(row => <StoppedRow key={row.id} row={row} on />),
       ]}
     </Card>
+  );
+}
+
+export function LaterView() {
+  const { place, say } = useScreen();
+  const here = belongsTo(place);
+  const rows = useRound().resting.filter(({ question }) => here(question));
+  return (
+    <PopView title={say('putOffList')} bits={[]}>
+      {rows.map(({ question }) => (
+        <WaitingRow key={question.key} question={question} />
+      ))}
+      {!rows.length && <Empty text={say('asksNone')} />}
+    </PopView>
   );
 }
 

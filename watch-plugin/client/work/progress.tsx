@@ -7,7 +7,7 @@ import { nameOfNeed } from '../../shared/need.ts';
 import { pieceThing } from '../../shared/away.ts';
 import { AwayCount } from './away.tsx';
 import { useTaking } from './taking.tsx';
-import { nameOf } from './model.ts';
+import { nameOf, pieceNumber } from './model.ts';
 import { AskMe, NeedCount } from './need.tsx';
 import { useNeedIn, useNeeding } from './needing.tsx';
 import { Arrow, Press, Words, useScreen, type Pop } from './parts.tsx';
@@ -33,8 +33,7 @@ export function PieceRow({ piece, active, bet }: { piece: Piece; active?: boolea
   const { unit, state } = piece;
   const news = useNews(unit.row.board, unit.id);
   const missed = useWorkAsk(unit.row).failed && { text: say('missedRow'), tone: 'danger' as const };
-  const whole = unit.kind === 'purpose';
-  const id = whole ? say('whole') : unit.row.id;
+  const id = pieceNumber(unit.row) ?? say('whole');
   const pop = pieceAsPop(piece);
   const inNeed = useNeedIn()(piece);
   const { held, mayTell } = useNeeding();
@@ -72,7 +71,7 @@ function QuietPiece({ piece, missed }: { piece: Piece; missed: Bit }) {
   return (
     <Row
       testID={`work-unit-${unit.id}`}
-      id={unit.kind === 'purpose' ? say('whole') : unit.row.id}
+      id={pieceNumber(unit.row) ?? say('whole')}
       tone="muted"
       title={nameOf(unit.row)}
       bits={[ask.status || missed || news, stands.state, stands.who]}
@@ -108,7 +107,7 @@ function Moving({ piece, extra }: { piece: Piece; extra: Bit[] }) {
       >
         <View style={{ width: 52 }}>
           <Words as="note" tone="muted" bold>
-            {unit.kind === 'purpose' ? say('whole') : unit.row.id}
+            {pieceNumber(unit.row) ?? say('whole')}
           </Words>
           {since && (
             <Words as="small" tone="muted">
@@ -136,7 +135,7 @@ function Moving({ piece, extra }: { piece: Piece; extra: Bit[] }) {
     </>
   );
 }
-const names: Record<Line, Word> = {
+export const lineNames: Record<Line, Word> = {
   doing: 'barMoving',
   next: 'lineNext',
   waiting: 'barWaits',
@@ -175,9 +174,13 @@ function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<strin
   const { say, phone, colors } = useScreen();
   const [open, set] = useState(false);
   const goal = useGoal();
+  const stands = usePieceStands();
   const first = rows[0]?.unit;
   if (!first) return null;
-  const preview = (first.kind === 'lone' ? `${first.row.id} ` : '') + nameOf(first.row);
+  const reason = line === 'waiting' && stands(rows[0]).state;
+  const preview = [pieceNumber(first.row), nameOf(first.row), typeof reason === 'object' ? reason?.text : reason]
+    .filter(Boolean)
+    .join(' ');
   return (
     <View style={{ borderTopWidth: 1, borderColor: colors.border }}>
       <Press
@@ -188,7 +191,7 @@ function Fold({ line, rows, bets }: { line: Line; rows: Piece[]; bets: Set<strin
         style={{ flexDirection: 'row', alignItems: 'center', minHeight: phone ? 48 : 36, gap: 8 }}
       >
         <Words as="note" bold>
-          {say(names[line])}
+          {say(lineNames[line])}
         </Words>
         <Words as="note" tone="muted">
           {say('pieceCount', { count: rows.length })}
@@ -232,13 +235,19 @@ function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
         <Words bold style={{ fontSize: 17, lineHeight: 24 }}>
           {agent ?? say('progress')}
         </Words>
-        <Small
-          as="note"
-          bits={[
-            `${say('barMoving')} ${say('pieceCount', { count: active.length })}`,
-            !!stuck && say('lineStuck', { count: stuck }),
-          ]}
-        />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+          <Words as="note" bold>
+            {say('barMoving')}
+          </Words>
+          <Words as="note" tone="muted">
+            {say('pieceCount', { count: active.length })}
+          </Words>
+          {!!stuck && (
+            <Words as="note" tone="danger">
+              {say('lineStuck', { count: stuck })}
+            </Words>
+          )}
+        </View>
       </View>
       {!active.length && <Empty text={say(pieces.length ? 'noneDoing' : 'emptyWork')} />}
       {active.map((piece, i) => {

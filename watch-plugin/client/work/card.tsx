@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { ScrollView, Pressable, View, type ViewStyle } from 'react-native';
 import { CallingFrame, CallingCount } from './calling.tsx';
 import { useCalm } from './calm.ts';
-import { ScreenProvider, Words, his, isDark, useScreen } from './parts.tsx';
+import { ScreenProvider, Press, Words, his, isDark, useScreen } from './parts.tsx';
 
 export type Rest = 'shut' | 'open' | 'full';
 export function restAfter(rest: Rest, more: boolean, direction: number): Rest {
@@ -118,13 +118,15 @@ function drawerStyle(
 export function Card({
   count,
   fresh,
+  arrival,
   children,
   later,
   empty,
   height,
 }: {
   count: number;
-  fresh: boolean;
+  fresh: number;
+  arrival: number;
   children: ReactNode[];
   later: (shut: boolean) => ReactNode;
   empty: string;
@@ -136,6 +138,12 @@ export function Card({
   const [content, measure] = useState(0);
   const { limit, rest, turn, side, surface } = drawerStyle(screen, choice, set, content, height);
   const any = children.length > 0;
+  const scroll = useRef<ScrollView>(null);
+  const [offset, move] = useState(0);
+  const [row, locate] = useState({ y: 0, height: 0 });
+  const [visible, resize] = useState(0);
+  const hidden = row.y < offset || row.y + row.height > offset + visible;
+  const reveal = () => scroll.current?.scrollTo({ y: row.y, animated: false });
   const shut = any && rest === 'shut';
   return (
     <View
@@ -161,7 +169,7 @@ export function Card({
       >
         {any && <Handle count={count} rest={rest} turn={turn} />}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: phone ? 44 : 30 }}>
-          {any && <Title count={count} fresh={fresh} shut={shut} />}
+          <Title count={count} fresh={fresh > 0} shut={!any || shut} />
           <View style={{ flex: 1 }}>
             {shut ? (
               <ScreenProvider value={{ ...screen, shut: true }}>{children[0]}</ScreenProvider>
@@ -173,17 +181,40 @@ export function Card({
               )
             )}
           </View>
+          {fresh > 0 && !shut && hidden && (
+            <Press
+              testID="work-fresh"
+              onPress={reveal}
+              hover={colors.surface2}
+              style={{ minHeight: phone ? 44 : 32, justifyContent: 'center' }}
+            >
+              <Words as="note" tone="his">
+                {say('freshWait', { count: fresh })}
+              </Words>
+            </Press>
+          )}
           {later(shut)}
         </View>
         {any && !shut && (
           <ScrollView
             testID="work-drawer-scroll"
+            ref={scroll}
+            scrollEventThrottle={80}
+            onScroll={e => move(e.nativeEvent.contentOffset.y)}
+            onLayout={e => resize(e.nativeEvent.layout.height)}
             tabIndex={0}
             style={{ flexGrow: 0, flexShrink: 1, marginHorizontal: -8 }}
             contentContainerStyle={{ paddingHorizontal: 8 }}
             onContentSizeChange={(_, h) => measure(h)}
           >
-            {children}
+            {children.map((child, i) => (
+              <View
+                key={typeof child === 'object' && child && 'key' in child ? child.key : String(i)}
+                onLayout={fresh && i === arrival ? e => locate(e.nativeEvent.layout) : undefined}
+              >
+                {child}
+              </View>
+            ))}
           </ScrollView>
         )}
         {count > 0 && <CallingFrame />}
@@ -200,7 +231,7 @@ function Title({ count, fresh, shut }: { count: number; fresh: boolean; shut: bo
       <Words bold style={{ fontSize: shut ? 14 : 18, lineHeight: 26, ...motion }}>
         {say('waiting')}
       </Words>
-      {count > 0 && <CallingCount count={count} fresh={fresh} />}
+      <CallingCount count={count} fresh={fresh} />
     </View>
   );
 }

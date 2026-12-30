@@ -5,6 +5,7 @@ import { SeeMap } from './map.tsx';
 import { clock, daysBetween, finished, nameOf, placed, stageName, stepsOf } from './model.ts';
 import { Mark, Words, useScreen, type Pop } from './parts.tsx';
 import { Fact, Group, Row } from './rows.tsx';
+import { Section } from './section.tsx';
 import { Why } from './purpose.tsx';
 
 // Where a piece of work is, in a few words, with its pull request.
@@ -48,7 +49,8 @@ export function OutcomeView({ outcome }: { outcome: Outcome }) {
   const rows = placed(work.outcomes).map(row => row.outcome);
   const at = rows.findIndex(row => row.id === outcome.id);
   const why = outcome.why ?? bets.find(bet => bet.why)?.why;
-  const done = pieces.filter(piece => finished(piece.state)).length;
+  const all = new Map([...pieces, ...bets.flatMap(b => b.pieces)].map(p => [p.key, p]));
+  const done = [...all.values()].filter(piece => finished(piece.state)).length;
   const under = new Set(bets.flatMap(bet => bet.pieces.map(piece => piece.key)));
   const lines = (list: Piece[]): ReactNode => list.map(piece => <PieceLine key={piece.key} piece={piece} />);
   const direct = pieces.filter(piece => !under.has(piece.key));
@@ -57,22 +59,28 @@ export function OutcomeView({ outcome }: { outcome: Outcome }) {
     <PopView
       title={nameOf(outcome)}
       bits={[
-        say('piecesDone', { done, all: pieces.length }),
+        all.size > 0 && say('piecesDone', { done, all: all.size }),
         still ? `${still}${say('noReason')}` : moved && say('lastMove', { time: clock(moved) }),
       ]}
       foot={{ act: <SeeMap />, unit: 'unitOutcome', beside: besideOf(rows, at, outcomeAsPop) }}
     >
-      <Fact label={say('reached')}>{say('reachedUnknown')}</Fact>
+      <Section name={say('reached')}>
+        <Words>{say('reachedUnknown')}</Words>
+      </Section>
       {why && (
         <Fact label={say('whyTitle')}>
           <Why why={why} />
         </Fact>
       )}
-      {bets.map(bet => (
-        <Group key={bet.id} text={say('betNamed', { name: nameOf(bet) })}>
-          {bet.pieces.length ? lines(bet.pieces) : <Words tone="muted">{say('noPieces')}</Words>}
-        </Group>
-      ))}
+      {!!bets.length && (
+        <Section name={say('bet')} count={bets.length}>
+          {bets.map(bet => (
+            <Group key={bet.id} text={nameOf(bet)}>
+              {bet.pieces.length ? lines(bet.pieces) : <Words tone="muted">{say('noPieces')}</Words>}
+            </Group>
+          ))}
+        </Section>
+      )}
       {direct.length > 0 && <Group text={say('directPieces')}>{lines(direct)}</Group>}
     </PopView>
   );

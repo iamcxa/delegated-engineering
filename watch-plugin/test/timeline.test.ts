@@ -188,8 +188,8 @@ test('the timeline holds what was asked, made, talked over and done, the newest 
     'also what he answered and no record holds yet',
   );
   assert.deepEqual(rows, [
-    ...['output D1 step T01 sand', 'talk Why?', 'question Q1 step T01 sand', 'noted A1 step T01 sand', 'question Q2'],
-    ...['move paint step T01 sand first side done', 'move addedAs sand step T01 sand'],
+    ...['output D1 shed', 'talk Why?', 'question Q1 shed', 'noted A1 shed', 'question Q2 shed'],
+    ...['move workChanged first side done', 'move workAdded'],
   ]);
   assert.equal((await timelineOf(work, { place: all })).unread, false);
   assert.deepEqual(
@@ -220,7 +220,7 @@ test('on the page of a step stands what belongs to it alone, and nothing there s
   const lone = workOf({ tickets: [loneOf('T07', 'working', { line, title: 'gate' })], people });
   const page = { kind: 'work', unit: model.everyUnit(lone)[0] } as const;
   assert.deepEqual((await timelineOf(lone, { place: page }, { popped: true })).rows, ['own move', 'own move']);
-  assert.deepEqual((await timelineOf(lone, { place: page })).rows[0], 'move paint piece T07 gate first side done');
+  assert.deepEqual((await timelineOf(lone, { place: page })).rows[0], 'move workChanged first side done');
 });
 
 test('what no record holds yet and what belongs to one step is searched like the rest', async () => {
@@ -246,11 +246,11 @@ test('what no record holds yet and what belongs to one step is searched like the
   );
 });
 
-test('a stage may have any name', async () => {
+test('unknown status tokens do not leak through a translation', async () => {
   const odd = stepOf('working', { id: 'T01', title: 'sand', line: [{ ...line[0], stage: 'constructor' }] });
   const work = workOf({ purposes: [purposeOf('shed', [odd])], people });
   const { rows } = await timelineOf(work, { place: { kind: 'all', missing: false } }, { talks: { why: '', kept: [] } });
-  assert.deepEqual(rows, ['move addedAs constructor step T01 sand']);
+  assert.deepEqual(rows, ['move workAdded']);
 });
 
 test('the age of the last good read matters only after failure, never on pause, return or recovery', async t => {

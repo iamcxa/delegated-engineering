@@ -36,6 +36,14 @@ export function useShow() {
   return at === 'question' ? turnTo : open;
 }
 
+function toolPosition(inline: boolean, phone: boolean, wide: boolean, at?: Pop['kind']) {
+  if (!inline) return phone ? 'side' : 'bar';
+  return wide && at !== 'question' ? 'bar' : 'below';
+}
+function titleSize(quiet: boolean, long: boolean) {
+  if (!quiet) return { fontSize: 18, lineHeight: 26 };
+  return long ? { fontSize: 16, lineHeight: 24 } : { fontSize: 19, lineHeight: 27 };
+}
 // Every pop-up in one order: its title and a small line, what it holds, which alone moves, and at the foot what he can
 // do, if anything. `above`: over the actions of the foot. `end`: it opens on its newest part, at the end.
 export function PopView({
@@ -64,7 +72,9 @@ export function PopView({
   start?: number;
   children?: ReactNode;
 }) {
-  const { colors, phone } = useScreen();
+  const { colors, phone, width, wide } = useScreen();
+  const inline = width !== undefined;
+  const side = wide ? 24 : 14;
   const scroll = useRef<Scroll>(null);
   const top = useRef<View>(null);
   const { scrolled, stood, at } = useContext(FrameContext);
@@ -91,18 +101,14 @@ export function PopView({
     // The one before it stays in sight.
     scroll.current?.scrollTo({ y: Math.max(0, start - 64), animated: false });
   }, [start]);
-  const long = title.length > 60;
-  const size = quiet
-    ? long
-      ? { fontSize: 16, lineHeight: 24 }
-      : { fontSize: 19, lineHeight: 27 }
-    : { fontSize: 18, lineHeight: 26 };
+  const toolsAt = toolPosition(inline, phone, wide, at);
+  const size = titleSize(!!quiet, title.length > 60);
   const head = (
     <View
       style={
         quiet
           ? { paddingTop: 14, zIndex: 1 }
-          : { flexShrink: 0, paddingHorizontal: 24, paddingTop: 12, paddingBottom: 8, gap: 4, zIndex: 1 }
+          : { flexShrink: 0, paddingHorizontal: side, paddingTop: 12, paddingBottom: 8, gap: 4, zIndex: 1 }
       }
     >
       {/* On a phone a menu opens from here over what follows. */}
@@ -112,8 +118,9 @@ export function PopView({
             {at === 'question' ? withAddresses(title) : title}
           </Words>
         </View>
-        {phone && tools && <View style={{ marginVertical: -8, marginRight: -6 }}>{tools}</View>}
+        {toolsAt === 'side' && tools && <View style={{ marginVertical: -8, marginRight: -6 }}>{tools}</View>}
       </View>
+      {toolsAt === 'below' && tools && <View style={{ alignSelf: 'flex-end', maxWidth: '100%' }}>{tools}</View>}
       {under}
       {quiet ?? <Small as="note" bits={bits ?? []} />}
     </View>
@@ -130,7 +137,7 @@ export function PopView({
               testID="work-pop-foot"
               style={{
                 flexShrink: 0,
-                paddingHorizontal: 24,
+                paddingHorizontal: side,
                 paddingTop: 10,
                 paddingBottom: 12,
                 borderTopWidth: 1,
@@ -154,13 +161,13 @@ export function PopView({
           onContentSizeChange={() => end && !y && scroll.current?.scrollToEnd({ animated: false })}
           keyboardShouldPersistTaps="handled"
           style={{ flexGrow: 1, flexShrink: 1 }}
-          contentContainerStyle={{ paddingHorizontal: 24, paddingTop: quiet ? 0 : 4, paddingBottom: 12 }}
+          contentContainerStyle={{ paddingHorizontal: side, paddingTop: quiet ? 0 : 4, paddingBottom: 12 }}
         >
           {quiet && head}
           {children}
         </ScrollView>
       </Sight>
-      {!phone && tools && <View style={inBar}>{tools}</View>}
+      {toolsAt === 'bar' && tools && <View style={inline ? { ...inBar, top: -42 } : inBar}>{tools}</View>}
     </>
   );
 }

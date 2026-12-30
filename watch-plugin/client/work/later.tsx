@@ -30,7 +30,7 @@ export function RestLine({ rows, shut }: { rows: Later[]; shut?: boolean }) {
     <Press
       testID="work-later-line"
       label={label}
-      onPress={() => open({ kind: 'asks' })}
+      onPress={() => open({ kind: 'later' })}
       hover={colors.surface2}
       style={{
         flexDirection: 'row',

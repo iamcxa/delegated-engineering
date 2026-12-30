@@ -25,7 +25,7 @@ export type Pop =
   | { kind: 'talk'; talk: Said; write?: boolean }
   // A file that cannot be opened, and why.
   | { kind: 'file'; id: string; name: string; about: FileOf; place: FilePlace }
-  | { kind: 'practices' | 'asks' | 'away' | 'map' | 'off' };
+  | { kind: 'practices' | 'later' | 'asks' | 'away' | 'map' | 'off' };
 // Where a file belongs, and its number as an output.
 export type FileOf = { board: string; ticket: string | null; at: string; id?: string; by?: string | null };
 export type FilePlace = Pick<Deliverable, 'path' | 'url' | 'open' | 'gone' | 'too_big'>;

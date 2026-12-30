@@ -1,3 +1,4 @@
+import { useLive } from './live.ts';
 import { useNews } from './following.tsx';
 import { View } from 'react-native';
 import type { Purpose, Step } from '../../shared/work.ts';
@@ -22,19 +23,20 @@ export function Why({ why }: { why: NonNullable<Purpose['why']> }) {
 }
 
 export const stepAsPop = (board: string, { id }: Step) => ({ kind: 'step', board, id }) as const;
-export function StepRow({ board, step }: { board: string; step: Step }) {
+export function StepRow({ board, step, number }: { board: string; step: Step; number?: number }) {
   const { restIn, halted, isDropped, isTold, notedIn } = useAsked();
   const state = useShownState(halted)(board, step);
+  const live = useLive();
   const resting = state === 'waiting' && !!restIn([step]);
   const settled = state === 'waiting' && (resting || isTold(step) || isDropped(step) || !!notedIn([step]));
   return (
     <Row
       testID={`work-step-${step.id}`}
-      id={step.id}
+      id={number ? String(number) : step.id}
       tone={state === 'needs' || (state === 'waiting' && !settled) ? 'his' : 'muted'}
       title={nameOf(step)}
       bits={[useNews(board, undefined, step.id), ...asBits(useStepStands()(board, step))]}
-      sign={resting ? signOf('resting') : !settled && signOf(state)}
+      sign={resting ? signOf('resting') : !settled && (state !== 'working' || live(step)) && signOf(state)}
       pop={stepAsPop(board, step)}
     />
   );

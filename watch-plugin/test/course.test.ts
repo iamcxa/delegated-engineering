@@ -84,6 +84,7 @@ test('the course says of each step who has it, and moves only while an agent is 
         }),
       },
       './looks.ts': { useSince: () => [] },
+      './live.ts': { useLive: () => () => true },
     })) as { useWay: (board: string, id: string, steps: Step[]) => Way };
     const { rows, there } = useWay('shed', 'shed', of);
     return [rows.map(({ look }) => look).join(' '), there];
@@ -93,8 +94,12 @@ test('the course says of each step who has it, and moves only while an agent is 
   assert.deepEqual(await wayOf(waits, { later: true }), ['rest', false]);
   assert.deepEqual(await wayOf(waits, { told: true }), ['rest', false]);
   assert.deepEqual(await wayOf(waits, { noted: 'going' }), ['rest', false]);
-  assert.deepEqual(await wayOf(waits, { noted: 'asking' }), ['moving', false], 'he asked back');
-  assert.deepEqual(await wayOf(steps.slice(2, 3), { old: at(1) }), ['rest', false], 'nobody knows any more');
+  assert.deepEqual(
+    await wayOf(waits, { noted: 'asking' }),
+    ['rest', false],
+    'asking back alone does not prove anyone is running',
+  );
+  assert.deepEqual(await wayOf(steps.slice(2, 3), { old: at(1) }), ['idle', false], 'nobody knows any more');
   assert.deepEqual(await wayOf(steps.slice(2, 3), { halted: new Map([[steps[2], true]]) }), ['stuck', false]);
   assert.deepEqual(await wayOf(steps.slice(0, 2)), ['done', true]);
   const needs = { needs: { what: 'pick a red', since: at(0) } };
@@ -113,6 +118,7 @@ test('a step that needs him has his sign on its row and on its page, whatever it
   const sharedBy = async (...told: Step[]) => ({
     ...{ react, 'react/jsx-runtime': jsx, 'react-native': native, './model.ts': model },
     './work-box.tsx': { useWorkBox: () => ({}) },
+    './live.ts': { useLive: () => () => false },
     './following.tsx': { useNews: nothing },
     './needing.tsx': await needing(...told),
     './parts.tsx': { useScreen: () => ({ say: (word: string) => word, work: workOf(), open: nothing }) },
@@ -126,7 +132,7 @@ test('a step that needs him has his sign on its row and on its page, whatever it
       }),
     },
     './stands.tsx': {
-      ...{ asBits: () => [], useStepStands: () => nothing },
+      ...{ asBits: () => [], useStepStands: () => () => ({ more: [] }) },
       signOf: (state: string) => signs.push(state),
     },
     './frame.tsx': { besideOf: nothing },
@@ -151,6 +157,7 @@ test('a step row shows the reminder clock only while the step is waiting', async
   const { StepRow } = (await compiled('purpose.tsx', {
     'react/jsx-runtime': jsx,
     './model.ts': model,
+    './live.ts': { useLive: () => () => true },
     './needing.tsx': await needing(),
     './following.tsx': { useNews: () => undefined },
     './waiting-list.tsx': { useAsked: () => ({ restIn: () => ({ until: 5000 }) }) },

@@ -4,7 +4,7 @@ import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { IconButton, IconSign } from './acts.tsx';
 import { useConversation } from './who.tsx';
-import { ago, calledOf, nameOf } from './model.ts';
+import { ago, calledOf, nameOf, pieceNumber } from './model.ts';
 import { Words, useScreen } from './parts.tsx';
 import { usePieceAsk, usePresetHold } from './piece-ask.tsx';
 import { usePieces } from './pieces.ts';
@@ -68,11 +68,11 @@ export function StoppedRow({ row, lead, on }: { row: Halt; lead?: boolean; on?: 
   const name = useStoppedName()(row);
   const go = on ? undefined : press;
   const { unit } = row;
-  const whole = unit?.kind === 'purpose';
+  const number = unit && (pieceNumber(unit.row) ?? say('whole'));
   return (
     <Row
       testID={`work-stopped-${row.id}`}
-      id={whole ? say('whole') : unit?.row.id}
+      id={number}
       title={unit ? nameOf(unit.row) : name}
       quiet={on}
       under={[!on && here]}
@@ -119,7 +119,7 @@ export function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
   return (
     <Row
       testID={`work-stuck-${piece.unit.id}`}
-      id={kind === 'lone' ? row.id : say('whole')}
+      id={pieceNumber(row) ?? say('whole')}
       title={title}
       reason={(!program || reason !== title) && <Reason icon={icon} text={reason} />}
       bits={[

@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
-import { View } from 'react-native';
+import { Pressable, View } from 'react-native';
 import { Modal } from '@getpaseo/plugin/client/ui';
 import { useState } from 'react';
 import type { Prior } from '../../shared/answer.ts';
@@ -27,11 +27,12 @@ import { TakingCarrier, useIsTaken, useTaking } from './taking.tsx';
 import { AwayView } from './away.tsx';
 import { TalkView } from './talk.tsx';
 
-import { AsksView, RoundCarrier, useRound } from './waiting-list.tsx';
+import { AsksView, LaterView, RoundCarrier, useRound } from './waiting-list.tsx';
 import { WaitingView } from './waiting.tsx';
 import { asItIs, turnIn } from './whose.ts';
 import type { Word } from './words.ts';
 import { WorkConversation } from './work-conversation.tsx';
+import { pieceNumber } from './model.ts';
 import { WorkView } from './work-view.tsx';
 
 // The records as they are now, for what a pop-up names.
@@ -53,7 +54,7 @@ function useFound() {
 }
 
 // `id`: the number he knows it by, when it has one.
-type Names = { head: string; name: string; id?: string; list?: boolean };
+type Names = { work?: boolean; head: string; name: string; id?: string; list?: boolean };
 const cut = (text: string, length: number) => (text.length > length ? `${text.slice(0, length)}…` : text);
 const brief = ({ id, name }: Names, length: number) => id ?? cut(name, length);
 // What a pop-up says it is, in the line over it; and its name, for the ways to it from another one. Nothing when the
@@ -68,10 +69,14 @@ export function useNames() {
     const { row } = found.question(question);
     return { ...numbered('lineQuestion', row.id), name: askedName(row) };
   };
-  const stepNames = ({ step, at }: Found): Names => ({
-    ...numbered(at.whole ? 'step' : 'piece', step.id),
-    name: nameOf(step),
-  });
+  const stepNames = ({ step, at }: Found): Names => {
+    if (!('steps' in at.row)) return { ...numbered('piece', step.id), name: nameOf(step) };
+    return {
+      head: say('stepNumber', { n: at.row.steps.indexOf(step) + 1, all: at.row.steps.length }),
+      name: nameOf(step),
+      id: step.id,
+    };
+  };
   const outcomeNames = ({ number, outcome }: NonNullable<ReturnType<typeof found.outcome>>): Names => ({
     head: say('outcomeOf', { number, all: work.outcomes.length }),
     name: nameOf(outcome),
@@ -87,9 +92,8 @@ export function useNames() {
       case 'work': {
         const unit = found.unit(pop.id);
         if (!unit) return undefined;
-        // A piece of work without steps has a number he knows it by; one with steps has none.
-        const id = unit.kind === 'lone' ? unit.row.id : undefined;
-        return { ...numbered('piece', id ?? say('whole')), id, name: nameOf(unit.row) };
+        const id = pieceNumber(unit.row);
+        return { ...numbered('piece', id ?? say('whole')), id, name: nameOf(unit.row), work: true };
       }
       case 'outcome': {
         const entry = found.outcome(pop.id);
@@ -113,6 +117,7 @@ export function useNames() {
   };
 }
 const plain = {
+  later: 'putOffList',
   practices: 'tabPractices',
   away: 'awayList',
   map: 'map',
@@ -182,6 +187,7 @@ function Shown({ pop }: { pop: Pop }) {
 }
 const lists = {
   asks: AsksView,
+  later: LaterView,
   practices: PracticesList,
   away: AwayView,
   map: MapView,
@@ -199,7 +205,7 @@ function useCarried() {
   const taking = useTaking();
   const round = useRound();
   return (inner: ReactNode) => (
-    <ScreenProvider value={{ ...screen, wide: true, popped: true }}>
+    <ScreenProvider value={{ ...screen, wide: screen.width === undefined || screen.wide, popped: true }}>
       <AnsweringCarrier value={answering}>
         <FollowingCarrier value={following}>
           <TakingCarrier value={taking}>
@@ -218,7 +224,10 @@ function useCarried() {
 // A list has no name of its own.
 function useBackWord() {
   const { say } = useScreen();
-  return (to?: Names) => (to && !to.list ? say('backTo', { name: brief(to, 10) }) : say('backToList'));
+  return (to?: Names) =>
+    to && !to.list
+      ? say('backTo', { name: to.work && to.id ? `${say('piece')} ${to.id}` : brief(to, 10) })
+      : say('backToList');
 }
 
 // The pages that stepped aside, over the page of the pane: the way back to them, and away with them.
@@ -292,7 +301,7 @@ export function PopUp({
   keep: (name: string, value: unknown) => void;
   scrolled: RefObject<number>;
 }) {
-  const { open } = useScreen();
+  const { open, width } = useScreen();
   const carried = useCarried();
   const namesOf = useNames();
   const entry = stack.at(-1);
@@ -316,21 +325,140 @@ export function PopUp({
   };
   // A way back that Paseo gives to every pop-up at once takes away the picture over this one, and this one stays.
   const shut = () => (typeof entry.kept[large] === 'number' ? keep(large, null) : open(null));
+  const body = (
+    <>
+      {carried(
+        <KeptProvider value={{ kept: entry.kept, keep }}>
+          <FrameProvider value={{ turnTo, goOn, on: before?.pop.kind, at: pop.kind, stood, scrolled, brief: briefly }}>
+            <HintSurface free style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
+              <Shown key={keyOf(pop)} pop={pop} />
+            </HintSurface>
+          </FrameProvider>
+        </KeptProvider>,
+      )}
+    </>
+  );
+  if (width !== undefined)
+    return (
+      <Sheet key={entry.id} title={names.head} back={arrow} close={shut}>
+        {body}
+      </Sheet>
+    );
   return (
     <Modal title={names.head} icon={arrow} open onOpenChange={next => next || shut()}>
       <Modal.Content key={entry.id} scrollable={false} contentContainerStyle={flush}>
-        {carried(
-          <KeptProvider value={{ kept: entry.kept, keep }}>
-            <FrameProvider
-              value={{ turnTo, goOn, on: before?.pop.kind, at: pop.kind, stood, scrolled, brief: briefly }}
-            >
-              <HintSurface free style={{ flexGrow: 1, flexShrink: 1, minHeight: 0 }}>
-                <Shown key={keyOf(pop)} pop={pop} />
-              </HintSurface>
-            </FrameProvider>
-          </KeptProvider>,
-        )}
+        {body}
       </Modal.Content>
     </Modal>
+  );
+}
+function sheetKeys(e: React.KeyboardEvent<HTMLElement>, close: () => void) {
+  if (e.key === 'Escape') {
+    e.stopPropagation();
+    e.preventDefault();
+    close();
+    return;
+  }
+  if (e.key !== 'Tab') return;
+  const targets = Array.from(
+    e.currentTarget.querySelectorAll<HTMLElement>('[tabindex="0"],textarea,input,button'),
+  ).filter(el => el.offsetHeight && !el.hasAttribute('disabled'));
+  const first = targets[0],
+    last = targets.at(-1);
+  if (e.target === (e.shiftKey ? first : last)) {
+    e.preventDefault();
+    (e.shiftKey ? last : first)?.focus();
+  }
+}
+function Sheet({
+  title,
+  back,
+  children,
+  close,
+}: {
+  title: string;
+  back: ReactNode;
+  children: ReactNode;
+  close: () => void;
+}) {
+  const { colors, say, wide, phone } = useScreen();
+  const panel = useRef<View>(null);
+  useEffect(() => {
+    const before = globalThis.document?.activeElement;
+    const sheet = panel.current as unknown as HTMLElement | null;
+    if (!sheet?.contains?.(globalThis.document?.activeElement)) sheet?.focus?.({ preventScroll: true });
+    return () => {
+      if (typeof HTMLElement !== 'undefined' && before instanceof HTMLElement && before.isConnected)
+        before.focus({ preventScroll: true });
+    };
+  }, []);
+  return (
+    <View
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        zIndex: 20,
+        padding: phone ? 0 : wide ? 12 : 6,
+        justifyContent: 'flex-end',
+      }}
+    >
+      <Pressable
+        accessible={false}
+        tabIndex={-1}
+        onPress={close}
+        style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#0008' }}
+      />
+      <View
+        testID="work-sheet"
+        ref={panel}
+        tabIndex={-1}
+        role="dialog"
+        accessibilityLabel={title}
+        accessibilityViewIsModal
+        {...{ onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => sheetKeys(e, close) }}
+        style={{
+          maxHeight: '96%',
+          flexShrink: 1,
+          minHeight: 0,
+          backgroundColor: colors.surface0,
+          borderColor: colors.border,
+          borderWidth: 1,
+          borderRadius: 14,
+          outlineWidth: 0,
+          boxShadow: '0 8px 28px #0004',
+        }}
+      >
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 6,
+            paddingLeft: wide ? 24 : 12,
+            paddingRight: 8,
+            minHeight: 52,
+            borderBottomWidth: 1,
+            borderColor: colors.border,
+          }}
+        >
+          {back}
+          <Words bold lines={1} style={{ flex: 1 }}>
+            {title}
+          </Words>
+          <IconButton
+            testID="work-close"
+            act="close"
+            alone
+            look="small"
+            word={say('close')}
+            short={say('close')}
+            onPress={close}
+          />
+        </View>
+        {children}
+      </View>
+    </View>
   );
 }

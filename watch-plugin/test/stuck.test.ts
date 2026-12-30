@@ -225,7 +225,10 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
     },
     './acts.tsx': { IconButton: 'Button', IconSign: 'Sign' },
     './rows.tsx': { Row: 'Row', AllLine: 'More', Small: 'Small' },
-    './progress.tsx': { pieceAsPop: ({ unit }: { unit: { id: string } }) => ({ id: unit.id }) },
+    './progress.tsx': {
+      lineNames: { doing: 'barMoving' },
+      pieceAsPop: ({ unit }: { unit: { id: string } }) => ({ id: unit.id }),
+    },
   };
   const entry = { ...modules, './piece-ask.tsx': await compiled('piece-ask.tsx', modules) };
   const { StuckPiece, StoppedRow } = (await compiled('stuck.tsx', entry)) as typeof import('../client/work/stuck.tsx');

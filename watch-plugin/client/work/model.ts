@@ -7,6 +7,11 @@ export { ahead, isActive, isAt, isOver, signersOf } from '../../shared/signers.t
 
 type Named = { name: string | null; title: string };
 export const nameOf = (row: Named) => row.name ?? row.title;
+export const pieceNumber = (row: Purpose | Lone) =>
+  !('steps' in row) || /^T[0-9]+$/.test(row.id) ? row.id : undefined;
+export function pieceTitle(row: Purpose | Lone) {
+  return [pieceNumber(row), nameOf(row)].filter(Boolean).join(' ');
+}
 
 export const counted = (steps: Step[]) => {
   const kept = steps.filter(step => step.state !== 'skipped');
@@ -28,7 +33,7 @@ export function clock(value: string) {
 }
 export const timeOf = (value: string) => clock(value).split(' ')[1];
 export const sameDay = (a: string, b: string) => midnight(a) === midnight(b);
-export const day = (value: string) => value.slice(5).split('-').map(Number).join('/');
+export const day = (value: string) => value.slice(5, 10).split('-').map(Number).join('/');
 const minutesBetween = (from: string, to: string) =>
   Math.max(0, Math.floor((Date.parse(to) - Date.parse(from)) / 60_000));
 export const daysBetween = (from: string, to: string) => Math.floor(minutesBetween(from, to) / 1440);

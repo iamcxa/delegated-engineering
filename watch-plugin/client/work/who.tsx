@@ -101,9 +101,9 @@ function Absent({ by, gone }: { by: string | null; gone: string }) {
 
 // Every way to an agent uses the same test, including rows whose whole ground is normally a button.
 export function useConversation(by?: string | null) {
-  const { beside, popped, say } = useScreen();
+  const { beside, width, popped, say } = useScreen();
   const { openAgent } = useAnswering();
-  if (!popped && by && by === beside) return { here: say('chatBeside') };
+  if ((!popped || width !== undefined) && by && by === beside) return { here: say('chatBeside') };
   return { press: by && openAgent ? () => openAgent(by) : undefined };
 }
 
@@ -134,7 +134,7 @@ export function Who({ by, gone, as, style }: { by: string | null; gone: string; 
   const words = { before: kept(before), name, after: kept(after) };
   // Let the whole attribution yield space to the longer sentence, including in English.
   if (as === 'askedByName' && by === conversation)
-    return <Mild mark="agent" name={name} after={' · ' + say('thisChat')} />;
+    return <Mild mark="agent" name={name} after={` · ${say('thisChat')}`} />;
   if (here) return <Mild mark="agent" name={words.before + name + words.after} after={`\u00a0· ${here}`} />;
   if (!press) return <Mild mark="agent" {...words} style={style} />;
   const go = {

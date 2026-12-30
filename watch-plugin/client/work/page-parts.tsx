@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Step } from '../../shared/work.ts';
-import { lasted, nameOf, signersOf, stageName, stagesOf, type Unit } from './model.ts';
+import { clock, lasted, nameOf, signersOf, stageName, stagesOf, type Unit } from './model.ts';
 import { Words, useScreen } from './parts.tsx';
 import { Fact, Small, type Bit } from './rows.tsx';
 import { Section } from './section.tsx';
@@ -30,14 +30,30 @@ export function HolderOf({ unit }: { unit: Unit }) {
   return <Who by={one} as="workedOn" gone={say('moverGone')} style={style} />;
 }
 // How long it took, or takes until now; nothing for what has not begun.
-export function Took({ from, to, over }: { from?: string | null; to?: string | null; over: boolean }) {
+export function Took({
+  from,
+  to,
+  over,
+  since,
+}: {
+  since?: boolean;
+  from?: string | null;
+  to?: string | null;
+  over: boolean;
+}) {
   const { say, work } = useScreen();
   if (!from || (over && !to)) return null;
   const time = lasted(from, to ?? work.at, say);
   return (
     <Mild
       mark="clock"
-      after={over ? say('stageTook', { time }) : say('tookSoFar', { used: time })}
+      after={
+        since
+          ? say('startedOn', { date: clock(from).split(' ')[0] })
+          : over
+            ? say('stageTook', { time })
+            : say('tookSoFar', { used: time })
+      }
       style={{ flexShrink: 0 }}
     />
   );
@@ -46,12 +62,14 @@ export function Took({ from, to, over }: { from?: string | null; to?: string | n
 // How it stands, in one line, and under it what is known of that.
 export function NowPart({
   stands,
+  placement,
   sign,
   done,
   more = [],
   children,
 }: {
   stands: Stands;
+  placement?: string;
   sign: ReactNode;
   done: boolean;
   more?: Bit[];
@@ -67,8 +85,13 @@ export function NowPart({
         {mark && <View style={{ height: 23, justifyContent: 'center' }}>{mark}</View>}
         <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', columnGap: 8 }}>
           <Words as="title" tone={tone} bold>
-            {text}
+            {placement ?? text}
           </Words>
+          {placement && placement !== text && (
+            <Words as="note" tone={tone}>
+              {text}
+            </Words>
+          )}
           {when && (
             <Words tone="soft" style={{ lineHeight: 23 }}>
               {when}
@@ -91,20 +114,26 @@ export function useFlow() {
     const here = stages.indexOf(at);
     const line = here < 0 ? [at] : stages;
     if (line.length < 2) return say('flowAt', { at: stageName(at, chinese) });
-    const told = line.map((stage, index) => `${stageName(stage, chinese)}${index < here ? ' ✓' : ''}`);
-    return say('flowIs', { stages: told.join(' › '), at: stageName(at, chinese) });
+    const name = (stage: string) =>
+      chinese && (stage === 'build' || stage === 'verify')
+        ? say(stage === 'build' ? 'flowBuild' : 'flowVerify')
+        : stageName(stage, chinese);
+    return line.map((stage, index) => name(stage) + (index < here ? ' ✓' : '')).join(' › ');
   };
 }
 
 // Why it is done, and the outcome and the bet it stands under; nothing where none of that is recorded.
 export function WhyPart({
   row,
+  step,
 }: {
+  step?: Step;
   row: Parameters<typeof servedBy>[1] & { why: Parameters<typeof Why>[0]['why'] | null };
 }) {
   const { open, say, work } = useScreen();
-  const { outcome, bet } = servedBy(work, row);
-  if (!row.why && !outcome && !bet) return null;
+  const { outcome, bet } = servedBy(work, row, step?.card);
+  const flow = useFlow();
+  const stages = step && flow(step);
   return (
     <Section name={say('whyTitle')}>
       {row.why && <Why why={row.why} />}
@@ -113,7 +142,8 @@ export function WhyPart({
           <Way testID="work-serves" text={nameOf(outcome)} onPress={() => open({ kind: 'outcome', id: outcome.id })} />
         </Fact>
       )}
-      {bet && <Fact label={say('bet')}>{nameOf(bet)}</Fact>}
+      <Fact label={say('bet')}>{bet ? nameOf(bet) : say('noBetYet')}</Fact>
+      {typeof stages === 'string' && <Fact label={say('workflowLine')}>{stages}</Fact>}
     </Section>
   );
 }

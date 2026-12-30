@@ -11,18 +11,10 @@ const asPop = ({ row, board }: Made<Activity>): Pop => ({ kind: 'activity', id: 
 
 // Something that was done. `step`: the one it was done for, where that is not the page it stands on.
 export function ActivityRow({ step, ...made }: Made<Activity> & { step?: string }) {
-  const { say } = useScreen();
   const called = useCalled();
   const { by, id, text } = made.row;
   return (
-    <Row
-      testID={`work-activity-${id}`}
-      id={id}
-      title={text ?? id}
-      bits={[say('writtenDown'), called(by)]}
-      under={[step]}
-      pop={asPop(made)}
-    />
+    <Row testID={`work-activity-${id}`} id={id} title={text ?? id} bits={[step || called(by)]} pop={asPop(made)} />
   );
 }
 
@@ -37,8 +29,7 @@ export function OutputRow({ step, row, board }: Made<Deliverable> & { step?: str
       id={id}
       name={title ?? path ?? url ?? id}
       about={{ board, ticket, at, id, by }}
-      bits={[say('handedIn'), called(by)]}
-      under={step ? [step] : []}
+      bits={[say('handedIn'), step || called(by)]}
     />
   );
 }

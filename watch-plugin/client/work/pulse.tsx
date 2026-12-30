@@ -1,3 +1,4 @@
+import { useCalm } from './calm.ts';
 import { useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
@@ -9,6 +10,7 @@ import { Words, faded, his, useScreen } from './parts.tsx';
 // not over records that are old. Its colour is nobody's: the one of what waits for him stands on that alone.
 export function Pulse({ state, size = 12 }: { state: Step['state']; size?: number }) {
   const { colors, old, say } = useScreen();
+  const calm = useCalm();
   const turning = faded(colors.foreground, 'd0');
   const box = { width: size, height: size, alignItems: 'center', justifyContent: 'center' } as const;
   if (state === 'stuck')
@@ -17,7 +19,7 @@ export function Pulse({ state, size = 12 }: { state: Step['state']; size?: numbe
         <Icon name="TriangleAlert" size={size} color={colors.statusDanger} />
       </View>
     );
-  if (state === 'working' && !old)
+  if (state === 'working' && !old && !calm)
     return (
       <View testID="work-running" accessibilityLabel={say('working')} style={box}>
         {/* iOS draws it at 20 points only. */}
@@ -47,7 +49,8 @@ export function Moment({ at }: { at: string }) {
       accessibilityLabel={clock(at)}
       onHoverIn={() => setExact(true)}
       onHoverOut={() => setExact(false)}
-      onPress={() => setExact(true)}
+      onBlur={() => setExact(false)}
+      onPress={() => setExact(!exact)}
     >
       <Words as="small" tone="muted" style={{ lineHeight: 21, fontVariant: ['tabular-nums'] }}>
         {exact ? clock(at) : whenOf(at, work.at, say)}

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { View } from 'react-native';
 import type { Question, Work } from '../../shared/work.ts';
-import { backgroundOf, clock, nameOf, stepAt } from './model.ts';
+import { backgroundOf, clock, nameOf, pieceTitle, stepAt } from './model.ts';
 import { Words, useScreen } from './parts.tsx';
 import { Section } from './section.tsx';
 import { withAddresses } from './addresses.tsx';
@@ -63,8 +63,9 @@ export function QuestionQuiet({
   question: Question;
   when?: string | false | null;
 }) {
-  const { say, work, conversation } = useScreen();
+  const { say, work, conversation, open } = useScreen();
   const { board, by, ticket, ticket_title: title } = question;
+  const whole = card ? undefined : stepAt(work, board, ticket)?.at;
   return (
     <Quiet wrap={!card}>
       {isGone(work, question) ? (
@@ -74,7 +75,20 @@ export function QuestionQuiet({
       ) : (
         <Who by={by} as="askedByName" gone={say(by ? 'askedGone' : 'askedByNobody')} style={{ maxWidth: 262 }} />
       )}
-      <OfStep board={board} ticket={ticket} title={title} />
+      {whole?.whole ? (
+        <Mild
+          mark="step"
+          name={pieceTitle(whole.row)}
+          go={{
+            testID: 'work-of-piece',
+            hint: say('openNamed', { name: nameOf(whole.row) }),
+            press: () => open({ kind: 'work', id: whole.id }),
+          }}
+          style={{ flexShrink: 1 }}
+        />
+      ) : (
+        <OfStep board={board} ticket={ticket} title={title} />
+      )}
       {when && <Mild mark="clock" after={when} style={{ flexShrink: 0 }} />}
     </Quiet>
   );
