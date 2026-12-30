@@ -20,6 +20,7 @@ export function usePicture(question: Question, index: number) {
   const { key, asked } = question;
   const read = useRpc(pictureRead);
   const { data, isError } = useQuery({
+    networkMode: 'always',
     queryKey: ['work-picture', workspaceId, key, asked, index],
     queryFn: () => read({ workspaceId, key, asked, index }),
     ...{ staleTime: Number.POSITIVE_INFINITY, gcTime: 60_000, retry: 1 },

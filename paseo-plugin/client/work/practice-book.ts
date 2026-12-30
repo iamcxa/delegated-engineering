@@ -16,6 +16,7 @@ export function usePracticeBook(hostId: string, workspaceId: string, enabled: bo
   const draftKey = (id: string) => JSON.stringify([...queryKey, id]);
   const call = (request: PracticeRequest) => timed(() => rpc({ workspaceId, request }));
   const query = useQuery({
+    networkMode: 'always',
     queryKey,
     enabled,
     queryFn: () => call({ action: 'read' }),

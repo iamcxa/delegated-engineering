@@ -1,3 +1,4 @@
+import { onlineManager, QueryClient, QueryObserver, type QueryObserverOptions } from '@tanstack/react-query';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -185,7 +186,7 @@ test('a saved rewrite with trailing newlines survives translation failure and re
   assert.equal(await send('second', '每盤都要編號。'), 'failed');
 });
 
-async function practiceScreen(chinese = true) {
+async function practiceScreen(chinese = true, observe?: (options: QueryObserverOptions) => unknown) {
   let refuse = false;
   const changes: { key: string; press: string; state: string; said: string; words: string }[] = [];
   const row: practice.Practice = {
@@ -201,7 +202,7 @@ async function practiceScreen(chinese = true) {
   const { usePracticeBook: createBook } = (await compiled('practice-book.ts', {
     react: { useRef: (current: unknown) => ({ current }), useReducer: () => [0, () => {}] },
     '@tanstack/react-query': {
-      useQuery: () => ({ data: { rows: readRows, changes } }),
+      useQuery: observe ?? (() => ({ data: { rows: readRows, changes } })),
       useQueryClient: () => ({ setQueryData: () => {} }),
     },
     '@getpaseo/plugin/client': {
@@ -209,11 +210,13 @@ async function practiceScreen(chinese = true) {
         () =>
         ({ request }: { request: PracticeRequest }) => {
           actions.push(request);
+          if (request.action === 'read') return { rows: readRows, changes };
           if (request.action === 'cancel') changes.length = 0;
           return { refused: false };
         },
     },
     './answering.tsx': {
+      lookAgain: () => false,
       leftBy: () => 4,
       timed: async (call: () => unknown) => call(),
       usePresses: () => ({
@@ -224,7 +227,8 @@ async function practiceScreen(chinese = true) {
       }),
     },
   })) as typeof import('../client/work/practice-book.ts');
-  const book = createBook('host', 'ws', true);
+  const current = () => createBook('host', 'ws', true);
+  const book = current();
   let leave: () => void = () => {};
   let draft: unknown;
   const screen = { practices: book, say: sayIn(chinese), work: workOf() };
@@ -262,6 +266,7 @@ async function practiceScreen(chinese = true) {
     page,
     screen,
     list,
+    current,
     state,
     detail,
     book,
@@ -274,6 +279,39 @@ async function practiceScreen(chinese = true) {
     },
   };
 }
+
+test('opening Practices offline reads the local rows and leaves the loading state', async t => {
+  const online = onlineManager.isOnline();
+  const client = new QueryClient();
+  let observer: QueryObserver | undefined;
+  t.after(() => {
+    observer?.destroy();
+    client.clear();
+    onlineManager.setOnline(online);
+  });
+  onlineManager.setOnline(false);
+  const { list, actions, current, page, screen } = await practiceScreen(false, options => {
+    if (!observer) {
+      observer = new QueryObserver(client, options);
+      observer.subscribe(() => {});
+    }
+    return observer.getCurrentResult();
+  });
+  assert.ok(JSON.stringify(list).includes(screen.say('practiceLoading')));
+  await tick();
+  const book = current();
+  assert.deepEqual(
+    actions.filter(request => request.action === 'read'),
+    [read],
+  );
+  assert.deepEqual(
+    book.active.map(row => row.id),
+    ['P1', 'P3'],
+  );
+  const shown = JSON.stringify(page.PracticesPage({ book }));
+  assert.ok(shown.includes(screen.say('practiceIntro')));
+  assert.ok(!shown.includes(screen.say('practiceLoading')));
+});
 
 test('translation retry uses the project command once while a request is in flight', async () => {
   const calls: string[][] = [];
