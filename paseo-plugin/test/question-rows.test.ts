@@ -96,6 +96,10 @@ async function rowsOf(
       isRunning: () => true,
       AnswerRow: ({ question }: { question: Question }) => question.id,
     },
+    './drain.tsx': {
+      Folds: ({ away, children }: { away: boolean; children: unknown }) => [away ? 'folds' : [], children],
+      foldTime: 350,
+    },
     './card.tsx': {
       Card: ({ calls, children }: { calls?: boolean; children: unknown }) => [calls ? 'it calls' : [], children],
     },
@@ -356,7 +360,7 @@ test('one that comes while he looks stands last in its group, so that no row mov
 });
 
 test('every row that counted down stays on the card until all of them fold together', async t => {
-  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const four = ['Q1', 'Q2', 'Q3', 'Q4'].map(id => question({ id, key: `shed#${id}` }));
   const shown = await rowsOf([]);
   const over = { current: true };
@@ -374,7 +378,10 @@ test('every row that counted down stays on the card until all of them fold toget
   t.mock.timers.tick(5000);
   assert.deepEqual(idsAfter(['Q1', 'Q2', 'Q3'], []), all, 'the pointer is over the panel');
   over.current = false;
-  t.mock.timers.tick(5000);
+  t.mock.timers.tick(900);
+  const folding = shown.page(false, over).filter(text => text === 'folds' || /^Q\d$/.test(text));
+  assert.deepEqual(folding, ['folds', 'Q1', 'folds', 'Q2', 'folds', 'Q3', 'Q4']);
+  t.mock.timers.tick(350);
   assert.deepEqual(idsAfter(['Q1', 'Q2', 'Q3'], []), ['Q4']);
 });
 

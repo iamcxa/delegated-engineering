@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Pressable, View, type ViewStyle } from 'react-native';
 import { Icon, copyText } from '@getpaseo/plugin/client/ui';
+import { Drain } from './drain.tsx';
 import { useHint, type Side } from './hints.tsx';
 import { Words, his, softGround, useScreen, type Tone } from './parts.tsx';
 import type { Word } from './words.ts';
@@ -112,7 +113,8 @@ function Face(props: { act?: Act; look: Look; short: string; tone?: Tone; alone?
 
 // An action as its icon with its word (`short`); `word` says the whole of it on hover and to a screen reader. `alone`:
 // the icon stands without its word where a pointer hovers. One that cannot be pressed now (`off`) still says why, so the
-// browser must not take it for disabled. `first`: the keyboard begins here.
+// browser must not take it for disabled. `first`: the keyboard begins here. `until`: it can be pressed only so long, and
+// its ground runs down to that.
 export function IconButton({
   act,
   word,
@@ -126,6 +128,7 @@ export function IconButton({
   side,
   style,
   first,
+  until,
 }: {
   act: Act;
   word: string;
@@ -139,6 +142,7 @@ export function IconButton({
   side?: Side;
   style?: ViewStyle;
   first?: boolean;
+  until?: number;
 }) {
   const { colors, phone } = useScreen();
   const [over, setOver] = useState(false);
@@ -173,10 +177,12 @@ export function IconButton({
         ...{ flexShrink: bare ? 0 : 1, opacity: off && !isHis(look) ? 0.4 : 1 },
         ...ground,
         ...(bare && ({ width: ground.height, paddingHorizontal: 0 } as ViewStyle)),
+        ...(until && { backgroundColor: colors.surface2, overflow: 'hidden' as const }),
         ...(over && !off && !isHis(look) && { backgroundColor: colors.surface2 }),
         ...style,
       }}
     >
+      {until && <Drain until={until} />}
       <Face act={act} look={look} short={short} tone={tone} alone={bare} off={off} />
     </Pressable>
   );

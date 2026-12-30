@@ -7,6 +7,7 @@ import { useAnswering, useReach } from './answering.tsx';
 import { Arrives, CallingCount, useNew } from './calling.tsx';
 import { Card } from './card.tsx';
 import { AnswerRow, isRunning, useWays } from './counting.tsx';
+import { Folds, foldTime } from './drain.tsx';
 import { PopView } from './frame.tsx';
 import { ago, answerText, calledOf } from './model.ts';
 import { Words, useScreen } from './parts.tsx';
@@ -18,7 +19,7 @@ import { belongsTo } from './view.ts';
 import { asItIs, isGone, placed, roundOf, type Round } from './whose.ts';
 import type { Say, Word } from './words.ts';
 
-const RoundContext = createContext<(Round & { counted: Set<string> }) | null>(null);
+const RoundContext = createContext<(Round & { counted: Set<string>; leaving: Set<string> }) | null>(null);
 export const RoundCarrier = RoundContext.Provider;
 export function useRound() {
   const round = useContext(RoundContext);
@@ -29,20 +30,28 @@ const away: Reach[] = ['sent', 'received', 'before'];
 // How long the rows of what he sent stay after the last of them stopped counting.
 const linger = 900;
 // Whether they still stand there: for as long as one counts, a moment more, and while the pointer is where they would
-// move under it.
+// move under it; then those that leave fold away.
 function useStays(running: boolean, over: RefObject<boolean>) {
-  const stays = useRef(false);
+  const stays = useRef<false | 'stand' | 'fold'>(false);
   const [, again] = useState(0);
-  if (running) stays.current = true;
+  if (running) stays.current = 'stand';
   useEffect(() => {
     if (running || !stays.current) return;
+    const turn = (to: false | 'fold') => {
+      stays.current = to;
+      again(count => count + 1);
+    };
+    let folding: ReturnType<typeof setTimeout>;
     const timer = setInterval(() => {
       if (over.current) return;
       clearInterval(timer);
-      stays.current = false;
-      again(count => count + 1);
+      turn('fold');
+      folding = setTimeout(() => turn(false), foldTime);
     }, linger);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(folding);
+    };
   }, [running, over]);
   return stays.current;
 }
@@ -73,7 +82,12 @@ export function RoundProvider({
   const busy = still || stays;
   const round = placed(now, busy ? kept.current : undefined, counted.current, row => asItIs(work, row));
   kept.current = busy ? round : undefined;
-  return <RoundContext.Provider value={{ ...round, counted: counted.current }}>{children}</RoundContext.Provider>;
+  const left = new Set([...now.waits, ...now.others].map(({ key }) => key));
+  const folds = stays === 'fold' && !still;
+  const leaving = new Set(folds ? [...counted.current].filter(key => !left.has(key)) : []);
+  return (
+    <RoundContext.Provider value={{ ...round, counted: counted.current, leaving }}>{children}</RoundContext.Provider>
+  );
 }
 
 // The questions a step can wait for: each makes its step his to move, until he has answered it. An answer that did not
@@ -207,6 +221,7 @@ export function WaitingRow({ question, lead }: { question: Question; lead?: bool
     <QuestionRow
       question={question}
       tone={over ? 'muted' : 'his'}
+      quiet={over}
       bits={[...(states.some(Boolean) ? states : [waiting]), asker, !over && ago(question.asked, work.at, say)]}
       under={[under]}
       act={
@@ -292,16 +307,18 @@ function Asks({
   testID: string;
 }) {
   const { say } = useScreen();
-  const { counted, waits, others } = useRound();
+  const { counted, leaving, waits, others } = useRound();
   const counting = new Set([...counted, ...useWays().map(({ question }) => question.key)]);
   const shown = firstRows(rows, row => row === lead || counting.has(row.key));
   return (
     <Card testID={testID} calls={calls}>
       {children}
       {shown.map(row => (
-        <Arrives key={row.key} fresh={fresh.includes(row.key)}>
-          <WaitingRow question={row} lead={row === lead} />
-        </Arrives>
+        <Folds key={row.key} away={leaving.has(row.key)}>
+          <Arrives fresh={fresh.includes(row.key)}>
+            <WaitingRow question={row} lead={row === lead} />
+          </Arrives>
+        </Folds>
       ))}
       {shown.length < rows.length && (
         <AllLine

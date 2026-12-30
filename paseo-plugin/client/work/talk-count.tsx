@@ -29,17 +29,14 @@ export function TalkCount({ talk }: { talk: Said }) {
       name={nameOfTalk(talk)}
       counts={counts}
       back={back}
-      style={{ marginHorizontal: -8 }}
       line={soon => (
         <NumberedLine
           id={talk.id}
-          tone="muted"
           title={talk.said}
           lines={popped ? undefined : 2}
           onPress={() => open({ kind: 'talk', talk })}
         >
           <Small
-            tone="soft"
             lines={1}
             bits={[soon, talk.name, say('youWroteBack', { answer: row.said.replace(/\s+/g, ' ').trim() })]}
           />

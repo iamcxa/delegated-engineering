@@ -1,36 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Animated, Easing, View, type ViewStyle } from 'react-native';
+import { View, type ViewStyle } from 'react-native';
 import { boxOf, holdFor, type Given } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
 import { useAnswering, type Pressed } from './answering.tsx';
-import { useCalm } from './calm.ts';
 import { useShow } from './frame.tsx';
 import { calledOf } from './model.ts';
-import { Press, Words, faded, softGround, useScreen, type Tone } from './parts.tsx';
-import { Numeral, Small, rowStyle, type Bit } from './rows.tsx';
+import { Press, Words, useScreen } from './parts.tsx';
+import { Name, Numeral, Small, rowStyle, type Bit } from './rows.tsx';
 import { useStand } from './sight.tsx';
 import { asItIs } from './whose.ts';
-
-// The ground that empties while he can take something back. It never turns: turning means that an agent works.
-function Drain({ left }: { left: number }) {
-  const { colors } = useScreen();
-  const share = useRef(new Animated.Value(Math.min(1, left / holdFor))).current;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: it runs down once, from where it stood
-  useEffect(() => {
-    const run = Animated.timing(share, { toValue: 0, duration: left, easing: Easing.linear, useNativeDriver: false });
-    run.start();
-    return () => run.stop();
-  }, []);
-  const width = share.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] });
-  const ground = faded(colors.foregroundMuted, '38');
-  return (
-    <Animated.View
-      aria-hidden
-      style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width, backgroundColor: ground }}
-    />
-  );
-}
 
 // `left`: how long he can take it back when it first stands here. `grows`: a reply that took long made that shorter than
 // it is, and a quicker one may say so later.
@@ -48,14 +27,15 @@ function useEnd({ left, grows }: Counts) {
   return { until, over: over === until };
 }
 
-// Something he sent, on the place where it stands: its ground empties while he can take it back, and the button for that
-// stands at its right end. `line`: what he sent. When the time is over the place stays and only the button goes.
+// Something he sent, on the place where it stands. While he can take it back, the button for that stands at its right end
+// and its ground runs down. `line`: what he sent. When the time is over the place stays and only the button goes.
 export function Counting({
   counts,
   name,
   line,
   back,
   over: above,
+  alone,
   children,
   style,
   testID,
@@ -67,13 +47,14 @@ export function Counting({
   back: { word: string; press: () => void };
   // Stands above it, and the button with it.
   over?: string;
+  // It stands on a page and not in a list, whose rows reach beyond the words.
+  alone?: boolean;
   children?: ReactNode;
   style?: ViewStyle;
   testID: string;
 }) {
-  const { colors, say } = useScreen();
+  const { say } = useScreen();
   const stand = useStand(name);
-  const calm = useCalm();
   const soon = { text: say('inSeconds', { count: holdFor / 1000 }), tone: 'plain' as const };
   const { until, over } = useEnd(counts ?? { left: 0 });
   const running = !!counts && !over;
@@ -86,6 +67,7 @@ export function Counting({
       word={back.word}
       short={say('takeBack')}
       onPress={back.press}
+      until={until}
     />
   );
   const body = (
@@ -94,14 +76,13 @@ export function Counting({
       testID={testID}
       accessibilityLiveRegion="polite"
       style={{
-        ...({ flexDirection: 'row', alignItems: 'center', overflow: 'hidden', borderRadius: 9, zIndex: 0 } as const),
-        backgroundColor: running ? softGround(colors) : undefined,
+        ...({ flexDirection: 'row', alignItems: 'center' } as const),
+        ...(alone ? { minHeight: 40 } : !above && { marginHorizontal: -8 }),
         ...style,
       }}
     >
-      {running && !calm && <Drain key={until} left={until - Date.now()} />}
       {line(running ? soon : undefined)}
-      {!above && button && <View style={{ marginRight: 8 }}>{button}</View>}
+      {!above && button && <View style={{ marginRight: alone ? 0 : 8 }}>{button}</View>}
       {children}
     </View>
   );
@@ -208,15 +189,21 @@ export function AnswerRow({ question, alone, onPress }: { question: Question; al
       name={nameOfCount(question)}
       counts={held ? { left: leftOf(held.due), grows: true } : undefined}
       back={back}
-      style={alone ? { paddingLeft: 12, minHeight: 40 } : { marginHorizontal: -8 }}
+      alone={alone}
       line={soon =>
         alone ? (
           <View style={{ flex: 1, minWidth: 0, paddingVertical: 6 }}>
-            <Small as="note" tone="soft" bits={bits(soon)} />
+            <Small as="note" bits={bits(soon)} />
           </View>
         ) : (
-          <NumberedLine id={id} title={title ?? text ?? id} lines={popped ? undefined : 3} onPress={onPress ?? go}>
-            <Small bits={bits(soon)} tone="soft" lines={popped ? 2 : 1} />
+          <NumberedLine
+            id={id}
+            title={title ?? text ?? id}
+            waits={over && !held}
+            lines={popped ? undefined : 3}
+            onPress={onPress ?? go}
+          >
+            <Small bits={bits(soon)} lines={popped ? 2 : 1} />
           </NumberedLine>
         )
       }
@@ -238,29 +225,30 @@ export function AnswerRow({ question, alone, onPress }: { question: Question; al
   );
 }
 
-// A number and what it names, with a small line under it, as every row of the lists has them.
+// A number and what it names, with a small line under it, as every row of the lists has them. `waits`: it is still his to
+// do, so it is as loud as those.
 export function NumberedLine({
   id,
   title,
-  tone = 'his',
+  waits,
   lines,
   onPress,
   children,
 }: {
   id?: string;
   title: string;
-  tone?: Tone;
+  waits?: boolean;
   lines?: number;
   onPress: () => void;
   children: ReactNode;
 }) {
   return (
     <Press onPress={onPress} hover="transparent" style={{ ...rowStyle, flex: 1, minWidth: 0, marginHorizontal: 0 }}>
-      {id && <Numeral id={id} tone={tone} />}
+      {id && <Numeral id={id} tone={waits ? 'his' : 'muted'} />}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Words bold lines={lines}>
+        <Name quiet={!waits} lines={lines}>
           {title}
-        </Words>
+        </Name>
         {children}
       </View>
     </Press>

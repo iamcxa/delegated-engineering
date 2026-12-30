@@ -67,12 +67,22 @@ export function Dot() {
   );
 }
 
+// The name of a thing in its row. `quiet`: nothing about it is his to do now.
+export function Name({ quiet, lines, children }: { quiet?: boolean; lines?: number; children: string }) {
+  return (
+    <Words bold={!quiet} lines={lines} style={quiet && { fontWeight: '500', opacity: 0.72 }}>
+      {children}
+    </Words>
+  );
+}
+
 // The one row of every list: the number, the name of the thing itself, a small line with its state, who and when, and at
 // the right end one thing to do. A press opens the pop-up, or does what `onPress` says.
 export function Row({
   id,
   tone,
   broad,
+  quiet,
   title,
   bits = [],
   under = [],
@@ -91,6 +101,7 @@ export function Row({
   // The colour of the number.
   tone?: Tone;
   broad?: boolean;
+  quiet?: boolean;
   title: string;
   bits?: Bit[];
   // One line each, under the small one.
@@ -125,9 +136,9 @@ export function Row({
     <>
       {lead ?? (id !== undefined && <Numeral id={id} tone={tone} broad={broad} />)}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Words bold lines={popped ? undefined : 3}>
+        <Name quiet={quiet} lines={popped ? undefined : 3}>
           {title}
-        </Words>
+        </Name>
         <Lines bits={bits} sign={sign} under={under} />
         {below && <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>{end}</View>}
       </View>
