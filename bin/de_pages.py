@@ -14,6 +14,7 @@ HEADER = "# Written by `de pages write`. `state` and `extensions` are yours to e
 
 
 Cost = Literal["standard", "low"]
+SettingValue = Literal["version", "state"]
 
 
 class _SettingsValues(TypedDict):
@@ -85,7 +86,7 @@ def read_settings(path: Path, *, require_state: bool = True) -> ProjectSettings:
                 raise ValueError(f"{SETTINGS} line {number}: expected one cost: standard or low")
             settings["cost"], section = cast(Cost, value), None
         elif indent == "" and key in ("version", "state") and value:
-            settings[cast(Literal["version", "state"], key)], section = value, None
+            settings[cast(SettingValue, key)], section = value, None
         elif indent == "" and key in ("extensions", "pages") and value in (None, "{}"):
             section = cast(Literal["extensions", "pages"], key)
         elif indent and section and key in WORKFLOWS and value:

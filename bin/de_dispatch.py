@@ -32,9 +32,8 @@ class DispatchOptions(argparse.Namespace):
     reasoning: Optional[str]
 
 
-class DispatchSettings(TypedDict, total=False):
-    thinkingOptionId: Optional[str]
-    modeId: str
+DispatchSettings = TypedDict(
+    'DispatchSettings', {'thinkingOptionId': Optional[str], 'modeId': str}, total=False)
 
 
 class _DispatchResult(TypedDict):
