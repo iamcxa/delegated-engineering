@@ -90,8 +90,9 @@ export function TimelinePart(of: Of) {
     ? undefined
     : known.reduce<number>((sum, one) => sum + (one ?? 0), 0);
   const total = kind === 'all' ? all : counts[kind];
-  const rows = entries.filter(entry => kind === 'all' || entry.kind === kind).slice(0, count);
-  const left = (total ?? rows.length) - rows.length;
+  const shown = entries.filter(entry => kind === 'all' || entry.kind === kind).slice(0, count);
+  const rows = [...entries.filter(e => e.held && !shown.includes(e)), ...shown];
+  const left = (total ?? shown.length) - shown.length;
   const open = count > few;
   const more = say('moreEntries', { count: left });
   const show = () => setCount(open ? count + page : page);

@@ -11,10 +11,12 @@ import {
   type Threads,
 } from '../../shared/follow-up.ts';
 import { leftBy, usePresses, useTyped, type Box, type Pressed } from './answering.tsx';
-import { useAway, type Said } from './parts.tsx';
+import { useAway, useScreen, type Said } from './parts.tsx';
+import { useWorkRounds } from './work-rounds.ts';
 
 type Asking = { said: string; at: string };
 type Following = {
+  tied: ReturnType<typeof useWorkRounds>;
   of: (key: string) => FollowUp[];
   // How long until he can no longer take it back, in milliseconds.
   leftOf: (row: FollowUp) => number;
@@ -82,6 +84,7 @@ export function FollowingProvider({
   const here = useRef(new Map<string, Said>()).current;
   const lastOf = (key: string) => query.data?.rows.filter(row => row.key === key).at(-1);
   const following: Following = {
+    tied: useWorkRounds(hostId, workspaceId),
     held: [...here.values()].filter(({ key }) => lastOf(key)?.state === 'held'),
     of: key => query.data?.rows.filter(row => row.key === key) ?? [],
     leftOf: ({ sent }) => leftBy(Date.parse(sent), query.data?.now, query.dataUpdatedAt),
@@ -111,4 +114,18 @@ export function FollowingProvider({
     boxOf,
   };
   return <FollowingContext.Provider value={following}>{children}</FollowingContext.Provider>;
+}
+
+export function useNews(board: string, piece?: string, step?: string) {
+  const { work, say } = useScreen();
+  const { tied } = useFollowing();
+  const found = tied.rows.some(
+    r =>
+      r.where.board === board &&
+      r.where.run === work.boards.starts?.[board] &&
+      (!piece || r.where.piece === piece) &&
+      (!step || r.where.step === step) &&
+      tied.fresh(r),
+  );
+  return found && { text: say('newReply'), tone: 'his' as const };
 }

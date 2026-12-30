@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import { View } from 'react-native';
+import { WorkTalkRow } from './work-conversation.tsx';
+import { talksHere, onWork } from '../../shared/work-talks.ts';
 import { boxOf } from '../../shared/answer.ts';
 import { textOf } from '../../shared/asked.ts';
 import type { Question, Step } from '../../shared/work.ts';
@@ -22,7 +24,7 @@ import { useAsked, useRound } from './waiting-list.tsx';
 export type Of = { place: Place; step?: Step };
 export type Kind = 'question' | 'output' | 'talk' | 'move';
 // `at`: when. Its row is drawn only when it is one of those shown.
-export type Entry = { kind: Kind; at: string; row: () => ReactNode };
+export type Entry = { held?: boolean; kind: Kind; at: string; row: () => ReactNode };
 
 // What a step came to: the stage in the words of the workflow, or its state.
 function useCame() {
@@ -155,7 +157,8 @@ function useTalked({ place, step }: Of, limit: number): Part & { unread: boolean
   const talks = usePageTalks(place, limit, onPage);
   const said = useSaid(talks?.agents);
   const saidOf = useSaidOf();
-  const { of } = useFollowing();
+  const { of, tied } = useFollowing();
+  const groups = place.kind === 'work' ? talksHere(tied.rows, onWork(work, place.unit.row, step)) : [];
   const has = step ? ({ key }: { key: string }) => step.questions.includes(key) : belongsTo(place);
   const threads = work.boards.questions
     .filter(row => has(row) && of(boxOf(row)).length > 0)
@@ -164,11 +167,19 @@ function useTalked({ place, step }: Of, limit: number): Part & { unread: boolean
   const rows = !onPage ? threads : !talks ? [] : (talks.why === null ? talks.rows : talks.kept).map(said);
   return {
     unread,
-    count: onPage && !talks ? undefined : talks?.why === null ? talks.found : rows.length,
-    entries: rows.map(talk => ({
-      ...{ kind: 'talk', at: of(talk.key).at(-1)?.sent ?? talk.at },
-      row: () => <TalkRow key={talk.key} talk={talk} />,
-    })),
+    count: onPage && !talks ? undefined : talks?.why === null ? talks.found : rows.length + groups.length,
+    entries: [
+      ...groups.map(rounds => ({
+        kind: 'talk' as const,
+        at: new Date(Math.max(...rounds.map(r => Math.max(r.due, r.reply ? Date.parse(r.reply.at) : 0)))).toISOString(),
+        held: rounds.some(r => r.state === 'held'),
+        row: () => <WorkTalkRow key={rounds[0].talk} rows={rounds} />,
+      })),
+      ...rows.map(talk => ({
+        ...{ kind: 'talk' as const, at: of(talk.key).at(-1)?.sent ?? talk.at },
+        row: () => <TalkRow key={talk.key} talk={talk} />,
+      })),
+    ],
   };
 }
 

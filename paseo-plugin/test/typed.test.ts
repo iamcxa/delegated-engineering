@@ -757,3 +757,230 @@ test("the words of a talk's icons claim no more of his last one than is so", asy
   assert.deepEqual(await wordsOf({ state: 'waiting', said }), ['cannotSendTalk']);
   assert.deepEqual(await wordsOf({ state: 'answered', said }), ['sendTalkDoes']);
 });
+
+test('the work box previews the chosen talk and sends only the draft he pressed on', async () => {
+  const { loneOf } = await import('./work-harness.ts');
+  const talks = await import('../shared/work-talks.ts');
+  const row = loneOf('T7', 'stuck');
+  const work = workOf({
+    tickets: [row],
+    starts: { shared: at(1) },
+    people: { [agent]: { name: 'Baker', seat: null } },
+  });
+  const where = talks.onWork(work, row);
+  const text = 'Ready?';
+  const sent: unknown[] = [];
+  const preview = { press: 'a'.repeat(32), along: 'Heat' };
+  const tied = {
+    rows: [{ where, agent, talk: 'oven', state: 'sent', number: 2 }],
+    boxOf: () => ({ value: text }),
+    goingOf: () => undefined,
+    lostOf: () => false,
+    unsaved: () => false,
+    send: (...args: unknown[]) => sent.push(args),
+  };
+  const { useWorkBox } = (await compiled('work-box.tsx', {
+    'react/jsx-runtime': jsx,
+    react: { useState: () => [undefined, () => {}] },
+    '@tanstack/react-query': {
+      useQuery: ({ networkMode }: { networkMode?: string }) => {
+        assert.equal(networkMode, 'always');
+        return { data: preview };
+      },
+    },
+    '@getpaseo/plugin/client': { useRpc: () => () => preview },
+    '../../shared/work-talks.ts': talks,
+    '../../shared/work.ts': await import('../shared/work.ts'),
+    '../../shared/need.ts': await import('../shared/need.ts'),
+    './model.ts': model,
+    './following.tsx': { useFollowing: () => ({ tied }) },
+    './parts.tsx': { useScreen: () => ({ work, workspaceId: 'bread', say: (word: string) => word }) },
+  })) as { useWorkBox: (piece: typeof row) => { act?: { props: { off: boolean; onPress: () => void } } } };
+  const button = useWorkBox(row).act;
+  assert.ok(button && !button.props.off);
+  assert.deepEqual(sent, []);
+  button.props.onPress();
+  assert.deepEqual(sent, [[{ where, workspaceId: 'bread', agent, language: 'en', talk: 'oven' }, preview, text]]);
+  tied.rows[0].state = 'held';
+  assert.equal(useWorkBox(row).act?.props.off, true);
+  delete work.boards.agents[agent];
+  assert.equal(useWorkBox(row).act, undefined);
+});
+
+async function workPage() {
+  const { loneOf } = await import('./work-harness.ts');
+  const talks = await import('../shared/work-talks.ts');
+  const ticket = loneOf('T7', 'working');
+  const work = workOf({
+    tickets: [ticket],
+    starts: { shared: at(1) },
+    people: { [agent]: { name: 'Baker', seat: null } },
+  });
+  const where = talks.onWork(work, ticket);
+  const row: import('../shared/work-talks.ts').Round = {
+    where,
+    agent,
+    talk: 'oven',
+    said: 'Warm?',
+    state: 'sent',
+    number: 1,
+    press: 'a'.repeat(32),
+    due: 0,
+    at: at(2),
+  };
+  const tied = {
+    rows: [row],
+    ready: true,
+    goingOf: () => undefined,
+    lostOf: () => false,
+    boxOf: () => ({ value: '' }),
+    unsaved: () => false,
+    fresh: () => false,
+  };
+  const nothing = () => undefined;
+  const modules = {
+    'react/jsx-runtime': jsx,
+    react: { useState: (value: unknown) => [value, nothing], useEffect: nothing, useRef: () => ({}) },
+    'react-native': { View: 'View' },
+    '@getpaseo/plugin/client/ui': { ScrollView: 'ScrollView' },
+    '@tanstack/react-query': { useQuery: () => ({}) },
+    '@getpaseo/plugin/client': { useRpc: () => nothing },
+    '../../shared/work-talks.ts': talks,
+    '../../shared/work.ts': await import('../shared/work.ts'),
+    '../../shared/need.ts': await import('../shared/need.ts'),
+    './model.ts': model,
+    './following.tsx': { useFollowing: () => ({ tied }) },
+    './parts.tsx': {
+      Words: 'Words',
+      useSight: nothing,
+      useScreen: () => ({ work, popped: true, colors: {}, workspaceId: 'bread', say: (word: string) => word }),
+    },
+    './acts.tsx': { CopyButton: ({ text }: { text: string }) => `copy ${text}` },
+    './frame.tsx': {
+      PopView: ({ tools, children }: { tools: unknown; children: unknown }) => [tools, children],
+      useGoOnTo: nothing,
+    },
+    '../../shared/away.ts': away,
+    './away.tsx': { useAwayTool: () => ({ tool: 'put away' }), useAwayFoot: nothing },
+    './answering.tsx': { useAnswering: () => ({}) },
+    './rows.tsx': { Row: ({ bits }: { bits: string[] }) => bits },
+    './writing.tsx': { OwnBox: 'OwnBox' },
+  };
+  const box = (await compiled('work-box.tsx', modules)) as { useWorkBox: (ticket: object) => { above: unknown } };
+  const views = (await compiled('work-conversation.tsx', { ...modules, './work-box.tsx': box })) as Record<
+    string,
+    (props: object) => unknown
+  >;
+  return {
+    ticket,
+    work,
+    row,
+    rows: tied.rows,
+    earlier: () =>
+      partsOf(
+        views.WorkConversation({
+          talk: { key: row.talk, agent, said: row.said, state: 'failed', pieceTitle: 'Oven' },
+          where,
+        }),
+      ),
+    box: () => partsOf(box.useWorkBox(ticket).above),
+    summary: () => partsOf(views.WorkTalkRow({ rows: [row] })),
+    talk: () => partsOf(views.WorkConversation({ talk: { key: row.talk, agent }, where })),
+  };
+}
+
+test('a failed question can be seen and copied when the holder has gone', async () => {
+  const page = await workPage();
+  page.row.state = 'failed';
+  delete page.work.boards.agents[agent];
+  for (const word of ['workMissed', 'Warm?', 'copy Warm?', 'ownerGone']) assert.ok(page.box().includes(word), word);
+});
+
+test('the row of a sent question allows for an answer in chat', async () => {
+  const page = await workPage();
+  assert.ok(page.summary().includes('talkUnseen'));
+  assert.ok(!page.summary().includes('talkAsking'));
+});
+
+test('unreadable agents, a missing run and a new holder do not say the agent is gone', async () => {
+  const page = await workPage();
+  const boards = page.work.boards;
+  const other = boards.agents[agent];
+  boards.agents_read = false;
+  delete boards.agents[agent];
+  assert.ok(!page.box().includes('ownerGone'));
+  boards.agents_read = true;
+  boards.agents.other = other;
+  page.ticket.by = 'other';
+  assert.ok(page.talk().includes('ownerChanged'));
+  assert.ok(!page.talk().includes('ownerGone'));
+  boards.starts = { shared: at(5) };
+  assert.ok(!page.talk().includes('ownerGone'));
+  boards.starts = undefined;
+  assert.ok(!page.box().includes('ownerGone'));
+});
+
+test('a failed question stays through the hold and leaves when the retry goes out', async () => {
+  const page = await workPage();
+  page.row.state = 'failed';
+  const retry = { ...page.row, press: 'b'.repeat(32), talk: 'retry', state: 'held' as const };
+  page.rows.push(retry);
+  assert.ok(page.box().includes('copy Warm?'));
+  page.rows[1].state = 'sent';
+  page.rows[1].unsure = true;
+  assert.ok(page.box().includes('copy Warm?'));
+  delete page.rows[1].unsure;
+  assert.ok(!page.box().includes('workMissed'));
+  assert.ok(!page.box().includes('Warm?'));
+});
+
+test('a reused ticket never shows the failed question of the old run', async () => {
+  const page = await workPage();
+  page.row.state = 'failed';
+  page.ticket.title = 'Cooling';
+  page.work.boards.starts = { shared: at(8) };
+  assert.ok(!page.box().includes('workMissed'));
+  assert.ok(!page.box().includes('Warm?'));
+});
+
+test('an earlier failed question can be copied and put away with the agent gone', async () => {
+  const page = await workPage();
+  page.row.state = 'failed';
+  page.work.boards.starts = { shared: at(8) };
+  delete page.work.boards.agents[agent];
+  const shown = page.earlier();
+  for (const word of ['workMissed', 'Warm?', 'copy Warm?', 'put away']) assert.ok(shown.includes(word), word);
+});
+
+test('a failed step question stays on its piece until that step sends again', async () => {
+  const page = await workPage();
+  page.row.where = { ...page.row.where, step: 'mix' };
+  page.row.state = 'failed';
+  const other = {
+    ...page.row,
+    where: { ...page.row.where, step: 'bake' },
+    press: 'b'.repeat(32),
+    state: 'sent' as const,
+  };
+  page.rows.push(other);
+  assert.ok(page.box().includes('copy Warm?'));
+  page.rows.push({ ...other, where: page.row.where, press: 'c'.repeat(32) });
+  assert.ok(!page.box().includes('workMissed'));
+});
+
+test('the work conversations read the local host while the app is offline', async () => {
+  const { useWorkRounds } = (await compiled('work-rounds.ts', {
+    react: { useCallback: (callback: unknown) => callback },
+    '@getpaseo/plugin/client': { useRpc: () => () => undefined },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({}),
+      useQuery: ({ networkMode }: { networkMode?: string }) => {
+        assert.equal(networkMode, 'always');
+        return { data: { rows: [] } };
+      },
+    },
+    './answering.tsx': { useTyped: () => ({}), usePresses: () => ({}) },
+    './parts.tsx': { useAway: () => {} },
+  })) as typeof import('../client/work/work-rounds.ts');
+  assert.ok(useWorkRounds('host', 'project').ready);
+});

@@ -1,3 +1,4 @@
+import { useWorkBox } from './work-box.tsx';
 import { AskBlock, useAsked } from './waiting-list.tsx';
 import { PopView, besideOf } from './frame.tsx';
 import { isOver, nameOf, type Found } from './model.ts';
@@ -26,6 +27,7 @@ export function StepView({ found }: { found: Found }) {
   const needIn = useNeedIn();
   const shown = useShownState(halted)(row.board, step);
   const unit = 'steps' in row ? ({ kind: 'purpose', id: at.id, row, state: step.state } as const) : undefined;
+  const ask = useWorkBox(row, step);
   if (!unit) return null;
   const name = nameOf(row);
   const inNeed = needIn({ unit, steps: [step] });
@@ -50,7 +52,12 @@ export function StepView({ found }: { found: Found }) {
           <Took from={step.started} to={step.ended} over={over} />
         </Quiet>
       }
-      foot={{ unit: 'unitStep', beside: besideOf(unit.row.steps, index, entry => stepAsPop(row.board, entry)) }}
+      above={ask.above}
+      foot={{
+        act: ask.act,
+        unit: 'unitStep',
+        beside: besideOf(unit.row.steps, index, entry => stepAsPop(row.board, entry)),
+      }}
     >
       <NowPart
         stands={stands}

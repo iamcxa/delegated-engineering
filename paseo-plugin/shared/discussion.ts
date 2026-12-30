@@ -1,5 +1,6 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
+import { location } from './work-talks.ts';
 
 const text = z.string().nullable();
 // One thing he asked an agent, with the agent's words for its answer. `before` is the entry it goes back to.
@@ -14,6 +15,7 @@ export const talk = z.object({
   state: z.enum(['asking', 'answered', 'chat', 'failed', 'withdrawn']),
   via: z.string(),
   about: text,
+  where: location.optional(),
   before: text,
   error: text,
   // The one he knows it by, given by the panel; none when that could not be read or saved.

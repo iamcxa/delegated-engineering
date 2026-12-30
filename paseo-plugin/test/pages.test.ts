@@ -229,3 +229,25 @@ test('only web addresses in the question open outside, leaving words and punctua
   assert.equal(kept.join(''), text);
   assert.deepEqual(opened, [path, local, path, path, path, path, path, first, next, first]);
 });
+
+test('a discussion opened by its piece title leads to the original run', async () => {
+  const where = { board: 'shed', piece: 'roof', run: at(1), step: null };
+  const { useSaid, TalkRow } = (await compiled('talks.tsx', {
+    'react/jsx-runtime': jsx,
+    './model.ts': model,
+    './parts.tsx': { useScreen: () => ({ work: workOf(), say: (word: string) => word }) },
+    './following.tsx': { useFollowing: () => ({ of: () => [], tied: { rows: [] } }) },
+    './talk-count.tsx': { useTalkBack: () => undefined },
+    './talk.tsx': { useTalkBits: () => () => [] },
+    './taking.tsx': { useTaking: () => ({ of: () => undefined }) },
+    '../../shared/away.ts': { talkThing: () => undefined },
+    './talking.ts': talking,
+  })) as {
+    useSaid: () => (data: object) => object;
+    TalkRow: (props: object) => { props: { title: string; pop: { talk: { where: object } } } };
+  };
+  const talk = useSaid()({ where, agent, asked: at(2), id: 'work-roof', number: 1, said: 'Ready?', about: 'Old roof' });
+  const { props } = TalkRow({ talk });
+  assert.equal(props.title, 'Old roof');
+  assert.deepEqual(props.pop.talk.where, where);
+});

@@ -1,7 +1,7 @@
 // see docs/adr/0028-the-de-panel-may-send-answers-and-keep-words.md
 import type { PluginHandlerContext } from '@getpaseo/plugin/server';
 import { guessFor, settling, type AnswerTarget, type Given } from '../shared/answer.ts';
-import { isAway, isThere, type Question, type Work } from '../shared/work.ts';
+import { isAway, isThere, type Question } from '../shared/work.ts';
 import { Unsure, type Answer, type Deliver } from './answers.ts';
 
 export type Paseo = PluginHandlerContext['paseo'];
@@ -65,9 +65,7 @@ export async function reached(paseo: Paseo, id: string | null, workspace?: strin
   return agent && (await agent.refresh()) && isThere(agent, workspace) ? agent : undefined;
 }
 
-// Whether the agents, as a read of the boards lists them, say that this one is not in that workspace any more.
-export const hasLeft = ({ agents, agents_read }: Work['boards'], id: string, workspace?: string) =>
-  id in agents ? !isThere(agents[id], workspace) : agents_read;
+export { hasLeft } from '../shared/work.ts';
 
 // Sends an answer to the agent that asked, through the plugin's own Paseo session. The one he chose instead (`to`) gets
 // it only while the asker cannot be reached. `openQuestion` reads the board afresh: first to learn who asked, and again

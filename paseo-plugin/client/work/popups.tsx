@@ -28,6 +28,7 @@ import { AsksView, RoundCarrier, useRound } from './waiting-list.tsx';
 import { WaitingView } from './waiting.tsx';
 import { asItIs, turnIn } from './whose.ts';
 import type { Word } from './words.ts';
+import { WorkConversation } from './work-conversation.tsx';
 import { WorkView } from './work-view.tsx';
 
 // The records as they are now, for what a pop-up names.
@@ -156,6 +157,7 @@ function Shown({ pop }: { pop: Pop }) {
     case 'practice':
       return <PracticeView id={pop.id} />;
     case 'talk':
+      if (pop.talk.where) return <WorkConversation talk={pop.talk} where={pop.talk.where} />;
       return <TalkView talk={pop.talk} write={pop.write} />;
     case 'activity':
       return <ActivityView id={pop.id} />;

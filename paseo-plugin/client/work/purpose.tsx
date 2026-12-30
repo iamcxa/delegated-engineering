@@ -1,3 +1,4 @@
+import { useNews } from './following.tsx';
 import { View } from 'react-native';
 import type { Purpose, Step } from '../../shared/work.ts';
 import { Course, useWay } from './course.tsx';
@@ -32,7 +33,7 @@ export function StepRow({ board, step }: { board: string; step: Step }) {
       id={step.id}
       tone={state === 'needs' || (state === 'waiting' && !settled) ? 'his' : 'muted'}
       title={nameOf(step)}
-      bits={asBits(useStepStands()(board, step))}
+      bits={[useNews(board, undefined, step.id), ...asBits(useStepStands()(board, step))]}
       sign={resting ? signOf('resting') : !settled && signOf(state)}
       pop={stepAsPop(board, step)}
     />

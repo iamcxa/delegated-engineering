@@ -1,3 +1,4 @@
+import { useWorkBox } from './work-box.tsx';
 import { View } from 'react-native';
 import type { Purpose } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
@@ -67,6 +68,12 @@ function usePieceAway() {
   };
 }
 
+function useWorkFoot(row: Unit['row'], away: ReturnType<typeof useAwayFoot>, box: React.ReactNode) {
+  const ask = useWorkBox(row);
+  if (away) return { act: away.act, above: null };
+  return box ? { act: null, above: box } : ask;
+}
+
 // Everything about one piece of work, from any page: where it stands, what waits for him, why it is done, its steps and
 // what happened. `steps`: he wants to see all of these.
 export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?: boolean }) {
@@ -88,6 +95,7 @@ export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?
     first: usePieceAway()(piece, waits.length),
   });
   const away = useAwayFoot(thing);
+  const foot = useWorkFoot(row, away, box);
   const goThere = () => {
     open(null);
     show?.(id);
@@ -116,9 +124,9 @@ export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?
           {!over && !away && tool}
         </View>
       }
-      above={!away && box}
+      above={foot.above}
       foot={{
-        act: away?.act,
+        act: foot.act,
         unit: 'unitWork',
         beside: besideOf(
           rows,

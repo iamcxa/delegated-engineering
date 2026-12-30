@@ -111,6 +111,8 @@ test('a step that needs him has his sign on its row and on its page, whatever it
   const row = purposeOf('shed', [needs]);
   const sharedBy = async (...told: Step[]) => ({
     ...{ react, 'react/jsx-runtime': jsx, 'react-native': native, './model.ts': model },
+    './work-box.tsx': { useWorkBox: () => ({}) },
+    './following.tsx': { useNews: nothing },
     './needing.tsx': await needing(...told),
     './parts.tsx': { useScreen: () => ({ say: (word: string) => word, work: workOf(), open: nothing }) },
     './waiting-list.tsx': {
@@ -123,7 +125,7 @@ test('a step that needs him has his sign on its row and on its page, whatever it
       }),
     },
     './stands.tsx': {
-      ...{ asBits: nothing, useStepStands: () => nothing },
+      ...{ asBits: () => [], useStepStands: () => nothing },
       signOf: (state: string) => signs.push(state),
     },
     './frame.tsx': { besideOf: nothing },
