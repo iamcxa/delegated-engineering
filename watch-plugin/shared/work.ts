@@ -212,12 +212,22 @@ const register = z.object({
       owner: text.optional(),
       to: text.optional(),
       swap: text.optional(),
+      at_limit: z.boolean().optional(),
     }),
   ),
 });
 
 export const work = z.object({
   register: register.optional(),
+  issues: z
+    .array(
+      z.discriminatedUnion('kind', [
+        z.object({ kind: z.literal('board'), name: z.string() }),
+        z.object({ kind: z.literal('register') }),
+        z.object({ kind: z.literal('lines'), name: z.string(), count: z.number() }),
+      ]),
+    )
+    .optional(),
   at: time,
   outcomes: z.array(outcome),
   loose: z.array(piece),

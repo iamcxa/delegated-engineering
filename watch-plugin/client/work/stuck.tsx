@@ -1,6 +1,7 @@
 import { useNews } from './following.tsx';
 import { useLayoutEffect, useEffect, useRef, useState, type RefObject } from 'react';
-import { View } from 'react-native';
+import { View, Platform } from 'react-native';
+import { revealPermission, stopWords } from './reveal.ts';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { IconButton, IconSign } from './acts.tsx';
 import { useConversation } from './who.tsx';
@@ -48,12 +49,30 @@ function parentLine({ parent }: Halt, say: Say) {
   return say(key, { name: parent.name || say('unnamed') });
 }
 
+export function useReveal() {
+  const [hint, set] = useState<string>();
+  const { conversation, say } = useScreen();
+  function visit(id: string, permission: boolean, go: () => void) {
+    if (!permission) return go();
+    if (Platform?.OS === 'ios' || Platform?.OS === 'android') {
+      set(id);
+      if (id !== conversation) go();
+      return;
+    }
+    go();
+    revealPermission(id, id !== conversation);
+  }
+  return { visit, hint: (id: string) => (id === hint ? say('permissionBelow') : undefined) };
+}
+
 function useStop(row: Halt, on?: boolean) {
   const { say, work, conversation } = useScreen();
   const { here, press, reveal } = useConversation(row.id);
   const name = useStoppedName()(row);
-  const allow = row.why === 'permission' && conversation === row.id;
-  const go = on ? undefined : allow ? reveal : press;
+  const { visit, hint } = useReveal();
+  const words = stopWords(say, row.why, conversation === row.id, name);
+  const open = words.allow ? reveal : press;
+  const go = !on && open ? () => visit(row.id, row.why === 'permission', open) : undefined;
   const piece = row.unit && pieceTitle(row.unit.row, row.unit.record);
   const title = on ? piece || name : whyOf(row, say);
   const bits = [
@@ -63,11 +82,11 @@ function useStop(row: Halt, on?: boolean) {
     row.command ?? row.parent?.command,
     row.parent?.failed && parentLine(row, say),
   ];
-  return { here, go, name, allow, bits, title };
+  return { here, go, name, words, bits, title, hint: hint(row.id) };
 }
 export function StoppedRow({ row, lead, on, drawer }: { row: Halt; lead?: boolean; on?: boolean; drawer?: number }) {
   const { say, colors, shut } = useScreen();
-  const { here, go, name, allow, bits, title } = useStop(row, on);
+  const { here, go, name, words, bits, title, hint } = useStop(row, on);
   const piece = row.unit;
   const permission = row.why === 'permission';
   return (
@@ -81,7 +100,7 @@ export function StoppedRow({ row, lead, on, drawer }: { row: Halt; lead?: boolea
       }
       title={title}
       quiet={on}
-      under={[!on && !go && here]}
+      under={[!on && !go && here, hint]}
       bits={on ? [say('wentOn'), row.unit && name] : bits}
       act={
         go && (
@@ -90,8 +109,8 @@ export function StoppedRow({ row, lead, on, drawer }: { row: Halt; lead?: boolea
             testID={`work-chat-${row.id}`}
             onPress={go}
             look={lead || shut ? 'lead' : 'end'}
-            word={allow ? say('goAllow') : say('goTo', { name })}
-            short={say(allow ? 'goAllow' : 'goToShort')}
+            word={words.word}
+            short={words.short}
           />
         )
       }

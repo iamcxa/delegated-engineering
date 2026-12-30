@@ -279,6 +279,9 @@ def collect(w, root, plugin_root, only, now):
         register, paths = snapshot(roster, now)
         identify(boards, register["pieces"])
         data["register"] = register
+        data["issues"] = boards.pop("issues")
+        if register["failed"]:
+            data["issues"].append(dict(kind="register"))
         data["sources"] = list(dict.fromkeys(data["sources"] + paths))
         failed.extend(register["failed"])
     tell(data, *read_says(root, failed), place_of)

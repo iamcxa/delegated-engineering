@@ -36,12 +36,14 @@ function useOthers(question: Question) {
   return othersIn(useRound(), question.key, row => isListed(standingOf(row, reachOf(row))));
 }
 // After he sent one the next of its group that he can answer comes by itself; with none he is back where he came from.
-function useGoOn(question: Question) {
+function useGoOn(question: Question, stay = false) {
   const goOnTo = useGoOnTo();
   const reachOf = useReach();
   const next = nextIn(useRound(), question.key, row => standingOf(row, reachOf(row)) !== 'open');
   const others = useOthers(question);
-  return () => goOnTo(next ? asPop(next) : null, others);
+  return () => {
+    if (!stay) goOnTo(next ? asPop(next) : null, others);
+  };
 }
 
 // How it stands with what he sent, and what he can do about it.
@@ -92,7 +94,7 @@ export function Nobody({ question, given, text }: { question: Question; given: G
   const { give } = useAnswering();
   const goOn = useGoOn(question);
   const [handing, setHanding] = useState(false);
-  const people = given.kind !== 'ask' && (question.waits || given.from) ? Object.entries(work.boards.people) : [];
+  const people = given.kind !== 'ask' && (question.waits || given.from) ? Object.entries(work.boards.agents) : [];
   const others = people.filter(([id, agent]) => id !== question.by && agent.seat);
   const words = given.choice === null ? given.said : (given.words ?? '');
   const hand = handing && others.length > 0;
@@ -558,7 +560,8 @@ export function WaitingView({ question, change }: { question: Question; change?:
   const { given, reach } = read;
   const turn = useTurn(question);
   const { away, sent, shut } = standOf(question, lost, given, reach);
-  const { buttons, enter, both } = useSending(question, shut, useGoOn(question));
+  const goOn = useGoOn(question, isGone(work, question));
+  const { buttons, enter, both } = useSending(question, shut, goOn);
   const { tools, box, note } = useQuestionTools(question, read, sent);
   const when = (answered: boolean) => {
     const time = ago(question.asked, work.at, say);

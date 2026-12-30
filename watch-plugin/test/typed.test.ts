@@ -230,10 +230,15 @@ async function popUpOf(
   draft = '',
   pressed?: reaches.Reach,
   lost = false,
+  seated?: boolean,
 ) {
   const work = workOf({
     questions: [row],
-    people: { [agent]: { name: null, seat: null }, other: { name: 'Other', seat: 'paint' } },
+    people:
+      seated === undefined ? { [agent]: { name: null, seat: null }, other: { name: 'Other', seat: 'paint' } } : {},
+    agents: seated
+      ? { other: { name: 'Painter', seat: 'paint', created: null, parent: null, ticket: null, task: null } }
+      : undefined,
   });
   const reach = pressed ?? reachIn(work, row, given);
   const nothing = () => null;
@@ -658,7 +663,9 @@ test('after he sent an answer the next question comes by itself, and with none l
     buttons.ask();
     assert.deepEqual(opened, []);
     buttons.answer();
-    assert.deepEqual(opened, then);
+    assert.deepEqual(opened.splice(0), then);
+    questionActions(WaitingView({ question: { ...first, by: 'deleted' } }).props.foot.act).answer();
+    assert.deepEqual(opened, [], 'stay on a missing asker for copy or hand-over');
   }
 });
 
@@ -1141,7 +1148,7 @@ test('a stuck piece keeps its reason, one ask box and one copy of the failed sen
       PopView: ({ children, above }: { children: unknown; above: unknown }) => [children, above],
     },
     './pieces.ts': { usePieces: () => ({ open: [], today: [] }) },
-    './stuck.tsx': { useStoppedName: () => nothing },
+    './stuck.tsx': { useStoppedName: () => nothing, useReveal: () => ({}) },
     './step.tsx': { reportOf: nothing },
     './page-parts.tsx': {
       useFlow: () => nothing,
@@ -1362,6 +1369,21 @@ test('a failed preset stops showing on the page and progress row when the stop o
   assert.ok(!ask(row.said).failed);
 });
 
+test('a deleted asker offers copy and only offers hand-over with a seated agent', async () => {
+  for (const seated of [true, false]) {
+    const shown = await popUpOf(
+      'WaitingView',
+      question(),
+      sentHere('gone', { kind: 'answer', choice: 'A', words: 'Two coats' }),
+      '',
+      undefined,
+      false,
+      seated,
+    );
+    assert.ok(shown.includes('work-copy'));
+    assert.equal(shown.includes('work-hand'), seated);
+  }
+});
 test('a lost clarification can only be copied, a lost answer can be handed over', async () => {
   const lost = sentHere('gone');
   const shown = await popUpOf('WaitingView', question(), { ...lost, kind: 'ask' });

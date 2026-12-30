@@ -11,7 +11,7 @@ export function whyOf(row: Stopped, say: Say) {
   if (row.why === 'permission') {
     if (detail) return detail;
     if (row.command || row.parent?.command) return say('runCommand');
-    return row.parent ? say('unexplained', { name: row.name || say('unnamed') }) : say('permissionWhy');
+    return say('permissionWhy');
   }
   const why = say('errorWhy');
   return detail ? say('stopDetail', { why, detail }) : why;

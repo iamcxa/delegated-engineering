@@ -26,7 +26,7 @@ function standing(paths: string[], begun = Number.POSITIVE_INFINITY) {
   try {
     const found = paths.map(path => statSync(path, { throwIfNoEntry: false }));
     if (found.some(file => file && file.mtimeMs >= begun)) return undefined;
-    return found.map(file => (file ? `${file.mtimeMs} ${file.size}` : '')).join();
+    return found.map(file => (file ? `${file.mtimeMs} ${file.size} ${file.mode}` : '')).join();
   } catch {
     return null;
   }
@@ -117,8 +117,8 @@ export class WorkCommand {
           // Who is there may be known the next time.
           const whole = read.ok && (part === 'work' || read.data.boards.agents_read);
           const stood = sources && standing(sources, now);
-          keeps = stood !== null;
-          if (whole && sources && stood) entry.same = () => standing(sources) === stood;
+          keeps = stood !== null && read.ok && !read.data.failed.length && !read.data.register?.failed.length;
+          if (whole && keeps && sources && stood) entry.same = () => standing(sources) === stood;
           return read;
         },
         (error: unknown): Read => ({ ok: false, why: error instanceof Error ? error.message : String(error) }),

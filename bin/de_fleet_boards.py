@@ -42,7 +42,7 @@ def plain(title):
 
 
 def when(text):
-    return datetime.fromisoformat(text)
+    return datetime.fromisoformat(text[:-1] + "+00:00" if isinstance(text, str) and text.endswith("Z") else text)
 
 
 def zoned(text):
@@ -103,6 +103,10 @@ def usable(line):
         raise ValueError("version %s" % event["v"])
     if event["type"] not in KINDS:
         return None
+    if event["type"] in ("ticket.add", "ticket.update"):
+        for key in ("source", "stage", "waitsFor", "progress", "detail"):
+            if event.get(key) == "":
+                event[key] = None
     check(event, EVENT)
     if not event["type"].startswith(("run.", "ticker.")) and not event.get("id"):
         raise ValueError("no usable `id`")
@@ -170,6 +174,17 @@ def read_events(path):
     return boards or ({"": folder} if folder.runs else {}), wrong
 
 
+def report_of(event, previous=None):
+    report = dict(previous or {})
+    for key in ("progress", "eta", "detail"):
+        if key in event:
+            if event[key] is None:
+                report.pop(key, None)
+            else:
+                report[key] = event[key]
+    return report or None
+
+
 class Run:
     def __init__(self, event):
         self.by = event.get("by")
@@ -188,7 +203,7 @@ class Run:
             "ended": None, "blocked": event["ts"] if status == "blocked" else None, "note": None, "waits_for": event.get("waitsFor"), "source": event.get("source") or None, "by": event.get("by"),
             # When its stage was entered (None once the step ended in it), and the questions that settle what that stage needs of him.
             "entered": None if status in FINISHED else event["ts"], "settled": still_open(),
-            "report": None, "updated": event["ts"], "line": [{"at": event["ts"], "by": event.get("by"), "stage": event.get("stage") or status, "notes": []}]}
+            "report": report_of(event), "updated": event["ts"], "line": [{"at": event["ts"], "by": event.get("by"), "stage": event.get("stage") or status, "notes": []}]}
 
     def update_ticket(self, ticket, event, still_open):
         before, changed = (ticket["status"], ticket["stage"]), {**ticket}
@@ -198,8 +213,7 @@ class Run:
                 changed[name] = plain(event[key] or event["id"]) if key == "title" else event[key] or None
         check(changed, EVENT, "status")
         ticket.update(changed)
-        if any(key in event for key in ("progress", "eta", "detail")):
-            ticket["report"] = {**(ticket["report"] or {}), **{key: event[key] for key in ("progress", "eta", "detail") if key in event}}
+        ticket["report"] = report_of(event, ticket["report"])
         status = ticket["status"]
         if status == "working" and not ticket["started"]:
             ticket["started"] = event["ts"]
@@ -557,11 +571,20 @@ def read_boards(home, folders, cards, top_of, now, agents):
     A board whose tickets name at most one card or file is one purpose's own, and its tickets are that purpose's steps.
     On a shared board the tickets that lead to the same card or file are the steps of one purpose; a ticket that is
     alone there is a purpose whose steps nobody recorded."""
-    purposes, tickets, questions, failed, found = [], [], [], [], []
+    purposes, tickets, questions, failed, found, issues = [], [], [], [], [], []
 
     def take(folder):
         path = board_file(home, folder)
-        boards, wrong = read_events(path) if path.is_file() else ({}, [])
+        name = Path(folder).name
+        try:
+            boards, wrong = read_events(path)
+        except FileNotFoundError:
+            return
+        except OSError:
+            issues.append(dict(kind="board", name=name))
+            raise
+        if wrong:
+            issues.append(dict(kind="lines", name=name, count=len(wrong)) if boards else dict(kind="board", name=name))
         failed.extend(left_out("Progress, %s" % folder, "lines", wrong))
         failed.extend("%s, %s, %s: %s" % (folder, workspace, asked, why) for workspace, told in boards.items() for asked, why in told.lost.items())
         each((("%s, %s" % (folder, workspace), (folder, workspace, told)) for workspace, told in boards.items()), lambda row: found.append(Board(*row, cards, now)), failed)
@@ -604,7 +627,7 @@ def read_boards(home, folders, cards, top_of, now, agents):
     each((("Progress, %s" % folder, folder) for folder in folders), take, failed)
     carried = carried_by(found, agents, failed)
     each(((board.where, board) for board in found), tell, failed)
-    return {"purposes": purposes, "tickets": tickets, "questions": questions, "failed": failed,
+    return {"purposes": purposes, "tickets": tickets, "questions": questions, "failed": failed, "issues": issues,
             "starters": sorted({agent for board in found for agent in board.starters}),
             "starts": {board.key: board.run.started for board in found},
             "runs": {board.key: board.since for board in found}, "closed": [key for board in found for key in board.closed],

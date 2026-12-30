@@ -87,7 +87,15 @@ async function onScreen(
       }),
     },
     './parts.tsx': {
-      useScreen: () => ({ work, say, phone, colors: {}, open: () => {} }),
+      useScreen: () => ({
+        work,
+        say,
+        phone,
+        colors: {},
+        open: ({ kind }: { kind: string }) => {
+          actions.opened = () => kind;
+        },
+      }),
       his: {},
       Words: 'Words',
       Press: ({ testID, onPress, children }: { testID: string; onPress: () => void; children: unknown }) => {
@@ -198,6 +206,14 @@ test('a countdown cannot hide behind more questions', async () => {
   const waits = [mine, child, ...['first', 'second', 'rest'].map(key => question({ key }))];
   assert.ok(draw({ waits }).includes('rest-count'));
 });
+test('a lost answer in chat leads to the question page for copy or hand-over', async () => {
+  const actions: Record<string, () => void> = {};
+  const draw = await onScreen(actions);
+  draw({ sent: { ...given, state: 'gone' }, waits: [mine] });
+  actions[`watch-row-${mine.id}`]();
+  assert.equal(actions.opened(), 'question');
+});
+
 test('unreachable and uncertain answers have no send control in chat', async () => {
   for (const sent of [
     { ...given, state: 'gone' as const },

@@ -1,4 +1,5 @@
 import { holdFor } from '../../shared/answer.ts';
+import { stopWords } from './reveal.ts';
 import type { Say } from './words.ts';
 
 type Agent = { id: string; name: string; why: 'permission' | 'error'; here: boolean };
@@ -89,8 +90,8 @@ export function pillOf(say: Say, waits: Waits): Pill | undefined {
     whole: say('pillSays', { says: says(name => name).join(''), does: more }),
   });
   if (agent) {
-    const allow = agent.here && agent.why === 'permission';
-    return told(say(allow ? 'goAllow' : 'goToShort'), allow ? say('goAllow') : say('goTo', { name: agent.name }), {
+    const { short, word } = stopWords(say, agent.why, agent.here, agent.name);
+    return told(short, word, {
       kind: 'agent',
       id: agent.id,
     });

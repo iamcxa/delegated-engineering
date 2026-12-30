@@ -7,7 +7,7 @@ import contribute from '../index.server.ts';
 import { DeTool } from '../server/de.ts';
 import { DiscussionCommand } from '../server/discussion.ts';
 import { WorkCommand } from '../server/work.ts';
-import { boxOf, giveAnswer, holdFor, readAnswers } from '../shared/answer.ts';
+import { boxOf, giveAnswer, holdFor, readAnswers, type Given } from '../shared/answer.ts';
 import { awayDo, awayRead, pieceThing, questionThing, talkThing, type AllTaken } from '../shared/away.ts';
 import { followAsk } from '../shared/follow-up.ts';
 import { pieceMove } from '../shared/work.ts';
@@ -131,6 +131,7 @@ async function host(t: TestContext) {
     recipients,
     hidden,
     agents: work.boards.agents,
+    cached: cached.boards,
   };
 }
 
@@ -173,6 +174,45 @@ test('only the sending window can supply a live author, even when another window
   listen('other');
   await call(giveAnswer, give);
   assert.deepEqual(await flush(), ['caller']);
+});
+
+for (const seated of [false, true])
+  test(`a deleted asker leaves a copyable answer${seated ? ' for one explicit hand-over' : ' with nobody else'}`, async t => {
+    const { call, flush, give, agents, cached, recipients } = await host(t);
+    if (seated) agents.other = cached.agents.other = { ...agents[agent], seat: 'paint' };
+    delete agents[agent];
+    delete cached.agents[agent];
+    const press = { ...give, answer: { choice: 'A', words: 'Two coats' } };
+    const history = async () => ((await call(readAnswers, {})) as { given: Given[] }).given;
+    await call(giveAnswer, press);
+    await flush();
+    assert.deepEqual(recipients, []);
+    const [lost] = await history();
+    assert.deepEqual([lost.state, lost.choice, lost.words], ['gone', 'A', 'Two coats']);
+    if (!seated) return;
+    const hand = { ...press, to: 'other', press: 'next' };
+    await call(giveAnswer, hand);
+    await flush();
+    await call(giveAnswer, hand);
+    await flush();
+    assert.deepEqual(recipients, ['other']);
+    assert.deepEqual(
+      (await history()).filter(r => r.state === 'sent').map(r => [r.to, r.choice, r.words]),
+      [['other', 'A', 'Two coats']],
+    );
+  });
+
+test('a hidden asker or incomplete list never offers a hand-over', async t => {
+  const { call, flush, give, agents, hidden, cached } = await host(t);
+  hidden.add(agent);
+  await assert.rejects(call(giveAnswer, give));
+  hidden.clear();
+  delete agents[agent];
+  delete cached.agents[agent];
+  cached.agents_read = false;
+  await assert.rejects(call(giveAnswer, give));
+  assert.deepEqual(await flush(), []);
+  assert.deepEqual(((await call(readAnswers, {})) as { given: Given[] }).given, []);
 });
 
 test('an owner-only RPC cannot spend the service permission to send', async t => {

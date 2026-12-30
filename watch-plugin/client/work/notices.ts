@@ -1,0 +1,16 @@
+import type { Work } from '../../shared/work.ts';
+import { timeOf } from './model.ts';
+import type { Say } from './words.ts';
+
+export function noticeOf(work: Work, say: Say, old: boolean) {
+  if (old) return say('oldSince', { time: timeOf(work.at) });
+  const names = (work.issues ?? []).flatMap(item => (item.kind === 'board' ? [item.name] : []));
+  if (work.register?.failed.length || work.issues?.some(i => i.kind === 'register')) names.push(say('registerName'));
+  if (names.length) return say('unreadableRecords', { count: names.length, names: names.join(say('listSeparator')) });
+  if (!work.boards.agents_read) return say('agentsUnread');
+  if (work.failed.length && !work.issues?.length) return say('partialRead');
+}
+
+export function skippedLines(work: Work, say: Say) {
+  return (work.issues ?? []).flatMap(item => (item.kind === 'lines' ? [say('linesSkipped', item)] : []));
+}

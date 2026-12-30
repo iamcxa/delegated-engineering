@@ -4,7 +4,7 @@ import { WorkTalkRow } from './work-conversation.tsx';
 import { talksHere, onWork } from '../../shared/work-talks.ts';
 import { boxOf } from '../../shared/answer.ts';
 import { textOf } from '../../shared/asked.ts';
-import { hasTwo } from './record-words.ts';
+import { refusedThird } from './record-words.ts';
 import type { Question, Step, Work, Registered } from '../../shared/work.ts';
 import { useReach } from './answering.tsx';
 import { askedIn, useAskedOf } from './asked.tsx';
@@ -242,7 +242,7 @@ function changeOf(work: Work, row: Registered, event: RecordedEvent, say: Return
     case 'hand':
       return event.to && say('handed', { name: calledOf(work, event.to, say) ?? event.to });
     case 'refused':
-      return say(row.place === 'next' && hasTwo(work, row) ? 'pendingThird' : 'refusedMove');
+      return say(refusedThird(work, row, event) ? 'pendingThird' : 'refusedMove');
     case 'pause':
       return say('linePause');
     case 'wait':
@@ -300,7 +300,18 @@ function changes(unit: ReturnType<typeof everyUnit>[number], screen: ReturnType<
       entries.push({
         kind: 'move',
         at: e.at,
-        row: () => <Row key={`${e.kind} ${id} ${e.at}`} id="" title={label} bits={[title]} pop={pop} />,
+        row: () => (
+          <Row
+            key={`${e.kind} ${id} ${e.at}`}
+            id=""
+            title={label}
+            bits={[
+              title,
+              e.kind === 'refused' && (e.by === 'person' ? say('you') : (calledOf(work, e.by, say) ?? say('unnamed'))),
+            ]}
+            pop={pop}
+          />
+        ),
       });
   }
   return entries;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import {
@@ -193,6 +193,20 @@ test('what may have been read too early, and who could not be read, is read agai
   assert.deepEqual([await ran(), await ran()], [1, 1], 'Paseo did not say who is there');
 });
 
+test('an unreadable board is retried after repair without any size or time change', async t => {
+  const { root, home } = await projectWithBoard(t, []);
+  const file = await writeBoard(home, root, [{ type: 'ticket.add', id: 'T1', title: 'Sand' }]);
+  const { work } = countedWork();
+  await chmod(file, 0);
+  try {
+    const first = await work.boards(root);
+    assert.ok(first.ok && first.data.failed.length);
+  } finally {
+    await chmod(file, 0o600);
+  }
+  const next = await work.boards(root);
+  assert.ok(next.ok && next.data.boards.purposes.length === 1);
+});
 test('while a file cannot be checked each look reads again, and what was read is kept once it can be', async t => {
   const { root } = await projectWithBoard(t, [
     { type: 'run.start', title: 'Paint the shed' },

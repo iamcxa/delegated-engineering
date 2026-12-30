@@ -4,7 +4,8 @@ import { useWorkBox } from './work-box.tsx';
 import { View } from 'react-native';
 import type { Purpose } from '../../shared/work.ts';
 import { useAnswering } from './answering.tsx';
-import { useStoppedName } from './stuck.tsx';
+import { stopWords } from './reveal.ts';
+import { useStoppedName, useReveal } from './stuck.tsx';
 import { IconButton } from './acts.tsx';
 import { PopView, besideOf } from './frame.tsx';
 import { pieceThing, stopsFor, toldOf } from '../../shared/away.ts';
@@ -121,7 +122,8 @@ function usePageStands(
 // what happened. `steps`: he wants to see all of these.
 export function WorkView({ whole, write }: { whole: Unit; steps?: boolean; write?: true | string }) {
   const { id } = whole;
-  const { say, work, place } = useScreen();
+  const { say, work, place, conversation } = useScreen();
+  const { visit, hint } = useReveal();
   const asked = useAsked();
   const { openAgent } = useAnswering();
   const nameOfStopped = useStoppedName();
@@ -138,7 +140,7 @@ export function WorkView({ whole, write }: { whole: Unit; steps?: boolean; write
 
   const inNeed = useNeedIn()(piece);
   const over = isOver(unit.state);
-  const waits = asked.rowsOf(steps);
+  const waits = asked.rowsOf(steps, unit.record?.wait);
   const thing = pieceThing(id);
   const { tool, box } = useAwayTool(thing, {
     number: unit.kind === 'lone' ? unit.row.id : null,
@@ -182,16 +184,17 @@ export function WorkView({ whole, write }: { whole: Unit; steps?: boolean; write
         {!away &&
           openAgent &&
           stops.map(stop => (
-            <IconButton
-              key={stop.id}
-              act="talk"
-              look="lead"
-              style={{ alignSelf: 'flex-start', marginTop: 8 }}
-              testID={`work-go-${stop.id}`}
-              word={say('goTo', { name: nameOfStopped(stop) })}
-              short={say('goToShort')}
-              onPress={() => openAgent(stop.id)}
-            />
+            <View key={stop.id}>
+              <IconButton
+                act="talk"
+                look="lead"
+                style={{ alignSelf: 'flex-start', marginTop: 8 }}
+                testID={`work-go-${stop.id}`}
+                {...stopWords(say, stop.why, stop.id === conversation, nameOfStopped(stop))}
+                onPress={() => visit(stop.id, stop.why === 'permission', () => openAgent(stop.id))}
+              />
+              {hint(stop.id) && <Words as="note">{hint(stop.id)}</Words>}
+            </View>
           ))}
         <Controls unit={unit} />
         {!!row.board && !away && !stops.length && <PiecePrompt piece={piece} />}

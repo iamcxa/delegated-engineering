@@ -121,10 +121,15 @@ export default function contribute(server: PluginServerContext) {
   server.handle(draftAnswer, ({ box, text }, context) => answers(context).draft(box, text));
   server.handle(takeAnswerBack, ({ id }, context) => answers(context).takeBack(id));
   // What he pressed, with the rest of it from the board.
-  const pressedOn = async ({ key, asked, answer, to }: PressedOn, project?: { root: string }) => {
+  const pressedOn = async ({ key, asked, answer, to, kind }: PressedOn, project?: { root: string }) => {
     const read = project && (await work.boards(project.root));
     if (!project || !read?.ok) throw new Error('The boards cannot be read');
-    return { ...answerTo(read.data, key, asked, answer, to), boards: read.data.boards, project: project.root };
+    const pressed = answerTo(read.data, key, asked, answer, to);
+    const { boards } = read.data;
+    const { by } = pressed.question;
+    // Only a complete server list can establish absence. A scoped lookup alone cannot.
+    const asker = kind !== 'ask' && boards.agents_read && by && !(by in boards.agents) ? null : by;
+    return { ...pressed, asker, boards, project: project.root };
   };
   server.handle(giveAnswer, async (input, context) => {
     const { press } = input;
@@ -132,7 +137,7 @@ export default function contribute(server: PluginServerContext) {
       return answers(context).look(press, { ...input, choice: null, words: null, said: input.answer.words ?? '' });
     const still = answers(context).asItStood(input);
     const [root] = await rootsOf(context, input.workspaceId);
-    const { question, target, answer, boards, project } = await pressedOn(input, root);
+    const { question, target, answer, boards, project, asker } = await pressedOn(input, root);
     const store = answers(context);
     const { kind, change } = input;
     const last = (await store.read()).given.find(row => boxOf(row) === boxOf(question));
@@ -143,7 +148,7 @@ export default function contribute(server: PluginServerContext) {
       if (!question.by || (input.to && !hand) || !/^[0-9a-f]{32}$/.test(press) || !valid) {
         return store.look(press, { ...answer, ...target, kind });
       }
-      const send = await senders.forPress(context, question.by, input.to);
+      const send = await senders.forPress(context, asker, input.to);
       return store.give(
         { ...target, project, agent: question.by, drop: dropFor(press) },
         { ...answer, kind, from },
@@ -151,7 +156,7 @@ export default function contribute(server: PluginServerContext) {
         { press, still, send },
       );
     }
-    const send = await senders.forPress(context, question.by, input.to);
+    const send = await senders.forPress(context, asker, input.to);
     return store.give(target, { ...answer, kind }, prior => mayFollow(boards, question, last ?? prior), {
       press,
       still,

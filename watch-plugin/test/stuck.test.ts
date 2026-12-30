@@ -204,7 +204,7 @@ test('permission, error, silence and both reports have matching card and page se
   }
 });
 
-async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], say = zh) {
+async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], say = zh, conversation?: string) {
   const { compiled } = await import('./compiled.ts');
   const asked = stopsOf(work, stopped);
   const groups = groupedBy(work, piecesOf(work, all, { ...asked, asks: new Set() }));
@@ -252,6 +252,7 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
         work,
         say,
         stopped,
+        conversation,
         line: [],
         place: all,
         open: (pop: unknown) => pages.push(pop),
@@ -266,7 +267,8 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
     './taking.tsx': { useTaking: () => ({ of: nothing }) },
     './waiting-list.tsx': { useRound: () => ({}) },
     './pieces.ts': { usePieces: () => ({ ...groups, blocks }) },
-    './who.tsx': { useConversation: (id: string) => ({ press: () => visits.push(id) }) },
+    './reveal.ts': await import('../client/work/reveal.ts'),
+    './who.tsx': { useConversation: (id: string) => ({ press: () => visits.push(id), reveal: () => visits.push(id) }) },
     './following.tsx': { useFollowing: () => ({ tied }), useNews: (_board: string, id: string) => `reply ${id}` },
     './stands.tsx': {
       useCalled: () => (id: string) => id,
@@ -286,7 +288,10 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
     './piece-controls.tsx': { usePendingPiece: () => () => undefined },
     './piece-ask.tsx': await compiled('piece-ask.tsx', modules),
   };
-  const { StuckPiece, StoppedRow } = (await compiled('stuck.tsx', entry)) as typeof import('../client/work/stuck.tsx');
+  const { StuckPiece, StoppedRow, useReveal } = (await compiled(
+    'stuck.tsx',
+    entry,
+  )) as typeof import('../client/work/stuck.tsx');
   const { PieceRow } = (await compiled('progress.tsx', {
     ...entry,
     './stuck.tsx': { StuckPiece },
@@ -337,11 +342,11 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
       },
       '../../shared/away.ts': await import('../shared/away.ts'),
       './view.ts': await import('../client/work/view.ts'),
-      './answering.tsx': { useAnswering: () => ({}) },
+      './answering.tsx': { useAnswering: () => ({ openAgent: (id: string) => visits.push(id) }) },
       './waiting-list.tsx': { useAsked: () => ({ ...asked, asks: new Set(), rowsOf: () => [] }) },
       './stack.tsx': { useKept: () => [false, nothing] },
       './frame.tsx': { besideOf: nothing },
-      './stuck.tsx': { useStoppedName: () => nothing },
+      './stuck.tsx': { useStoppedName: () => nothing, useReveal },
       './away.tsx': { useAwayFoot: nothing, useAwayTool: () => ({}) },
       './step.tsx': { reportOf: nothing },
       './page-parts.tsx': { useFlow: () => nothing },
@@ -602,6 +607,17 @@ test('only the chat button on a mapped permission or error opens the conversatio
   }
 });
 
+test('the piece and drawer both offer Allow for the open chat', async () => {
+  const { page, cardRows } = await rowFixture(
+    workOf({ tickets: [loneOf('T1', 'working', { by: 'a' })] }),
+    [stop('a')],
+    zh,
+    'a',
+  );
+  assert.ok((await page()).buttons.includes('去按允許'));
+  assert.equal(cardRows()[0].act?.props.short, '去按允許');
+});
+
 test('a worker asks in plain words with the command in the small line only as a fallback', async () => {
   for (const say of [zh, en]) {
     const parent = { name: 'Bakery', failed: false, detail: '' };
@@ -613,10 +629,7 @@ test('a worker asks in plain words with the command in the small line only as a 
     const command = await row({ command: 'ls cakes' });
     assert.equal(command.title, say === zh ? '想執行一個指令' : 'Wants to run a command');
     assert.ok(command.bits?.includes('ls cakes'));
-    assert.equal(
-      (await row({})).title,
-      say === zh ? 'Oven 要權限，沒有說要做什麼' : 'Oven wants permission but did not say what for',
-    );
+    assert.equal((await row({})).title, say('permissionWhy'));
   }
 });
 

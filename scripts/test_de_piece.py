@@ -91,6 +91,54 @@ class Pieces(unittest.TestCase):
         for key in ("P1", "P2"):
             self.call("start", key)
 
+    def test_linked_run_accepts_utc_suffix(self):
+        start = "2026-01-02T08:00:00.000Z"
+        self.event("run.start", ts=start, title="Bind")
+        self.event("ticket.add", id="T1", status="working", ts=start)
+        self.call("add", "Bind", "--link", self.key)
+        self.assertEqual(self.rows()["P1"]["link"]["run"], start)
+        self.assertFalse(self.fleet()["failed"])
+
+    def test_progress_clears_fields_without_losing_the_update(self):
+        from de_fleet_boards import read_events
+
+        clear = dict(source="", stage="", waitsFor="", progress="", detail="")
+        self.event("ticket.add", id="T1", source={"path": "field"}, status="working")
+        self.event("ticket.update", id="T1", status="done", **clear)
+        self.event("ticket.add", id="T2", **clear)
+        boards, wrong = read_events(self.board)
+        self.assertFalse(wrong)
+        rows = boards["lake"].runs[-1].tickets
+        self.assertEqual(rows["T1"]["status"], "done")
+        for ticket in rows.values():
+            for key in ("source", "stage", "waits_for", "report"):
+                self.assertIsNone(ticket[key])
+        self.assertFalse(self.fleet()["failed"])
+        for kind, value in (("ticket.add", 4), ("ticket.update", [])):
+            self.event(kind, id="T3", source=value)
+        self.assertEqual(len(read_events(self.board)[1]), 2)
+
+    def test_progress_notices_distinguish_skipped_lines_and_unreadable_files(self):
+        self.event("ticket.add", id="T1", status="working")
+        self.event("ticket.update", id="T1", source=4)
+        self.assertEqual(self.fleet()["issues"], [dict(kind="lines", name=self.home.name, count=1)])
+        self.board.chmod(0)
+        try:
+            self.assertEqual(self.fleet()["issues"], [dict(kind="board", name=self.home.name)])
+        finally:
+            self.board.chmod(0o600)
+        self.event("ticket.add", id="T2")
+        self.assertEqual(self.fleet()["issues"][0]["kind"], "lines")
+
+    def test_refusal_uses_the_owner_and_limit_before_a_hand_over(self):
+        self.busy()
+        self.refused("start", "P3", who=OTHER)
+        self.refused("start", "P3")
+        self.call("hand", "P3", OTHER)
+        events = [e for e in self.fleet()["register"]["events"] if e["kind"] == "refused"]
+        self.assertEqual([(e["owner"], e["at_limit"]) for e in events], [(LEAD, False), (LEAD, True)])
+        self.assertNotIn("at_limit", location().read_text())
+
     def test_identity_and_ownership_at_every_entry(self):
         for args in (["list"], ["add", "paint"], ["first", "P1"], ["request", "P1"]):
             self.call(*args, who="", code=1, person=args[0] == "first")

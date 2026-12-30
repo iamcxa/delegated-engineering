@@ -14,7 +14,7 @@ export function Why({ why }: { why: NonNullable<Purpose['why']> }) {
   const { say } = useScreen();
   return (
     <Words>
-      {say('quotedReason', { why: why.why })}
+      {say('quotedReason', { why: why.why.replace(/^「(.*)」$/su, '$1') })}
       <Words as="small" tone="muted">
         {` ${why.said ? say('said', { date: day(why.said) }) : say('saidUndated')}`}
       </Words>

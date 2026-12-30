@@ -9,7 +9,8 @@ import { Refusal, usePieceChanges } from './piece-controls.tsx';
 import { MapLine } from './everyone.tsx';
 import { Held } from './held.tsx';
 import { HintSurface } from './hints.tsx';
-import { clock, timeOf, sameDay } from './model.ts';
+import { noticeOf, skippedLines } from './notices.ts';
+import { clock } from './model.ts';
 import { useOpenAgent } from './open-agent.ts';
 import { ScreenProvider, Press, Words, useScreen, isDark, type Screen } from './parts.tsx';
 import { Aside } from './popups.tsx';
@@ -41,24 +42,11 @@ function Retry({ retry }: { retry: () => void }) {
     />
   );
 }
-function Notice({ retry, talks }: { retry?: () => void; talks?: Talks }) {
-  const { work, say, colors } = useScreen();
-  const [more, set] = useState(false);
-  const failed = [
-    ...new Set([
-      ...work.failed,
-      ...(work.register?.failed ?? []),
-      ...(work.register?.warnings ?? []),
-      ...(talks?.why === null ? talks.failed : []),
-    ]),
-  ];
-  const messages = [
-    retry && say('oldSince', { time: !sameDay(work.at, new Date().toISOString()) ? clock(work.at) : timeOf(work.at) }),
-    !work.boards.agents_read && say('agentsUnread'),
-    failed.length > 0 && say('partly', { names: failed.join(', ') }),
-    talks?.why && say('talksUnread'),
-  ].filter(Boolean);
-  if (!messages.length) return null;
+function Notice({ retry, talks }: { retry: () => void; talks?: Talks }) {
+  const { work, say, colors, old } = useScreen();
+  const problem = noticeOf(work, say, !!old);
+  const message = problem || (talks && (talks.why !== null || talks.failed.length) && say('talksUnread'));
+  if (!message) return null;
   return (
     <View
       style={{
@@ -71,15 +59,10 @@ function Notice({ retry, talks }: { retry?: () => void; talks?: Talks }) {
       }}
     >
       <Icon name="TriangleAlert" size={16} color={colors.statusWarning} />
-      <Words style={{ flex: 1 }} as="note">
-        {more ? messages.join('\n') : messages[0]}
+      <Words style={{ flex: 1 }} as="note" lines={1}>
+        {message}
       </Words>
-      {retry && <Retry retry={retry} />}
-      {messages.length > 1 && (
-        <Press hover={colors.surface2} onPress={() => set(!more)} style={{ minHeight: 32, justifyContent: 'center' }}>
-          <Words as="small">{more ? say('sectionLess') : say('moreWarnings', { count: messages.length - 1 })}</Words>
-        </Press>
-      )}
+      {!!problem && <Retry retry={retry} />}
     </View>
   );
 }
@@ -187,6 +170,12 @@ function Header({ setOff, children }: { setOff: (v: boolean) => void; children: 
           </Words>
         </View>
       )}
+      {more &&
+        skippedLines(work, say).map(line => (
+          <Words key={line} as="small" tone="muted">
+            {line}
+          </Words>
+        ))}
       {children}
       <Explanation />
     </View>
@@ -201,7 +190,7 @@ function Pages({
   setOff: (v: boolean) => void;
   alone: boolean;
   children: ReactNode;
-  retry?: () => void;
+  retry: () => void;
 }) {
   const { place, say, wide, line, off, incomplete } = useScreen();
   const [height, set] = useState(800);
@@ -353,11 +342,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
           over={over}
         >
           <HintSurface style={{ flex: 1 }}>
-            <Pages
-              setOff={shown.filter}
-              alone={!stack.length}
-              retry={query.isError ? () => void query.refetch() : undefined}
-            >
+            <Pages setOff={shown.filter} alone={!stack.length} retry={() => void query.refetch()}>
               <Aside stack={aside} comeBack={comeBack} putAway={putAway} />
             </Pages>
           </HintSurface>
@@ -367,11 +352,6 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
           <View style={{ padding: 24, alignItems: 'flex-start' }}>
             <Words tone="soft">{say(status)}</Words>
             {query.isError && <Retry retry={() => void query.refetch()} />}
-            {query.isError && (
-              <Words as="small" tone="muted" style={{ marginTop: 6 }}>
-                {query.error.message}
-              </Words>
-            )}
           </View>
         </ScreenProvider>
       )}

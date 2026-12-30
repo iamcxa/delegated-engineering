@@ -181,8 +181,13 @@ export function useAsked() {
     noted,
     gone,
     // A resting question can still be answered from the piece or step it belongs to.
-    rowsOf: (steps: Of[]) =>
-      waits.filter(({ key }) => (asks.has(key) || rests.has(key)) && steps.some(step => step.questions.includes(key))),
+    rowsOf: (steps: Of[], wait?: { question?: string; asked?: string } | null) =>
+      waits.filter(
+        ({ key, asked }) =>
+          (asks.has(key) || rests.has(key)) &&
+          ((wait?.question === key && (!wait.asked || wait.asked === asked)) ||
+            steps.some(step => step.questions.includes(key))),
+      ),
     halted,
     agents,
     pressed: useNeeding().told,

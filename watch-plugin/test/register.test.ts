@@ -105,6 +105,13 @@ test('the limit, queue, pause date and release describe the record without inven
   assert.deepEqual(words({}), ['排第 2', '讓給 P4']);
 });
 
+test('a refused start by someone else is never the owner trying for a third piece', () => {
+  const queue = entry('P3', 'next');
+  const w = read([linked, entry('P2', 'doing'), queue]);
+  const event = { id: 'P3', kind: 'refused', at: at(6), v: 1, by: 'assistant' };
+  w.register!.events.push(event);
+  assert.deepEqual(recordedWords(w, queue, sayIn(true)), ['排第 1', undefined]);
+});
 test('piece numbers prefer the ticket then the registered piece, never a board key', () => {
   const w = read([linked]);
   const [unit] = everyUnit(w);

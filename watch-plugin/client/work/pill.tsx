@@ -1,4 +1,5 @@
-import { useRef, type ReactNode } from 'react';
+import { mountEnd } from './reveal.ts';
+import { useRef, useLayoutEffect, type ReactNode } from 'react';
 import { Platform, Pressable, Text, View, useWindowDimensions, type TextStyle } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import {
@@ -26,7 +27,7 @@ import { usePieces } from './pieces.ts';
 import { holdsWork, useFilterOff, useWork } from './reading.ts';
 import { useStack } from './stack.tsx';
 import { useStopped } from './stopped.ts';
-import { useStoppedName } from './stuck.tsx';
+import { useStoppedName, useReveal } from './stuck.tsx';
 import { placeOf, type Piece } from './view.ts';
 import { arrivalOf, useAsked, useRound } from './waiting-list.tsx';
 import { lineOf, whoseOf } from './whose.ts';
@@ -181,6 +182,7 @@ function Face({ footer }: { footer: boolean }) {
   const { width } = useWindowDimensions();
   const { waits, needs } = useWaits(footer);
   const press = usePress();
+  const { visit, hint } = useReveal();
   const leftOf = useLeft();
   const { mine, others } = waits.questions;
   const fresh = useNew([...mine, ...others].map(({ key, arrival }) => arrival ?? key)).length > 0;
@@ -209,7 +211,7 @@ function Face({ footer }: { footer: boolean }) {
       testID="work-pill"
       accessibilityRole="button"
       accessibilityLabel={whole}
-      onPress={() => press(to, needs)}
+      onPress={() => visit(to.id, sign === 'permission', () => press(to, needs))}
       style={({ hovered }: { pressed: boolean; hovered?: boolean }) => ({
         ...{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 32, borderRadius: 16, borderWidth: 1 },
         ...{ paddingHorizontal: 12, paddingVertical: phone ? 6 : 0, borderColor: colors.border },
@@ -247,9 +249,11 @@ function Face({ footer }: { footer: boolean }) {
       )}
     </Pressable>
   );
-  return failure ? (
+  const below = sign === 'permission' && hint(to.id);
+  return failure || below ? (
     <View style={{ alignItems: 'flex-start' }}>
       {failure}
+      {below && <Text style={words}>{below}</Text>}
       {button}
     </View>
   ) : (
@@ -330,6 +334,19 @@ export function pillFor(client: PluginClientContext) {
   };
 }
 
+function ChatEnd({ agentId }: { agentId: string }) {
+  const ref = useRef<View>(null);
+  useLayoutEffect(() => {
+    const end = ref.current as unknown as HTMLElement | null;
+    if (end && typeof end.scrollIntoView === 'function') return mountEnd(agentId, end);
+  }, [agentId]);
+  return (
+    <>
+      <Footer agentId={agentId} />
+      <View testID="work-end" ref={ref} style={{ height: 0 }} />
+    </>
+  );
+}
 type Newer = {
   addChatFooterItem?: (item: { id: string; Component: typeof Footer }) => () => void;
   addComposerPillItem?: (item: { id: string; title: string; Component: ReturnType<typeof pillFor> }) => () => void;
@@ -338,7 +355,7 @@ type Newer = {
 export function addPill(client: PluginClientContext, title: string) {
   const host = client as Newer;
   const pill = host.addComposerPillItem?.({ id: 'work-waits', title, Component: pillFor(client) });
-  const footer = host.addChatFooterItem?.({ id: 'watch-question', Component: Footer });
+  const footer = host.addChatFooterItem?.({ id: 'watch-question', Component: ChatEnd });
   return () => {
     footer?.();
     pill?.();

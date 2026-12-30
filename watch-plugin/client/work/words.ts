@@ -1,6 +1,12 @@
 import { defineTranslations } from '@getpaseo/plugin/client';
 
 const chinese = {
+  you: '你',
+  listSeparator: '、',
+  registerName: '工作紀錄',
+  unreadableRecords: '有 {{count}} 份紀錄讀不到：{{names}}',
+  linesSkipped: '{{name}} 有 {{count}} 行讀不出來，已略過',
+  permissionBelow: '它在等的那一格在對話最底下',
   recordedUnconfirmed: '已登記，沒能確認代理收到通知',
   alsoWaits: '也等你 {{ids}}',
   startedStep: '開始步驟 {{n}}：{{name}}',
@@ -671,6 +677,12 @@ const chinese = {
 };
 type Words = Record<keyof typeof chinese, string>;
 const english: Words = {
+  you: 'You',
+  listSeparator: ', ',
+  registerName: 'Work register',
+  unreadableRecords: 'Unreadable records ({{count}}): {{names}}',
+  linesSkipped: '{{name}} could not be read in full. Lines skipped: {{count}}',
+  permissionBelow: 'The request is at the bottom of the chat.',
   recordedUnconfirmed: 'Recorded. Could not confirm delivery to the agent.',
   alsoWaits: 'Also waiting for you on {{ids}}',
   startedStep: 'Started step {{n}} – {{name}}',

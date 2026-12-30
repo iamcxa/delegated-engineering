@@ -1221,6 +1221,13 @@ test('an idle interval before a slow start never calls the person back', () => {
   }
 });
 
+test('a registered wait links the exact question even when it has no step', async () => {
+  const item = question();
+  const rows = await rowsOf([item], everywhere, { reach: 'open' });
+  const waits = rows.asked();
+  assert.deepEqual(waits.rowsOf([], { question: item.key, asked: item.asked }), [item]);
+  assert.deepEqual(waits.rowsOf([], { question: item.key, asked: at(-90) }), []);
+});
 test('a failed read of deferred questions cannot claim the list is empty', async () => {
   const shown = await rowsOf([]);
   assert.ok(shown('LaterView').includes('asksNone'));

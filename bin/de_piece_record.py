@@ -135,7 +135,12 @@ class Record:
             self.owners.add(act["to"])
             for row in transferred:
                 row.update(owner=act["to"], requested=None, at=at)
-        elif kind != "refused":
+        elif kind == "refused":
+            row = self.rows[key]
+            owner = row["owner"]
+            running = sum(p["owner"] == owner and p["place"] == "doing" for p in self.rows.values())
+            act = {**act, "owner": owner, "at_limit": act["by"] == owner and row["place"] == "next" and running == 2}
+        else:
             self.change(self.rows[key], act)
         self.cut |= len(self.events) == self.events.maxlen
         self.events.append(act)

@@ -241,7 +241,7 @@ export function Aside({ stack, comeBack, putAway }: { stack: Entry[]; comeBack: 
   if (!found) return null;
   const back = word(found);
   return (
-    <View testID="work-aside" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+    <View testID="work-aside" style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
       <IconButton
         act="back"
         look="small"

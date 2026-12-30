@@ -11,7 +11,12 @@ export function loadOf(rows: Registered[], say: Say) {
   if (rows.length === 3 && permission) return say('agreedThree', { id: shortQuestion(permission) });
   return say('limitTwo');
 }
-export function hasTwo(work: Work, row: Registered) {
+type Event = NonNullable<Work['register']>['events'][number];
+const ownAttempt = (action: Event, row: Registered) => action.by === (action.owner ?? row.owner);
+export function refusedThird(work: Work, row: Registered, action: Event) {
+  if (!ownAttempt(action, row)) return false;
+  if (action.at_limit !== undefined) return action.at_limit;
+  if (row.place !== 'next' || Date.parse(action.at) < Date.parse(row.at)) return false;
   return work.register?.pieces.filter(p => p.owner === row.owner && p.place === 'doing' && !p.quiet).length === 2;
 }
 function queued(work: Work, row: Registered, say: Say) {
@@ -21,7 +26,8 @@ function queued(work: Work, row: Registered, say: Say) {
     .reverse()
     .find(e => e.id === row.id || e.swap === row.id);
   if (action && Date.parse(action.at) >= Date.parse(row.at)) {
-    if (action.kind === 'refused') return say(hasTwo(work, row) ? 'thirdRefused' : 'refusedMove');
+    if (action.kind === 'refused' && ownAttempt(action, row))
+      return say(refusedThird(work, row, action) ? 'thirdRefused' : 'refusedMove');
     if (action.swap === row.id) return say('swapOut', { id: visibleId(work, action.id) });
   }
   const release = row.released;

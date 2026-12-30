@@ -171,6 +171,8 @@ async function conversationPanel(chinese: boolean) {
   const { StoppedRow } = (await compiled('stuck.tsx', {
     ...modules,
     './who.tsx': who,
+    react: { useState: () => [] },
+    './reveal.ts': await import('../client/work/reveal.ts'),
     './halts.ts': await import('../client/work/halts.ts'),
   })) as {
     StoppedRow: (props: object) => {

@@ -25,6 +25,39 @@ const [T8, whole] = [
   { id: 'beds', name: '翻菜圃' },
 ];
 
+test('a permission press reveals only its own footer once, before or after mount', async () => {
+  const { mountEnd, revealPermission } = await import('../client/work/reveal.ts');
+  const calls: string[] = [];
+  const end = (id: string) =>
+    mountEnd(id, { scrollIntoView: ({ block }) => calls.push(`${id} ${block}`), style: { scrollMarginBottom: '' } });
+  const off = end('a');
+  revealPermission('a');
+  revealPermission('b');
+  off();
+  end('a')();
+  assert.deepEqual(calls, ['a end']);
+  end('b')();
+  end('b')();
+  assert.deepEqual(calls, ['a end', 'b end']);
+});
+
+test('switching chats waits for scroll restoration and expires if the footer never opens', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { mountEnd, revealPermission } = await import('../client/work/reveal.ts');
+  let calls = 0;
+  const footer = { scrollIntoView: () => calls++, style: { scrollMarginBottom: '' } };
+  const off = mountEnd('d', footer);
+  revealPermission('d', true);
+  assert.equal(calls, 0);
+  t.mock.timers.tick(500);
+  assert.equal(calls, 1);
+  off();
+  revealPermission('e', true);
+  t.mock.timers.tick(10000);
+  mountEnd('e', footer)();
+  assert.equal(calls, 1);
+});
+
 test('the pill says what stands first in the pane, how many questions wait, and what a press opens', () => {
   const says = (more: Partial<Waits>) => {
     const pill = pillOf(sayIn(true), { ...none, ...more });
@@ -282,7 +315,10 @@ test('the pill takes back the answer it counts down, not an older one to a quest
     },
     './stack.tsx': { useStack: () => ({ stack: [] }) },
     './stopped.ts': { useStopped: () => [] },
-    './stuck.tsx': { useStoppedName: nothing },
+    './stuck.tsx': {
+      useStoppedName: nothing,
+      useReveal: () => ({ visit: (_id: string, _permission: boolean, go: () => void) => go(), hint: nothing }),
+    },
     './view.ts': { placeOf: () => ({ kind: 'all', missing: false }) },
     './waiting-list.tsx': {
       arrivalOf: () => current.key,

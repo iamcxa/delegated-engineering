@@ -7,7 +7,8 @@ import type { Pop } from '../client/work/parts.tsx';
 import type { Entry, opened as Opened, turnedTo as TurnedTo, wentOn as WentOn } from '../client/work/stack.tsx';
 import * as talking from '../client/work/talking.ts';
 import { madeIn } from '../client/work/view.ts';
-import { compiled } from './compiled.ts';
+import { sayIn } from '../client/work/words.ts';
+import { compiled, textReader } from './compiled.ts';
 import { agent, at, loneOf, purposeOf, stepOf, workOf } from './work-harness.ts';
 
 const react = { createContext: () => ({}) };
@@ -352,4 +353,42 @@ test('the open drawer takes a third of the pane and the full drawer fits below n
     const max = (rest: 'full' | 'open') => drawerStyle(screen, rest, () => {}, 1100, 900, 680).limit;
     assert.deepEqual([max('open'), max('full')], [300, 676]);
   }
+});
+
+test('the reason carries only one pair of quotation marks', async () => {
+  const { Why } = (await compiled('purpose.tsx', {
+    'react/jsx-runtime': jsx,
+    './parts.tsx': { Words: 'Words', useScreen: () => ({ say: sayIn(true) }) },
+  })) as typeof import('../client/work/purpose.tsx');
+  assert.equal(textReader()(Why({ why: { why: '「留住雨水」', said: null, where: null } }))[0], '「留住雨水」');
+});
+test('one notice translates read issues and leaves skipped lines under More', async () => {
+  const { noticeOf, skippedLines } = await import('../client/work/notices.ts');
+  const say = sayIn(true);
+  const work = workOf({ agents_read: true }, { failed: ['internal'] });
+  assert.equal(noticeOf(work, say, true), `讀不到新的紀錄，下面是 ${model.timeOf(work.at)} 的`);
+  assert.equal(noticeOf(work, say, false), '讀不到完整的紀錄');
+  work.issues = [{ kind: 'lines', name: 'Garden', count: 6 }];
+  assert.equal(noticeOf(work, say, false), undefined);
+  assert.deepEqual(skippedLines(work, say), ['Garden 有 6 行讀不出來，已略過']);
+  work.issues.push({ kind: 'board', name: 'Shed' });
+  assert.equal(noticeOf(work, say, false), '有 1 份紀錄讀不到：Shed');
+  work.issues.push({ kind: 'register' });
+  assert.equal(noticeOf(work, say, false), '有 2 份紀錄讀不到：Shed、工作紀錄');
+  work.issues = [];
+  work.failed = [];
+  work.register = { pieces: [], failed: [], cut: false, events: [], warnings: ['internal'] };
+  assert.equal(noticeOf(work, say, false), undefined);
+});
+
+test('the way back stands eight pixels below the filter', async () => {
+  const { Aside } = (await compiled('popups.tsx', {
+    react,
+    'react/jsx-runtime': jsx,
+    'react-native': { View: 'View' },
+    './parts.tsx': { useScreen: () => ({ say: sayIn(true), colors: {} }) },
+    './waiting-list.tsx': { useRound: () => ({}) },
+    './answering.tsx': { useReach: () => null },
+  })) as { Aside: (props: object) => { props: { style: { marginTop?: number } } } };
+  assert.equal(Aside({ stack: [{ pop: { kind: 'asks' } }] }).props.style.marginTop, 8);
 });
