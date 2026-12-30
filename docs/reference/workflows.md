@@ -8,6 +8,8 @@ claims:
   - workflows/learn/LEARNING.template.md
   - watcher/skills/watcher/SKILL.md
   - skills/design-align/SKILL.md
+  - skills/design-align/skills.md
+  - skills/design-draw/SKILL.md
   - skills/design-director/SKILL.md
   - skills/design-director/review-brief.md
   - agents/design-director.md
@@ -98,7 +100,11 @@ ADR 0002 sets the shape of a workflow: one engage skill named after the workflow
 
 Beside the five: `delegated-engineering:watcher` (`watcher/skills/watcher/SKILL.md`) registers and verifies a Paseo watch, and `design-director` (`skills/design-director/SKILL.md`, agent in `agents/design-director.md`) reviews the pictures of a task whose surfaces include a screen. `delegated-engineering:release-principles` (`workflows/dev/skills/release-principles/SKILL.md`) guides a project’s first automatic release, deployment, publication or rollback. None holds a gate. `workflows/dev/_mods/triage.md` is a Spacedock mod that asks for a triage (`delegated-engineering:triage`, `workflows/dev/skills/triage/SKILL.md`) when an open card is not in the last report; only that mod names the skill.
 
-Before the first picture file is written, `design-align` has `<card>/design/story.md` pass [`de design story`](de-command.md#de-design-story-file); one worker then takes [`de design draw`](de-command.md#de-design-draw) and [`de design look`](de-command.md#de-design-look-page-width), and the first picture is that story as a clickable page. It records `First look:` on the calling card before a mock-up is drawn, not before the story page, and passes the ladder step, that line and the lines of `story.md` in `UI proposal:` for pass 1a, which judges a story page's hierarchy against the reason in `Goal`. The [review brief](../../skills/design-director/review-brief.md) records order, gap measurements and proximity in `first_glance:` for passes 1a and 2a. A failed check is MAJOR in 1a. Pass 2a records observations without findings from these rules and checks the built screen against the approved boards.
+`design-align` settles the start, then the drawing. DE keeps the brief, one independent reader's look and the Captain's approval. The first picture shows one person finishing one real task in three to five clickable steps. Approval of that direction leaves the design open.
+
+He can name a drawing skill or the stage can list one alongside its other skills. At plan `cut` and dev `scope` the first officer reads that stage on the project's page directly. A dispatched worker gets its stage's list through `de flow route`. The project adds rows to `docs/reference/design-skills.md` ahead of the [package table](../../skills/design-align/skills.md). With the shipped row alone, a panel inside another program uses the brief alone and a new standalone page on Claude uses `design-draw`.
+
+`design-draw` runs [story](de-command.md#de-design-story-file), [draw](de-command.md#de-design-draw) and [look](de-command.md#de-design-look-page-width). It records `First look:` on the card before a mock-up. On the built screen, design-director pass 2a records order, gap measurements and proximity in `first_glance:` without findings from these rules and checks the screen against the approved boards.
 
 ## Checks
 
