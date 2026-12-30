@@ -11,12 +11,15 @@ import { FrameProvider } from './frame.tsx';
 import { HintSurface } from './hints.tsx';
 import { ActivityView } from './lists.tsx';
 import { askedName, everyUnit, nameOf, placed, stepAt, type Found } from './model.ts';
+import { NeedingCarrier, useNeeding } from './needing.tsx';
 import { OutcomeView } from './outcome.tsx';
 import { ScreenProvider, Words, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { isHis, isMoving, isOpen, standingOf } from './reach.ts';
-import { AskedView } from './question.tsx';
+import { AskedView, TakenView } from './question.tsx';
 import { KeptProvider, large, type Entry } from './stack.tsx';
 import { StepView } from './step.tsx';
+import { TakingCarrier, useIsTaken, useTaking } from './taking.tsx';
+import { AwayView } from './away.tsx';
 import { TalkView } from './talk.tsx';
 import { TalksView } from './talks.tsx';
 import { AsksView, RoundCarrier, useRound } from './waiting-list.tsx';
@@ -100,6 +103,7 @@ export function useNames() {
   };
 }
 const plain = {
+  away: 'awayList',
   map: 'map',
   off: 'off',
   talks: 'tabTalks',
@@ -119,6 +123,8 @@ function useSeen(question: Question) {
 function QuestionView({ question, among }: { question: Question; among?: AskedOf }) {
   const { row, turn, open } = useFound().question(question);
   useSeen(row);
+  const taken = useIsTaken()(row);
+  if (taken && row.waits) return <TakenView question={row} />;
   return open ? <WaitingView question={row} /> : <AskedView question={row} turn={turn} among={among} />;
 }
 
@@ -155,6 +161,7 @@ function Shown({ pop }: { pop: Pop }) {
 }
 const lists = {
   asks: AsksView,
+  away: AwayView,
   map: MapView,
   off: OffView,
   talks: TalksView,
@@ -167,14 +174,20 @@ function useCarried() {
   const files = useFiles();
   const answering = useAnswering();
   const following = useFollowing();
+  const needing = useNeeding();
+  const taking = useTaking();
   const round = useRound();
   return (inner: ReactNode) => (
     <ScreenProvider value={{ ...screen, wide: true, popped: true }}>
       <AnsweringCarrier value={answering}>
         <FollowingCarrier value={following}>
-          <RoundCarrier value={round}>
-            <FilesCarrier value={files}>{inner}</FilesCarrier>
-          </RoundCarrier>
+          <TakingCarrier value={taking}>
+            <NeedingCarrier value={needing}>
+              <RoundCarrier value={round}>
+                <FilesCarrier value={files}>{inner}</FilesCarrier>
+              </RoundCarrier>
+            </NeedingCarrier>
+          </TakingCarrier>
         </FollowingCarrier>
       </AnsweringCarrier>
     </ScreenProvider>

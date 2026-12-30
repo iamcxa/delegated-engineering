@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
+import { nameOfNeed, needOf } from '../../shared/need.ts';
 import type { Step } from '../../shared/work.ts';
 import { useNext } from './answering.tsx';
 import {
@@ -19,11 +20,14 @@ import {
   stepAt,
   type Unit,
 } from './model.ts';
+import { useNeeding } from './needing.tsx';
 import { useScreen, type Tone } from './parts.tsx';
 import { Pulse } from './pulse.tsx';
 import type { Bit } from './rows.tsx';
-import { askedBy, movesOf, type Piece, type State } from './view.ts';
+import { askedBy, isHalted, movesOf, type Piece, type State } from './view.ts';
+import type { Stopped } from './stopped.ts';
 import { useAsked } from './waiting-list.tsx';
+import type { Word } from './words.ts';
 
 // An agent as a small line names it, and that it is gone where it is; nothing where no record names one.
 export function useCalled() {
@@ -69,8 +73,12 @@ export function useBehind() {
 // What is done on it now, in the words of the one who does it.
 export function useDoing() {
   const { chinese, say } = useScreen();
-  return ({ unit, steps }: Piece, asks: Set<string>) => {
-    const { newest, stuck } = movesOf(steps, asks);
+  const { asks, halted } = useAsked();
+  return ({ unit, steps }: Piece) => {
+    const { newest, stuck } = movesOf(
+      steps.filter(step => !isHalted(step, halted)),
+      asks,
+    );
     const at = newest ?? stuck;
     const stage = at?.stage ? stageName(at.stage, chinese) : undefined;
     const now = unit.kind === 'purpose' ? unit.row.now?.text : undefined;
@@ -79,30 +87,49 @@ export function useDoing() {
   };
 }
 
+// How it stands with an agent that cannot go on.
+export const haltWord: Record<Stopped['why'], Word> = { permission: 'haltPermission', error: 'haltError' };
+
 // How something stands, in the order every row has it: the state, who, when, and what else is known.
 export type Stands = { state: Bit; who?: string; when?: string | false; more: Bit[] };
 export const asBits = ({ state, who, when, more }: Stands): Bit[] => [state, who, when, ...more];
 
+// Of a step that needs him while nobody has asked him.
+function useNeedStands() {
+  const { say, work } = useScreen();
+  const { of, told } = useNeeding();
+  return (board: string, step: Step): Stands | undefined => {
+    const need = needOf(board, step);
+    if (!need) return undefined;
+    const went = told.has(nameOfNeed(need));
+    const when = ago(went ? (of(need)?.at ?? work.at) : need.since, work.at, say);
+    const unsure = of(need)?.state === 'unsure' && { text: say('unsureRow'), tone: 'danger' as const };
+    return { state: went ? say('toldToAsk') : { text: say('needsYou'), tone: 'his' }, when, more: [unsure] };
+  };
+}
 export function useStepStands() {
   const { chinese, say, work } = useScreen();
-  const { asks, isTold, notedIn } = useAsked();
+  const { asks, halted, isDropped, isTold, notedIn } = useAsked();
   const [idsOf, called, behind, next] = [useIds(), useCalled(), useBehind(), useNext()];
   const loud = (text: string, tone: Tone): Bit => ({ text, tone });
+  const needStands = useNeedStands();
   return (board: string, step: Step): Stands => {
     const { by, ended, eta, note, outputs, stage, started, state, state_since: since, updated, waits_for_stuck } = step;
     const who = called(by);
     const long = since ? ago(since, work.at, say) : undefined;
     const doing = stage ? stageName(stage, chinese) : (note ?? undefined);
-    // It needs him, and nobody has asked him.
-    if (step.needs) {
-      const { since: from, what } = step.needs;
-      return { state: loud(say('needsYou'), 'his'), who, when: ago(from, work.at, say), more: [what] };
-    }
+    const need = needStands(board, step);
+    if (need) return { ...need, who };
     // One that needs him stands as that, not as stuck.
     const stuckAhead = waits_for_stuck && !stepAt(work, board, step.waits_for_id)?.step.needs;
     const held: Bit[] = [behind(board, step), stuckAhead && loud(say('thatIsStuck'), 'danger')];
+    const stop = isHalted(step, halted) && halted.get(by ?? '');
+    const haltStands = ({ since, why }: Stopped): Stands => ({
+      ...{ state: loud(say(haltWord[why]), 'danger'), who, when: ago(since, work.at, say), more: [] },
+    });
     const waiting = (): Stands => {
       const taken = next(step);
+      if (isDropped(step)) return { state: say('youDropped'), who, more: [say('goesOn')] };
       if (isTold(step)) return { state: say('youAnswered'), who, more: [taken && say('goesOn')] };
       const noted = notedIn([step]);
       if (noted) return { state: say(noted), who, more: [] };
@@ -119,8 +146,9 @@ export function useStepStands() {
     });
     return {
       waiting,
-      stuck: () => ({ state: loud(say('stuck'), 'danger'), who, when: long, more: [...held, doing] }),
-      working: () => ({ state: say('working'), who, more: [doing] }),
+      stuck: () =>
+        stop ? haltStands(stop) : { state: loud(say('stuck'), 'danger'), who, when: long, more: [...held, doing] },
+      working: () => (stop ? haltStands(stop) : { state: say('working'), who, more: [doing] }),
       announced: () => ({
         state: say('announced', { time: dayTime(eta ?? updated, work.at, say) }),
         who,
@@ -139,7 +167,7 @@ export function useStepStands() {
 // A piece of work stands as the step does that decides it, with what is stuck in it.
 export function usePieceStands() {
   const { say, work } = useScreen();
-  const { asks, notedIn } = useAsked();
+  const { asks, halted, notedIn } = useAsked();
   const stepStands = useStepStands();
   const [idsOf, signers, doing, next] = [useIds(), useSigners(), useDoing(), useNext()];
   const lead: Partial<Record<State, Step['state'][]>> = {
@@ -151,9 +179,9 @@ export function usePieceStands() {
     const who = signers(unit);
     const there = signersOf(unit.row).signers.some(by => work.boards.agents[by]);
     const step =
-      state === 'needs'
+      state === 'needs' || state === 'asking'
         ? steps.find(row => row.needs && !isOver(row.state))
-        : steps.find(row => lead[state]?.includes(row.state));
+        : steps.find(row => (state === 'halted' ? isHalted(row, halted) : lead[state]?.includes(row.state)));
     if (step) return stepStands(board, step);
     const { held, stuck } = movesOf(steps, asks);
     const asked = askedBy(steps, asks);
@@ -165,11 +193,7 @@ export function usePieceStands() {
     return {
       moving: (): Stands => ({
         ...{ state: say('working'), who },
-        more: [
-          time && { text: say('stuckIn', { count: held, time }), tone: 'danger' as const },
-          waits,
-          doing(piece, asks),
-        ],
+        more: [time && { text: say('stuckIn', { count: held, time }), tone: 'danger' as const }, waits, doing(piece)],
       }),
       his: (): Stands => ({ state: waits, who, when: since ? ago(since, work.at, say) : undefined, more: [] }),
       lost: (): Stands => ({
@@ -178,6 +202,7 @@ export function usePieceStands() {
         when: since ? ago(since, work.at, say) : undefined,
         more: [there && say('askedGone')],
       }),
+      dropped: (): Stands => ({ state: say('youDropped'), who, more: [say('goesOn')] }),
       noting: (): Stands => ({ state: say(notedIn(steps) ?? 'taking'), who, more: [] }),
       told: (): Stands => ({ state: say('youAnswered'), who, more: [taken && say('goesOn')] }),
       old: (): Stands => ({ state: say('untouched'), who, when: say('lastMove', { time: last }), more: [] }),
@@ -193,7 +218,7 @@ export function usePieceStands() {
 export function signOf(state: State | Step['state'], size = 12): ReactNode {
   const marks: Partial<Record<State | Step['state'], Step['state']>> = {
     ...{ moving: 'working', working: 'working', stuck: 'stuck', his: 'waiting', lost: 'waiting', waiting: 'waiting' },
-    needs: 'waiting',
+    ...{ needs: 'waiting', halted: 'stuck' },
   };
   const mark = marks[state];
   if (mark) return <Pulse state={mark} size={size} />;

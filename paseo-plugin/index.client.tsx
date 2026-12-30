@@ -4,6 +4,8 @@ import { messages } from './client/messages';
 import { WatcherPanel } from './client/panel';
 import { FlowPanel } from './client/flow.tsx';
 import { WorkPanel } from './client/work/panel.tsx';
+import { addPill } from './client/work/pill.tsx';
+import { watch } from './client/work/stopped.ts';
 import { sayIn, words } from './client/work/words.ts';
 
 export default function contribute(client: PluginClientContext) {
@@ -25,6 +27,8 @@ export default function contribute(client: PluginClientContext) {
     locations: ['explorer'],
     Component: WorkPanel,
   });
+  const stopWatching = watch.start(client.paseo.agents);
+  const removePill = addPill(client, sayIn(zh)('waiting'));
   const flowPanelId = 'flow';
   const removeFlow = client.addWorkspacePanel({
     id: flowPanelId,
@@ -99,6 +103,8 @@ export default function contribute(client: PluginClientContext) {
     for (const button of [...buttons.values()].flat()) button.remove();
     removePanel();
     removeWork();
+    removePill();
+    stopWatching();
     removeFlowCommand();
     removeFlow();
   };

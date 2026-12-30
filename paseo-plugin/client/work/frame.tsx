@@ -99,10 +99,13 @@ export function PopView({
   const head = (
     <View
       style={
-        quiet ? { paddingTop: 14 } : { flexShrink: 0, paddingHorizontal: 24, paddingTop: 12, paddingBottom: 8, gap: 4 }
+        quiet
+          ? { paddingTop: 14, zIndex: 1 }
+          : { flexShrink: 0, paddingHorizontal: 24, paddingTop: 12, paddingBottom: 8, gap: 4, zIndex: 1 }
       }
     >
-      <View style={{ flexDirection: 'row', gap: 8 }}>
+      {/* On a phone a menu opens from here over what follows. */}
+      <View style={{ flexDirection: 'row', gap: 8, zIndex: 1 }}>
         <View ref={top} tabIndex={-1} style={{ flex: 1, outlineWidth: 0 }}>
           <Words testID="work-pop-title" bold style={size}>
             {title}

@@ -185,6 +185,10 @@ export function usePresses<Shown, Data>(
   };
 }
 
+// How soon to read again: while something is on its way it changes by itself.
+export const lookAgain = (rows: { state: string }[] = []) =>
+  rows.some(({ state }) => state === 'held' || state === 'sending') ? 1000 : 10_000;
+
 // `now`: what the host's clock said in a read that he asked for at `since`.
 export const leftBy = (due: number, now = Date.now(), since = Date.now()) => due - now - (Date.now() - since);
 // What the host says, with when it was asked. A slow reply then only makes his seconds shorter, never longer than they are.

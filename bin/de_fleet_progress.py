@@ -10,7 +10,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from de_fleet_boards import each, read_agents, read_boards, when
+from de_fleet_boards import board_file, each, read_agents, read_boards, when
 from de_fleet_says import read_says, tell
 from de_walk import read_walks
 
@@ -253,9 +253,31 @@ def collect(w, root, plugin_root, only, now):
         outcomes = read_outcomes(on_map, rows, cards, now, failed)
         loose = [row for key, row in rows.items() if not cards[key]["cells"] and not cards[key]["parent"] and row["state"] not in ("done", "untried")]
         loose.sort(key=lambda row: row["moved"] or "", reverse=True)
-    data = {"root": str(root), "at": now.isoformat(timespec="seconds"), "outcomes": outcomes, "loose": loose, "boards": boards, "failed": failed}
+    data = {"root": str(root), "at": now.isoformat(timespec="seconds"), "outcomes": outcomes, "loose": loose, "boards": boards, "failed": failed,
+            "sources": sources(root, folders, only)}
     tell(data, *read_says(root, failed), place_of)
     return data
+
+
+def git_log(place):
+    """Where git notes each move of HEAD in a checkout; `.git` is a file in a linked one."""
+    git = place / ".git"
+    return (place / git.read_text(encoding="utf-8").partition(":")[2].strip() if git.is_file() else git) / "logs" / "HEAD"
+
+
+def sources(root, folders, only):
+    """The files and folders whose change can change what was read, whether they are there or not. Agents, attached files
+    and the passing of time are not among them."""
+    states = [root / "docs" / workflow / ".spacedock-state" for workflow in WORKFLOWS]
+    said = states[0] / "purposes"
+    paths = [root / ".git" / "worktrees", said, *said.glob("*.md"), states[0] / "blueprint" / "map.json"]
+    for base in [*states, *(state / "_archive" for state in states)]:
+        paths += [base, *base.glob("*.md"), *base.glob("[!.]*/"), *base.glob("*/index.md")]
+    if only != "work":
+        paths += [board_file(Path.home(), folder) for folder in folders]
+    if only != "boards":
+        paths += [git_log(place) for place in (root, *states)] + [state.parent / "README.md" for state in states]
+    return [str(path) for path in paths]
 
 
 def count(steps):

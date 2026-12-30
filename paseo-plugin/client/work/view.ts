@@ -15,6 +15,7 @@ import {
   type Unit,
 } from './model.ts';
 import type { Whose } from './whose.ts';
+import { nameOfNeed, needOf } from '../../shared/need.ts';
 import type { Say, Word } from './words.ts';
 
 type Mine = Exclude<Whose, { kind: 'none' }>;
@@ -75,13 +76,27 @@ export function namedOf(work: Work, whose: Mine, say: Say): Told {
 // `announced`: silent, with an announced time still ahead. `paused`: it began, and waits for another step.
 export type State =
   | ('moving' | 'announced' | 'paused' | 'stuck' | 'his' | 'noting' | 'told' | 'lost' | 'next' | 'old' | 'done')
-  // It needs him and nobody asked him.
-  | 'needs';
+  // Every agent at work on it stands still until he goes to its conversation.
+  | 'halted'
+  // It needs him and nobody asked him; or he told its agent to ask, and it has not yet.
+  | ('needs' | 'asking')
+  // He took away what it asked him, and its agent has not gone on yet.
+  | 'dropped';
 export type Piece = { unit: Unit; state: State; steps: Step[] };
 // The questions a step can wait for, by their keys: those without his answer, those of them whose asker is gone, those
 // he answered while the records still say that they wait, and those whose answer is still being noted.
-export type Asked = { asks: Set<string>; gone?: Set<string>; told?: Set<string>; noted?: Map<string, unknown> };
+export type Asked = { asks: Set<string>; gone?: Set<string>; told?: Set<string>; noted?: Map<string, unknown> } & {
+  // The needs he told an agent to ask him about, by name.
+  pressed?: Set<string>;
+  // The questions he took away.
+  dropped?: Set<string>;
+  // The agents that cannot go on.
+  halted?: Map<string, unknown>;
+};
 const none = new Set<string>();
+// Whether nobody can go on with a step before he goes to the conversation of its agent, whatever else holds it.
+export const isHalted = ({ by, state }: Step, halted?: Map<string, unknown>) =>
+  (state === 'working' || state === 'stuck') && !!by && !!halted?.has(by);
 // Steps that began nothing or paused, behind one that waits for his answer: his answer moves them too.
 function behindHim(open: Step[], asks: Set<string>) {
   const asked = open.filter(step => step.questions.some(key => asks.has(key)));
@@ -93,20 +108,45 @@ function behindHim(open: Step[], asks: Set<string>) {
     asked.includes(step) || (['queued', 'todo', 'paused'].includes(step.state) && leads(step, [step]));
 }
 // Of work that nothing but his answers moves: whether it waits for one, or how far those he gave are.
-function byHim(open: Step[], { asks, gone = none, noted }: Asked): State {
+function byHim(open: Step[], { asks, dropped = none, gone = none, noted }: Asked): State {
   const left = askedBy(open, asks);
   if (left.length) return left.every(key => gone.has(key)) ? 'lost' : 'his';
-  return open.some(step => step.questions.some(key => noted?.has(key))) ? 'noting' : 'told';
+  return open.some(step => step.questions.some(key => noted?.has(key)))
+    ? 'noting'
+    : askedBy(open, dropped).length
+      ? 'dropped'
+      : 'told';
 }
-const everyKeyOf = ({ asks, noted, told = none }: Asked) => new Set([...asks, ...told, ...(noted?.keys() ?? [])]);
+const everyKeyOf = ({ asks, dropped = none, noted, told = none }: Asked) =>
+  new Set([...asks, ...told, ...dropped, ...(noted?.keys() ?? [])]);
+// Of work with a step that needs him while nobody has asked him.
+function byNeed(unit: Unit, open: Step[], asked: Asked): State | undefined {
+  const { asks, pressed = none } = asked;
+  const needs = open.flatMap(step => needOf(unit.row.board, step) ?? []);
+  if (needs.some(need => !pressed.has(nameOfNeed(need)))) return 'needs';
+  if (!needs.length || open.some(step => step.state === 'working' && !step.needs)) return undefined;
+  // What it has asked him already is his all the same.
+  return askedBy(open, asks).length ? byHim(open, asked) : 'asking';
+}
+// Whether an agent is at one of these steps; and whether none is because the agents at them have stopped.
+const isMoving = (steps: Step[], { halted }: Asked) =>
+  steps.some(step => step.state === 'working' && !isHalted(step, halted));
+function standsStill(steps: Step[], { halted }: Asked) {
+  const held = steps.filter(({ state }) => state === 'stuck');
+  return (
+    steps.some(({ state }) => state === 'working') || (held.length > 0 && held.every(step => isHalted(step, halted)))
+  );
+}
 function stateOf(work: Work, unit: Unit, asked: Asked): State {
   if (isOver(unit.state)) return 'done';
   const open = stepsIn(unit).filter(step => !isOver(step.state));
-  if (open.some(step => step.needs)) return 'needs';
+  const need = byNeed(unit, open, asked);
+  if (need) return need;
   const his = behindHim(open, everyKeyOf(asked));
   const rest = open.filter(step => !his(step));
   const has = (state: Step['state']) => rest.some(step => step.state === state);
-  if (has('working')) return 'moving';
+  if (isMoving(rest, asked)) return 'moving';
+  if (standsStill(rest, asked)) return 'halted';
   if (has('stuck')) return leftAlone(work, unit, rest) ? 'old' : 'stuck';
   if (has('announced')) return 'announced';
   if (has('paused')) return leftAlone(work, unit, rest) ? 'old' : 'paused';
@@ -157,7 +197,8 @@ export const bar = ['today', 'moving', 'his', 'waits', 'stuck'] as const;
 export type Stand = (typeof bar)[number];
 // Only where an agent is at it does work move: what is silent until a time it gave waits for that.
 const stands: Record<Exclude<State, 'done'>, Exclude<Stand, 'today'>> = {
-  ...({ moving: 'moving', stuck: 'stuck', his: 'his', lost: 'his', needs: 'his' } as const),
+  ...({ moving: 'moving', stuck: 'stuck', halted: 'stuck', his: 'his', lost: 'his', needs: 'his' } as const),
+  ...({ asking: 'waits', dropped: 'waits' } as const),
   ...({ announced: 'waits', paused: 'waits', noting: 'waits', told: 'waits', next: 'waits', old: 'waits' } as const),
 };
 export function standOf(work: Work, { unit, state }: Piece): Stand | undefined {
@@ -176,7 +217,9 @@ export function groupedBy(work: Work, pieces: Piece[]) {
   // Nobody has asked him about these, so they say it first.
   groups.his.sort((a, b) => Number(b.state === 'needs') - Number(a.state === 'needs'));
   groups.moving.sort((a, b) => Number(holdsStuck(b)) - Number(holdsStuck(a)));
-  return { ...groups, open: reading.flatMap(name => groups[name]) };
+  const open = reading.flatMap(name => groups[name]);
+  // What one press of his sets going again stands first, as in the part over the questions.
+  return { ...groups, open: open.sort((a, b) => Number(b.state === 'halted') - Number(a.state === 'halted')) };
 }
 
 // The steps of a piece of work as he reads them: what is stuck, what asks him, what moves, what has not begun, and what

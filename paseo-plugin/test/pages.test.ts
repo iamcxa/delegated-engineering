@@ -156,6 +156,8 @@ test('in the discussion a talk says in one line what came of it and has the way 
       './parts.tsx': { useScreen: () => ({ say: (word: string) => word, open: (pop: object) => opened.push(pop) }) },
       './following.tsx': { useFollowing: () => ({ of: () => rounds }) },
       './talk-count.tsx': { useTalkBack: () => undefined },
+      './taking.tsx': { useTaking: () => ({ of: () => undefined }) },
+      '../../shared/away.ts': { talkThing: () => undefined },
       './talk.tsx': { useTalkBits: () => () => [] },
     })) as { TalkRow: (props: object) => { props: { under: string[]; beside: { props: { onPress: () => void } } } } };
     return TalkRow({ full, talk: { ...talk, ...more } }).props;

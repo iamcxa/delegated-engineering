@@ -8,6 +8,7 @@ import type { Said } from '../client/work/parts.tsx';
 import * as talking from '../client/work/talking.ts';
 import { sayIn } from '../client/work/words.ts';
 import { talksOf, type Asked } from '../server/discussion.ts';
+import * as away from '../shared/away.ts';
 import { discussion, discussionRead, type Talk } from '../shared/discussion.ts';
 import { compiled, partsOf } from './compiled.ts';
 import { endpoint, fleetTools, setEnv } from './fleet-harness.ts';
@@ -68,6 +69,9 @@ async function drawnIn(inChinese: boolean) {
     './parts.tsx': { Words: 'Words', useScreen: () => ({ colors: {}, say: sayIn(inChinese), work: workOf() }) },
     './following.tsx': { useFollowing: () => ({ of: () => [], draftOf: () => '', askingOf: nothing }) },
     './talk-count.tsx': { useTalkBack: nothing },
+    '../../shared/away.ts': away,
+    './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: nothing },
+    './taking.tsx': { useTaking: () => ({ of: nothing }) },
     ...{ './frame.tsx': { PopView: 'PopView', besideOf: nothing }, './section.tsx': { Section: 'Section' } },
   };
   const page = (await compiled('talk.tsx', { ...shared, './talks.tsx': { useTalksBeside: () => [] } })) as {

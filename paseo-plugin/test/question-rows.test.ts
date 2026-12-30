@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
 import * as model from '../client/work/model.ts';
 import * as reaches from '../client/work/reach.ts';
+import * as away from '../shared/away.ts';
 import * as view from '../client/work/view.ts';
 import type { Place } from '../client/work/view.ts';
 import * as whose from '../client/work/whose.ts';
@@ -41,6 +42,10 @@ async function rowsOf(
   stands: Stands = { reach: 'open' },
   there: Parameters<typeof workOf>[0] = {},
 ) {
+  // Those he took away.
+  const taken = new Set<string>();
+  // What cannot go on.
+  const stuck: Record<'agents' | 'others' | 'pieces', { id: string }[]> = { agents: [], others: [], pieces: [] };
   let round: whose.Round = { waits: questions, others: [], sent: [] };
   // What the provider keeps between two drawings, and what it does after one.
   const refs: { current: unknown }[] = [];
@@ -119,7 +124,18 @@ async function rowsOf(
     './card.tsx': {
       Card: ({ calls, children }: { calls?: boolean; children: unknown }) => [calls ? 'it calls' : [], children],
     },
+    './needing.tsx': { useNeeding: () => ({ told: new Set() }) },
+    './taking.tsx': {
+      useTaking: () => ({ of: nothing }),
+      useIsTaken: () => (question: Question) => taken.has(question.id),
+    },
+    '../../shared/away.ts': away,
+    './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: () => undefined },
     './pieces.ts': { usePieces: () => ({ his: [] }) },
+    './stuck.tsx': {
+      ...{ useStuck: () => stuck, useOthersNeed: () => [], OthersNeed: nothing, StuckCard: nothing },
+      StoppedRow: ({ row }: { row: { id: string } }) => `stopped ${row.id}`,
+    },
     './calling.tsx': {
       ...{ Arrives: 'Arrives', useNew: () => [] },
       CallingCount: ({ count }: { count: number }) => `waiting ${count}`,
@@ -186,6 +202,12 @@ async function rowsOf(
     count: (...ids: string[]) => {
       counting = ids;
     },
+    // He takes these away.
+    take: (...ids: string[]) => {
+      for (const id of ids) taken.add(id);
+    },
+    leave: (id: string) => taken.delete(id),
+    stuck,
     asked: () => (waiting as { useAsked: () => view.Asked }).useAsked(),
     states: (asked: view.Asked) => view.piecesOf(work, everywhere, asked).map(({ state }) => state),
     round: () => round,
@@ -376,6 +398,22 @@ test('whatever state his questions are in, each open one stands in one of the tw
       }
 });
 
+test('one he took away leaves the number and the list at once, whatever state it is in, and its work waits for its agent', async () => {
+  for (const name of Object.keys(states).filter(name => !states[name].settled)) {
+    const shown = await rowsOf([]);
+    const { boards, standsOf } = recordsOf([name, 'open']);
+    shown.become(boards, standsOf);
+    for (const still of [false, true]) {
+      assert.equal(numberIn(shown.page(still), 'waiting'), 2, name);
+      shown.take('Q1');
+      const page = shown.page(still);
+      assert.deepEqual([numberIn(page, 'waiting'), idsIn(page), idsIn(shown('AsksView'))], [1, ['Q2'], ['Q2']], name);
+      assert.deepEqual(shown.states(shown.asked()).sort(), ['dropped', 'his'], name);
+      if (!still) shown.leave('Q1');
+    }
+  }
+});
+
 test('one that comes while he looks stands last in its group, so that no row moves', async () => {
   const [mine, others] = [question({ id: 'Q1', key: 'shed#Q1' }), question({ id: 'Q2', key: 'roof#Q2', by: other })];
   const place = { kind: 'mine', whose: { id: agent } } as unknown as Place;
@@ -415,6 +453,20 @@ test('every row that counted down stays on the card until all of them fold toget
   assert.deepEqual(folding, ['folds', 'Q1', 'folds', 'Q2', 'folds', 'Q3', 'Q4']);
   t.mock.timers.tick(350);
   assert.deepEqual(idsAfter(['Q1', 'Q2', 'Q3'], []), ['Q4']);
+});
+
+test('what is stuck leads before every question, and an agent of others stands with their questions', async () => {
+  const shown = await rowsOf([row, twin]);
+  const leads = () => shown.page().includes('first: answerOne Q41');
+  assert.equal(leads(), true);
+  shown.stuck.others.push({ id: 'far' });
+  assert.deepEqual([leads(), shown.page().includes('stopped far')], [true, true]);
+  for (const kind of ['agents', 'pieces'] as const) {
+    shown.stuck[kind].push({ id: 'near' });
+    assert.equal(leads(), false, kind);
+    assert.equal(numberIn(shown.page(), 'waiting'), 2, 'it is no question');
+    shown.stuck[kind].pop();
+  }
 });
 
 test('it calls him for as long as a question waits, and not for the row of one he answered', async t => {

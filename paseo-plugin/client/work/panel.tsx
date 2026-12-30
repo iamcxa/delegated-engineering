@@ -1,28 +1,28 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { ScrollView, View } from 'react-native';
-import { useQuery } from '@tanstack/react-query';
-import { useRpc, useTranslation, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
+import { useTranslation, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
 import type { Talks } from '../../shared/discussion.ts';
-import { workRead, type Work } from '../../shared/work.ts';
+import type { Work } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
-import { AnsweringProvider } from './answering.tsx';
 import { MapLine } from './everyone.tsx';
-import { FilesProvider } from './files.tsx';
-import { FollowingProvider } from './following.tsx';
+import { Held } from './held.tsx';
 import { HintSurface } from './hints.tsx';
 import { clock, nameOf, openUnits, sameDay, signersOf, timeOf, type Unit } from './model.ts';
 import { useOpenAgent } from './open-agent.ts';
 import { ScreenProvider, Tabs, Words, useScreen, type Screen } from './parts.tsx';
-import { Aside, PopUp } from './popups.tsx';
+import { Aside } from './popups.tsx';
 import { ProgressPart } from './progress.tsx';
+import { useFilterOff, useWork } from './reading.ts';
 import { useStack } from './stack.tsx';
+import { useStopped } from './stopped.ts';
 import { FootRows, useCounts } from './counts.tsx';
 import { Sight } from './sight.tsx';
 import { overAll } from './talking.ts';
 import { TalksPage, useTalker, useTalks } from './talks.tsx';
 import { TimelinePart } from './timeline.tsx';
+import { AwayButton } from './away.tsx';
 import { namedOf, placeOf, type Place } from './view.ts';
-import { RoundProvider, WaitingCard } from './waiting-list.tsx';
+import { WaitingCard } from './waiting-list.tsx';
 import { isChinese, sayIn, words, type Word } from './words.ts';
 import { lineOf, whoseOf } from './whose.ts';
 
@@ -230,6 +230,7 @@ function Pages({ visit, alone, children, ...ways }: Ways & { visit: string; alon
           <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
             {tab === 'work' ? <WorkFilter {...ways} /> : <TalksFilter talks={talks} {...ways} />}
           </View>
+          <AwayButton />
         </View>
         <View style={{ height: 4 }} />
         <Tabs tabs={[...tabs]} chosen={tab} choose={setTab} edge={side} />
@@ -252,7 +253,7 @@ function Pages({ visit, alone, children, ...ways }: Ways & { visit: string; alon
 // he had opened in the one before; a filter he took off stays off until he puts it back.
 function usePlace(workspaceId: string, work: Work | undefined) {
   const agent = useOpenAgent(workspaceId);
-  const [off, setOff] = useState(false);
+  const [off, setOff] = useFilterOff(workspaceId);
   const turn = useRef<{ count: number; agent?: string; first?: string }>({ count: 0 });
   if (turn.current.agent !== agent.id) turn.current = { count: turn.current.count + 1, agent: agent.id };
   const { count } = turn.current;
@@ -284,50 +285,26 @@ function usePlace(workspaceId: string, work: Work | undefined) {
   };
 }
 
-const fresh = 120_000;
-// Since when what stands here could not be read again; its own clock, because nothing comes in to say so.
-function useOld(work: Work | undefined, readAt: number) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 20_000);
-    return () => clearInterval(timer);
-  }, []);
-  return work && now - readAt > fresh ? work.at : undefined;
-}
-
 export function WorkPanel({ theme, layout, workspaceId, host, navigation }: PluginWorkspacePanelProps) {
   const { locale } = useTranslation(words);
   const chinese = isChinese(locale);
   const say = sayIn(chinese);
-  const read = useRpc(workRead);
   const colors = theme.colors;
   const [width, setWidth] = useState(0);
-  const asked = useRef<string[]>([]);
   const over = useRef(false);
-  const query = useQuery({
-    queryKey: ['work', host.id, workspaceId],
-    queryFn: async () => {
-      const found = await read({ workspaceId, open: asked.current });
-      // A failure and no answer: so the last good one stays.
-      if (found.why !== null) throw new Error(found.why);
-      return found;
-    },
-    retry: false,
-    refetchInterval: 20_000,
-  });
-  const work = query.data?.work ?? undefined;
-  const old = useOld(work, query.dataUpdatedAt);
+  const { query, work, old, ask } = useWork(host.id, workspaceId);
+  const stopped = useStopped(workspaceId);
   const shown = usePlace(workspaceId, work);
   const { place, behind, off, line, count, show } = shown;
   const scrolled = useRef(0);
   const stacked = useStack(count, scrolled);
-  const { stack, aside, open, turnTo, back, goOn, keep, stepAside, comeBack, putAway } = stacked;
+  const { stack, aside, open, stepAside, comeBack, putAway } = stacked;
   // The conversation may be the one already open, so nothing but this closes the pop-up over it.
   const goTo = (agentId: string) => {
     stepAside();
     navigation?.openAgent({ agentId, serverId: host.id });
   };
-  asked.current = stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : []));
+  ask(stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : [])));
   const status = query.isError ? 'failed' : query.data ? 'noProject' : 'loading';
   const wide = width > 440;
   const told = {
@@ -342,6 +319,8 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
     off,
     open,
     show,
+    seeAll: () => shown.filter(true),
+    stopped,
     stepAside,
   };
   const screen: Screen | undefined = work && place ? { ...told, work, place } : undefined;
@@ -358,28 +337,20 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
       style={{ flex: 1, backgroundColor: colors.surface0 }}
     >
       {screen && behind ? (
-        <ScreenProvider value={screen}>
-          <AnsweringProvider hostId={host.id} workspaceId={workspaceId} openAgent={navigation && goTo}>
-            <FollowingProvider hostId={host.id} workspaceId={workspaceId}>
-              <RoundProvider still={stack.length > 0} over={over}>
-                <FilesProvider>
-                  <HintSurface style={{ flex: 1 }}>
-                    <Pages
-                      visit={shown.visit}
-                      setOff={shown.filter}
-                      close={shown.close}
-                      behind={behind}
-                      alone={!stack.length}
-                    >
-                      <Aside stack={aside} comeBack={comeBack} putAway={putAway} />
-                    </Pages>
-                  </HintSurface>
-                  <PopUp stack={stack} turnTo={turnTo} back={back} goOn={goOn} keep={keep} scrolled={scrolled} />
-                </FilesProvider>
-              </RoundProvider>
-            </FollowingProvider>
-          </AnsweringProvider>
-        </ScreenProvider>
+        <Held
+          screen={screen}
+          hostId={host.id}
+          openAgent={navigation && goTo}
+          stacked={stacked}
+          scrolled={scrolled}
+          over={over}
+        >
+          <HintSurface style={{ flex: 1 }}>
+            <Pages visit={shown.visit} setOff={shown.filter} close={shown.close} behind={behind} alone={!stack.length}>
+              <Aside stack={aside} comeBack={comeBack} putAway={putAway} />
+            </Pages>
+          </HintSurface>
+        </Held>
       ) : (
         <ScreenProvider value={{ ...told, work: nothing, place: { kind: 'all', missing: false } }}>
           <View style={{ padding: 24 }}>

@@ -1,7 +1,8 @@
 import { View } from 'react-native';
 import type { Purpose, Step } from '../../shared/work.ts';
 import { Course, useWay } from './course.tsx';
-import { counted, day, nameOf, shownState } from './model.ts';
+import { counted, day, nameOf } from './model.ts';
+import { useShownState } from './needing.tsx';
 import { Words, useScreen } from './parts.tsx';
 import { Row } from './rows.tsx';
 import { asBits, signOf, useStepStands } from './stands.tsx';
@@ -21,9 +22,9 @@ export function Why({ why }: { why: NonNullable<Purpose['why']> }) {
 
 export const stepAsPop = (board: string, { id }: Step) => ({ kind: 'step', board, id }) as const;
 export function StepRow({ board, step }: { board: string; step: Step }) {
-  const state = shownState(step);
-  const { isTold, notedIn } = useAsked();
-  const settled = state === 'waiting' && (isTold(step) || !!notedIn([step]));
+  const { halted, isDropped, isTold, notedIn } = useAsked();
+  const state = useShownState(halted)(board, step);
+  const settled = state === 'waiting' && (isTold(step) || isDropped(step) || !!notedIn([step]));
   return (
     <Row
       testID={`work-step-${step.id}`}
@@ -43,7 +44,7 @@ export function CoursePart({ purpose, onAll }: { purpose: Purpose; onAll?: () =>
   const { say, wide } = useScreen();
   const { board, id, steps } = purpose;
   const { all, done } = counted(steps);
-  const way = useWay(id, steps);
+  const way = useWay(board, id, steps);
   const at = (['stuck', 'his', 'moving', 'rest'] as const).flatMap(look =>
     way.rows.filter(row => row.look === look),
   )[0];

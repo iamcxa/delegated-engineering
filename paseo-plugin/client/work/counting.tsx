@@ -4,6 +4,7 @@ import { boxOf, holdFor, type Given } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
 import { useAnswering, type Pressed } from './answering.tsx';
+import { Folds } from './drain.tsx';
 import { useShow } from './frame.tsx';
 import { calledOf, recordIn } from './model.ts';
 import { Press, Words, useScreen } from './parts.tsx';
@@ -14,7 +15,7 @@ import { asItIs } from './whose.ts';
 // `left`: how long he can take it back when it first stands here. `grows`: a reply that took long made that shorter than
 // it is, and a quicker one may say so later.
 type Counts = { left: number; grows?: boolean };
-function useEnd({ left, grows }: Counts) {
+export function useEnd({ left, grows }: Counts) {
   const now = Date.now();
   const end = useRef(now + left);
   if (grows && now + left > end.current + 200) end.current = now + left;
@@ -36,6 +37,7 @@ export function Counting({
   back,
   over: above,
   alone,
+  leaves,
   children,
   style,
   testID,
@@ -49,6 +51,8 @@ export function Counting({
   over?: string;
   // It stands on a page and not in a list, whose rows reach beyond the words.
   alone?: boolean;
+  // When the time is over it goes out of the list it stands in.
+  leaves?: boolean;
   children?: ReactNode;
   style?: ViewStyle;
   testID: string;
@@ -86,6 +90,7 @@ export function Counting({
       {children}
     </View>
   );
+  if (leaves) return <Folds away={over}>{body}</Folds>;
   if (!above) return body;
   return (
     <View>
