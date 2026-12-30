@@ -19,6 +19,7 @@ TOOLS = {
     "biome": ("2.6.12", "@biomejs/biome", ("JavaScript", "TypeScript"), ("biome.json", "biome.jsonc")),
     "shellcheck": ("0.12.0.1", "shellcheck-py", ("Shell",), (".shellcheckrc",)),
     "jscpd": ("5.5.0", "jscpd", tuple(SUFFIXES), (".jscpd.json",)),
+    "vulture": ("2.16", "vulture", ("Python",), ("pyproject.toml",)),
 }
 CONFIG_NAMES = {path for tool in TOOLS.values() for path in tool[3]} | {SETTINGS, "shellcheckrc"}
 CHECK_KINDS = ("faults", "complexity", "duplication", "format", "types", "unused code")
@@ -66,7 +67,8 @@ def load_settings(data):
     if set(config) != {"tools", "leave"} or not all(isinstance(config[k], dict) for k in config):
         raise ValueError(f"{SETTINGS} needs tools and leave objects")
     for name, version in config["tools"].items():
-        if name not in TOOLS or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}", version):
+        dots = "{1,3}" if name == "vulture" else "{2,3}"
+        if name not in TOOLS or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)" + dots, version):
             raise ValueError(f"unknown tool or unpinned version: {name}={version}")
     for path, reason in config["leave"].items():
         if not path or Path(path).is_absolute() or ".." in Path(path).parts or not reason.strip():
@@ -88,6 +90,15 @@ def kind(path, data=b""):
             return "Shell"
     return None
 
+def python_test(path):
+    name = Path(path).name
+    return (bool({"test", "tests"}.intersection(Path(path).parts[:-1]))
+            or name == "conftest.py" or fnmatchcase(name, "test_*.py") or fnmatchcase(name, "*_test.py"))
+
+def python_library(files):
+    return "setup.py" in files or re.search(rb"""(?m)^[ 	]*\[[ 	]*(?:build-system|"build-system"|'build-system')[ 	]*\]""",
+                                           files.get("pyproject.toml", b"")) is not None
+
 def snapshot(revision, paths=None, leave=()):
     entries = (entry.split(b"\t", 1) for entry in git("ls-tree", "--full-tree", "-rz", revision).split(b"\0") if entry)
     blobs = {os.fsdecode(path): meta.split()[-1] for meta, path in entries
@@ -104,13 +115,22 @@ def snapshot(revision, paths=None, leave=()):
 
 def launch(name, version, flags, root, statuses=(0, 1)):
     package = TOOLS[name][1]
-    if name in ("ruff", "shellcheck"):
+    if name in ("ruff", "shellcheck", "vulture"):
         launcher = ["uvx", "--from"] if shutil.which("uvx") else ["pipx", "run", "--spec"]
         argv = [*launcher, f"{package}=={version}", name]
     else:
         argv = ["npx", "--yes", "--package", f"{package}@{version}", "--", name]
+    if name == "vulture":
+        # The file paths Vulture matches never end in a slash.
+        argv.append("--exclude=*/")
     run = subprocess.run([*argv, *flags], cwd=root, capture_output=True, text=True, timeout=120)
-    if run.returncode not in statuses or (name != "jscpd" and not run.stdout.strip()):
+    required_output = name not in ("jscpd", "vulture") or run.returncode == 3
+    bad_input = False
+    if name == "vulture":
+        prefixes = tuple(prefix for path in map(Path, flags) for prefix in
+                         (f"{path}:", f"Error: Could not read file {root / path} - "))
+        bad_input = any(line.startswith(prefixes) for line in run.stderr.splitlines())
+    if run.returncode not in statuses or bad_input or (required_output and not run.stdout.strip()):
         raise ValueError(f"{name} exited {run.returncode}: {run.stderr.strip() or run.stdout.strip()}")
     return run.stdout
 def ruff_rows(data, root):
@@ -131,8 +151,17 @@ def biome_rows(data, root, only=None):
         start, end = (location[key]["column"] - 1 for key in ("start", "end"))
         symbol = (root / path).read_text().splitlines()[line - 1][start:end] if score else message
         yield rule, symbol, path, line, int(score[1]) if score else 1
+def vulture_rows(data):
+    for row in data.splitlines():
+        match = re.fullmatch(r"(.*?):([0-9]+): (.*) \([0-9]+% confidence\)", row)
+        if not match:
+            raise ValueError(f"unexpected vulture report: {row}")
+        yield "vulture", match[3], match[1], int(match[2]), 1
+
 def read_rows(name, version, root, paths, configs):
     files = ["./" + path for path in paths]
+    if name == "vulture":
+        return vulture_rows(launch(name, version, files, root, (0, 3)))
     if name == "ruff":
         config = config_file(configs, (".ruff.toml", "pyproject.toml", "ruff.toml")) or "ruff.toml"
         flags = ["check", "--config", config, "--config", "lint.mccabe.max-complexity=15",
@@ -170,7 +199,8 @@ def diagnostics(root, files, settings, configs, changed):
         path.write_bytes(data)
     for name, version in settings["tools"].items():
         paths = [path for path, data in files.items()
-                 if (name == "jscpd" or path in changed) and kind(path, data) in TOOLS[name][2]]
+                 if (name in ("jscpd", "vulture") or path in changed) and kind(path, data) in TOOLS[name][2]
+                 and (name != "vulture" or not python_test(path))]
         if paths:
             yield from read_rows(name, version, root.resolve(), paths, configs)
 def grouped(rows, files):
@@ -420,6 +450,8 @@ def show_code(_plugin, args):
             label = f"missing; {tool} fits" if tool else "no tool fits"
             if tool and (tool not in TOOLS or category in ("format", "types")):
                 label += ", not set up by de code install"
+            if tool == "vulture" and python_library(files):
+                label += ", add by hand for a library because public names may be reported as unused"
         else:
             text = "in CI" if state == "ci" else "there, not seen in CI"
             label = f"{text} ({place})"
@@ -449,10 +481,13 @@ def install_code(_plugin, args):
     root, files, packages, config = inventory()
     kinds = {kind(p, data) for p, data in files.items() if not leaving(p, config["leave"])}
     tools = {tool: version for tool, (version, _, languages, _) in TOOLS.items() if kinds.intersection(languages)}
+    if python_library(files) or not any(kind(p, data) == "Python" and not python_test(p)
+                                        and not leaving(p, config["leave"]) for p, data in files.items()):
+        tools.pop("vulture", None)
     wanted = {SETTINGS: json.dumps({"tools": tools, "leave": {}}, indent=2) + "\n"}
     for tool in tools:
         locations = TOOLS[tool][3]
-        if not config_file(files, locations):
+        if locations[0] in CONFIGS and not config_file(files, locations):
             wanted[locations[0]] = CONFIGS[locations[0]]
     workflows = dict(workflow_texts(files, packages))
     script = next((name for name in ("typecheck", "type-check", "check:types") if name in packages.get(".", {}).get("scripts", {})), None)
