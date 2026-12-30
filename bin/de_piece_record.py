@@ -11,7 +11,8 @@ from pathlib import Path
 from de_fleet_boards import zoned
 from de_piece_progress import Progress, released_at
 
-KINDS = {"add", "start", "first", "request", "hand", "pause", "wait", "done", "refused"}
+KINDS = {"add", "link", "start", "first", "request", "hand", "pause", "wait", "done", "refused"}
+RECOVERY = "Stop writers, keep a private backup and restore a verified complete register or use a compatible de."
 PLACES = ("doing", "next", "waiting", "paused", "done")
 
 
@@ -42,18 +43,33 @@ def locked(write):
 
 def append(stream, act):
     line = (json.dumps(act, allow_nan=False) + "\n").encode()
-    if stream.write(line) != len(line):
-        raise OSError("Incomplete write. Check the last line before retrying.")
-    os.fsync(stream.fileno())
+    try:
+        if stream.write(line) != len(line):
+            raise OSError("incomplete write")
+        os.fsync(stream.fileno())
+    except OSError as error:
+        raise OSError(f"Write uncertain ({error}). Check de piece list before retrying to avoid a duplicate. {RECOVERY}")
 
 
 def piece(**values):
-    return dict(until=None, agreed=None, allowed=None, requested=None, legacy=False, wait=None, **values)
+    return dict(until=None, agreed=None, allowed=None, requested=None, legacy=False, released=None, wait=None, **values)
 
 
 def move(row, place, at, **changes):
-    row.update(place=place, at=at, wait=None, until=None, agreed=None, allowed=None)
+    row.update(place=place, at=at, released=None, wait=None, until=None, agreed=None, allowed=None)
     row.update(changes)
+
+
+def validate_link(act):
+    link = act["link"]
+    if act["kind"] == "link" and (not link or act["place"] not in PLACES):
+        raise ValueError("invalid link")
+    if link is not None:
+        zoned(link["run"])
+        if not isinstance(link["board"], str) or not isinstance(link["ticket"], (str, type(None))):
+            raise ValueError("invalid link")
+    if act["kind"] == "add" and not all(isinstance(act[k], str) for k in ("owner", "title")):
+        raise ValueError("invalid owner or title")
 
 
 class Record:
@@ -64,17 +80,20 @@ class Record:
 
     def read(self, stream):
         for index, line in enumerate(stream, 1):
+            reason = "invalid record"
             try:
                 if not line.endswith(b"\n"):
-                    raise ValueError("cut-off last line")
+                    reason = "cut-off last line"
+                    raise ValueError
                 act = json.loads(line)
                 if act["v"] != 1:
-                    raise ValueError(f"unsupported version {act['v']}. Use a compatible de")
+                    reason = "unsupported version"
+                    raise ValueError
                 if act["kind"] in KINDS:
                     self.validate(act)
                     self.apply(act)
-            except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
-                self.errors.append(f"{location()} line {index}: {error}. Check the record before writing.")
+            except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+                self.errors.append(f"{location()} line {index}: {reason}. {RECOVERY}")
                 break
 
     def validate(self, act):
@@ -82,14 +101,8 @@ class Record:
         kind = act["kind"]
         if not all(isinstance(act[k], str) and act[k] for k in ("id", "at", "by")):
             raise ValueError("missing identity")
-        if kind == "add":
-            link = act["link"]
-            if link is not None:
-                zoned(link["run"])
-                if not isinstance(link["board"], str) or not isinstance(link["ticket"], (str, type(None))):
-                    raise ValueError("invalid link")
-            if not isinstance(act["owner"], str) or not isinstance(act["title"], str):
-                raise ValueError("invalid owner or title")
+        if kind in ("add", "link"):
+            validate_link(act)
         if kind == "wait":
             target = act["wait"]
             if "question" in target:
@@ -129,9 +142,15 @@ class Record:
 
     def change(self, row, act):
         kind, at = act["kind"], act["at"]
-        if kind in ("start", "first"):
-            if act.get("allowed"):
-                self.used.add((act["allowed"], act["asked"]))
+        question = act.get("allowed") or act.get("agreed")
+        if question:
+            self.used.add((question, act["asked"]))
+        if kind == "link":
+            row["link"] = act["link"]
+            if act["place"] == "doing" and row["place"] != "doing":
+                move(row, "doing", at)
+                self.front.pop(row["id"], None)
+        elif kind in ("start", "first"):
             if act.get("swap"):
                 self.head(self.rows[act["swap"]], at)
             move(row, "doing", at, allowed=act.get("allowed"), agreed=act.get("agreed"))
@@ -147,14 +166,19 @@ class Record:
         elif kind == "request":
             row["requested"] = dict(at=at, to=act["owner"])
 
-    def project(self, progress, now):
+    def project(self, progress, now, warnings=None):
         for row in self.rows.values():
             wait = {"day": row["until"]} if row["until"] else row["wait"]
-            if wait:
-                at = released_at(wait, self.rows, progress, now)
+            if wait and "question" in wait:
+                release = progress.settled(wait)
+                if release:
+                    self.head(row, release[0])
+                    row["released"] = {**wait, "reason": release[1]}
+            elif wait:
+                at = released_at(wait, self.rows, now)
                 if at:
                     self.head(row, at)
-        old = [{**piece(), **row, "legacy": True} for row, _ in progress.unlinked(self.rows.values())]
+        old = [{**piece(), **row, "legacy": True} for row, _ in progress.unlinked(self.rows.values(), warnings=warnings)]
         rows = list(self.rows.values()) + old
 
         def rank(row):
@@ -171,7 +195,9 @@ class Record:
         return rows
 
     def view(self, progress, now):
-        return dict(pieces=self.project(progress, now), events=list(self.events), cut=self.cut, failed=self.errors + progress.errors)
+        warnings = list(progress.warnings)
+        pieces = self.project(progress, now, warnings)
+        return dict(pieces=pieces, events=list(self.events), cut=self.cut, failed=self.errors, warnings=warnings)
 
 
 def snapshot(agents, now):
@@ -180,6 +206,6 @@ def snapshot(agents, now):
         with locked(False) as stream:
             record.read(stream)
     except OSError as error:
-        record.errors.append(f"{location()}: {error}")
+        record.errors.append(f"{location()}: {error}. Check the file owner and mode 0600. {RECOVERY}")
     progress = Progress(agents, record.owners)
     return record.view(progress, now), [str(p) for p in [location(), *progress.paths]]

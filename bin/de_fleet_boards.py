@@ -235,7 +235,7 @@ class Told:
     number was given back in this run."""
 
     def __init__(self):
-        self.answers = {}  # Keep the time of settlement even after a question number is reused.
+        self.releases = {}  # First event ending a wait, keyed by number and time asked.
         self.runs, self.questions, self.lost, self.closed, self.freed = [], {}, {}, {}, {}
 
     def lose(self, asked, why):
@@ -253,6 +253,9 @@ class Told:
         elif kind in ("question.ask", "question.answer", "question.remove"):
             self.lost.pop(asked, None)
             known = self.questions.get(asked)
+            if known:
+                reason = {"question.ask": "replaced", "question.remove": "removed", "question.answer": "answered"}[kind]
+                self.releases.setdefault((asked, known["ts"]), (event["ts"], reason))
             if kind == "question.ask":
                 self.closed.pop(asked, None)
             elif kind == "question.remove":
@@ -315,7 +318,6 @@ class Told:
             things[event["id"]] = {**known, "text": event.get("text"), "by": event.get("by")}
         elif kind == "question.answer":
             known["answer"] = answer_in(event)
-            self.answers[event["id"], known["ts"]] = event["ts"]
         else:
             known.update({key: event[key] for key in ("question", "background", "recommend") if key in event})
             known["files"] = [*(known.get("files") or []), *(event.get("files") or [])]

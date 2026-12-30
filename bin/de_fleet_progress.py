@@ -204,15 +204,15 @@ def place(of, cells, parent):
     return {"outcome": None, "bet": None}
 
 
-def open_agents(w, failed):
-    """(every open agent by its ID, whether that is all of them): who is not in a list that was not read whole may be there."""
+def all_agents(w, failed):
+    """Archived agents can still identify the owner of a signed step."""
     wrong = []
     try:
-        agents = read_agents(w, ["--background"], wrong)
+        agents = read_agents(w, ["--background", "-a"], wrong)
     except Exception:
         return {}, False
     failed += wrong
-    return {key: a for key, a in agents.items() if not a.get("archivedAt")}, not wrong
+    return agents, not wrong
 
 
 def people_of(agents, ids):
@@ -256,7 +256,8 @@ def collect(w, root, plugin_root, only, now):
         return place(card["cells"] if card else [thing], cells, parent)
 
     if only != "work":
-        agents, whole = open_agents(w, failed)
+        roster, whole = all_agents(w, failed)
+        agents = {key: a for key, a in roster.items() if not a.get("archivedAt")}
         boards = read_boards(Path.home(), folders, cards, lambda key: top_of(cards, key), now, agents)
         failed += boards.pop("failed")
         for row in boards["purposes"] + boards["tickets"] + boards["questions"]:
@@ -275,13 +276,11 @@ def collect(w, root, plugin_root, only, now):
     data = {"root": str(root), "at": now.isoformat(timespec="seconds"), "outcomes": outcomes, "loose": loose, "boards": boards, "failed": failed,
             "sources": sources(root, folders, only)}
     if boards is not None:
-        register, paths = snapshot(agents, now)
+        register, paths = snapshot(roster, now)
         identify(boards, register["pieces"])
         data["register"] = register
         data["sources"] = list(dict.fromkeys(data["sources"] + paths))
-        # Local board failures already have a more specific report above.
-        local = [str(board_file(Path.home(), folder)) for folder in folders]
-        failed.extend(why for why in register["failed"] if not why.startswith(tuple(local)))
+        failed.extend(register["failed"])
     tell(data, *read_says(root, failed), place_of)
     return data
 
@@ -347,5 +346,7 @@ def progress(w, plugin_root, args):
             print(USAGE, file=sys.stderr)
             return 2
     data = collect(w, root or Path.cwd(), Path(plugin_root), only, datetime.now(timezone.utc).astimezone())
+    for warning in data.get("register", {}).get("warnings", []):
+        print("Warning: " + warning, file=sys.stderr)
     print(json.dumps(data) if as_json else render(data).encode(errors="replace").decode())
     return 0

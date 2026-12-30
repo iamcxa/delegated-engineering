@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -79,7 +79,7 @@ class Pieces(unittest.TestCase):
             print(json.dumps(record), file=stream)
 
     def ask(self, workspace="lake", answer=False):
-        self.event("question.ask", workspace, id=NUMBER)
+        self.event("question.ask", workspace, id=NUMBER, title="Choose for P2 and P3")
         if answer:
             self.event("question.answer", workspace, id=NUMBER, choice="B")
 
@@ -174,13 +174,13 @@ class Pieces(unittest.TestCase):
         self.assertEqual(location().read_bytes(), before)
         self.assertEqual(self.fleet()["register"], self.call("list"))
 
-    def test_reused_number_does_not_release_an_older_wait(self):
+    def test_removed_question_releases_its_own_wait(self):
         self.busy()
         self.ask()
         self.call("wait", "P1", NUMBER)
         self.event("question.remove", id=NUMBER)
         self.ask(answer=True)
-        self.assertEqual(self.rows()["P1"]["place"], "waiting")
+        self.assertEqual(self.rows()["P1"]["released"]["reason"], "removed")
 
     def test_no_worker_job_own_finished_or_missing_dependency(self):
         self.busy()
@@ -341,7 +341,8 @@ class Pieces(unittest.TestCase):
             output = io.StringIO()
             with redirect_stdout(output), patch.dict(os.environ, PASEO_AGENT_ID=LEAD):
                 self.assertEqual(de_piece.command(BIN.parent, ["list", *options]), 0)
-            self.assertEqual(len(output.getvalue().splitlines()), count)
+            self.assertEqual(len(output.getvalue().splitlines()), count + 1)
+            self.assertIn("POSITION", output.getvalue().splitlines()[0])
             self.assertIn("ring", output.getvalue())
 
     def test_two_processes_compete_for_one_place(self):
@@ -357,3 +358,271 @@ class Pieces(unittest.TestCase):
         self.assertEqual(sorted(child.returncode for child in children), [0, 1], replies)
         self.assertEqual(len(self.group("doing")), 2)
         self.assertEqual([event["kind"] for event in self.call("list")["events"][-2:]], ["start", "refused"])
+
+    def test_scoped_approvals(self):
+        self.busy()
+        original = location().read_bytes()
+        forms = (["start", "P3", "--allow"], ["pause", "P3", FUTURE], ["first", "P3"])
+        for by, fields in ((OTHER, dict(title="P3")), (None, dict(question="P3")), (LEAD, dict(question="P30 XP3 P3_")),
+                           (LEAD, dict(background="P3")), (LEAD, dict(options=[dict(label="P4")]))):
+            self.event("question.ask", by=by, id=NUMBER, **fields)
+            self.event("question.answer", id=NUMBER, choice="A")
+            for form in forms:
+                for reference in (NUMBER, self.key + "#" + NUMBER):
+                    with self.subTest(by=by, fields=fields, form=form, reference=reference):
+                        location().write_bytes(original)
+                        error = self.refused(*form, reference)
+                        self.assertIn("P3", error)
+                        self.assertIn("?", error)
+        for by, fields in ((LEAD, dict(question="(P3)?")), (CHILD, dict(title="P3?")),
+                           (LEAF, dict(options=[dict(label="P3", letter="B")]))):
+            location().write_bytes(original)
+            self.event("question.ask", by=by, id=NUMBER, **fields)
+            self.event("question.answer", id=NUMBER, words="synthetic reply")
+            self.call("first", "P3", NUMBER)
+            self.assertNotIn("synthetic", location().read_text())
+        self.call("hand", "P4", LEAF)
+        self.event("question.ask", by=LEAD, id=NUMBER, question="P4?")
+        self.event("question.answer", id=NUMBER, choice="B")
+        self.call("pause", "P4", FUTURE, NUMBER, who=LEAF)
+
+    def test_one_question_one_act(self):
+        self.busy()
+        self.event("question.ask", id=NUMBER, title="P3 and P4")
+        self.event("question.answer", id=NUMBER, choice="A")
+        original = location().read_bytes()
+
+        def form(verb, key):
+            return {"allow": ["start", key, "--allow"], "pause": ["pause", key, FUTURE], "first": ["first", key]}[verb]
+
+        for first in ("allow", "first", "pause"):
+            for second in ("allow", "first", "pause"):
+                with self.subTest(first=first, second=second):
+                    location().write_bytes(original)
+                    self.call(*form(first, "P3"), NUMBER)
+                    if first == "allow":
+                        self.call("done", "P3")
+                    self.assertIn("used", self.refused(*form(second, "P4"), self.key + "#" + NUMBER))
+
+    def test_progress_warnings_do_not_block(self):
+        other = board_file(self.home, self.home / "other")
+        other.parent.mkdir(parents=True)
+        other.write_text("broken\n")
+        (other.parent.parent / "unreadable" / "progress.jsonl").mkdir(parents=True)
+        self.ask(answer=True)
+        self.event("ticket.add", "shore", id="T01")
+        self.event("ticket.add", "pond", id="T02")
+        original = self.board.read_bytes()
+        board = self.key.partition(":")[0]
+        commands = [["list"], ["add", "wood", "--link", board + ":shore"], ["add", "lamp"],
+                    ["link", "P2", board + ":pond"], ["add", "chair"], ["add", "brush"], ["start", "P1"], ["start", "P2"],
+                    ["start", "P3", "--allow", NUMBER], ["done", "P3"], ["start", "P4", "--swap", "P1"],
+                    ["wait", "P4", FUTURE], ["first", "P1"], ["hand", "P1", OTHER], ["wait", "P2", "P1"],
+                    ["hand", "all", CHILD], ["add", "tool"], ["request", "P5"], ["add", "bench"],
+                    ["first", "P6", NUMBER], ["start", "P5"], ["add", "car"], ["add", "bike"],
+                    ["start", "P7", "--swap", "P5"], ["wait", "P7", NUMBER], ["pause", "P8", FUTURE, NUMBER]]
+        for args in commands:
+            if args[0] in ("first", "wait", "pause") and args[-1] == NUMBER:
+                self.event("question.ask", id=NUMBER, title=args[1])
+                if args[0] != "wait":
+                    self.event("question.answer", id=NUMBER, choice="A")
+                original = self.board.read_bytes()
+            with self.subTest(args=args), redirect_stderr(io.StringIO()) as stderr:
+                view = self.call(*args, person=args[0] in ("first", "request") and len(args) == 2)
+                self.assertFalse(view["failed"])
+                self.assertEqual(len(view["warnings"]), 2)
+                self.assertIn("Warning", stderr.getvalue())
+        result = self.fleet()
+        self.assertFalse(result["failed"])
+        self.assertEqual(len(result["register"]["warnings"]), 2)
+        self.assertEqual(self.board.read_bytes(), original)
+
+    def test_link_after_start_and_relink(self):
+        self.add("bench", "stool")
+        self.call("start", "P1")
+        self.event("ticket.add", id="T01", status="working")
+        self.refused("start", "P2")
+        self.call("link", "P1", self.key)
+        self.call("start", "P2")
+        self.assertEqual(self.group("doing"), ["P1", "P2"])
+        self.refused("link", "P2", self.key)
+        self.event("run.start", title="again")
+        self.event("ticket.add", id="T01", status="working")
+        self.refused("link", "P1", self.key, who=OTHER)
+        self.call("link", "P1", self.key + "#T01")
+        self.assertEqual(self.fleet()["boards"]["purposes"][0]["steps"][0]["piece_id"], "P1")
+        self.assertEqual(len(self.group("doing")), 2)
+        self.call("done", "P1")
+        self.refused("link", "P1", self.key)
+
+    def test_link_capacity_and_shared_board(self):
+        self.busy()
+        self.event("run.start", by=None, title="old")
+        self.refused("link", "P3", self.key)
+        self.call("done", "P1")
+        self.call("link", "P3", self.key)
+        self.assertEqual(len(self.group("doing")), 2)
+        for key in ("T01", "T02"):
+            self.event("ticket.add", "river", id=key, by=OTHER, source={"path": key}, status="working")
+        board = self.key.split(":")[0] + ":river"
+        self.refused("link", "P4", board + "#T01")
+        self.add("tool", who=OTHER)
+        self.refused("link", "P5", board, who=OTHER)
+        self.call("link", "P5", board + "#T02", who=OTHER)
+        self.assertEqual(self.rows()["P5"]["place"], "doing")
+
+    def test_resolve_signers_before_counting(self):
+        self.add("boat")
+        agents = Host.tool_json([]) + [dict(id="past", labels={"paseo.parent-agent-id": LEAD}, archivedAt=FUTURE)]
+        for ws, signers in {"one": [CHILD, LEAF], "two": [LEAD, "missing"], "three": ["past"], "four": [LEAF, OTHER]}.items():
+            for signer in signers:
+                self.event("ticket.add", ws, by=signer, status="working", id=signer)
+        with patch.object(Host, "tool_json", return_value=agents):
+            self.assertEqual(len(self.group("doing")), 3)
+            self.assertEqual(self.fleet()["register"], self.call("list"))
+            self.refused("start", "P1")
+            self.refused("first", "P1", person=True)
+            self.assertIsNone(self.rows()[self.key.split(":")[0] + ":four"]["owner"])
+
+    def test_transfer_counts_recipient_workers(self):
+        self.add("sail")
+        self.call("start", "P1")
+        for workspace in ("left", "right"):
+            self.event("ticket.add", workspace, by=LEAF, status="working", id="T01")
+        original = location().read_bytes()
+        for key in ("P1", "all"):
+            with self.subTest(key=key):
+                location().write_bytes(original)
+                self.refused("hand", key, CHILD)
+        location().write_bytes(original)
+        self.event("run.finish", "left")
+        self.call("hand", "all", CHILD)
+        self.assertEqual(len([r for r in self.rows().values() if r["owner"] == CHILD and r["place"] == "doing"]), 2)
+
+    def test_question_release_reasons(self):
+        self.busy()
+        self.ask()
+        self.call("wait", "P1", NUMBER)
+        self.ask()
+        self.call("wait", "P2", self.key + "#" + NUMBER)
+        self.event("question.remove", id=NUMBER)
+        original = location().read_bytes()
+        self.assertEqual(self.group("next")[:2], ["P2", "P1"])
+        self.assertEqual([self.rows()[k]["released"]["reason"] for k in ("P1", "P2")], ["replaced", "removed"])
+        self.assertEqual(self.call("list"), self.fleet()["register"])
+        self.assertEqual(location().read_bytes(), original)
+        self.call("first", "P1", person=True)
+        self.call("start", "P2")
+
+    def test_wait_rejects_cycles(self):
+        self.busy()
+        self.add("raft", "rope", who=OTHER)
+        self.call("start", "P5", who=OTHER)
+        self.call("start", "P6", who=OTHER)
+        self.call("wait", "P1", "P5")
+        initial = location().read_bytes()
+        with self.subTest(length=2):
+            self.refused("wait", "P5", "P1", who=OTHER)
+        location().write_bytes(initial)
+        self.call("wait", "P5", "P2", who=OTHER)
+        self.call("wait", "P2", "P6")
+        self.refused("wait", "P6", "P1", who=OTHER)
+
+    def test_closed_owner_request_and_take(self):
+        self.add("ship")
+        self.call("start", "P1")
+        self.call("hand", "P1", CHILD)
+        self.refused("take", "P1")
+        agents = Host.tool_json([])
+        agents[2]["archivedAt"] = FUTURE
+        with patch.object(Host, "tool_json", return_value=agents):
+            self.refused("take", "P1")
+            self.refused("request", "P1", who=CHILD)
+            self.call("request", "P1", who=CHILD, person=True)
+            self.refused("take", "P1", who=OTHER)
+            self.refused("take", "P1", who=LEAF, person=True)
+            self.add("hook", "line")
+            self.call("start", "P2")
+            self.call("start", "P3")
+            self.refused("take", "P1")
+            self.call("done", "P2")
+            self.call("take", "P1")
+            self.assertIsNone(self.rows()["P1"]["requested"])
+            self.assertEqual(self.rows()["P1"]["owner"], LEAD)
+
+    def test_successor_requires_request_and_missing_owner(self):
+        self.add("ship")
+        agents = Host.tool_json([])[1:]
+        with patch.object(Host, "tool_json", return_value=agents):
+            self.refused("take", "P1", who=CHILD)
+            self.call("request", "P1", person=True)
+            self.refused("take", "P1", who=OTHER)
+            self.call("take", "P1", who=CHILD)
+            self.assertEqual(self.rows()["P1"]["owner"], CHILD)
+
+    def test_first_use_errors(self):
+        self.add("ship")
+        self.call("start", "P1")
+        for args in (["strat", "P1"], ["start", "P1", "P2"], ["start", "P1", "--force"]):
+            with self.subTest(args=args):
+                self.assertIn(args[-1] if args[0] == "start" else args[0], self.refused(*args).splitlines()[0])
+        with self.subTest(cause="already"):
+            self.assertIn("already", self.refused("start", "P1"))
+        with self.subTest(cause="agents"), patch.object(Host, "tool_json", side_effect=subprocess.CalledProcessError(1, [], stderr=b"daemon offline")):
+            error = self.call("add", "plane", code=2)["error"]
+            self.assertIn("offline", error)
+            self.assertNotIn("sandbox", error)
+        with self.subTest(cause="damage"):
+            location().write_bytes(b"[]\n")
+            error = self.call("done", "P1", code=2)["error"]
+            self.assertIn("restore", error)
+            self.assertNotIn("indices", error)
+
+    def test_take_includes_worker_load_and_progress_warning(self):
+        self.add("beam")
+        self.call("start", "P1")
+        roster = Host.tool_json([])[1:]
+        with patch.object(Host, "tool_json", return_value=roster):
+            for ws in ("river", "pond"):
+                self.event("ticket.add", ws, by=LEAF, id="T01", status="working")
+            self.call("request", "P1", person=True)
+            self.refused("take", "P1", who=CHILD)
+            self.event("run.finish", "pond")
+            with self.board.open("a") as stream:
+                print("damaged", file=stream)
+            with redirect_stderr(io.StringIO()) as errors:
+                view = self.call("take", "P1", who=CHILD)
+            self.assertEqual(len(view["warnings"]), 1)
+            self.assertIn("Warning", errors.getvalue())
+            self.assertEqual(view["events"][-1]["by"], CHILD)
+
+    def test_running_links_cannot_cancel_a_pause_or_wait(self):
+        self.busy()
+        self.ask(answer=True)
+        self.call("pause", "P1", FUTURE, NUMBER, code=1)
+        self.call("pause", "P2", FUTURE, NUMBER)
+        self.call("wait", "P1", FUTURE)
+        self.event("ticket.add", id="T01", status="working")
+        for key in ("P1", "P2"):
+            self.refused("link", key, self.key)
+
+    def test_person_marker_on_start_and_bad_title(self):
+        self.add("bench")
+        self.refused("start", "P1", person=True)
+        self.assertEqual(self.call("list")["events"][-1]["by"], LEAD)
+        self.refused("add", "chair" + chr(0xdcfe))
+
+    def test_write_sync_failure_is_uncertain(self):
+        with patch("os.fsync", side_effect=OSError("sync")):
+            result = self.call("add", "sink", code=2)
+        self.assertIn("uncertain", result["error"])
+        self.assertEqual(self.group("next"), ["P1"])
+
+    def test_active_progress_disagreement_is_visible(self):
+        self.event("ticket.add", id="T01")
+        self.call("add", "lamp", "--link", self.key)
+        self.event("ticket.update", id="T01", status="working")
+        with redirect_stderr(io.StringIO()):
+            self.assertTrue(self.call("list")["warnings"])
+            self.assertFalse(self.call("start", "P1")["warnings"])
+            self.assertTrue(self.call("done", "P1")["warnings"])

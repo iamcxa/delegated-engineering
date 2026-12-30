@@ -300,31 +300,34 @@ Holds (`scripts.test_de_pages`): the settings written from the pages, a second r
 
 ### `de piece <verb> ... [--json]`
 
-Run `de piece --help` for examples. Every operation except help needs the caller's full `PASEO_AGENT_ID`. Changes check the open agents from `paseo ls -g --background --json`. A child works under the owner until given a piece by hand-over. Background jobs and workers occupy the owner's existing place.
+Run `de piece --help` for examples. Every operation except help needs the caller's full `PASEO_AGENT_ID`. Reads and changes use `paseo ls -g --background -a --json` to trace parent links, including those of archived workers. A child works under the owner until given a piece by hand-over. Background jobs and workers occupy the owner's existing place.
 
 | Command after `de piece` | Result |
 | --- | --- |
 | `list [--all]` | Text lists the caller's pieces. Use `--all` for all owners and unassigned work. JSON always gives the host view. |
 | `add "Title" [--link BOARD[#TICKET]]` | Assign a lasting P id to the caller and queue it last. The optional link takes the current run. Use the legacy identifier from `list --all`. Existing running work stays running. |
-| `start ID [--swap OTHER` or `--allow Qn]` | Start queued work. Swap returns one running piece to the front of the queue. A third requires a fresh answered question approving this start. |
-| `wait ID TARGET` | Stop a running piece until an open question gets an answer, another owner's unfinished P id finishes, or a future local date arrives. Use `BOARD#Qn`, `P7` or `YYYY-MM-DD`. |
-| `pause ID YYYY-MM-DD Qn` | Pause running or queued work with recorded consent until a future local day. |
-| `first ID Qn` | Give queued work first place among running pieces with recorded consent. With two running, the last goes to the front of the queue. |
-| `request ID` | Watch records a person's request to transfer a queued piece once. It remains until transfer. |
-| `hand ID AGENT` | Transfer to another open agent. Use `all` for all unfinished registered pieces in one act. A transfer that would exceed the recipient's limit or create a wait on the same owner is refused. |
+| `link ID BOARD[#TICKET]` | Attach the current run to an existing unfinished piece you own. A later run can replace a finished or superseded link. An active link keeps a running piece running and can promote a queued one when the work already runs. It cannot bypass a wait, pause or the limit. |
+| `start ID`, `start ID --swap OTHER`, `start ID --allow Qn` | Start queued work. Swap returns one running piece to the front of the queue. A third requires an unused answered question naming this piece. |
+| `wait ID TARGET` | Stop a running piece until an open question is answered, removed or replaced, another owner's unfinished P id finishes, or a future local date arrives. Use `BOARD#Qn`, `P7` or `YYYY-MM-DD`. |
+| `pause ID YYYY-MM-DD Qn` | Cite an answered question to pause running or queued work until a future local day. |
+| `first ID Qn` | Cite an answered question to put queued work first among running pieces. With two running, the last goes to the front of the queue. |
+| `request ID` | Watch records one hand-over request per piece until transfer. It accepts a queued piece or any unfinished piece of a closed owner. |
+| `hand ID AGENT` | Transfer to another open agent. A running piece keeps running. Use `all` for all unfinished registered pieces in one act. A transfer that would exceed the recipient's limit or create a wait on the same owner is refused. |
+| `take ID` | After a Watch request, an open ancestor or descendant can take one unfinished piece from a closed or archived owner. The same capacity and dependency checks apply. |
 | `done ID` | Finish the registered piece. |
 
-The running limit is two per owner across all workspaces. A swap needs a registered P id. When old work puts an owner over the limit, close it in Progress or bring it in explicitly and finish enough pieces to get below two. Unassigned legacy work is visible without counting against an agent. An expired pause or satisfied wait returns to the front of the queue on read. Starting still requires a command.
+The running limit is two per owner across all workspaces. A swap needs a registered P id. When old work puts an owner over the limit, close it in Progress or bring it in explicitly and finish enough pieces to get below two. Each signer is traced to its owner first. Work signed by several workers of one owner counts once. A transfer checks the worker tree as it will stand after the transfer. Work with conflicting or no known owners is visible and unassigned. A wait cannot close a cycle of dependencies. An expired pause or satisfied wait returns to the front of the queue on read. Starting still requires a command.
 
-Replace `Qn` with a Progress question number. If the number occurs on multiple boards, give the full key from `de fleet progress --json`. Verify that an approval covers this act. Watch uses the person marker in [ADR 0041](../adr/0041-a-host-register-for-pieces-of-work.md) for `first ID` without a question and for `request ID`. No command sends a message or changes Progress.
+Replace `Qn` with a Progress question number. If the number occurs on multiple boards, use `boards.questions[].key` from `de fleet progress --json`. For `start --allow`, `first` and `pause`, the owner, its ancestor or its descendant must have asked the question. Name the P id as a whole word in the title, question or options. Each answered question can be cited only once across those three commands. A No is not detected. The agent must read the answer and act only on consent. The number stays visible. Watch uses the person marker in [ADR 0041](../adr/0041-a-host-register-for-pieces-of-work.md) for `first ID` without a question and for `request ID`. No command sends a message or changes Progress.
 
-Success exits 0. A refusal or usage error exits 1. An incomplete read or write exits 2. Check the list before retrying a failed write. A sandboxed agent requests host approval for that command alone. JSON refusals have `error`. A partial list has `failed` with the reason. The register is private to the home. See ADR 0041 for recovery.
+Success exits 0. A refusal or usage error exits 1. An incomplete register read, agent lookup failure or write failure exits 2. A failed sync may have left the act on disk. Check the list before retrying. For register damage, stop writers, back up the file privately and restore a verified complete record. A sandboxed agent requests host approval for that command alone. JSON refusals have `error`. A partial list has `failed` with the reason. The register is private to the home. See ADR 0041 for recovery.
 
-The success JSON is also the top-level `register` in Fleet's full and boards reads. It holds `pieces`, the latest 200 recognized `events` in file order, `cut` indicating omitted history, and `failed`. Each piece has `id`, `title`, `owner`, `place` (doing, next, waiting, paused or done), one-based `order` within that owner's place, `at` with offset, and `legacy`. Use the local date of a done row for today's completions. The following fields can be null.
+The success JSON is also the top-level `register` in Fleet's full and boards reads. It holds `pieces`, the latest 200 recognized `events` in file order, `cut` indicating omitted history, `failed` for incomplete reads, and `warnings` for unreadable Progress data or conflicting activity. Warnings also go to stderr and do not change the exit code. Missing evidence can still prevent a specific link or question lookup. Each piece has `id`, `title`, `owner`, `place` (doing, next, waiting, paused or done), one-based `order` within that owner's place, `at` with offset, and `legacy`. Use the local date of a done row for today's completions. The following fields can be null.
 
 - `link` gives `board`, `run` (the time in `boards.starts`) and optional `ticket`. Matching purposes or steps and lone tickets carry `piece_id` in the Fleet JSON.
 - `wait` gives `question` and `asked`, `piece` or `day`. A pause uses `until` and `agreed`. A third start uses `allowed`. Approval values are board-qualified question keys.
-- `requested` gives `at` and `to` for the outstanding request.
+- `released` gives `question`, `asked` and `reason` (answered, removed or replaced) on return from a question wait. It is derived on read.
+- `requested` gives `at` and `to` for the outstanding request. A successful `take` appears in events as `hand` with the receiving agent in `by` and `to`.
 
 Holds: `python3 -B -m unittest scripts.test_de_piece` exercises ownership, refusals, simultaneous starts, links and replay in temporary homes.
 

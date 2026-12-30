@@ -34,20 +34,28 @@ def standing(run, tickets, questions):
     return ("next" if tickets else "doing"), None
 
 
-def legacy_owner(signer, agents, owners):
-    """A worker with a single signature contributes to its nearest registered owner."""
-    if not signer or signer not in agents or agents[signer].get("archivedAt"):
-        return None
-    who, seen = signer, set()
-    while who in agents and who not in seen:
-        if who in owners:
-            return who
+def lineage(who, agents):
+    seen = set()
+    while who and who not in seen:
+        yield who
         seen.add(who)
-        who = agents[who]["labels"].get("paseo.parent-agent-id")
-    return signer
+        who = agents.get(who, {}).get("labels", {}).get("paseo.parent-agent-id")
 
 
-def legacy(board, told, agents, owners):
+def related(a, b, agents):
+    return bool(a and b and (a in lineage(b, agents) or b in lineage(a, agents)))
+
+
+def legacy_owner(signer, agents, owners):
+    for who in lineage(signer, agents):
+        if who in owners and who in agents and not agents[who].get("archivedAt"):
+            return who
+    if signer in agents and not agents[signer].get("archivedAt"):
+        return signer
+    return None
+
+
+def legacy(board, told):
     run = told.runs[-1]
     parts = groups(run)
     for tickets in parts:
@@ -57,18 +65,17 @@ def legacy(board, told, agents, owners):
         ticket = None if whole else tickets[0]["id"]
         title = (run.title if whole else None) or tickets[0]["title"]
         signers = {t["by"] for t in tickets if t["by"]} or {run.by}
-        signer = next(iter(signers)) if len(signers) == 1 else None
-        owner = legacy_owner(signer, agents, owners)
         place, question = standing(run, tickets, told.questions.values())
         wait = {"question": board + "#" + question["id"], "asked": question["ts"]} if question else None
         link = dict(board=board, run=run.started, ticket=ticket)
-        yield dict(id=board + ("#" + ticket if ticket else ""), title=title, owner=owner, link=link,
-                   place=place, at=run.finished or run.last, wait=wait), {t["id"] for t in tickets}
+        yield dict(id=board + ("#" + ticket if ticket else ""), title=title, link=link,
+                   place=place, at=run.finished or run.last, wait=wait), {t["id"] for t in tickets}, signers
 
 
 class Progress:
     def __init__(self, agents, owners):
-        self.old, self.boards, self.errors = [], {}, []
+        self.old, self.boards, self.warnings = [], {}, []
+        self.agents, self.owners = agents, owners
         root = Path.home() / STATE
         self.paths = [root]
         try:
@@ -76,28 +83,32 @@ class Progress:
         except FileNotFoundError:
             return
         except OSError as error:
-            self.errors.append(str(error))
+            self.warnings.append(str(error))
             return
         for folder in folders:
-            if folder.is_dir():
-                self.read(folder / "progress.jsonl", agents, owners)
+            try:
+                if folder.is_dir():
+                    self.read(folder / "progress.jsonl")
+            except OSError as error:
+                self.warnings.append(str(error))
 
-    def read(self, path, agents, owners):
+    def read(self, path):
         self.paths.append(path)
         try:
             boards, wrong = read_events(path)
             if wrong:
-                self.errors.append(f"{path}: {wrong[0]}")
+                first = wrong[0].partition(":")[0]
+                self.warnings.append(f"{path}: skipped {len(wrong)} invalid Progress line(s), starting at {first}.")
             for workspace, told in boards.items():
                 key = f"{path.parent.name}:{workspace}"
                 self.boards[key] = told
-                self.old.extend(legacy(key, told, agents, owners))
+                self.old.extend(legacy(key, told))
         except FileNotFoundError:
             return
         except (OSError, ValueError, IndexError, TypeError) as error:
-            self.errors.append(f"{path}: {error}")
+            self.warnings.append(f"{path}: {error}")
 
-    def question(self, name, answered):
+    def question(self, name, approval=None):
         board, _, number = name.rpartition("#")
         if not re.fullmatch(r"Q?[0-9]+", number):
             raise ValueError("Use a question number, BOARD#Qn, another owner's P id or YYYY-MM-DD. Workers and jobs still count.")
@@ -108,32 +119,51 @@ class Progress:
             raise ValueError("Give board and number as BOARD#Qn. " + (choices or "Question not found. Check de fleet progress --json."))
         key, told = next(iter(matches.items()))
         q = told.questions[number]
-        if answered and not q["answer"]:
-            raise ValueError("Use a question the person has answered. Have the answer recorded in Progress first.")
-        if not answered and (q["answer"] or q["run"] is not told.runs[-1] or q["run"].finished):
+        if approval:
+            self.check_question(q, *approval)
+        elif q["answer"] or q["run"] is not told.runs[-1] or q["run"].finished:
             raise ValueError("Use an open question from the current run. Check de fleet progress --json.")
         return dict(question=f"{key}#{number}", asked=q["ts"])
 
-    def answered_at(self, wait):
+    def check_question(self, q, owner, piece):
+        if not related(q.get("by"), owner, self.agents):
+            raise ValueError("The asker must be the owner, an ancestor or a descendant.")
+        texts = [q.get("title"), q.get("question")]
+        texts.extend(option.get(k) for option in q.get("options") or [] for k in ("label", "consequence", "text"))
+        if not any(re.search(r"\b" + re.escape(piece) + r"\b", text or "", re.ASCII) for text in texts):
+            raise ValueError(f"The question must name {piece} as a whole word.")
+        if not q["answer"]:
+            raise ValueError("The question has no recorded answer.")
+
+    def settled(self, wait):
         board, _, number = wait["question"].rpartition("#")
         told = self.boards.get(board)
-        return told and told.answers.get((number, wait["asked"]))
+        return told and told.releases.get((number, wait["asked"]))
 
-    def unlinked(self, rows):
+    def unlinked(self, rows, incoming=None, warnings=None):
         links = {}
         for row in rows:
             link = row["link"]
             if link:
-                links.setdefault((link["board"], link["run"]), set()).add(link["ticket"])
-        for row, ids in self.old:
+                links[link["board"], link["run"], link["ticket"]] = row
+        owners = self.owners | {incoming} if incoming else self.owners
+        for row, ids, signers in self.old:
             link = row["link"]
-            taken = links.get((link["board"], link["run"]), set())
-            if None not in taken and not taken.intersection(ids):
-                yield row, ids
+            candidates = ((link["board"], link["run"], ticket) for ticket in [None, *ids])
+            match = next((links[key] for key in candidates if key in links), None)
+            if match:
+                if warnings is not None and row["place"] == "doing" and match["place"] != "doing":
+                    warnings.append(f"Progress shows activity on {row['id']} while {match['id']} is {match['place']}. Check both records.")
+                continue
+            resolved = {legacy_owner(signer, self.agents, owners) for signer in signers} - {None}
+            yield {**row, "owner": resolved.pop() if len(resolved) == 1 else None}, ids
 
     def link(self, name, rows, owner, count):
         board, _, ticket = name.partition("#")
-        for row, ids in self.unlinked(rows):
+        unlinked = list(self.unlinked(rows, owner))
+        if owner not in self.owners:
+            count = sum(row["owner"] == owner and row["place"] == "doing" for row, _ in unlinked)
+        for row, ids in unlinked:
             if row["link"]["board"] != board or ticket and ticket not in ids:
                 continue
             if not ticket and row["link"]["ticket"]:
@@ -148,9 +178,7 @@ class Progress:
         raise ValueError("No unlinked record matches. Use BOARD or BOARD#TICKET from de piece list --all.")
 
 
-def released_at(wait, rows, progress, now):
-    if "question" in wait:
-        return progress.answered_at(wait)
+def released_at(wait, rows, now):
     if "piece" in wait:
         other = rows[wait["piece"]]
         return other["at"] if other["place"] == "done" else None

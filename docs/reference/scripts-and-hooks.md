@@ -194,7 +194,7 @@ The session-start learning check reports missing learning evidence. Proposal dec
 
 ## Checks
 
-The command tests include `python3 -B -m unittest scripts.test_de_piece`. They run two writers against a private register with a simulated agent list and check the Fleet view against the same record.
+The command tests include `python3 -B -m unittest scripts.test_de_piece`. They run two writers against a private register with a simulated agent list and check the Fleet view against the same record. Cases cover one-use questions, links made after work starts, worker attribution before transfer, recovery after an owner closes, dependency cycles and the distinction between register failures and Progress warnings.
 
 Run from the repository root. Each command runs a program or tests and passes on exit status 0. A test command also prints `Ran N tests` and `OK`; with `-k` it would print `Ran 0 tests` if a name matched nothing, so read the count.
 
