@@ -1,0 +1,16 @@
+{
+  "tools": {
+    "ruff": "0.17.8",
+    "biome": "2.6.12",
+    "shellcheck": "0.12.0.1",
+    "jscpd": "5.5.0"
+  },
+  "leave": {
+    "paseo-plugin": "Its own CI checks already run.",
+    "product-map": "Adopt separately after its current changes.",
+    "workflow-core": "Adopt separately after its current changes.",
+    "design": "Design artifacts and their companion code.",
+    "product-map/third-party": "Third-party copies.",
+    "workflow-core/dist": "Generated distribution files."
+  }
+}
