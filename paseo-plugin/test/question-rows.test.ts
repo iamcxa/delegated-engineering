@@ -666,7 +666,7 @@ test('a row that stays says the answer the record holds, also when the line that
     shown.page();
     const failed = [`Progress, ${one.folder}: 1 lines left out, line 3: ValueError`];
     shown.become(
-      { closed: [one.key], answered: given ? { [one.key]: given } : {} },
+      { closed: [one.key], answered: given ? { [one.key]: { ...given, since: one.asked } } : {} },
       () => ({ reach: 'failed' }),
       failed,
     );
@@ -674,6 +674,26 @@ test('a row that stays says the answer the record holds, also when the line that
     const page = shown.page();
     const said = page.filter(text => /^(missed|youSaid|answered)/.test(text));
     assert.deepEqual([page.includes('Q1'), said], [true, ['missedRow', told]]);
+  }
+});
+
+test('an answer to another question of the same number is not said on the row that stays', async () => {
+  const [one] = recordsOf(['open']).questions;
+  const minute = (Date.parse(one.asked) - Date.parse(at(0))) / 60_000;
+  const answer = { choice: null, words: 'A steel handle', by: agent };
+  for (const [since, given] of [
+    [minute + 1, minute + 2],
+    [minute - 2, minute - 1],
+  ]) {
+    const shown = await rowsOf([]);
+    shown.become({ questions: [one] }, () => ({ reach: 'held' }));
+    shown.count('Q1');
+    shown.page();
+    const receipt = { ...answer, at: at(given), since: at(since) };
+    shown.become({ closed: [one.key], answered: { [one.key]: receipt } }, () => ({ reach: 'failed' }));
+    shown.count();
+    const said = shown.page().filter(text => /^(missed|youSaid|answered)/.test(text));
+    assert.deepEqual(said, ['missedRow', 'answeredNever']);
   }
 });
 
