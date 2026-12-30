@@ -1,3 +1,4 @@
+import { background, type Senders } from './senders.ts';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import { stopUpdates, type StopSnapshot } from '../shared/stops.ts';
 import { ParentStops, type Seen, type TurnStatus } from './parent-stops.ts';
@@ -128,11 +129,11 @@ export function agentWatch() {
 }
 
 // Hooks supply the host session even without a connected client. Closing a pane removes only its listener.
-export function watchStops(server: PluginServerContext) {
+export function watchStops(server: PluginServerContext, senders: Senders) {
   const watch = agentWatch();
   let stop: (() => void) | undefined;
   const start = (paseo: Paseo) => {
-    stop ??= watch.start(paseo.agents);
+    stop ??= watch.start(background(server, paseo).agents);
   };
   const hooks = [
     server.addHook?.('agent.permission.before', async ({ agent, request }, { paseo }) => {
@@ -150,7 +151,9 @@ export function watchStops(server: PluginServerContext) {
       start(paseo);
     }),
   ];
-  server.handle(stopUpdates, (_, { paseo, signal, push }) => {
+  server.handle(stopUpdates, (_, context) => {
+    senders.listen(context);
+    const { paseo, signal, push } = context;
     start(paseo);
     const tell = () => void push(watch.snapshot()).catch(() => {});
     const off = watch.hear(tell);

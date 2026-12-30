@@ -1,4 +1,5 @@
 // see docs/adr/0028-the-de-panel-may-send-answers-and-keep-words.md
+import type { Sender } from './senders.ts';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { collectReply } from './replies.ts';
 import { dirname } from 'node:path';
@@ -23,7 +24,12 @@ type Wrote = Pick<Given, 'kind' | 'key' | 'asked' | 'said' | 'choice' | 'words'>
 type Sent = Exclude<Given['state'], 'held' | 'sending'>;
 export type Answer = Pick<Given, 'kind' | 'from' | 'press' | 'said' | 'choice' | 'words' | 'to'>;
 // `had`: the asker was sent this same answer before, option and words alike, and now it goes to another. `asker`: it went to the asker, whoever he named.
-export type Deliver<Target = AnswerTarget> = (target: Target, answer: Answer, had: boolean) => Promise<Sent | 'asker'>;
+export type Deliver<Target = AnswerTarget> = (
+  target: Target,
+  answer: Answer,
+  had: boolean,
+  send?: Sender,
+) => Promise<Sent | 'asker'>;
 
 // The message was on its way when the line broke, so it may have arrived.
 export class Unsure extends Error {
@@ -109,7 +115,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     target: Target,
     { said, choice = null, words = null, to = null, kind, from }: Partial<Answer> & Pick<Answer, 'said'>,
     again: (last: Row) => boolean = () => false,
-    { press, still = () => true }: { press?: string; still?: () => boolean } = {},
+    { press, still = () => true, send }: { press?: string; still?: () => boolean; send?: Sender } = {},
   ) {
     // A press counts once: one that has its row already, also a failed one, comes in too late.
     const late = this.shut.has(press ?? '') || this.file.given.some(row => press && row.press === press);
@@ -141,7 +147,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     if (!refused) {
       // The write may have taken a while, and those seconds are his.
       row.due = this.now() + holdFor;
-      this.wait(row);
+      this.wait(row, send);
     }
     return { ...(await this.read()), refused };
   }
@@ -243,16 +249,16 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
     this.restore(file, row);
   }
 
-  private wait(row: Row) {
+  private wait(row: Row, send?: Sender) {
     const timer = setTimeout(() => {
       this.timers.delete(timer);
-      void this.send(row).catch(error => console.error('An answer could not be saved', error));
+      void this.send(row, send).catch(error => console.error('An answer could not be saved', error));
     }, holdFor);
     timer.unref();
     this.timers.add(timer);
   }
 
-  private async send(row: Row) {
+  private async send(row: Row, send?: Sender) {
     const { given } = this.file;
     if (!given.includes(row)) return;
     const parts = ['key', 'asked', 'said', 'choice', 'words'] as const;
@@ -271,7 +277,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
       this.step(() => {
         row.state = 'sending';
       });
-      end = await this.deliver(row.target, row, !!had);
+      end = await this.deliver(row.target, row, !!had, send);
     } catch (error) {
       console.error('An answer was not sent', error);
       if (error instanceof Unsure) {
@@ -330,9 +336,9 @@ const answer = given
 export class Answers extends Kept<AnswerTarget> {
   // Sending or failing makes the question leave its rest. Taking the answer back only restores the draft.
   constructor(path: string, deliver: Deliver, now?: () => number, endRest?: (target: Aim) => void) {
-    const send: Deliver = (target, row, had) => {
+    const send: Deliver = (target, row, had, sender) => {
       endRest?.(target);
-      return deliver(target, row, had);
+      return deliver(target, row, had, sender);
     };
     super(path, answer, send, now);
     this.pane = dirname(path);
@@ -365,7 +371,9 @@ export class Answers extends Kept<AnswerTarget> {
 
   // Words without an option may follow each other, but the same ones are refused for as long as nobody knows whether they
   // arrived once already, whatever he sent since.
-  async give(...[target, answer, again, { press, still = () => true } = {}]: Parameters<Kept<AnswerTarget>['give']>) {
+  async give(
+    ...[target, answer, again, { press, send, still = () => true } = {}]: Parameters<Kept<AnswerTarget>['give']>
+  ) {
     const { said, choice = null } = answer;
     const isUnknown = (row: Entry<AnswerTarget>) =>
       row.unsure &&
@@ -389,6 +397,6 @@ export class Answers extends Kept<AnswerTarget> {
       const last = this.file.given.filter(row => row.from && sentHere(row)).at(-1);
       return !!last && matches(last);
     };
-    return super.give(target, answer, again, { press, still: () => still() && known() && !repeated() });
+    return super.give(target, answer, again, { press, send, still: () => still() && known() && !repeated() });
   }
 }

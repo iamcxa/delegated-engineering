@@ -28,7 +28,13 @@ async function storeAt(t: TestContext) {
   const folder = await mkdtemp(join(tmpdir(), 'demo-needs-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.parse(at(5)) });
-  type Now = { there: boolean; workspaceId: string; still?: { by: string | null }; people: typeof everyone | object };
+  type Now = {
+    there: boolean;
+    offline?: boolean;
+    workspaceId: string;
+    still?: { by: string | null };
+    people: typeof everyone | object;
+  };
   const now: Now & { meanwhile?: object } = {
     ...{ there: true, workspaceId: workspace, still: { by: agent }, people: everyone },
   };
@@ -38,6 +44,7 @@ async function storeAt(t: TestContext) {
     agents: {
       ref: (id: string) => ({
         refresh: async () => {
+          if (now.offline) throw new Error('offline');
           Object.assign(now, now.meanwhile);
           return now.there;
         },
@@ -168,16 +175,32 @@ test('work that needs him stands first, until its agent is told to ask; then it 
 async function partOf(state?: Told['state'], away = false) {
   const screen = { say: (word: string) => word, work: workOf({}), chinese: false };
   const rows = state ? [{ ...need, id: 'one', said, at: at(5), due: 0, state }] : [];
-  const { NeedingProvider, useNeeding } = (await compiled('needing.tsx', {
+  const {
+    NeedingProvider,
+    useNeeding,
+    useNeedIn: readNeed,
+  } = (await compiled('needing.tsx', {
     react: { createContext: () => ({}), useContext: () => needing },
     'react/jsx-runtime': jsx,
     '@tanstack/react-query': { useQuery: () => ({ data: { rows, now: 0 } }), useQueryClient: () => ({}) },
     '@getpaseo/plugin/client': { useRpc: () => () => {} },
     '../../shared/need.ts': shapes,
+    '../../shared/work.ts': await import('../shared/work.ts'),
+    './model.ts': model,
     './answering.tsx': { leftBy: () => 1, usePresses: () => ({ goingOf: () => undefined, lostOf: () => false }) },
     './parts.tsx': { useScreen: () => screen },
-  })) as { NeedingProvider: (props: object) => { props: { value: object } }; useNeeding: () => object };
+  })) as {
+    NeedingProvider: (props: object) => { props: { value: object } };
+    useNeeding: () => object;
+    useNeedIn: typeof import('../client/work/needing.tsx').useNeedIn;
+  };
   const needing = NeedingProvider({ children: null }).props.value;
+  const ticket = loneOf('T07', 'working', { board: `shared:${workspace}`, needs });
+  const inNeed = readNeed()({
+    unit: { kind: 'lone', row: ticket, id: need.key, state: ticket.state },
+    steps: [ticket],
+  });
+  assert.deepEqual(inNeed?.failure, state === 'failed' ? { text: 'askMeLost', tone: 'danger' } : false);
   const { NeedPart } = (await compiled('need.tsx', {
     ...{ 'react/jsx-runtime': jsx, 'react-native': { View: 'View' }, '../../shared/need.ts': shapes },
     ...{ './model.ts': model, './needing.tsx': { useNeeding }, './counting.tsx': { Counting: () => 'counts down' } },
@@ -196,4 +219,20 @@ test('the page says when nobody received it, and offers it again only when it su
   assert.deepEqual(await partOf('closed'), ['askMeMoved', 'willSend', 'button']);
   assert.deepEqual(await partOf('failed'), ['askMeLost', 'willSend', 'button']);
   assert.deepEqual(await partOf('unsure'), ['unsure']);
+});
+
+test('a failed tell-to-ask shows the failure and the button, and retry delivers once', async t => {
+  const { got, later, now, open } = await storeAt(t);
+  const store = open();
+  const press = () => store.give(target, { said, to: agent });
+  await press();
+  now.offline = true;
+  await later();
+  const [failed] = (await store.all()).rows;
+  assert.equal(failed.state, 'failed');
+  assert.deepEqual(await partOf(failed.state), ['askMeLost', 'willSend', 'button']);
+  now.offline = false;
+  assert.equal((await press()).refused, false);
+  await later();
+  assert.deepEqual(got, [`its agent: ${said}`]);
 });

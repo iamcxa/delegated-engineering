@@ -1,3 +1,4 @@
+import type { Sender } from './senders.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { boxOf, given, idIn, sameWords, settling } from '../shared/answer.ts';
@@ -28,12 +29,12 @@ export const followText = ({ kind, last, ...first }: Followed, words: string) =>
 
 export const sendFollowUp =
   (paseo: Paseo): Deliver<Followed> =>
-  async (target, { said }) => {
+  async (target, { said }, _had, send = tell) => {
     const agent = paseo.agents.ref(target.agent);
     // Paseo would open an archived agent again. One that moved to another workspace still gets it: what goes out quotes
     // only what that agent itself said or was told.
     if (!(await agent.refresh()) || agent.archivedAt) return 'gone';
-    await tell(agent, followText(target, said));
+    await send(agent, followText(target, said));
     return 'sent';
   };
 
@@ -92,11 +93,12 @@ export class FollowUps extends Kept<Followed, Row> {
     said: string,
     waits: (last: Row) => Promise<boolean> = async () => false,
     press?: string,
+    send?: Sender,
   ) {
     const still = this.asItStood(target);
     const last = this.last(target);
     const waiting = !!last && (await waits(last));
-    return this.give(target, { said }, () => !waiting, { press, still });
+    return this.give(target, { said }, () => !waiting, { press, still, send });
   }
 
   // Looks afresh in the record of one project for every reply that is not final, and keeps what it finds.

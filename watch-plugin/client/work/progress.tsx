@@ -46,7 +46,7 @@ export function PieceRow({ piece }: { piece: Piece }) {
       id={id}
       tone={['his', 'lost', 'needs'].includes(state) ? 'his' : 'muted'}
       title={nameOf(unit.row)}
-      bits={[missed, news, ...asBits(stands)]}
+      bits={[inNeed?.failure, missed, news, ...asBits(stands)]}
       sign={signOf(state)}
       act={state === 'needs' && inNeed && !inNeed.away && mayTell(inNeed.need) && <AskMe row inNeed={inNeed} />}
       pop={pop}

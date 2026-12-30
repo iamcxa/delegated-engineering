@@ -1,3 +1,4 @@
+import { background, Senders } from './server/senders.ts';
 import { watchStops } from './server/stopped.ts';
 import { Resting } from './server/resting.ts';
 import { restRead, restPut, restEnd } from './shared/resting.ts';
@@ -67,12 +68,12 @@ function handingOver(last: Given | undefined, answer: Pick<Given, 'choice' | 'wo
 
 export default function contribute(server: PluginServerContext) {
   const pane = join(homedir(), '.local', 'state', 'delegated-engineering', 'pane');
-  const stopWatching = watchStops(server);
-  let membership: Membership | undefined;
+  const senders = new Senders(server);
+  const stopWatching = watchStops(server, senders);
+  const membership = new Membership();
   const command = new DeTool();
   const rootsOf = (context: PluginHandlerContext, workspaceId: string) => {
-    membership ??= new Membership(context.paseo);
-    return membership.projectRoots(workspaceId);
+    return membership.projectRoots(workspaceId, context);
   };
   const work = new WorkCommand(() => command.tool());
   // A call may still be going on when the plugin is cleaned up; it opens no file any more.
@@ -103,7 +104,11 @@ export default function contribute(server: PluginServerContext) {
   const answers = ({ paseo }: PluginHandlerContext) => {
     mustRun();
     const path = join(pane, 'answers.json');
-    const deliver = sendAnswer(paseo, (target, changing) => work.openQuestion(target, changing), de);
+    const deliver = sendAnswer(
+      background(server, paseo),
+      (target, changing) => work.openQuestion(target, changing),
+      de,
+    );
     keptAnswers ??= new Answers(path, deliver, Date.now, target => rests.answered(target));
     return keptAnswers;
   };
@@ -115,10 +120,9 @@ export default function contribute(server: PluginServerContext) {
   server.handle(draftAnswer, ({ box, text }, context) => answers(context).draft(box, text));
   server.handle(takeAnswerBack, ({ id }, context) => answers(context).takeBack(id));
   // What he pressed, with the rest of it from the board.
-  const pressedOn = async ({ workspaceId, key, asked, answer, to }: PressedOn, context: PluginHandlerContext) => {
-    const [project] = await rootsOf(context, workspaceId);
+  const pressedOn = async ({ key, asked, answer, to }: PressedOn, project?: { root: string }) => {
     const read = project && (await work.boards(project.root));
-    if (!read?.ok) throw new Error('The boards cannot be read');
+    if (!project || !read?.ok) throw new Error('The boards cannot be read');
     return { ...answerTo(read.data, key, asked, answer, to), boards: read.data.boards, project: project.root };
   };
   server.handle(giveAnswer, async (input, context) => {
@@ -126,7 +130,8 @@ export default function contribute(server: PluginServerContext) {
     if (input.kind === 'ask' && input.to !== null)
       return answers(context).look(press, { ...input, choice: null, words: null, said: input.answer.words ?? '' });
     const still = answers(context).asItStood(input);
-    const { question, target, answer, boards, project } = await pressedOn(input, context);
+    const [root] = await rootsOf(context, input.workspaceId);
+    const { question, target, answer, boards, project } = await pressedOn(input, root);
     const store = answers(context);
     const { kind, change } = input;
     const last = (await store.read()).given.find(row => boxOf(row) === boxOf(question));
@@ -137,22 +142,26 @@ export default function contribute(server: PluginServerContext) {
       if (!question.by || (input.to && !hand) || !/^[0-9a-f]{32}$/.test(press) || !valid) {
         return store.look(press, { ...answer, ...target, kind });
       }
+      const send = await senders.forPress(context, question.by, input.to);
       return store.give(
         { ...target, project, agent: question.by, drop: dropFor(press) },
         { ...answer, kind, from },
         prior => !!change || mayFollow(boards, question, last ?? prior),
-        { press, still },
+        { press, still, send },
       );
     }
+    const send = await senders.forPress(context, question.by, input.to);
     return store.give(target, { ...answer, kind }, prior => mayFollow(boards, question, last ?? prior), {
       press,
       still,
+      send,
     });
   });
   server.handle(lookForAnswer, async (input, context) => {
     const { press, key, asked, answer: own, to } = input;
     const { choice, words = null } = 'choice' in own ? own : { ...own, choice: null };
-    const found = await answers(context).look(press, {
+    const store = answers(context);
+    const found = await store.look(press, {
       key,
       asked,
       kind: input.kind,
@@ -163,8 +172,9 @@ export default function contribute(server: PluginServerContext) {
     // The boards may take a while, and he is told at once. The one he named may be gone by now, which changes nothing.
     if (found.refused) {
       mustRun();
-      void pressedOn({ ...input, to: null }, context)
-        .then(({ target, answer }) => answers(context).lose(press, target, { ...answer, kind: input.kind, to }))
+      const [root] = await rootsOf(context, input.workspaceId).catch(() => []);
+      void pressedOn({ ...input, to: null }, root)
+        .then(({ target, answer }) => store.lose(press, target, { ...answer, kind: input.kind, to }))
         .catch(error => console.error('An answer that did not arrive could not be noted', error));
     }
     return found;
@@ -206,7 +216,7 @@ export default function contribute(server: PluginServerContext) {
   const followUps = ({ paseo }: PluginHandlerContext) => {
     mustRun();
     const path = join(pane, 'follow-ups.json');
-    keptFollowUps ??= new FollowUps(path, sendFollowUp(paseo));
+    keptFollowUps ??= new FollowUps(path, sendFollowUp(background(server, paseo)));
     return keptFollowUps;
   };
   // The record, with every reply that has come since put to what he sent.
@@ -250,7 +260,8 @@ export default function contribute(server: PluginServerContext) {
     const rows = await followUps(context).rows(root);
     const talk = kind === 'talk' ? talkedAs(key, root, data.entries ?? [], rows) : undefined;
     const target = fromHere(question ? askedAs(question, root) : talk, rows);
-    const { refused } = await followUps(context).ask(target, said, waitsIn(context.paseo), press);
+    const send = await senders.forPress(context, target.agent);
+    const { refused } = await followUps(context).ask(target, said, waitsIn(context.paseo), press, send);
     return { ...(await threads(context, workspaceId)), refused };
   });
   server.handle(followLook, async ({ workspaceId, press }, context) => {
@@ -271,6 +282,7 @@ export default function contribute(server: PluginServerContext) {
     return read.data;
   };
   const workTalks = registerWorkTalks(server, pane, numbers, {
+    senders,
     project: async (context, id) => {
       const [project] = await rootsOf(context, id);
       mustRun();
@@ -289,7 +301,7 @@ export default function contribute(server: PluginServerContext) {
   const tellings = ({ paseo }: PluginHandlerContext) => {
     mustRun();
     const path = join(pane, 'told-to-ask.json');
-    keptTellings ??= new Tellings(path, sendTelling(paseo, freshWork));
+    keptTellings ??= new Tellings(path, sendTelling(background(server, paseo), freshWork));
     return keptTellings;
   };
   server.handle(needRead, (_, context) => tellings(context).all());
@@ -301,7 +313,11 @@ export default function contribute(server: PluginServerContext) {
     if (!project || !found) throw new Error('No such need on the boards');
     const target = { key, asked: since, project: project.root };
     const text = askMeText(found.step.id, found.whole, language);
-    const { refused } = await tellings(context).give(target, { said: text, to: found.step.by }, () => false, { press });
+    const send = await senders.forPress(context, found.step.by);
+    const { refused } = await tellings(context).give(target, { said: text, to: found.step.by }, () => false, {
+      press,
+      send,
+    });
     return { ...(await tellings(context).all()), refused };
   });
   server.handle(needLook, async ({ press }, context) => {
@@ -326,11 +342,12 @@ export default function contribute(server: PluginServerContext) {
   });
   let keptAway: TakenAway | undefined;
   const takenAway = (context: PluginHandlerContext) => {
+    const paseo = background(server, context.paseo);
     mustRun();
     const path = join(pane, 'taken-away.json');
     const begunOf = async (question: { key: string; asked: string }) =>
-      (await answers(context).read()).drafts[boxOf(question)];
-    keptAway ??= new TakenAway(path, sendAway(context.paseo, { fresh: freshWork, begunOf }));
+      (await answers({ paseo }).read()).drafts[boxOf(question)];
+    keptAway ??= new TakenAway(path, sendAway(paseo, { fresh: freshWork, begunOf }));
     return keptAway;
   };
   const awayIn = async (context: PluginHandlerContext, workspaceId: string) => {
@@ -366,7 +383,8 @@ export default function contribute(server: PluginServerContext) {
     const before = takenAway(context).lastOf(thing)?.target;
     const found = act === 'back' ? before : await aboutThing(thing, project.root);
     if (!found) throw new Error('No such thing on record');
-    const { refused } = await takenAway(context).act({ ...found, project: project.root }, act, press);
+    const send = await senders.forPress(context, found.agent);
+    const { refused } = await takenAway(context).act({ ...found, project: project.root }, act, press, send);
     return { ...(await awayIn(context, workspaceId)), refused };
   });
   server.handle(awayLook, async ({ workspaceId, press }, context) => {

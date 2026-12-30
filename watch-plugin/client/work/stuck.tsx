@@ -267,7 +267,7 @@ function OtherNeed({ piece }: { piece: Piece }) {
     <Row
       testID={`work-other-need-${piece.unit.id}`}
       title={called(inNeed?.step.by ?? null) ?? nameOf(row)}
-      bits={[`${name} ${say(open ? 'needsYou' : 'needsYouTold')}`]}
+      bits={[inNeed?.failure, `${name} ${say(open ? 'needsYou' : 'needsYouTold')}`]}
       act={open && !inNeed.away && <AskMe row inNeed={inNeed} />}
       pop={pieceAsPop(piece)}
     />

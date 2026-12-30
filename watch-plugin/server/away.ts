@@ -1,4 +1,5 @@
 // see docs/adr/0031-the-de-panel-asks-to-be-asked-and-takes-things-away.md
+import type { Sender } from './senders.ts';
 import { z } from 'zod';
 import { given, idIn } from '../shared/answer.ts';
 import {
@@ -16,7 +17,7 @@ import type { Talk } from '../shared/discussion.ts';
 import { workspaceOf } from '../shared/need.ts';
 import { isOver, signersOf } from '../shared/signers.ts';
 import { receiptOf, type Question, type Work } from '../shared/work.ts';
-import { Kept } from './answers.ts';
+import { Kept, type Deliver } from './answers.ts';
 import { hasLeft, oneLine, reached, tell, type Paseo } from './send-answer.ts';
 
 const target = taken.extend({ asked: z.string() });
@@ -25,14 +26,14 @@ const row = given.extend({ said: acts, target, note });
 type Row = z.infer<typeof row>;
 
 type Told = Pick<Row, 'note'> & { state: 'sent' | 'gone' | 'closed' };
-type Tell = (target: Target, act: Pick<Row, 'said'>) => Promise<Told>;
+type Tell = (target: Target, act: Pick<Row, 'said'>, send?: Sender) => Promise<Told>;
 
 // What he took away and put back, each with what the list says of it. Nothing of it is deleted anywhere.
 export class TakenAway extends Kept<Target, Row> {
   constructor(path: string, tellOf: Tell, now?: () => number) {
     // `sent` is the row itself, and it is written right after this.
-    const deliver = async (target: Target, sent: object) => {
-      const { state, note } = await tellOf(target, sent as Row);
+    const deliver: Deliver<Target> = async (target, sent, _had, send) => {
+      const { state, note } = await tellOf(target, sent as Row, send);
       if (note) Object.assign(sent, { note });
       return state;
     };
@@ -66,8 +67,8 @@ export class TakenAway extends Kept<Target, Row> {
   }
 
   // Once away it cannot be taken away again, nor put back twice.
-  act(what: Taken, act: z.infer<typeof acts>, press: string) {
-    return this.give(what, { said: act }, last => last.said !== act, { press });
+  act(what: Taken, act: z.infer<typeof acts>, press: string, send?: Sender) {
+    return this.give(what, { said: act }, last => last.said !== act, { press, send });
   }
 }
 
@@ -140,7 +141,7 @@ type Seen = ReturnType<typeof seenIn>;
 // more as the last thing before it goes out: while the agent was looked up, the work may have gone to another one.
 export const sendAway =
   (paseo: Paseo, { fresh, begunOf }: Sources): Tell =>
-  async (what, { said: act }) => {
+  async (what, { said: act }, send = tell) => {
     if (what.kind === 'talk') return { state: 'sent' };
     const look = async () => seenIn(await fresh(what.project), what, act);
     const begun = what.kind === 'question' && act === 'back' ? await begunOf(what) : undefined;
@@ -153,7 +154,7 @@ export const sendAway =
       const moved = !!last.end || last.now.agent !== now.agent || last.workspace !== workspace;
       if (moved && more > 0) return go(last, more - 1);
       if (moved || !agent || last.left) return { state: 'gone' };
-      await tell(agent, awayText({ target: last.now, act, begun }), false, last.stops);
+      await send(agent, awayText({ target: last.now, act, begun }), false, last.stops);
       return { state: 'sent', note: last.note };
     };
     return go(await look(), 3);

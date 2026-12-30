@@ -62,6 +62,7 @@ async function host(t: TestContext, initial: object[], fault?: 'send' | 'list' |
   };
   t.after(
     contribute({
+      paseo,
       handle: ({ name }: { name: string }, handle: typeof listen) => {
         if (name === 'work.stops') listen = handle;
       },
@@ -73,7 +74,9 @@ async function host(t: TestContext, initial: object[], fault?: 'send' | 'list' |
   );
   const wake = hooks.get('agent.permission.before');
   assert.ok(wake);
-  await wake({ agent: child, request: child.pendingPermissions[0] }, { paseo });
+  const scoped = Proxy.revocable(paseo.agents, {});
+  await wake({ agent: child, request: child.pendingPermissions[0] }, { paseo: { agents: scoped.proxy } });
+  scoped.revoke();
   await turn();
   let rows: Stopped[] = [];
   return {

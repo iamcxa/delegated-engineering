@@ -694,8 +694,8 @@ test('the real box lets the row retry its question without displacing a differen
   const draft = { value: said };
   const tied = {
     ready: true,
-    rows: [],
-    lostOf: () => true,
+    rows: [] as Round[],
+    lostOf: () => !tied.rows.length,
     goingOf: () => false,
     boxOf: () => draft,
     send: (_aim: unknown, _preview: unknown, text: string) => sent.push(text),
@@ -721,7 +721,20 @@ test('the real box lets the row retry its question without displacing a differen
   retry.act.props.onPress();
   assert.deepEqual(sent, [said]);
   draft.value = 'Keep these words';
+  tied.rows.push({
+    where: { board: 'shared', run: at(0), piece: 'shared#T8', step: null },
+    agent,
+    at: at(55),
+    said,
+    state: 'failed',
+    preset: 'stuck',
+    press: 'failed',
+    due: 0,
+    number: 1,
+    talk: 't',
+  });
   const again = usePieceAsk(piece);
+  assert.deepEqual(again.status, { text: zh('talkFailed'), tone: 'danger' });
   assert.ok(again.act);
   again.act.props.onPress();
   assert.deepEqual(sent, [said, said]);

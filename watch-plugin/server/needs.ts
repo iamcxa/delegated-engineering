@@ -44,7 +44,7 @@ export class Tellings extends Kept<Target, z.infer<typeof row>> {
 // needs him. `closed`: another agent has the step now, and he decides anew whether that one is to ask.
 export const sendTelling =
   (paseo: Paseo, fresh: (project: string) => Promise<Work>): Deliver<Target> =>
-  async ({ key, asked, project }, { said, to }) => {
+  async ({ key, asked, project }, { said, to }, _had, send = tell) => {
     const workspace = workspaceOf(key);
     const agent = await reached(paseo, to, workspace);
     // As the last thing before it goes out: the step or the agent may have moved on while that one was looked up.
@@ -53,6 +53,6 @@ export const sendTelling =
     if (!found) return 'gone';
     if (found.step.by !== to) return 'closed';
     if (!agent || !to || hasLeft(work.boards, to, workspace)) return 'gone';
-    await tell(agent, said);
+    await send(agent, said);
     return 'sent';
   };
