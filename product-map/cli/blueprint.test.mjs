@@ -1787,7 +1787,8 @@ async function openPage(svc, tab) {
   page.map = (await (await say('load', {})).json()).map
   socket.addEventListener('message', ({ data }) => { for (const { type, data: asked } of [JSON.parse(data)].flat()) if (type === 'custom' && asked.look && page.last && !page.silent) void say('look', { ...page.last, at: Date.now(), asked: asked.look }) })
   const look = (touched, selected, more) => say('look', page.last = { tab, at: Date.now(), touched, view: 'board', panel: null, detail: null, boards: ['star'], beside: [], focus: null, targets: [], selected, words: {}, ...more })
-  const close = async () => { socket.close(); await new Promise((done) => socket.addEventListener('close', done)); await new Promise((done) => setTimeout(done, 100)) }
+  // The service lets go of a page that is silent for 20 seconds.
+  const close = async () => { if (socket.readyState !== WebSocket.CLOSED) { socket.close(); await new Promise((done) => socket.addEventListener('close', done)) } await new Promise((done) => setTimeout(done, 100)) }
   return Object.assign(page, { look, say, wait, close })
 }
 
