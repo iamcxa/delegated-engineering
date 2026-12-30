@@ -9,7 +9,7 @@ import * as whose from '../client/work/whose.ts';
 import * as shapes from '../shared/answer.ts';
 import type { Given } from '../shared/answer.ts';
 import type { Question } from '../shared/work.ts';
-import { compiled } from './compiled.ts';
+import { compiled, partsOf } from './compiled.ts';
 import { agent, at, question, workOf } from './work-harness.ts';
 
 const { reachIn } = reaches;
@@ -173,14 +173,6 @@ test('an answered question shows what he sent beside what the agent noted, when 
   }
 });
 
-type Props = { testID?: string; children?: unknown; foot?: { act?: unknown } };
-function partsOf(node: unknown): string[] {
-  if (typeof node === 'string') return [node];
-  if (Array.isArray(node)) return node.flatMap(partsOf);
-  const { type, props } = (node || {}) as { type: unknown; props?: Props };
-  if (typeof type === 'function') return partsOf(type(props));
-  return [props?.testID ?? [], props?.children ?? [], props?.foot?.act ?? []].flat().flatMap(partsOf);
-}
 // What stands in a question's pop-up, with the names of the parts he can press or write in.
 async function popUpOf(
   view: 'AskedView' | 'WaitingView',
