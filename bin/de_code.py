@@ -403,8 +403,13 @@ def yaml_values(data: bytes, key: bytes) -> list[bytes]:
     return [block if not value.strip() or value[:1] in (b"|", b">") else value.strip() for _, value, block in fields]
 
 def command_in(text: bytes, pattern: bytes) -> bool:
-    start = rb"""(?m)(?:^|[;&|])[ \t]*(?:(?:commands\s*=|(?:-\s*)?(?:id|entry):)\s*)?[\s\["']*(?:(?:npx|uvx|npm exec|pnpm(?: exec| dlx)?|yarn|bunx|bun|uv run)\s+(?:--[\w-]+(?:[ =][\w.-]+)?\s+)*)?"""
-    return re.search(start + pattern + rb"(?=$|[\s'\",;|&])", text) is not None
+    start = rb"""(?:^|[;&|])[ \t]*(?:(?:commands\s*=|(?:-\s*)?(?:id|entry):)\s*)?[\s\["']*"""
+    runner = rb"(?:npx|uvx|npm exec|pnpm(?: exec| dlx)?|yarn|bunx|bun|uv run)\s+(?:--[\w-]+(?:[ =][\w.-]+)?\s+)*"
+    end = rb"(?=$|[\s'\",;|&])"
+    # Strip a version only from a package name immediately after a runner.
+    package_version = rb"((?:@[\w.-]+/)?[\w.-]+)@v?[0-9][\w.+-]*"
+    commands = re.sub(b"(" + start + runner + b")" + package_version + end, rb"\1\2", text, flags=re.M)
+    return re.search(start + b"(?:" + runner + b")?" + pattern + end, commands, re.M) is not None
 
 def workflow_texts(files: Files, packages: Packages) -> Iterator[tuple[str, bytes]]:
     tox: list[bytes] = re.findall(rb"(?ms)^\[tool\.tox(?:[.\]])[^\n]*\n(.*?)(?=^\[[\w\"]|\Z)", files.get("pyproject.toml", b""))

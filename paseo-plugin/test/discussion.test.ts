@@ -5,10 +5,10 @@ import { test, type TestContext } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
 import * as model from '../client/work/model.ts';
 import type { Said } from '../client/work/parts.tsx';
-import * as talking from '../client/work/talking.ts';
+import { newestOf, nextMove } from '../client/work/talking.ts';
 import { sayIn } from '../client/work/words.ts';
 import { talksOf, type Asked } from '../server/discussion.ts';
-import * as away from '../shared/away.ts';
+import { talkThing } from '../shared/away.ts';
 import { discussion, discussionRead, type Talk } from '../shared/discussion.ts';
 import { compiled, partsOf } from './compiled.ts';
 import { endpoint, fleetTools, setEnv } from './fleet-harness.ts';
@@ -65,11 +65,11 @@ async function drawnIn(inChinese: boolean) {
   const nothing = () => undefined;
   const shared = {
     ...{ react: { useState: (value: unknown) => [value, nothing] }, 'react/jsx-runtime': jsx },
-    ...{ './model.ts': model, './talking.ts': talking },
+    ...{ './model.ts': model, './talking.ts': { newestOf, nextMove } },
     './parts.tsx': { Words: 'Words', useScreen: () => ({ colors: {}, say: sayIn(inChinese), work: workOf() }) },
     './following.tsx': { useFollowing: () => ({ of: () => [], draftOf: () => '', askingOf: nothing }) },
     './talk-count.tsx': { useTalkBack: nothing },
-    '../../shared/away.ts': away,
+    '../../shared/away.ts': { talkThing },
     './away.tsx': { useAwayTool: () => ({ tool: null, box: null }), useAwayFoot: nothing },
     './taking.tsx': { useTaking: () => ({ of: nothing }) },
     ...{ './frame.tsx': { PopView: 'PopView', besideOf: nothing }, './section.tsx': { Section: 'Section' } },

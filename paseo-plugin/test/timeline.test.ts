@@ -6,7 +6,7 @@ import * as model from '../client/work/model.ts';
 import type { asBits as AsBits, Stands } from '../client/work/stands.tsx';
 import * as view from '../client/work/view.ts';
 import { textOf } from '../shared/asked.ts';
-import * as shapes from '../shared/need.ts';
+import { nameOfNeed, needOf } from '../shared/need.ts';
 import type { Question, Step } from '../shared/work.ts';
 import { compiled } from './compiled.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf } from './work-harness.ts';
@@ -26,7 +26,7 @@ async function standsOf(step: Step, answer?: 'told' | 'taking', told = new Set<s
   const { asBits, useStepStands: standsIn } = (await compiled('stands.tsx', {
     ...{ 'react/jsx-runtime': jsx, './model.ts': model, './view.ts': view },
     './parts.tsx': { useScreen: () => ({ say, work, chinese: false }) },
-    '../../shared/need.ts': shapes,
+    '../../shared/need.ts': { nameOfNeed, needOf },
     './needing.tsx': { useNeeding: () => ({ of: nothing, told }) },
     './answering.tsx': { useNext: () => () => answer === 'told' && 'painter' },
     './waiting-list.tsx': {

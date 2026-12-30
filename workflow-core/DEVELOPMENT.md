@@ -26,7 +26,7 @@ The browser page from `de flow view <name>` reads `pages`, a map from each workf
 A workflow: `name`, `path`, `stages`, `lines` and, when its page states them, `description`, `input-carries`, `input-from`, `output-results`, `output-hands-back`, `load`, `on`, `inputs`, `outputs`, `defaults`, `end` (`{ good, bad: [{ when, at, resume }] }`).
 A stage: `name` and, when stated, `title`, `description`, `skills` (a name or `{ skill, if }`), `if`, `gate`, `fresh`, `worktree`, `initial`, `terminal`, `feedback-to`, `rounds`, `on-limit`, `tell`, `calls`, `wait`, `on-result`, `results`, `with`, `steps`.
 A line: `from`, `to`, `kind` (order, feedback-to or transition) and, for a transition, `label`.
-At compile time, `sameTypes` in `paseo-plugin/shared/flow.ts` compares the plugin’s Zod schemas with the types in `src/types.ts`. For `FlowReadResult`, it compares only the `shown` state.
+At compile time, the comparison in `paseo-plugin/shared/flow.ts` checks the plugin’s Zod schemas against the types in `src/types.ts`. For `FlowReadResult`, it compares only the `shown` state.
 
 ## Editor actions
 

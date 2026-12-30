@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { compileFunction } from 'node:vm';
 import * as jsx from 'react/jsx-runtime';
 import ts from 'typescript';
 import type { ReactElement } from 'react';
 import type { ScheduleResult } from '../shared/schedules.ts';
-import { nextRelative } from '../client/time.ts';
+import { nextRelative, scheduleTime, watchTime } from '../client/time.ts';
+import { connectedServer } from '../client/catalog.ts';
 
 type El = ReactElement<Record<string, unknown>>;
 function find(node: unknown, id: string): El[] {
@@ -24,7 +25,7 @@ function text(node: unknown): string {
 }
 
 test('AC-1 and AC-2: paused has no next run, ended is folded, and detail uses host time', async () => {
-  const filename = fileURLToPath(new URL('../client/schedules.tsx', import.meta.url));
+  const filename = join(import.meta.dirname, '../client/schedules.tsx');
   const code = ts.transpileModule(await readFile(filename, 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
@@ -70,9 +71,9 @@ test('AC-1 and AC-2: paused has no next run, ended is folded, and detail uses ho
     },
     './messages': { messages: {}, language: () => 'en' },
   };
-  modules['./time'] = await import('../client/time.ts');
-  modules['./catalog'] = await import('../client/catalog.ts');
-  const sharedFile = fileURLToPath(new URL('../client/components.tsx', import.meta.url));
+  modules['./time'] = { nextRelative, scheduleTime, watchTime };
+  modules['./catalog'] = { connectedServer };
+  const sharedFile = join(import.meta.dirname, '../client/components.tsx');
   const sharedCode = ts.transpileModule(await readFile(sharedFile, 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;

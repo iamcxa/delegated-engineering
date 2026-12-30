@@ -22,7 +22,8 @@ function writes(editor) {
 }
 
 async function board(on) {
-  const levels = await import('../server/client/levels.ts')
+  const { besideColumns, canMoveTo, isBesideColumns, joinLevels, levelShift, levelsOf, onReplayBeside, takeWay } = await import('../server/client/levels.ts')
+  const levels = { besideColumns, canMoveTo, isBesideColumns, joinLevels, levelShift, levelsOf, onReplayBeside, takeWay }
   const { editor, container } = await testEditor({ getShapeVisibility: (shape, canvas) => levels.isBesideColumns(canvas, shape.id) ? 'hidden' : 'inherit' })
   const { way } = levels.levelsOf(editor)
   editor.store.mergeRemoteChanges(() => editor.store.put(project(model, new Map())))

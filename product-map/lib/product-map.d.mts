@@ -65,14 +65,11 @@ export function validateProductMap(model: any, options?: { allowBroken?: boolean
 export function validateBatchSettings(settings: any): void
 export function addDependency(model: ProductMap, blocker: string, blocked: string): void
 export function removeDependency(model: ProductMap, blocker: string, blocked: string): void
-export function validateCycleSettings(settings: any): void
 export function requireCapacity(pages: number): void
 export function noteText(shape: any): string
 export function normalizeRanks(model: any): any
 export function reorderPlacements(model: any, board: string, orderedCards: string[]): any
 export function setBetParent(model: any, betId: string, outcomeId: string, linked: boolean): { changed: boolean }
-export function setProjectParent(model: any, projectId: string, initiativeId: string, linked: boolean): { changed: boolean }
-export function descendantCount(children: Map<string, Iterable<string>>, cardId: string): number
 export function cardWorkloadInfo(cards: Map<string, any>, children: Map<string, Iterable<string>>, types: Map<string, string | undefined>, cardId: string): WorkloadInfo
 export function project(model: ProductMap, existing: Map<string, any>, onlyCard?: string): any[]
 export function revisionOf(card: Card): number

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { compileFunction } from 'node:vm';
 import { Fragment } from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
@@ -119,9 +119,7 @@ test('the refresh button exists only on Schedules, refetches the schedule query 
     });
     return exports;
   }
-  const root = (
-    load(fileURLToPath(new URL('../client/panel.tsx', import.meta.url))).WatcherPanel as (props: object) => Node
-  )({
+  const root = (load(join(import.meta.dirname, '../client/panel.tsx')).WatcherPanel as (props: object) => Node)({
     theme: { colors: {} },
     layout: { compact: false },
     workspaceId: 'preview',

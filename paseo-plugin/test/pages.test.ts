@@ -5,7 +5,7 @@ import { Looks } from '../client/work/looks.ts';
 import * as model from '../client/work/model.ts';
 import type { Pop } from '../client/work/parts.tsx';
 import type { Entry, opened as Opened, turnedTo as TurnedTo, wentOn as WentOn } from '../client/work/stack.tsx';
-import * as talking from '../client/work/talking.ts';
+import { newestOf } from '../client/work/talking.ts';
 import { madeIn } from '../client/work/view.ts';
 import { compiled } from './compiled.ts';
 import { agent, at, purposeOf, stepOf, workOf } from './work-harness.ts';
@@ -152,7 +152,7 @@ test('in the discussion a talk says in one line what came of it and has the way 
   const talk = { kind: 'talk', key: 'c', said: 'Why red?', answer: 'It lasts longest.', closed: false };
   const rowOf = async (more: object, rounds: object[], full = true) => {
     const { TalkRow } = (await compiled('talks.tsx', {
-      ...{ react, 'react/jsx-runtime': jsx, './talking.ts': talking },
+      ...{ react, 'react/jsx-runtime': jsx, './talking.ts': { newestOf } },
       './parts.tsx': { useScreen: () => ({ say: (word: string) => word, open: (pop: object) => opened.push(pop) }) },
       './following.tsx': { useFollowing: () => ({ of: () => rounds }) },
       './talk-count.tsx': { useTalkBack: () => undefined },

@@ -56,7 +56,6 @@ export const flowLine = z.looseObject({
   kind: z.string(),
   label: z.string().optional().catch(undefined),
 });
-export type FlowLine = z.infer<typeof flowLine>;
 
 const flowEnd = z.object({
   good: z.string(),
@@ -122,7 +121,6 @@ export const flowCheck = defineRpc({
 
 const loopTarget = { workflow: name, stage: name };
 export const flowSkill = z.strictObject({ name: z.string().regex(skillNamePattern), if: oneLine.optional() });
-export type FlowSkill = z.infer<typeof flowSkill>;
 export const flowAction = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('add'), workflow: name }),
   z.strictObject({ kind: z.literal('stage'), ...loopTarget, after: name.optional() }),
@@ -179,11 +177,11 @@ export type FlowSaveResult = z.infer<typeof flowSave.output>;
 
 // The viewer package states these types by hand; each line fails to compile when the schema above stops matching it.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
-export const sameTypes: [
+void ([true, true, true, true, true, true] satisfies [
   Same<FlowWorkflow, Viewer.FlowWorkflow>,
   Same<FlowStage, Viewer.FlowStage>,
   Same<FlowAction, Viewer.FlowAction>,
   Same<Extract<FlowReadResult, { state: 'shown' }>, Extract<Viewer.FlowReadResult, { state: 'shown' }>>,
   Same<FlowSaveResult, Viewer.FlowSaveResult>,
   Same<FlowRefusal, Viewer.FlowRefusal>,
-] = [true, true, true, true, true, true];
+]);

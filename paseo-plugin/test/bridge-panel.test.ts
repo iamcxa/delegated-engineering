@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import type { z } from 'zod';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { compileFunction } from 'node:vm';
 import type { ReactElement } from 'react';
 import * as jsxRuntime from 'react/jsx-runtime';
@@ -10,7 +10,8 @@ import { Fragment } from 'react';
 import ts from 'typescript';
 import * as messages from '../client/messages.ts';
 import { PluginTranslationRuntime } from '@getpaseo/plugin/client/host';
-import type { bridgeCards } from '../shared/bridge.ts';
+import { bridgeCards } from '../shared/bridge.ts';
+import { rowUnknownNote, sourceUnknownNote } from '../client/bridge-rows.ts';
 type Element = ReactElement<Record<string, unknown>>;
 function findElements(node: unknown, matches: (element: Element) => boolean): Element[] {
   if (Array.isArray(node)) return node.flatMap(child => findElements(child, matches));
@@ -108,11 +109,11 @@ async function mount(
         t: (key: string, args?: Record<string, unknown>) => runtime.t(messages.messages, key as never, args as never),
       }),
     },
-    '../shared/bridge': await import('../shared/bridge.ts'),
-    './bridge-rows': await import('../client/bridge-rows.ts'),
+    '../shared/bridge': { bridgeCards },
+    './bridge-rows': { rowUnknownNote, sourceUnknownNote },
     './messages': messages,
   };
-  const filename = fileURLToPath(new URL('../client/bridge.tsx', import.meta.url));
+  const filename = join(import.meta.dirname, '../client/bridge.tsx');
   const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
     fileName: filename,
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },

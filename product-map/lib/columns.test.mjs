@@ -13,7 +13,8 @@ const model = {
 const shape = (card) => shapeId(placementId(star, card))
 
 async function board() {
-  const columns = await import('../server/client/columns.ts')
+  const { columnOf, columnsOf, isFolded, landing, lineUnder, orderAfter, unplacedPlaces } = await import('../server/client/columns.ts')
+  const columns = { columnOf, columnsOf, isFolded, landing, lineUnder, orderAfter, unplacedPlaces }
   const { editor } = await testEditor({ getShapeVisibility: (one, canvas) => columns.isFolded(canvas, one.id) ? 'hidden' : 'inherit' })
   editor.store.mergeRemoteChanges(() => editor.store.put(project(model, new Map())))
   editor.setCurrentPage(pageId(star))

@@ -878,6 +878,38 @@ class CodeChecks(unittest.TestCase):
         self.assertEqual(rows["TypeScript", "types"][0], code.Coverage("present", "tsc", "package.json"))
         self.assertEqual(rows["TypeScript", "complexity"][0], code.Coverage("missing", "biome"))
 
+    def test_show_recognizes_versions_in_package_runner_commands(self):
+        self.write("entry.js", "export const value = 1;\n")
+        self.write("entry.ts", "export const value: number = 1;\n")
+        self.write("entry.py", "print(1)\n")
+        workflow = ".github/workflows/check.yml"
+        self.write(workflow, "jobs:\n  check:\n    steps:\n"
+                   "      - run: npx --yes knip@6.59.0 --config knip.json\n"
+                   "      - run: npx eslint@9 .\n"
+                   "      - run: npx prettier@3 --check .\n"
+                   "      - run: uvx ruff@0.17.8 check .\n"
+                   "      - run: uvx ruff@0.17.8 format --check .\n")
+        checks = ci_checks(self.show_rows())
+        for language, category, tool in (
+            ("JavaScript", "unused code", "knip"),
+            ("TypeScript", "unused code", "knip"),
+            ("JavaScript", "faults", "eslint"),
+            ("TypeScript", "format", "prettier"),
+            ("Python", "faults", "ruff"),
+            ("Python", "format", "ruff"),
+        ):
+            with self.subTest(language=language, category=category):
+                self.assertEqual(checks.get((language, category)), (tool, workflow, ()))
+
+    def test_show_does_not_count_similarly_named_pinned_packages(self):
+        self.write("entry.js", "export const value = 1;\n")
+        self.write(".github/workflows/check.yml", "jobs:\n  check:\n    steps:\n"
+                   "      - run: npx --yes knip-other@6.59.0\n"
+                   "      - run: npx --yes other-knip@6.59.0\n"
+                   "      - run: npx --yes @other/knip@6.59.0\n"
+                   "      - run: knip@6.59.0\n")
+        self.assertEqual(self.show_rows()["JavaScript", "unused code"][0], code.Coverage("missing", "knip"))
+
     def test_show_lists_eslint_as_javascript_fault_check(self):
         self.write("entry.js", "export const small = 1;\n")
         self.write(".eslintrc.yml", "rules: {complexity: off}\n")

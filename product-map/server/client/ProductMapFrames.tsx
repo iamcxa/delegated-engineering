@@ -11,7 +11,7 @@ import { readProjectedStoreGraph, statusForId, StatusBar } from './product-map-n
 import { layCards, spaceOf } from './cards'
 import { columnOf, columnsOf, landing, orderAfter, unplacedPlaces } from './columns'
 import { levelShift, levelsOf } from './levels'
-import { MapButton, MapCount, MapIcon, MapPopover, MapTag, MapTypeIcon, useMapLocale, useMapT } from './ProductMapUI'
+import { MapButton, MapCount, MapIcon, MapTag, MapTypeIcon, useMapLocale, useMapT } from './ProductMapUI'
 
 
 export type LiveCanvasDrag = {
@@ -246,22 +246,6 @@ export function ProductMapLegendBody({ tree = false }: { tree?: boolean }) {
    </div>
   </>
  )
-}
-
-export function ProductMapCanvasLegend() {
- const mt = useMapT()
- const [open, setOpen] = useState(() => !matchMedia('(max-width: 700px)').matches)
- const toggleRef = useRef<HTMLButtonElement>(null)
- return <div className="ia-canvas-legend" data-open={open ? 'true' : 'false'}>
-  <MapButton ref={toggleRef} size="sm" icon="legend" className="ia-legend-toggle" aria-expanded={open} aria-controls="product-map-legend-body"
-   onClick={() => setOpen(value => !value)}>
-   {mt('icon.legend')} {open ? '▾' : '▸'}
-  </MapButton>
-  {open && <MapPopover id="product-map-legend-body" className="ia-legend-body" role="region" aria-label={mt('legend.canvasAria')}
-   onClose={() => { setOpen(false); toggleRef.current?.focus() }}>
-   <ProductMapLegendBody />
-  </MapPopover>}
- </div>
 }
 
 export function ProductMapMilestoneFrames({

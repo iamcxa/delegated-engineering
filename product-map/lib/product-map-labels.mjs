@@ -1,5 +1,3 @@
-export const SUPPORTED_LOCALES = ['zh-TW', 'en']
-
 export const LANGUAGE_OPTIONS = [
   { locale: 'zh-tw', label: '繁體中文' },
   { locale: 'en', label: 'English' },
