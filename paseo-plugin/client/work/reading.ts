@@ -53,6 +53,23 @@ function useOld(failed: Work | undefined, readAt: number) {
   return late ? failed?.at : undefined;
 }
 
+// The pane may show just one piece. The pill shares that filter until the pane leaves.
+const focused = new Map<string, string>();
+export function useSharePiece(workspace: string, id?: string) {
+  useEffect(() => {
+    if (!id) return;
+    focused.set(workspace, id);
+    for (const tell of heard) tell();
+    return () => {
+      focused.delete(workspace);
+      for (const tell of heard) tell();
+    };
+  }, [workspace, id]);
+}
+export function useFocusedPiece(workspace: string) {
+  const now = () => focused.get(workspace);
+  return useSyncExternalStore(hear, now, now);
+}
 const off = new Set<string>();
 const heard = new Set<() => void>();
 const hear = (tell: () => void) => {

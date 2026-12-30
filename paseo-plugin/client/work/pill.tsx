@@ -22,7 +22,7 @@ import { makerOf } from './open-agent.ts';
 import { faded, his, useScreen, type Screen } from './parts.tsx';
 import { pillOf, type To, type Waits } from './pill-says.ts';
 import { usePieces } from './pieces.ts';
-import { holdsWork, useFilterOff, useWork } from './reading.ts';
+import { holdsWork, useFocusedPiece, useFilterOff, useWork } from './reading.ts';
 import { useStack } from './stack.tsx';
 import { haltWord } from './stands.tsx';
 import { useStopped } from './stopped.ts';
@@ -43,9 +43,8 @@ const asWork = ({ unit }: Piece) => ({
 const idOf = (given: Given) => idIn(boxOf(given), given);
 const restId = ({ question, rest }: ReturnType<typeof useRound>['putting'][number]) =>
   `later ${boxOf(question)} ${rest.until} ${rest.due}`;
-// What waits for him now, seen from the conversation of this agent. That one itself is left out where it is stopped:
-// Paseo asks him right there.
-function useWaits(agentId: string) {
+// The same rows as the pane, including the conversation he has open.
+function useWaits() {
   const { say } = useScreen();
   const round = useRound();
   const { asks } = useAsked();
@@ -53,13 +52,13 @@ function useWaits(agentId: string) {
   const needing = useNeeding();
   const inNeed = useNeedIn();
   const nameOfStopped = useStoppedName();
-  const { agents, others, pieces } = useStuck();
-  const own = new Set(pieces.map(({ unit }) => unit.id));
+  const {
+    agents: [first],
+    pieces: [piece],
+    count,
+  } = useStuck();
   const all = usePieces({ kind: 'all', missing: false });
-  const stopped = (rows: typeof agents) =>
-    rows
-      .filter(({ id }) => id !== agentId)
-      .map(row => ({ id: row.id, name: nameOfStopped(row), halt: say(haltWord[row.why]) }));
+  const agent = first && { id: first.id, name: nameOfStopped(first), halt: say(haltWord[first.why]) };
   const asked = (rows: typeof round.waits) =>
     rows
       .filter(({ key }) => asks.has(key))
@@ -77,11 +76,7 @@ function useWaits(agentId: string) {
     return told || needing.mayTell(found.need) ? [{ ...asWork(piece), told, found }] : [];
   });
   const waits: Waits = {
-    agents: { mine: stopped(agents), others: stopped(others) },
-    stuck: {
-      mine: pieces.map(asWork),
-      others: all.stuck.filter(({ state, unit }) => state === 'stuck' && !own.has(unit.id)).map(asWork),
-    },
+    blocks: { count, agent, work: piece && asWork(piece) },
     questions: { mine: asked(round.waits), others: asked(round.others) },
     takes: taking ?? (undo && { id: undo.question.id, action: restId(undo) }),
     needs,
@@ -166,10 +161,10 @@ function Does({ left, children }: { left: number; children: ReactNode }) {
   );
 }
 type Named = { setAttribute?: (name: string, value: string) => void };
-function Face({ agentId }: { agentId: string }) {
+function Face() {
   const { colors, phone, say } = useScreen();
   const { width } = useWindowDimensions();
-  const { waits, needs } = useWaits(agentId);
+  const { waits, needs } = useWaits();
   const press = usePress();
   const leftOf = useLeft();
   const { mine, others } = waits.questions;
@@ -277,21 +272,27 @@ function goingTo(client: PluginClientContext, from: string, phone: boolean) {
 const still = { current: false };
 function Loaded({
   client,
+  stopped,
   work,
   old,
   ask,
   ...props
-}: Props & { client: PluginClientContext; work: Work; old?: string; ask: (open: string[]) => void }) {
+}: Props & {
+  stopped: ReturnType<typeof useStopped>;
+  client: PluginClientContext;
+  work: Work;
+  old?: string;
+  ask: (open: string[]) => void;
+}) {
   const { agentId, host, layout, navigation, theme, workspaceId } = props;
   const chinese = isChinese(useTranslation(words).locale);
   const live = useAgent(agentId, makerOf) ?? undefined;
-  const stopped = useStopped(workspaceId);
   const [off] = useFilterOff(workspaceId);
   const scrolled = useRef(0);
   const stacked = useStack(0, scrolled);
   const { open, stack, stepAside } = stacked;
   ask(stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : [])));
-  const place = placeOf(work, whoseOf(work, agentId, live), off);
+  const place = placeOf(work, whoseOf(work, agentId, live), off, useFocusedPiece(workspaceId));
   const screen: Screen = {
     ...{ work, place, stopped, old, open, stepAside, chinese, workspaceId, off },
     ...{ colors: theme.colors, say: sayIn(chinese), wide: true, phone: layout.compact },
@@ -305,7 +306,7 @@ function Loaded({
   };
   return (
     <Held screen={screen} hostId={host.id} openAgent={openAgent} stacked={stacked} scrolled={scrolled} over={still}>
-      <Face agentId={agentId} />
+      <Face />
     </Held>
   );
 }
@@ -316,8 +317,9 @@ export function pillFor(client: PluginClientContext) {
   // biome-ignore lint/correctness/noComponentHookFactories: made once, when the plugin starts
   return function Pill(props: Props) {
     const { work, old, ask } = useWork(props.host.id, props.workspaceId, true);
-    if (!work || !holdsWork(work)) return null;
-    return <Loaded {...props} client={client} work={work} old={old} ask={ask} />;
+    const stopped = useStopped(props.workspaceId);
+    if (!work || (!holdsWork(work) && !stopped.length)) return null;
+    return <Loaded stopped={stopped} {...props} client={client} work={work} old={old} ask={ask} />;
   };
 }
 

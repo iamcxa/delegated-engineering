@@ -1,3 +1,4 @@
+import { agentWatch } from '../server/stopped.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
@@ -11,15 +12,14 @@ const { pillOf } = says;
 type Waits = says.Waits;
 
 const none: Waits = {
-  agents: { mine: [], others: [] },
-  stuck: { mine: [], others: [] },
+  blocks: { count: 0 },
   questions: { mine: [], others: [] },
   needs: [],
 };
 const asked = (...ids: string[]) => ids.map(id => ({ id, key: `shed#${id}`, title: `關於 ${id}` }));
 const [long, short] = ['照顧院子最裡面那三個菜圃和花的', '木工'];
-const waiting = (name: string) => ({ id: name, name, halt: '卡住，等你允許' });
-const failed = (name: string) => ({ id: name, name, halt: '卡住，出錯了' });
+const waiting = (name: string) => ({ id: name, name, halt: '等你允許' });
+const failed = (name: string) => ({ id: name, name, halt: '出錯了' });
 const [T8, whole] = [
   { id: 'shed#T8', number: 'T8', name: '接水管' },
   { id: 'beds', name: '翻菜圃' },
@@ -33,41 +33,34 @@ test('the pill says what stands first in the pane, how many questions wait, and 
   const one = { questions: { mine: asked('Q1'), others: [] } };
   const both = { questions: { mine: asked('Q1'), others: asked('Q7', 'Q8') } };
   const far = { questions: { mine: [], others: asked('Q7', 'Q8') } };
-  const agents = { mine: [waiting(short)], others: [] };
-  const others = { mine: [], others: [waiting(short)] };
+  const blocks = { count: 1, agent: waiting(short) };
   const states: [Partial<Waits>, ReturnType<typeof says>][] = [
     [{}, undefined],
     [one, ['count', 1, '等你 | 打開 Q1 來回答', 'question shed#Q1']],
     [both, ['count', 3, '等你 · 2 題是其他代理問的 | 打開 Q1 來回答', 'question shed#Q1']],
     [far, ['count', 2, '其他代理問的 | 打開 Q7 來回答', 'question shed#Q7']],
-    [{ ...one, agents }, ['stuck', 1, '木工卡住，等你允許 · 等你 1 | 開對話', `agent ${short}`]],
-    [{ ...both, agents }, ['stuck', 3, '木工卡住，等你允許 · 3 題 | 開對話', `agent ${short}`]],
+    [{ ...one, blocks }, ['stuck', 1, '1 件卡住 · 木工等你允許 · 等你 1 | 開對話', `agent ${short}`]],
+    [{ ...both, blocks }, ['stuck', 3, '1 件卡住 · 木工等你允許 · 3 題 | 開對話', `agent ${short}`]],
     [
-      { ...one, agents: { mine: [waiting(long)], others: [] } },
-      ['stuck', 1, '照顧院子最裡面那三個菜圃…卡住，等你允許 · 等你 1 | 開對話', `agent ${long}`],
+      { ...one, blocks: { count: 1, agent: waiting(long) } },
+      ['stuck', 1, '1 件卡住 · 照顧院子最裡面那三個菜圃…等你允許 · 等你 1 | 開對話', `agent ${long}`],
     ],
-    [{ agents: { mine: [failed(short)], others: [] } }, ['stuck', 0, '木工卡住，出錯了 | 開對話', `agent ${short}`]],
-    [
-      { ...one, agents, stuck: { mine: [T8], others: [] } },
-      ['stuck', 1, '2 件卡住 · 等你 1 | 去木工的對話', `agent ${short}`],
-    ],
-    [{ ...one, stuck: { mine: [T8], others: [] } }, ['stuck', 1, '1 件卡住 · 等你 1 | 打開工作 T8', 'work shed#T8']],
-    [{ stuck: { mine: [whole], others: [] } }, ['stuck', 0, '1 件卡住 | 打開工作', 'work beds']],
-    // His own question comes before what is stuck with others, and that before their questions.
-    [{ ...one, agents: others }, ['count', 1, '等你 · 1 件卡住 | 打開 Q1 來回答', 'question shed#Q1']],
-    [{ ...far, agents: others }, ['stuck', 2, '木工卡住，等你允許 · 2 題 | 開對話', `agent ${short}`]],
+    [{ blocks: { count: 1, agent: failed(short) } }, ['stuck', 0, '1 件卡住 · 木工出錯了 | 開對話', `agent ${short}`]],
+    [{ ...one, blocks: { ...blocks, count: 2 } }, ['stuck', 1, '2 件卡住 · 等你 1 | 去木工的對話', `agent ${short}`]],
+    [{ ...one, blocks: { count: 1, work: T8 } }, ['stuck', 1, '1 件卡住 · 等你 1 | 打開工作 T8', 'work shed#T8']],
+    [{ blocks: { count: 1, work: whole } }, ['stuck', 0, '1 件卡住 | 打開工作', 'work beds']],
     [{ needs: [T8] }, ['ask', 0, '1 件工作要你，代理還沒問 | 請它問我', 'ask shed#T8']],
     [{ needs: [{ ...T8, told: true }] }, ['back', 0, '5 秒內可以收回 | 收回', 'back shed#T8']],
     [{ needs: [T8, whole] }, ['ask', 0, '2 件工作要你，代理還沒問 | 打開工作 T8', 'work shed#T8']],
     [
-      { ...far, agents, takes: { id: 'Q1', action: 'press 2' }, needs: [T8] },
+      { ...far, blocks, takes: { id: 'Q1', action: 'press 2' }, needs: [T8] },
       ['back', 0, '5 秒內可以收回 | 收回 Q1', 'back press 2'],
     ],
     [{ ...one, needs: [T8] }, ['count', 1, '等你 | 打開 Q1 來回答', 'question shed#Q1']],
   ];
   for (const [state, expected] of states) assert.deepEqual(says(state), expected);
-  const full = pillOf(sayIn(true), { ...none, ...one, agents: { mine: [waiting(long)], others: [] } })?.whole;
-  assert.equal(full, `${long}卡住，等你允許 · 等你 1。按一下：去${long}的對話`);
+  const full = pillOf(sayIn(true), { ...none, ...one, blocks: { count: 1, agent: waiting(long) } })?.whole;
+  assert.equal(full, `1 件卡住 · ${long}等你允許 · 等你 1。按一下：去${long}的對話`);
 });
 
 const nothing = () => null;
@@ -88,9 +81,6 @@ type Update = { kind: 'upsert'; agent: Agent } | { kind: 'remove'; agentId: stri
 
 test('an agent stands as stopped from when it asked or failed until it goes on, also over a missed change', async t => {
   t.mock.timers.enable({ apis: ['setInterval'] });
-  const { agentWatch } = (await compiled('stopped.ts', { react: {}, '@getpaseo/plugin/client': {} })) as {
-    agentWatch: () => typeof import('../client/work/stopped.ts').watch;
-  };
   const watch = agentWatch();
   const asks = { pendingPermissions: [{}] };
   let pages = [[agentOf('a', asks), agentOf('b')], [agentOf('c', { status: 'error' })]];
@@ -130,9 +120,6 @@ test('an agent stands as stopped from when it asked or failed until it goes on, 
 });
 
 test('what is heard of an agent while the list is read page by page stays, whatever a page says of it', async t => {
-  const { agentWatch } = (await compiled('stopped.ts', { react: {}, '@getpaseo/plugin/client': {} })) as {
-    agentWatch: () => typeof import('../client/work/stopped.ts').watch;
-  };
   const watch = agentWatch();
   let tell: (update: Update) => void = nothing;
   let second: () => void = nothing;
@@ -141,8 +128,8 @@ test('what is heard of an agent while the list is read page by page stays, whate
     pageInfo: { hasMore: !!nextCursor, nextCursor },
   });
   const asks = { pendingPermissions: [{}] };
-  const list = ({ page: next }: { page?: object }) =>
-    next
+  const list = ({ page: next }: { page?: { cursor?: string } }) =>
+    next?.cursor
       ? new Promise(resolve => {
           second = () => resolve(page([agentOf('c', asks), agentOf('d')], null));
         })
@@ -166,9 +153,6 @@ test('what is heard of an agent while the list is read page by page stays, whate
 });
 
 test('how the agents stand is another text when one comes, goes or gets other work, and not when one runs', async () => {
-  const { agentWatch } = (await compiled('stopped.ts', { react: {}, '@getpaseo/plugin/client': {} })) as {
-    agentWatch: () => typeof import('../client/work/stopped.ts').watch;
-  };
   const watch = agentWatch();
   let tell: (update: Update) => void = nothing;
   const entries = ['a', 'b'].map(id => ({ agent: agentOf(id, { labels: { ticket: 'T1' } }) }));
@@ -271,11 +255,12 @@ test('the pill takes back the answer it counts down, not an older one to a quest
     './reading.ts': {
       holdsWork: () => true,
       useFilterOff: () => [false],
+      useFocusedPiece: nothing,
       useWork: () => ({ work: workOf(), ask: nothing }),
     },
     './stack.tsx': { useStack: () => ({ stack: [] }) },
     './stopped.ts': { useStopped: () => [] },
-    './stuck.tsx': { useStoppedName: nothing, useStuck: () => ({ agents: [], others: [], pieces: [] }) },
+    './stuck.tsx': { useStoppedName: nothing, useStuck: () => ({ count: 0, agents: [], others: [], pieces: [] }) },
     './view.ts': { placeOf: nothing },
     './waiting-list.tsx': { useAsked: () => ({ asks: new Set() }), useRound: () => none },
     './whose.ts': { lineOf: () => [], whoseOf: nothing },
@@ -310,4 +295,21 @@ test('the pill takes back the answer it counts down, not an older one to a quest
   notice = undefined;
   putting[0].rest = { ...reminder, due: 5000 };
   assert.ok(!render().some(({ props }) => props.testID === 'work-pill'), 'a different press is not his to undo');
+});
+
+test('the pill uses the card count even when permissions have no recorded work', () => {
+  const blocks = { count: 4, agent: waiting(short) };
+  const pill = pillOf(sayIn(true), { ...none, blocks });
+  assert.equal(pill?.says.join(''), '4 件卡住');
+  assert.deepEqual(pill?.to, { kind: 'agent', id: short });
+});
+
+test('an agent alone can call for permission even on a project with no tickets', async () => {
+  const { pillFor } = (await compiled('pill.tsx', {
+    'react/jsx-runtime': jsx,
+    './reading.ts': { useWork: () => ({ work: workOf() }), holdsWork: () => false },
+    './stopped.ts': { useStopped: () => [{ id: 'b' }] },
+  })) as typeof import('../client/work/pill.tsx');
+  const pill = pillFor({} as Parameters<typeof pillFor>[0]);
+  assert.ok(pill({ workspaceId: 'w', host: { id: 'host' } } as Parameters<typeof pill>[0]));
 });

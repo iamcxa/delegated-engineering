@@ -272,3 +272,15 @@ test('a work question follows the provider and pending permissions at delivery',
   }
   assert.deepEqual(modes, ['steer', 'queue', 'steer', 'queue', 'queue', 'queue']);
 });
+
+test('an ask preview describes a silent ticket as having no news in either language', async t => {
+  const { store, work, aim } = fixture(t);
+  const ticket = work.boards.tickets[0];
+  ticket.state = 'silent';
+  const zh = await store.preview(work, project, { ...aim, language: 'zh' }, de);
+  const en = await store.preview(work, project, aim, de);
+  assert.deepEqual(
+    [zh.along.split('\n')[1], en.along.split('\n')[1]],
+    [`${ticket.id} · 沒有消息`, `${ticket.id} · no news`],
+  );
+});

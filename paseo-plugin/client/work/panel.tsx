@@ -14,7 +14,7 @@ import { Aside } from './popups.tsx';
 import { usePracticeBook } from './practice-book.ts';
 import { PracticesPage } from './practices.tsx';
 import { ProgressPart } from './progress.tsx';
-import { useFilterOff, useWork } from './reading.ts';
+import { useSharePiece, useFilterOff, useWork } from './reading.ts';
 import { useStack } from './stack.tsx';
 import { useStopped } from './stopped.ts';
 import { FootRows, useCounts } from './counts.tsx';
@@ -316,6 +316,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
   const stopped = useStopped(workspaceId);
   const shown = usePlace(workspaceId, work, layout.compact);
   const { place, behind, off, line, count, show } = shown;
+  useSharePiece(workspaceId, place?.kind === 'work' ? place.unit.id : undefined);
   const scrolled = useRef(0);
   const stacked = useStack(count, scrolled);
   const { stack, aside, open, stepAside, comeBack, putAway } = stacked;

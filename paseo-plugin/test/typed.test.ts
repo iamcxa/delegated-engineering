@@ -876,6 +876,8 @@ async function workPage() {
     work,
     row,
     rows: tied.rows,
+    modules,
+    workBox: box,
     earlier: () =>
       partsOf(
         views.WorkConversation({
@@ -983,4 +985,42 @@ test('the work conversations read the local host while the app is offline', asyn
     './parts.tsx': { useAway: () => {} },
   })) as typeof import('../client/work/work-rounds.ts');
   assert.ok(useWorkRounds('host', 'project').ready);
+});
+
+test('a stuck piece keeps its reason, one ask box and one copy of the failed send', async () => {
+  const { work, row, modules, workBox } = await workPage();
+  row.state = 'failed';
+  const ticket = work.boards.tickets[0];
+  ticket.state = 'stuck';
+  ticket.note = 'No heat';
+  const nothing = () => undefined;
+  const say = (await import('../client/work/words.ts')).sayIn(false);
+  const shared = {
+    ...modules,
+    './parts.tsx': { useScreen: () => ({ work, say }) },
+    './view.ts': await import('../client/work/view.ts'),
+    './halts.ts': await import('../client/work/halts.ts'),
+    './answering.tsx': { useAnswering: () => ({}), useNext: () => nothing },
+    './waiting-list.tsx': { useAsked: () => ({ asks: new Set(), agents: [], rowsOf: () => [] }) },
+    './needing.tsx': { useNeeding: () => ({}), useNeedIn: () => nothing },
+  };
+  const { WorkView } = (await compiled('work-view.tsx', {
+    ...shared,
+    './work-box.tsx': workBox,
+    './stands.tsx': await compiled('stands.tsx', shared),
+    './frame.tsx': {
+      besideOf: nothing,
+      PopView: ({ children, above }: { children: unknown; above: unknown }) => [children, above],
+    },
+    './pieces.ts': { usePieces: () => ({ open: [] }) },
+    './stuck.tsx': { useStoppedName: () => nothing },
+    './step.tsx': { reportOf: nothing },
+    './page-parts.tsx': {
+      useFlow: () => nothing,
+      NowPart: ({ stands }: { stands: { more: unknown[] } }) => stands.more,
+    },
+  })) as typeof import('../client/work/work-view.tsx');
+  const page = partsOf(WorkView({ whole: model.everyUnit(work)[0] }));
+  for (const word of [say('reported', { what: ticket.note }), 'work-ask-box', 'workMissed', `copy ${row.said}`])
+    assert.equal(page.filter(part => part === word).length, 1, word);
 });

@@ -1,0 +1,161 @@
+import type { PluginServerContext } from '@getpaseo/plugin/server';
+import { stopUpdates, type StopSnapshot } from '../shared/stops.ts';
+import { ParentStops, type Seen, type TurnStatus } from './parent-stops.ts';
+import type { Paseo } from './send-answer.ts';
+
+type Agents = Paseo['agents'];
+// What the records are read with of an agent. Paseo and other plugins write labels too, and often.
+const named = ['seat', 'task', 'ticket', 'paseo.parent-agent-id'];
+const asRead = ({ id, title, workspaceId, labels }: Seen) =>
+  JSON.stringify([id, title, workspaceId, ...named.map(name => labels?.[name])]);
+// A short text for a long one; two long ones with the same are met too seldom to matter for a read that comes anyway.
+const short = (text: string) => {
+  let sum = 0;
+  for (let at = 0; at < text.length; at += 1) sum = (Math.imul(sum, 31) + text.charCodeAt(at)) | 0;
+  return `${text.length} ${sum}`;
+};
+
+async function pages(api: Agents, first: Awaited<ReturnType<Agents['list']>>) {
+  const list = new Map<string, Seen>(first.entries.map(({ agent }) => [agent.id, agent]));
+  for (let { pageInfo } = first; pageInfo.hasMore && pageInfo.nextCursor; ) {
+    const next = await api.list({ page: { limit: 200, cursor: pageInfo.nextCursor } });
+    for (const { agent } of next.entries) list.set(agent.id, agent);
+    pageInfo = next.pageInfo;
+  }
+  return list;
+}
+
+// One agent list for the host, including while no screen is open.
+export function agentWatch() {
+  const parents = new ParentStops();
+  const heard = new Set<() => void>();
+  let found = new Map<string, Seen>();
+  let snapshot: StopSnapshot = { rows: [], running: [] };
+  let api: Agents;
+  let ready = false;
+  let closed = false;
+  let release: (() => Promise<void>) | undefined;
+  let reading: Set<string> | undefined;
+
+  const publish = () => {
+    if (closed) return;
+    const all = [...found.values()].filter(row => !row.archivedAt);
+    const rows = parents.read(found, api, publish, ready);
+    const running = all.filter(row => row.status === 'running').map(row => row.id);
+    const stand = ready ? short(all.map(asRead).sort().join()) : undefined;
+    const next = { rows, running, stand };
+    if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
+    snapshot = next;
+    for (const tell of heard) tell();
+  };
+
+  const merge = (list: Map<string, Seen>, changes: Set<string>) => {
+    for (const id of changes) {
+      const agent = found.get(id);
+      if (agent) list.set(id, agent);
+      else list.delete(id);
+    }
+    found = list;
+  };
+  // An update received between pages is newer than the list.
+  const read = async () => {
+    if (reading || closed) return;
+    const changes = new Set<string>();
+    reading = changes;
+    try {
+      const page = { limit: 200 };
+      const first = await api.list(release ? { page } : { page, subscribe: {} });
+      const sub = first.subscription;
+      if (sub) {
+        if (closed) return await sub.release();
+        release = () => sub.release();
+      }
+      const list = await pages(api, first);
+      merge(list, changes);
+      ready = true;
+      publish();
+    } finally {
+      reading = undefined;
+    }
+  };
+  return {
+    turn(id: string, status: TurnStatus, error?: string) {
+      parents.turn(id, status, error);
+      if (status === 'canceled') return;
+      const row = found.get(id);
+      if (status !== 'error' && row?.status === 'error') {
+        found.set(id, { ...row, status });
+        reading?.add(id);
+      }
+      publish();
+    },
+    permission(id: string, request: string, open: boolean) {
+      parents.permission(id, request, open);
+      publish();
+    },
+    snapshot: () => snapshot,
+    now: () => snapshot.rows,
+    isRunning: (id: string) => snapshot.running.includes(id),
+    stand: () => snapshot.stand,
+    hear: (tell: () => void) => {
+      heard.add(tell);
+      return () => heard.delete(tell);
+    },
+    start: (agents: Agents) => {
+      api = agents;
+      const stop = agents.subscribe(change => {
+        const id = change.kind === 'remove' ? change.agentId : change.agent.id;
+        reading?.add(id);
+        if (change.kind === 'remove') found.delete(id);
+        else found.set(id, change.agent);
+        publish();
+      });
+      const look = () => void read().catch(() => console.warn('The agents could not be read'));
+      const timer = setInterval(look, 60_000);
+      look();
+      return () => {
+        closed = true;
+        stop();
+        clearInterval(timer);
+        parents.close();
+        void release?.().catch(() => {});
+      };
+    },
+  };
+}
+
+// Hooks supply the host session even without a connected client. Closing a pane removes only its listener.
+export function watchStops(server: PluginServerContext) {
+  const watch = agentWatch();
+  let stop: (() => void) | undefined;
+  const start = (paseo: Paseo) => {
+    stop ??= watch.start(paseo.agents);
+  };
+  const hooks = [
+    server.addHook?.('agent.permission.before', async ({ agent, request }, { paseo }) => {
+      watch.permission(agent.id, request.id, true);
+      start(paseo);
+    }),
+    server.addHook?.('agent.permission.after', async ({ agent, requestId }) => {
+      watch.permission(agent.id, requestId, false);
+    }),
+    server.addHook?.('agent.turn.before', async ({ agent }) => watch.turn(agent.id, 'running')),
+    server.addHook?.('agent.turn.after', async ({ agent, outcome }, { paseo }) => {
+      if (outcome.kind === 'failed') watch.turn(agent.id, 'error', outcome.error.message);
+      if (outcome.kind === 'completed') watch.turn(agent.id, 'idle');
+      if (outcome.kind === 'canceled') watch.turn(agent.id, 'canceled');
+      start(paseo);
+    }),
+  ];
+  server.handle(stopUpdates, (_, { paseo, signal, push }) => {
+    start(paseo);
+    const tell = () => void push(watch.snapshot()).catch(() => {});
+    const off = watch.hear(tell);
+    signal.addEventListener('abort', off, { once: true });
+    tell();
+  });
+  return () => {
+    for (const off of hooks) off?.();
+    stop?.();
+  };
+}

@@ -75,7 +75,20 @@ export function namedOf(work: Work, whose: Mine, say: Say): Told {
 // `noting`: he pressed, and it is not known yet whether the host has his answer.
 // `announced`: silent, with an announced time still ahead. `paused`: it began, and waits for another step.
 export type State =
-  | ('moving' | 'announced' | 'paused' | 'stuck' | 'his' | 'noting' | 'told' | 'lost' | 'next' | 'old' | 'done')
+  | (
+      | 'moving'
+      | 'silent'
+      | 'announced'
+      | 'paused'
+      | 'stuck'
+      | 'his'
+      | 'noting'
+      | 'told'
+      | 'lost'
+      | 'next'
+      | 'old'
+      | 'done'
+    )
   // Every agent at work on it stands still until he goes to its conversation.
   | 'halted'
   // It needs him and nobody asked him; or he told its agent to ask, and it has not yet.
@@ -93,12 +106,12 @@ export type Asked = { asks: Set<string>; gone?: Set<string>; told?: Set<string>;
   dropped?: Set<string>;
   rests?: Map<string, unknown>;
   // The agents that cannot go on.
-  halted?: Map<string, unknown>;
+  halted?: Map<Step, unknown>;
+  agents?: { unit?: Unit; step?: Step }[];
 };
 const none = new Set<string>();
 // Whether nobody can go on with a step before he goes to the conversation of its agent, whatever else holds it.
-export const isHalted = ({ by, state }: Step, halted?: Map<string, unknown>) =>
-  (state === 'working' || state === 'stuck') && !!by && !!halted?.has(by);
+export const isHalted = (step: Step, halted?: Map<Step, unknown>) => !!halted?.has(step);
 // Steps that began nothing or paused, behind one that waits for his answer: his answer moves them too.
 function behindHim(open: Step[], asks: Set<string>) {
   const asked = open.filter(step => step.questions.some(key => asks.has(key)));
@@ -132,10 +145,16 @@ function byNeed(unit: Unit, open: Step[], asked: Asked): State | undefined {
 const isMoving = (steps: Step[], { halted }: Asked) =>
   steps.some(step => step.state === 'working' && !isHalted(step, halted));
 function standsStill(steps: Step[], { halted }: Asked) {
-  const held = steps.filter(({ state }) => state === 'stuck');
+  const held = steps.filter(step => step.state === 'stuck' || isHalted(step, halted));
   return (
     steps.some(({ state }) => state === 'working') || (held.length > 0 && held.every(step => isHalted(step, halted)))
   );
+}
+const wholeStopped = (unit: Unit, { agents }: Asked) => agents?.some(row => row.unit?.id === unit.id && !row.step);
+function motionOf(unit: Unit, rest: Step[], asked: Asked) {
+  if (wholeStopped(unit, asked)) return 'halted';
+  if (isMoving(rest, asked)) return 'moving';
+  if (standsStill(rest, asked)) return 'halted';
 }
 function stateOf(work: Work, unit: Unit, asked: Asked): State {
   if (isOver(unit.state)) return 'done';
@@ -145,13 +164,14 @@ function stateOf(work: Work, unit: Unit, asked: Asked): State {
   const his = behindHim(open, everyKeyOf(asked));
   const rest = open.filter(step => !his(step));
   const has = (state: Step['state']) => rest.some(step => step.state === state);
-  if (isMoving(rest, asked)) return 'moving';
-  if (standsStill(rest, asked)) return 'halted';
+  const activity = motionOf(unit, rest, asked);
+  if (activity) return activity;
   if (has('stuck')) return leftAlone(work, unit, rest) ? 'old' : 'stuck';
+  if (has('silent')) return 'silent';
   if (has('announced')) return 'announced';
   if (has('paused')) return leftAlone(work, unit, rest) ? 'old' : 'paused';
-  if (rest.length) return recent(work, unit) ? 'next' : 'old';
-  return byHim(open, asked);
+  if (!rest.length) return byHim(open, asked);
+  return recent(work, unit) ? 'next' : 'old';
 }
 
 // Every piece of work the panel shows, by what it does now, the newest move first. A step whose question stands in the
@@ -198,7 +218,7 @@ export type Stand = (typeof bar)[number];
 // Only where an agent is at it does work move: what is silent until a time it gave waits for that.
 const stands: Record<Exclude<State, 'done'>, Exclude<Stand, 'today'>> = {
   ...({ moving: 'moving', stuck: 'stuck', halted: 'stuck', his: 'his', lost: 'his', needs: 'his' } as const),
-  ...({ resting: 'waits', asking: 'waits', dropped: 'waits' } as const),
+  ...({ silent: 'waits', resting: 'waits', asking: 'waits', dropped: 'waits' } as const),
   ...({ announced: 'waits', paused: 'waits', noting: 'waits', told: 'waits', next: 'waits', old: 'waits' } as const),
 };
 export function standOf(work: Work, { unit, state }: Piece): Stand | undefined {
@@ -228,7 +248,7 @@ export function inTurn(steps: Step[]) {
   const over = steps.filter(step => isOver(step.state));
   const ended = ({ ended, updated }: Step) => Date.parse(ended ?? updated);
   return [
-    ...(['stuck', 'waiting', 'working', 'announced', 'paused', 'queued', 'todo'] as const).flatMap(state =>
+    ...(['stuck', 'waiting', 'working', 'silent', 'announced', 'paused', 'queued', 'todo'] as const).flatMap(state =>
       steps.filter(step => step.state === state),
     ),
     ...over.sort((a, b) => ended(b) - ended(a)),

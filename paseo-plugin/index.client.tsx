@@ -27,7 +27,7 @@ export default function contribute(client: PluginClientContext) {
     locations: ['explorer'],
     Component: WorkPanel,
   });
-  const stopWatching = watch.start(client.paseo.agents);
+  const stopWatching = watch.start(client);
   const removePill = addPill(client, sayIn(zh)('waiting'));
   const flowPanelId = 'flow';
   const removeFlow = client.addWorkspacePanel({

@@ -1,6 +1,8 @@
 import { useWorkBox } from './work-box.tsx';
 import { View } from 'react-native';
 import type { Purpose } from '../../shared/work.ts';
+import { useAnswering } from './answering.tsx';
+import { useStoppedName } from './stuck.tsx';
 import { IconButton } from './acts.tsx';
 import { PopView, besideOf } from './frame.tsx';
 import { pieceThing, stopsFor, toldOf } from '../../shared/away.ts';
@@ -80,6 +82,9 @@ export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?
   const { id } = whole;
   const { open, place, say, show, work } = useScreen();
   const asked = useAsked();
+  const { openAgent } = useAnswering();
+  const nameOfStopped = useStoppedName();
+  const stops = asked.agents.filter(agent => agent.unit?.id === id);
   const { open: rows } = usePieces();
   const pieceStands = usePieceStands();
   const flow = useFlow();
@@ -141,6 +146,20 @@ export function WorkView({ whole, steps: opened = false }: { whole: Unit; steps?
         done={state === 'done' && unit.state === 'done'}
         more={unit.kind === 'lone' ? [reportOf(unit.row), flow(unit.row)] : []}
       >
+        {!away &&
+          openAgent &&
+          stops.map(stop => (
+            <IconButton
+              key={stop.id}
+              act="talk"
+              look="lead"
+              style={{ alignSelf: 'flex-start', marginTop: 8 }}
+              testID={`work-go-${stop.id}`}
+              word={say('goTo', { name: nameOfStopped(stop) })}
+              short={say('goToShort')}
+              onPress={() => openAgent(stop.id)}
+            />
+          ))}
         {inNeed && !away && <NeedPart inNeed={inNeed} />}
       </NowPart>
       <AskBlock questions={waits} />

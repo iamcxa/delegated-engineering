@@ -1,4 +1,5 @@
 import type { Rest } from '../../shared/resting.ts';
+import { stopsOf } from './halts.ts';
 import { RestCount, RestLine } from './later.tsx';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { View } from 'react-native';
@@ -154,7 +155,7 @@ export function useAsked() {
   const asks = new Set<string>();
   const gone = new Set<string>();
   const rests = new Map<string, Later>();
-  const halted = new Map(stopped.map(row => [row.id, row] as const));
+  const { halted, agents } = stopsOf(work, stopped);
   for (const row of waits) {
     const read = reachOf(row);
     const { given, reach, rest } = read;
@@ -181,6 +182,7 @@ export function useAsked() {
     rowsOf: (steps: Of[]) =>
       waits.filter(({ key }) => (asks.has(key) || rests.has(key)) && steps.some(step => step.questions.includes(key))),
     halted,
+    agents,
     pressed: useNeeding().told,
     dropped: new Set(all.filter(isTaken).map(({ key }) => key)),
     // Whether he took away what it asked him; and whether he answered all of it.
@@ -468,7 +470,7 @@ export function WaitingCard() {
   const { waits, others, resting } = useRound();
   const lead = useLead();
   const words = useOthersWords();
-  const stuck = useStuck().others;
+  const { agents, others: stuck } = useStuck();
   const lacking = useOthersNeed();
   const needs = usePieces().his.filter(({ state }) => state === 'needs').length;
   const reach = useReach();
@@ -502,7 +504,7 @@ export function WaitingCard() {
         </View>
         {!waits.length && (
           <Words as="note" tone="muted" style={{ paddingVertical: 4 }}>
-            {words.none}
+            {agents.length ? say('hands', { count: agents.length }) : words.none}
           </Words>
         )}
       </Asks>

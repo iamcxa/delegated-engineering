@@ -14,6 +14,7 @@ import { CoursePart } from './purpose.tsx';
 import { Empty, Row } from './rows.tsx';
 import { Section } from './section.tsx';
 import { asBits, signOf, usePieceStands } from './stands.tsx';
+import { StoppedRow } from './stuck.tsx';
 import { Stretch, type Look } from './track.tsx';
 import { bar, courseOf, type Piece, type Stand } from './view.ts';
 import type { Word } from './words.ts';
@@ -39,7 +40,8 @@ export function PieceRow({ piece }: { piece: Piece }) {
       id={id}
       tone={['his', 'lost', 'needs'].includes(state) ? 'his' : 'muted'}
       title={nameOf(unit.row)}
-      bits={[news, ...asBits(stands)]}
+      bits={[news, ...(state === 'silent' ? [stands.state, stands.who] : asBits(stands))]}
+      under={state === 'silent' ? stands.more.map(bit => typeof bit === 'string' && bit) : undefined}
       sign={signOf(state)}
       act={state === 'needs' && inNeed && !inNeed.away && mayTell(inNeed.need) && <AskMe row inNeed={inNeed} />}
       pop={pop}
@@ -138,7 +140,7 @@ function Bar({
   chosen,
   choose,
 }: {
-  groups: Record<Stand, Piece[]>;
+  groups: ReturnType<typeof usePieces>;
   chosen?: Stand;
   choose: (to?: Stand) => void;
 }) {
@@ -154,7 +156,7 @@ function Bar({
         <BarGroup
           key={name}
           name={name}
-          count={groups[name].length}
+          count={name === 'stuck' ? groups.blocks.count : groups[name].length}
           on={chosen === name}
           dim={!!chosen && chosen !== name}
           press={() => choose(chosen === name ? undefined : name)}
@@ -170,18 +172,24 @@ export function ProgressPart() {
   const { place, say, work } = useScreen();
   const groups = usePieces();
   const [pressed, setPressed] = useState<Stand>();
-  const chosen = pressed && groups[pressed].length ? pressed : undefined;
-  const rows = chosen ? groups[chosen] : groups.open;
+  const { agents, pieces, count } = groups.blocks;
+  const chosen = pressed && (pressed === 'stuck' ? count : groups[pressed].length) ? pressed : undefined;
+  const rows = chosen === 'stuck' ? pieces : chosen ? groups[chosen] : groups.open;
+  const stops = chosen === 'stuck' ? agents : [];
+  const empty = !rows.length && !stops.length;
   const { isGone } = useTaking();
   const last = courseOf(work, place);
   const course = last && !isGone(pieceThing(last.id)) ? last : undefined;
   return (
     <Section testID="work-progress" name={say('progress')} count={groups.open.length}>
       <Bar groups={groups} chosen={chosen} choose={setPressed} />
+      {stops.map(row => (
+        <StoppedRow key={row.id} row={row} />
+      ))}
       {rows.map(piece => (
         <PieceRow key={piece.unit.id} piece={piece} />
       ))}
-      {!rows.length && <Empty text={say(place.kind === 'work' ? 'workOver' : 'noWorkNow')} />}
+      {empty && <Empty text={say(place.kind === 'work' ? 'workOver' : 'noWorkNow')} />}
       {course && (!rows.length || rows.some(({ unit }) => unit.id === course.id)) && <CoursePart purpose={course} />}
     </Section>
   );

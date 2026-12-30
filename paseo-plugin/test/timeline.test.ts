@@ -29,8 +29,12 @@ async function standsOf(
   told = new Set<string>(),
   ahead: Step[] = [],
 ) {
-  const work = workOf({ purposes: [purposeOf('shed', [step, ...ahead])], questions: [question()], people });
+  const work = workOf(
+    { purposes: [purposeOf('shed', [step, ...ahead])], questions: [question()], people },
+    { names: { [agent]: 'painter' } },
+  );
   const { asBits, useStepStands: standsIn } = (await compiled('stands.tsx', {
+    './halts.ts': await import('../client/work/halts.ts'),
     ...{ 'react/jsx-runtime': jsx, './model.ts': model, './view.ts': view },
     './parts.tsx': { useScreen: () => ({ say, work, chinese: false }) },
     '../../shared/need.ts': shapes,
@@ -59,7 +63,7 @@ test('a step says its state, who has it, since when and what it waits for, alway
   const ladder = { ...more, waits_for: 'the ladder', waits_for_id: 'T09', waits_for_stuck: true };
   const cases: [Step, string[], ('told' | 'taking' | 'later')?][] = [
     [stepOf('working', more), ['working', 'painter', 'paint']],
-    [stepOf('stuck', more), ['stuck', 'painter', 'hours 2', 'paint']],
+    [stepOf('stuck', more), ['stuck', 'hours 2', 'first side done', 'program']],
     [stepOf('waiting', asks), ['waitsForAnswer Q1', 'painter', 'hours 2']],
     [stepOf('waiting', asks), ['youAnswered', 'painter', 'goesOn'], 'told'],
     [stepOf('waiting', asks), ['taking', 'painter'], 'taking'],

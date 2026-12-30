@@ -282,7 +282,7 @@ test('an update that would leave a step without a state changes nothing of it', 
   ]);
   const { work } = await endpoint([root])(workRead);
   const [step] = work?.boards.purposes[0].steps ?? [];
-  assert.deepEqual([step.title, step.state, step.line.length, work?.failed.length], ['Mix', 'stuck', 1, 1]);
+  assert.deepEqual([step.title, step.state, step.line.length, work?.failed.length], ['Mix', 'silent', 1, 1]);
 });
 
 test('a question brings what he was shown, an output its step and a note its own time', async t => {

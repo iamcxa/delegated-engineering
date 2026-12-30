@@ -55,7 +55,7 @@ test('who holds a step is told as gone only when no open agent is that one', asy
   };
   assert.deepEqual(
     [await called(agent), await called(away), await called(away, false), await called(null)],
-    ['painter', 'moverGone', 'agentsUnread', undefined],
+    ['unnamed', 'moverGone', 'agentsUnread', undefined],
   );
 });
 
@@ -144,7 +144,11 @@ async function conversationPanel(chinese: boolean) {
     '@getpaseo/plugin/client': { useTranslation: () => ({ locale: chinese ? 'zh-TW' : 'en' }) },
     './words.ts': words,
     './open-agent.ts': open,
-    './reading.ts': { useWork: () => ({ work, query: {}, ask: () => {} }), useFilterOff: () => [false] },
+    './reading.ts': {
+      useWork: () => ({ work, query: {}, ask: () => {} }),
+      useFilterOff: () => [false],
+      useSharePiece: () => {},
+    },
     './practice-book.ts': { usePracticeBook: () => undefined },
     './held.tsx': { Held: 'Held' },
     './stopped.ts': { useStopped: () => [] },
@@ -166,7 +170,7 @@ async function conversationPanel(chinese: boolean) {
   const { StoppedRow } = (await compiled('stuck.tsx', {
     ...modules,
     './who.tsx': who,
-    './stands.tsx': { haltWord: { error: 'failed' } },
+    './halts.ts': await import('../client/work/halts.ts'),
   })) as {
     StoppedRow: (props: object) => {
       props: { onPress?: () => void; act?: unknown; under?: string[]; bits: unknown[] };

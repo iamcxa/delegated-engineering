@@ -13,6 +13,7 @@ const stateNames: Record<Step['state'], string> = {
   working: '進行中',
   done: '做完',
   stuck: '卡住',
+  silent: '沒有消息',
   waiting: '等你回答',
   paused: '暫停',
   announced: '等候',
@@ -78,7 +79,9 @@ export function enclosure(work: Work, aim: Aim, prior: Round[]) {
     step && `${zh ? '步驟' : 'Step'} ${step.id} · ${step.name ?? step.title}`,
     !step && 'steps' in row && row.now?.text,
     ...now.map(s =>
-      [s.id, zh ? stateNames[s.state] : s.state, s.stage, s.detail ?? s.note].filter(Boolean).join(' · '),
+      [s.id, zh ? stateNames[s.state] : s.state === 'silent' ? 'no news' : s.state, s.stage, s.detail ?? s.note]
+        .filter(Boolean)
+        .join(' · '),
     ),
     `${zh ? '負責' : 'Owner'} · ${name}`,
     ...recent(step ?? row, steps).map(e => `${e.at} · ${e.text}`),

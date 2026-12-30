@@ -30,7 +30,7 @@ const read = (node: unknown): string[] => {
 };
 
 const other = '2'.repeat(8);
-const people = { [agent]: { name: null, seat: 'painter' }, [other]: { name: null, seat: 'joiner' } };
+const people = { [agent]: { name: null, seat: 'paint' }, [other]: { name: null, seat: 'join' } };
 const row = question({ id: 'Q41', key: 'shed#Q41' });
 const twin = question({ id: 'Q41', key: 'roof#Q41', board: 'roof', by: other, title: 'Which nail?' });
 const nothing = () => null;
@@ -64,7 +64,8 @@ async function rowsOf(
   let beside: string[] = [];
   const went: (string | undefined)[] = [];
   const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
-  let work = workOf({ questions, people, ...there });
+  const names = { paint: 'painter', join: 'joiner' };
+  let work = workOf({ questions, people, ...there }, { names });
   let standsOf: StandsOf = () => stands;
   const shared = {
     react: {
@@ -84,6 +85,7 @@ async function rowsOf(
       ...{ Words: 'Words', Press: 'Press', Arrow: nothing, keyOf: nothing, useSight: nothing, softGround: nothing },
       useScreen: () => ({ colors: {}, say, work, place, wide: true }),
     },
+    './halts.ts': await import('../client/work/halts.ts'),
     './model.ts': model,
     './reach.ts': reaches,
     './view.ts': view,
@@ -208,7 +210,7 @@ async function rowsOf(
   };
   // What the next read brings, and how his answers stand then.
   const become = (boards: Parameters<typeof workOf>[0], next: StandsOf, failed: string[] = []) => {
-    work = workOf({ people, ...boards }, { failed });
+    work = workOf({ people, ...boards }, { failed, names });
     standsOf = next;
   };
   return Object.assign(shown, {
@@ -994,4 +996,11 @@ test('a failed undo reaching the list after countdown stays beside the right res
   shown.failUndo(row);
   assert.ok(shown('WaitingRow', { question: row }).includes('undoRestFailed'));
   assert.ok(!shown('WaitingRow', { question: twin }).includes('undoRestFailed'));
+});
+
+test('zero questions with two conversations to open explains what still needs attention', async () => {
+  const shown = await rowsOf([]);
+  shown.stuck.agents.push({ id: 'a' }, { id: 'b' });
+  shown.stuck.pieces.push({ id: 'other' });
+  assert.ok(shown.page().includes('hands 2'));
 });

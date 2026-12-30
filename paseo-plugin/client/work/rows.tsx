@@ -76,6 +76,8 @@ export function Name({ quiet, lines, children }: { quiet?: boolean; lines?: numb
   );
 }
 
+const endStyle = (reason: ReactNode): ViewStyle => ({ alignSelf: reason ? 'flex-start' : 'center' });
+
 // The one row of every list: the number, the name of the thing itself, a small line with its state, who and when, and at
 // the right end one thing to do. A press opens the pop-up, or does what `onPress` says.
 export function Row({
@@ -84,6 +86,7 @@ export function Row({
   broad,
   quiet,
   title,
+  reason,
   bits = [],
   under = [],
   lead,
@@ -104,6 +107,7 @@ export function Row({
   broad?: boolean;
   quiet?: boolean;
   title: string;
+  reason?: ReactNode;
   bits?: Bit[];
   // One line each, under the small one.
   under?: (string | false | null | undefined)[];
@@ -140,10 +144,11 @@ export function Row({
         <Name quiet={quiet} lines={popped ? undefined : 3}>
           {title}
         </Name>
-        <Lines bits={bits} sign={sign} under={under} />
+        {reason}
+        <Lines bits={bits} sign={sign} under={under} full={!!reason} />
         {below && <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>{end}</View>}
       </View>
-      {!below && end && <View style={{ alignSelf: 'center' }}>{end}</View>}
+      {!below && end && <View style={endStyle(reason)}>{end}</View>}
     </>
   );
   return (
@@ -185,13 +190,23 @@ function Ground({
   );
 }
 // The small lines under the title of a row.
-function Lines({ bits, sign, under }: { bits: Bit[]; sign?: ReactNode; under: (string | false | null | undefined)[] }) {
+function Lines({
+  bits,
+  sign,
+  under,
+  full,
+}: {
+  full: boolean;
+  bits: Bit[];
+  sign?: ReactNode;
+  under: (string | false | null | undefined)[];
+}) {
   return (
     <>
       <View style={{ flexDirection: 'row', gap: 6 }}>
         {sign && <View style={{ height: 18, justifyContent: 'center' }}>{sign}</View>}
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Small bits={bits} lines={2} />
+          <Small bits={bits} lines={full ? undefined : 2} />
         </View>
       </View>
       {under.map(
