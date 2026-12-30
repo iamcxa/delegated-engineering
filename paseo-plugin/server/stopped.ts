@@ -38,11 +38,11 @@ export function agentWatch() {
   let reading: Set<string> | undefined;
 
   const publish = () => {
-    if (!ready || closed) return;
+    if (closed) return;
     const all = [...found.values()].filter(row => !row.archivedAt);
-    const rows = parents.read(found, api, publish);
+    const rows = parents.read(found, api, publish, ready);
     const running = all.filter(row => row.status === 'running').map(row => row.id);
-    const stand = short(all.map(asRead).sort().join());
+    const stand = ready ? short(all.map(asRead).sort().join()) : undefined;
     const next = { rows, running, stand };
     if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
     snapshot = next;
@@ -79,11 +79,11 @@ export function agentWatch() {
     }
   };
   return {
-    turn(id: string, error?: string) {
-      parents.turn(id, error);
+    turn(id: string, status: 'running' | 'idle' | 'error', error?: string) {
+      if (status !== 'running') parents.turn(id, error);
       const row = found.get(id);
-      if (error === undefined && row?.status === 'error') {
-        found.set(id, { ...row, status: 'running' });
+      if (status !== 'error' && row?.status === 'error') {
+        found.set(id, { ...row, status });
         reading?.add(id);
       }
       publish();
@@ -138,9 +138,10 @@ export function watchStops(server: PluginServerContext) {
     server.addHook?.('agent.permission.after', async ({ agent, requestId }) => {
       watch.permission(agent.id, requestId, false);
     }),
-    server.addHook?.('agent.turn.before', async ({ agent }) => watch.turn(agent.id)),
+    server.addHook?.('agent.turn.before', async ({ agent }) => watch.turn(agent.id, 'running')),
     server.addHook?.('agent.turn.after', async ({ agent, outcome }, { paseo }) => {
-      if (outcome.kind === 'failed') watch.turn(agent.id, outcome.error.message);
+      if (outcome.kind === 'failed') watch.turn(agent.id, 'error', outcome.error.message);
+      if (outcome.kind === 'completed') watch.turn(agent.id, 'idle');
       start(paseo);
     }),
   ];

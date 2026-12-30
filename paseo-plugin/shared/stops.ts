@@ -7,7 +7,9 @@ const stopped = z.object({
   name: z.string().nullable(),
   why: z.enum(['permission', 'error']),
   since: z.string(),
-  parent: z.object({ name: z.string().nullable(), failed: z.boolean(), detail: z.string() }).optional(),
+  parent: z
+    .object({ name: z.string().nullable(), failed: z.boolean(), uncertain: z.boolean().optional(), detail: z.string() })
+    .optional(),
 });
 export type Stopped = z.infer<typeof stopped>;
 const snapshot = z.object({ rows: z.array(stopped), running: z.array(z.string()), stand: z.string().optional() });

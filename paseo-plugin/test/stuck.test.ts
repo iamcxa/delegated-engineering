@@ -423,3 +423,11 @@ test('an escalated stop gives the request and both titles, never a seat', async 
     assert.match(row.bits?.join(' ') ?? '', say === zh ? /無法通知/ : /could not notify/i);
   }
 });
+
+test('a send that threw may still have reached the parent', async () => {
+  for (const say of [zh, en]) {
+    const parent = { name: 'Bakery', detail: 'Read the oven log', failed: true, uncertain: true };
+    const { read } = await rowFixture(workOf({}), [{ ...stop('a'), name: 'Oven', parent }], say);
+    assert.match(read()[0].bits?.join(' ') ?? '', say === zh ? /可能沒收到通知/ : /may not have received the notice/i);
+  }
+});

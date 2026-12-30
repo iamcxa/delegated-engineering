@@ -48,7 +48,9 @@ function Reason({ icon, text }: { icon: 'Hand' | 'TriangleAlert' | 'MessageSquar
 const stepLine = (step: Step, say: Say) => `${say('step')} ${step.id} ${nameOf(step)}`;
 
 function parentLine({ parent }: Halt, say: Say) {
-  return parent && say(parent.failed ? 'parentFailed' : 'parentAgent', { name: parent.name || say('unnamed') });
+  if (!parent) return;
+  const key = parent.uncertain ? 'parentUncertain' : parent.failed ? 'parentFailed' : 'parentAgent';
+  return say(key, { name: parent.name || say('unnamed') });
 }
 
 export function StoppedRow({ row, lead, on }: { row: Halt; lead?: boolean; on?: boolean }) {
