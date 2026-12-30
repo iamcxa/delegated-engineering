@@ -4,11 +4,7 @@ import { useRpc } from '@getpaseo/plugin/client';
 import { TextInput } from '@getpaseo/plugin/client/ui';
 import { askedRead } from '../../shared/asked.ts';
 import { IconButton } from './acts.tsx';
-import { PopView } from './frame.tsx';
 import { type, useScreen, type AskedOf } from './parts.tsx';
-import { AskedRow } from './question.tsx';
-import { Empty, More } from './rows.tsx';
-import { useKept } from './stack.tsx';
 import { homeOf, type Place } from './view.ts';
 
 export function useAskedOf({ of, by, find = '', limit }: AskedOf & { limit: number }, enabled = true) {
@@ -31,7 +27,7 @@ export function askedIn(place: Place): AskedOf {
   return place.kind === 'mine' ? { by: place.whose.id } : {};
 }
 
-function Find({ value, onChange }: { value: string; onChange: (text: string) => void }) {
+export function Find({ value, onChange }: { value: string; onChange: (text: string) => void }) {
   const { colors, phone, say } = useScreen();
   return (
     <View
@@ -68,28 +64,5 @@ function Find({ value, onChange }: { value: string; onChange: (text: string) => 
         />
       )}
     </View>
-  );
-}
-
-// Everything he was asked in what the page shows, with the search.
-export function AskedListView() {
-  const { place, say } = useScreen();
-  const [find, setFind] = useKept('find', '');
-  const [limit, setLimit] = useKept('limit', 20);
-  const among = { ...askedIn(place), find };
-  const asked = useAskedOf({ ...among, limit });
-  const { all = 0, found = 0, rows = [] } = asked ?? {};
-  return (
-    <PopView
-      title={say('askedCount', { count: all })}
-      bits={[find.trim() ? say(found ? 'found' : 'foundNone', { count: found }) : say('newestFirst')]}
-    >
-      <Find value={find} onChange={setFind} />
-      {rows.map(row => (
-        <AskedRow key={row.key} question={row} among={among} rows={rows} />
-      ))}
-      {asked && !rows.length && <Empty text={say(find.trim() ? 'foundNone' : 'askedNone')} />}
-      <More left={found - rows.length} step={50} show={count => setLimit(limit + count)} />
-    </PopView>
   );
 }

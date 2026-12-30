@@ -33,7 +33,13 @@ export function FilesPart({ question }: { question: Question }) {
       testID="work-files"
       name={say('files')}
       count={files.length}
-      folds={{ open, turn, more: many ? 'sectionAll' : 'openShort' }}
+      folds={{
+        open,
+        turn,
+        more: many
+          ? say('moreFiles', { count: files.length - shown.pictures.length - shown.others.length })
+          : say('openShort'),
+      }}
     >
       {shown.pictures.length > 0 && <Pictures question={question} count={shown.pictures.length} />}
       {shown.others.length > 0 && (

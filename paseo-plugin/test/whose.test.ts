@@ -10,7 +10,7 @@ const maker = (more: Partial<Maker> = {}): Maker => ({
   ...{ name: null, created: at(30), parent: null, task: null, ticket: null },
   ...more,
 });
-const line = (minute: number) => [{ at: at(minute), stage: 'working', notes: [] }];
+const line = (minute: number) => [{ at: at(minute), by: null, stage: 'working', notes: [] }];
 const signedBy = (id: string, by: string, more = {}) => stepOf('working', { id, by, line: line(10), ...more });
 const wait = (id: string, more: Partial<Question> = {}) => question({ id, key: `shed#${id}`, board: 'shed', ...more });
 const shed = purposeOf('shed', [signedBy('T01', agent, { questions: ['shed#Q1'] }), signedBy('T02', agent)]);
@@ -27,13 +27,7 @@ test('an open agent shows what it signed and what its labels name, and counts th
     [whose.units.map(unit => unit.id), whose.signed, whose.name],
     [['roof', 'shared#T07'], true, 'painter'],
   );
-  assert.deepEqual(
-    [ids(whose.waiting), ids(whose.others)],
-    [
-      ['Q2', 'Q3'],
-      ['Q1', 'Q4'],
-    ],
-  );
+  assert.deepEqual([ids(whose.waiting), ids(whose.others)], [['Q2'], ['Q1', 'Q3', 'Q4']]);
 });
 
 test('a ticket label counts only on the board of the agent above, and only for a ticket that was there first', () => {
@@ -97,31 +91,20 @@ test('the waiting question that holds most steps up stands first, then the oldes
   ];
   const people = { [agent]: { name: null, seat: null } };
   const work = workOf({ purposes: [quiet], people, questions: rows }, { at: at(day * 3 + 60) });
-  assert.deepEqual(
-    inOrder(work, rows).map(({ row, aside }) => [row.id, aside]),
-    [
-      ...['holds-two', 'holds', 'unsaid', 'moved', 'big', 'new'].map(id => [id, undefined]),
-      ['idle', 'idle'],
-      ['gone', 'gone'],
-      ['nobody', 'gone'],
-    ],
-  );
+  assert.deepEqual(ids(inOrder(work, rows)), [
+    'holds-two',
+    'holds',
+    'unsaid',
+    'moved',
+    'big',
+    'new',
+    'idle',
+    'gone',
+    'nobody',
+  ]);
 });
 
-test('one whose asker is gone since the pop-up opened does not come next', () => {
-  const [first, second] = ['a', 'b'].map(id => wait(id, { asked: at(0) }));
-  const roundIn = (questions: Question[]) =>
-    roundOf(workOf({ people: { [agent]: { name: null, seat: null } }, questions }), questions, new Set(), () => true);
-  const live = roundIn([first, { ...second, by: null }]);
-  const before = roundIn([first, second]);
-  assert.equal(nextIn(placed(before), first.key, () => false)?.key, second.key);
-  assert.equal(
-    nextIn(placed(live, before), first.key, () => false),
-    undefined,
-  );
-});
-
-test('going through the questions meets each once, passes those he answered, and ends in none', () => {
+test('going through the questions of a group meets each once, passes those he answered, and never enters the other group', () => {
   const day = 24 * 60;
   const rows = ['a', 'b', 'c', 'd', 'e', 'f'].map(id =>
     wait(id, { asked: at(0), by: id === 'e' ? null : agent, holds: id === 'f' ? [] : null }),
@@ -129,42 +112,44 @@ test('going through the questions meets each once, passes those he answered, and
   const people = { [agent]: { name: null, seat: null } };
   const work = workOf({ people, questions: rows }, { at: at(day * 2) });
   const keyOf = (id: string) => rows.find(row => row.id === id)?.key ?? '';
-  const sent = new Set([keyOf('d')]);
-  const parts = (alone?: boolean) => {
-    const { waits, elsewhere, idle, gone, sent: over } = roundOf(work, rows, sent, row => row.id !== 'c', alone);
-    return [waits, elsewhere, idle, gone, over].map(part => part.map(row => row.id).join(''));
-  };
-  assert.deepEqual(parts(), ['abc', '', 'f', 'e', 'd'], 'those of others are counted with his own');
-  assert.deepEqual(parts(true), ['ab', 'c', 'f', 'e', 'd'], 'one piece of work alone counts its own');
-  const round = placed(roundOf(work, rows, sent, row => row.id !== 'c'));
+  const round = roundOf(work, rows, new Set([keyOf('d')]), row => row.id !== 'c');
+  assert.deepEqual(
+    [round.waits, round.others, round.sent].map(ids),
+    [['a', 'b', 'f', 'e'], ['c'], ['d']],
+    'an old one and one whose asker is gone are open like the rest',
+  );
   const answered = new Set<string>();
   const next = (id: string) => nextIn(round, keyOf(id), row => answered.has(row.id))?.id;
-  assert.equal(next('c'), 'a', 'around to the one he passed');
-  answered.add('a');
-  assert.equal(next('a'), 'b');
-  assert.equal(next('e'), 'b', 'from one nobody reads to those that wait');
-  answered.add('b');
-  assert.deepEqual([next('a'), next('b')], ['c', 'c']);
-  answered.add('c');
-  assert.deepEqual([next('a'), next('b'), next('c')], ['f', 'f', 'f'], 'then the idle one');
-  answered.add('f');
-  assert.deepEqual([next('a'), next('c'), next('f')], [undefined, undefined, undefined]);
+  assert.deepEqual([next('a'), next('f'), next('e')], ['b', 'e', 'a'], 'around to the one he passed');
+  assert.equal(next('c'), undefined, 'the only one of the others');
+  for (const id of ['a', 'b', 'f']) answered.add(id);
+  assert.deepEqual([next('a'), next('f'), next('e')], ['e', 'e', undefined]);
   const place = (id: string) => {
     const turn = turnIn(round, keyOf(id), row => row.id === 'a');
     return turn && [turn.part, turn.at, turn.rows.length];
   };
   assert.deepEqual(
-    [place('c'), place('a')],
+    [place('b'), place('a'), place('c')],
     [
-      ['waits', 1, 2],
       ['waits', 0, 3],
+      ['waits', 0, 4],
+      ['others', 0, 1],
     ],
-    'what he answered is not counted',
   );
-  assert.equal(
-    turnIn(round, 'answered elsewhere', () => false),
-    undefined,
-  );
+  assert.equal(place('d'), undefined, 'what he answered has no turn');
+});
+
+test('while the order is held a new one comes last, one that is open no more leaves, and one that counted down stays', () => {
+  const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(id => wait(id));
+  const before = { waits: [b, a], others: [c], sent: [] };
+  const now = { waits: [d, a, b], others: [], sent: [c] };
+  const seen = (stays?: Set<string>) => {
+    const { waits, others, sent } = placed(now, before, stays);
+    return [waits, others, sent].map(ids);
+  };
+  assert.deepEqual(seen(), [['b', 'a', 'd'], [], ['c']]);
+  assert.deepEqual(seen(new Set([c.key])), [['b', 'a', 'd'], ['c'], []]);
+  assert.deepEqual(ids(placed(now).waits), ['d', 'a', 'b'], 'nothing is held');
 });
 
 test('a question waits only as long as the records say so, and a read with gaps settles nothing', () => {
@@ -174,19 +159,26 @@ test('a question waits only as long as the records say so, and a read with gaps 
     const { waits, answer } = asItIs(workOf({ questions }, { failed }), opened);
     return [waits, answer?.choice];
   };
+  const unread = ['Progress, /project: unreadable'];
   assert.deepEqual(waits([wait('Q1')]), [true, undefined]);
   assert.deepEqual(waits([wait('Q1', { waits: false })]), [false, undefined], 'its run ended without an answer');
   assert.deepEqual(waits([wait('Q1', { waits: false, answer })]), [false, 'A']);
   assert.deepEqual(waits([wait('Q2')]), [false, undefined], 'the read is whole and does not hold it');
-  assert.deepEqual(waits([wait('Q2')], ['shed']), [true, undefined], 'the read has gaps');
+  assert.deepEqual(waits([], unread), [true, undefined], 'its board was not read');
+  assert.deepEqual(waits([wait('Q2')], ['roof']), [false, undefined], 'its board was read, the gap is elsewhere');
+  assert.deepEqual(
+    waits([wait('Q2')], [`/project, ${workspace}, Q1: line 3: no usable options`]),
+    [true, undefined],
+    'it could not be read itself',
+  );
   const later = wait('Q1', { asked: at(9) });
-  for (const failed of [[], ['shed']])
+  for (const failed of [[], unread])
     assert.deepEqual(waits([later], failed), [false, undefined], 'its key has a new one');
   const open = { ...old };
   assert.deepEqual(waits([], [], open), [false, undefined]);
-  assert.deepEqual(waits([], ['shed'], open), [false, undefined], 'what no longer waited does not wait again');
+  assert.deepEqual(waits([], unread, open), [false, undefined], 'what no longer waited does not wait again');
   assert.deepEqual(waits([wait('Q1', { waits: false, answer })], [], open), [false, 'A']);
-  assert.deepEqual(waits([], ['shed'], open), [false, 'A'], 'the answer it showed stays');
+  assert.deepEqual(waits([], unread, open), [false, 'A'], 'the answer it showed stays');
   assert.deepEqual(waits([], [], open), [false, 'A']);
   assert.deepEqual(waits([wait('Q1')], [], open), [true, undefined], 'a read that holds it decides');
   const gone = (failed: string[], questions: Question[] = []) => isGone(workOf({ questions }, { failed }), old);
