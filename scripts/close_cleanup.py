@@ -25,7 +25,9 @@ import re
 import shutil
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
+from typing import Callable, Collection, Literal, NamedTuple, Optional, Sequence, TypedDict, Union, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import state_root  # noqa: E402
@@ -33,9 +35,24 @@ import state_root  # noqa: E402
 OPEN_FROM = ("scope", "build", "verify", "review", "intake", "repair")
 REBUILT = {"node_modules", "__pycache__", ".venv", "venv", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+Card = NamedTuple("Card", [("status", str), ("text", str), ("frontmatter", str)])
+WorktreeRow = TypedDict("WorktreeRow", {"worktree": str, "HEAD": str, "branch": str, "bare": str, "detached": str, "locked": str, "prunable": str}, total=False)
+Tips = dict[Path, Union[dict[str, str], None]]
+AgentLabels = TypedDict("AgentLabels", {"task": object, "pr": object}, total=False)
+Agent = TypedDict("Agent", {"labels": Union[AgentLabels, None], "id": object, "title": object, "status": object}, total=False)
+AgentListing = TypedDict("AgentListing", {"agents": list[Agent]}, total=False)
+CleanupArgs = TypedDict("CleanupArgs", {"slug": str, "remove": bool, "repo": str, "tmp": str, "agents": Optional[str], "pr": list[str]})
+TASK: Literal["task"] = "task"
+PR: Literal["pr"] = "pr"
+ID: Literal["id"] = "id"
+TITLE: Literal["title"] = "title"
+STATUS: Literal["status"] = "status"
+BRANCH: Literal["branch"] = "branch"
+LOCKED: Literal["locked"] = "locked"
+PRUNABLE: Literal["prunable"] = "prunable"
 
 
-def run(args, cwd=None, timeout=60):
+def run(args: Sequence[str], cwd: Optional[Union[Path, str]] = None, timeout: int = 60) -> subprocess.CompletedProcess[str]:
     try:
         env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_NO_LAZY_FETCH="1", GIT_GRAFT_FILE=os.devnull + "/grafts")
         return subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
@@ -43,11 +60,11 @@ def run(args, cwd=None, timeout=60):
         return subprocess.CompletedProcess(args, 127, "", str(err))
 
 
-def git(repo, *args):
+def git(repo: Union[Path, str], *args: str) -> subprocess.CompletedProcess[str]:
     return run(["git", "-C", str(repo), *args])
 
 
-def show(path, root):
+def show(path: Union[Path, str], root: Path) -> str:
     path = Path(path)
     try:
         return str(path.relative_to(root))
@@ -56,16 +73,16 @@ def show(path, root):
         return str(path).replace(home, "~", 1) if str(path).startswith(home) else str(path)
 
 
-def frontmatter(path):
+def frontmatter(path: Path) -> str:
     text = path.read_text(errors="replace")
     match = re.match(r"---\n(.*?)\n---", text, re.S)
-    return match.group(1) if match else ""
+    return cast(str, match.group(1)) if match else ""
 
 
 STATE = ".spacedock-state"
 
 
-def read_cards(root):
+def read_cards(root: Path) -> dict[str, Card]:
     """{slug: (status, text, frontmatter)} for the cards of the development and review workflows, read where Spacedock says they are kept."""
     cards = {}
     for folder in ("docs/dev", "docs/review"):
@@ -79,24 +96,24 @@ def read_cards(root):
                 continue
             fm = frontmatter(card)
             status = re.search(r"^status:\s*(\S+)", fm, re.M)
-            cards[card.parent.name if card.name == "index.md" else card.stem] = (status.group(1) if status else "", card.read_text(errors="replace"), fm)
+            cards[card.parent.name if card.name == "index.md" else card.stem] = Card(cast(str, status.group(1)) if status else "", card.read_text(errors="replace"), fm)
     return cards
 
 
-def names(fm, word):
-    return re.search(r"(?<![\w-])" + re.escape(word) + r"(?![\w-])", fm) is not None
+def names(text: str, word: str) -> bool:
+    return re.search(r"(?<![\w-])" + re.escape(word) + r"(?![\w-])", text) is not None
 
 
-def claimed_by(cards, slug, *words):
-    for other, (status, fm, _) in cards.items():
-        if other == slug or status in ("done", "closed"):
+def claimed_by(cards: dict[str, Card], slug: str, *words: str) -> Optional[str]:
+    for other, card in cards.items():
+        if other == slug or card.status in ("done", "closed"):
             continue
-        if any(names(fm, word) for word in words if word):
+        if any(names(card.text, word) for word in words if word):
             return other
     return None
 
 
-def remote_tips(repo, prs=()):
+def remote_tips(repo: Path, prs: Collection[str] = ()) -> Optional[dict[str, str]]:
     if "origin" not in git(repo, "remote").stdout.split():
         return None
     listing = (git(repo, "ls-remote", "origin", "refs/heads/*", *(f"refs/pull/{pr}/head" for pr in prs))
@@ -106,7 +123,7 @@ def remote_tips(repo, prs=()):
     return {line.partition("\t")[2]: line.partition("\t")[0] for line in listing.stdout.splitlines()}
 
 
-def pushed(repo, sha, fetched, prs=()):
+def pushed(repo: Path, sha: str, fetched: Tips, prs: Collection[str] = ()) -> bool:
     if repo not in fetched:
         fetched[repo] = remote_tips(repo, prs)
     tips = fetched[repo]
@@ -115,11 +132,11 @@ def pushed(repo, sha, fetched, prs=()):
     return any(git(repo, "merge-base", "--is-ancestor", sha, tip).returncode == 0 for tip in set(tips.values()))
 
 
-def rebuilt_folder(entry):
+def rebuilt_folder(entry: Path) -> bool:
     return entry.name in REBUILT and entry.is_dir() and not entry.is_symlink()
 
 
-def clean(path):
+def clean(path: Path) -> bool:
     out = git(path, "status", "--porcelain", "--ignored")
     if out.returncode:
         return False
@@ -131,21 +148,21 @@ def clean(path):
     return True
 
 
-def head(path):
+def head(path: Path) -> str:
     out = git(path, "rev-parse", "HEAD")
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
 class Report:
-    def __init__(self, apply):
+    def __init__(self, apply: bool) -> None:
         self.apply = apply
         self.removed = self.kept = self.failed = 0
 
-    def kept_(self, kind, what, why):
+    def kept_(self, kind: str, what: str, why: str) -> None:
         self.kept += 1
         print(f"kept     {kind} {what}: {why}")
 
-    def remove(self, kind, what, action):
+    def remove(self, kind: str, what: str, action: Callable[[], str]) -> None:
         if not self.apply:
             self.removed += 1
             print(f"would remove {kind} {what}")
@@ -161,13 +178,14 @@ class Report:
             print(f"removed  {kind} {what}")
 
 
-def worktrees(root):
+def worktrees(root: Path) -> list[WorktreeRow]:
     out = git(root, "worktree", "list", "--porcelain")
-    items, cur = [], {}
+    items: list[WorktreeRow] = []
+    cur: dict[str, str] = {}
     for line in out.stdout.splitlines() + [""]:
         if not line:
             if cur:
-                items.append(cur)
+                items.append(cast(WorktreeRow, cur))
             cur = {}
         else:
             key, _, val = line.partition(" ")
@@ -175,7 +193,7 @@ def worktrees(root):
     return items
 
 
-def do_worktrees_and_branch(root, slug, cards, open_why, rep, fetched, cwd, prs):
+def do_worktrees_and_branch(root: Path, slug: str, cards: dict[str, Card], open_why: Optional[str], rep: Report, fetched: Tips, cwd: Path, prs: Collection[str]) -> None:
     items = worktrees(root)
     primary = items[0]["worktree"] if items else str(root)
     branch_ref = f"refs/heads/{slug}"
@@ -187,18 +205,18 @@ def do_worktrees_and_branch(root, slug, cards, open_why, rep, fetched, cwd, prs)
         registered.add(path.resolve())
         if path.name == STATE:
             continue  # a workflow's state checkout is shared by every task; no task closes it
-        if item.get("branch") != branch_ref and path.resolve() not in named:
+        if item.get(BRANCH) != branch_ref and path.resolve() not in named:
             continue
         label = show(path, root)
         checked = head(path)
         claim = claimed_by(cards, slug, slug, str(path), str(path.resolve()), path.name, label)
         if open_why:
             why = open_why
-        elif "prunable" in item or not path.is_dir():
+        elif PRUNABLE in item or not path.is_dir():
             why = "its folder is missing; `git worktree prune` clears it"
-        elif "locked" in item:
+        elif LOCKED in item:
             why = "it is locked"
-        elif "branch" not in item:
+        elif BRANCH not in item:
             why = "not on a branch; a commit made in it could be lost"
         elif cwd == path or path in cwd.parents:
             why = "this command runs inside it"
@@ -210,12 +228,12 @@ def do_worktrees_and_branch(root, slug, cards, open_why, rep, fetched, cwd, prs)
             why = "commits not pushed"
         else:
             why = None
-        if why and item.get("branch") == branch_ref:
+        if why and item.get(BRANCH) == branch_ref:
             still_checked_out = True
         if why:
             rep.kept_("worktree", label, why)
         else:
-            rep.remove("worktree", label, lambda p=path, sha=checked: remove_worktree(root, p, sha))
+            rep.remove("worktree", label, partial(remove_worktree, root, path, checked))
     for path in sorted(named - registered):
         if path != Path(primary).resolve():
             rep.kept_("folder", show(path, root), "the card names it but git does not list it as a worktree")
@@ -242,21 +260,21 @@ def do_worktrees_and_branch(root, slug, cards, open_why, rep, fetched, cwd, prs)
             rep.remove("branch", slug, lambda: remove_branch(root, slug, tip))
 
 
-def remove_worktree(root, path, sha):
+def remove_worktree(root: Path, path: Path, sha: str) -> str:
     if head(path) != sha:
         return "moved: its commit changed while the remote was being read"
     return git(root, "worktree", "remove", str(path)).stderr.strip()
 
 
-def remove_branch(root, slug, tip):
+def remove_branch(root: Path, slug: str, tip: str) -> str:
     done = git(root, "update-ref", "-d", f"refs/heads/{slug}", tip)
     return "moved: its commit changed while the remote was being read" if done.returncode else ""
 
 
-def card_worktrees(root, cards, slug):
-    fm = cards.get(slug, ("", "", ""))[2]
+def card_worktrees(root: Path, cards: dict[str, Card], slug: str) -> set[Path]:
+    fm = cards.get(slug, Card("", "", "")).frontmatter
     found = set()
-    for value in re.findall(r"^\s*worktree:\s*(\S+)", fm, re.M):
+    for value in cast(list[str], re.findall(r"^\s*worktree:\s*(\S+)", fm, re.M)):
         path = Path(value.strip("'\""))
         path = (path if path.is_absolute() else root / path).resolve()
         if path.is_dir() and path.name != STATE:
@@ -264,23 +282,23 @@ def card_worktrees(root, cards, slug):
     return found
 
 
-def trunk_of(root):
+def trunk_of(root: Path) -> str:
     ref = git(root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD").stdout.strip()
     return ref.split("/", 1)[1] if "/" in ref else "main"
 
 
-def do_remote(root, slug, rep, fetched, prs):
+def do_remote(root: Path, slug: str, rep: Report, fetched: Tips, prs: Collection[str]) -> None:
     if not git(root, "remote").stdout.split():
         return
-    fetched[root] = remote_tips(root, prs)
-    if fetched[root] is None:
+    fetched[root] = tips = remote_tips(root, prs)
+    if tips is None:
         rep.kept_("remote branch", f"origin/{slug}", "cannot reach the remote to check it")
-    elif f"refs/heads/{slug}" in fetched[root]:
+    elif f"refs/heads/{slug}" in tips:
         rep.kept_("remote branch", f"origin/{slug}",
                   "GitHub deletes a branch merged through a pull request; delete any other by hand")
 
 
-def repos_inside(folder):
+def repos_inside(folder: Path) -> list[tuple[Path, bool]]:
     found = []
     for base, dirs, files in os.walk(folder, followlinks=False):
         if ".git" in dirs or ".git" in files:
@@ -290,7 +308,7 @@ def repos_inside(folder):
     return found
 
 
-def folder_problem(entry, cwd, prs):
+def folder_problem(entry: Path, cwd: Path, prs: Collection[str]) -> Optional[str]:
     if entry.is_symlink():
         return "it is a symbolic link"
     if entry.stat().st_uid != os.getuid():
@@ -306,7 +324,7 @@ def folder_problem(entry, cwd, prs):
         if listed.returncode or listed.stderr.strip():
             return f"clone {repo.name} has a branch that cannot be read"
         sha = {head(repo)} | set(listed.stdout.split())
-        fetched = {}
+        fetched: Tips = {}
         if "" in sha or not all(pushed(repo, s, fetched, prs) for s in sha):
             return f"clone {repo.name} has commits not pushed, or no remote"
         if git(repo, "stash", "list").stdout.strip():
@@ -314,7 +332,7 @@ def folder_problem(entry, cwd, prs):
     return None
 
 
-def do_folders(root, slug, cards, open_why, rep, tmp, cwd, prs):
+def do_folders(root: Path, slug: str, cards: dict[str, Card], open_why: Optional[str], rep: Report, tmp: Path, cwd: Path, prs: Collection[str]) -> None:
     args_tmp = str(tmp)
     tmp = tmp.resolve()
     prefix = f"de-{slug}"
@@ -330,10 +348,10 @@ def do_folders(root, slug, cards, open_why, rep, tmp, cwd, prs):
         if why:
             rep.kept_("folder", label, why)
         else:
-            rep.remove("folder", label, lambda e=entry: remove_path(e))
+            rep.remove("folder", label, partial(remove_path, entry))
 
 
-def remove_path(entry):
+def remove_path(entry: Path) -> str:
     try:
         if entry.is_dir() and not entry.is_symlink():
             shutil.rmtree(entry)
@@ -344,32 +362,32 @@ def remove_path(entry):
     return ""
 
 
-def do_agents(slug, prs, agents_file, rep):
+def do_agents(slug: str, prs: Collection[str], agents_file: Optional[str], rep: Report) -> None:
     if not agents_file:
         print("agents   not checked: pass --agents FILE with the Paseo agent listing")
         return
     try:
-        data = json.loads(Path(agents_file).read_text())
+        data: Union[AgentListing, list[Agent]] = json.loads(Path(agents_file).read_text())
     except (OSError, ValueError) as err:
         print(f"close_cleanup: cannot read {agents_file}: {err}", file=sys.stderr)
         sys.exit(2)
     mine = [a for a in (data.get("agents", []) if isinstance(data, dict) else data)
-            if (a.get("labels") or {}).get("task") == slug or str((a.get("labels") or {}).get("pr", "")) in prs]
+            if (a.get("labels") or {}).get(TASK) == slug or str((a.get("labels") or {}).get(PR, "")) in prs]
     if not mine:
         print("agents   none labelled for this task")
     for agent in mine:
         rep.kept += 1
         labels = agent.get("labels") or {}
-        who = f"agent {agent.get('id')} {agent.get('title') or ''} [{agent.get('status', '?')}]"
-        if labels.get("task") not in (None, slug):
-            print(f"kept     {who}: labelled with task {labels.get('task')}")
-        elif agent.get("status") not in ("idle", "closed", "error"):
+        who = f"agent {agent.get(ID)} {agent.get(TITLE) or ''} [{agent.get(STATUS, '?')}]"
+        if labels.get(TASK) not in (None, slug):
+            print(f"kept     {who}: labelled with task {labels.get(TASK)}")
+        elif agent.get(STATUS) not in ("idle", "closed", "error"):
             print(f"kept     {who}: not idle; it is in use or its state is unknown")
         else:
             print(f"archive  {who}: the first officer archives it")
 
 
-def main(argv):
+def main(argv: Sequence[str]) -> int:
     ap = argparse.ArgumentParser(description="Give back what a closed task left on the machine.")
     ap.add_argument("slug")
     ap.add_argument("--remove", action="store_true", help="remove what is proved safe; without it only list")
@@ -377,33 +395,34 @@ def main(argv):
     ap.add_argument("--tmp", default="/tmp")
     ap.add_argument("--agents")
     ap.add_argument("--pr", action="append", default=[])
-    args = ap.parse_args(argv[1:])
-    if not SLUG.match(args.slug):
+    args = cast(CleanupArgs, vars(ap.parse_args(argv[1:])))
+    if not SLUG.match(args["slug"]):
         print("close_cleanup: the slug is lowercase letters, digits and dashes", file=sys.stderr)
         return 2
-    top = git(Path(args.repo), "rev-parse", "--show-toplevel")
+    top = git(Path(args["repo"]), "rev-parse", "--show-toplevel")
     if top.returncode:
         print("close_cleanup: not a git repository", file=sys.stderr)
         return 2
     listed = worktrees(Path(top.stdout.strip()))
     root = Path(listed[0]["worktree"]).resolve() if listed else Path(top.stdout.strip()).resolve()
     cwd = Path.cwd().resolve()
-    tmp = Path(args.tmp)
+    tmp = Path(args["tmp"])
     if not tmp.is_dir():
         print("close_cleanup: the temporary directory is missing", file=sys.stderr)
         return 2
     cards = read_cards(root)
-    status = cards.get(args.slug, ("", "", ""))[0]
+    status = cards.get(args["slug"], Card("", "", "")).status
     open_why = f"its card is at {status}, before learn" if status in OPEN_FROM else None
-    rep, fetched = Report(args.remove), {}
-    print(f"close_cleanup {args.slug} ({'remove' if args.remove else 'list only'})")
-    do_worktrees_and_branch(root, args.slug, cards, open_why, rep, fetched, cwd, args.pr)
-    do_remote(root, args.slug, rep, fetched, args.pr)
-    do_folders(root, args.slug, cards, open_why, rep, tmp, cwd, args.pr)
-    do_agents(args.slug, set(args.pr), args.agents, rep)
+    rep = Report(args["remove"])
+    fetched: Tips = {}
+    print(f"close_cleanup {args['slug']} ({'remove' if args['remove'] else 'list only'})")
+    do_worktrees_and_branch(root, args["slug"], cards, open_why, rep, fetched, cwd, args["pr"])
+    do_remote(root, args["slug"], rep, fetched, args["pr"])
+    do_folders(root, args["slug"], cards, open_why, rep, tmp, cwd, args["pr"])
+    do_agents(args["slug"], set(args["pr"]), args["agents"], rep)
     if rep.removed + rep.kept + rep.failed == 0:
         print("nothing left on the machine by this task")
-    verb = "removed" if args.remove else "to remove"
+    verb = "removed" if args["remove"] else "to remove"
     print(f"summary  {rep.removed} {verb}, {rep.kept} kept or to archive, {rep.failed} failed")
     return 1 if rep.failed else 0
 
