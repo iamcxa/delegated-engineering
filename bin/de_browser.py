@@ -186,6 +186,14 @@ def stop_marked(processes: Processes, token: str, since: int = 0,
     seen: set[Identity] = set()
     for sig in (signal.SIGTERM, signal.SIGKILL):
         targets, unreadable = processes.find(token, since, variable)
+        found = set(targets)
+        for _ in range(5):
+            if not unreadable:
+                break
+            time.sleep(0.1)
+            targets, unreadable = processes.find(token, since, variable)
+            found.update(targets)
+        targets = list(found)
         unknown.update(unreadable)
         if not targets:
             break
@@ -284,8 +292,8 @@ def caller() -> str:
     return str(Path(checkout.stdout.strip()).resolve()) if checkout.returncode == 0 else str(Path.cwd())
 
 
-# Agent-browser permits global flags around the command. Value options also
-# keep an option-looking value or a word such as "connect" out of the command slot.
+# Union of GLOBAL_FLAGS_WITH_VALUE in agent-browser v0.32.0 and v0.45.1
+# cli/src/flags.rs, checked against the two releases' --help.
 VALUE_FLAGS = frozenset("""
     --session --namespace --config --cdp --provider -p --profile --args
     --executable-path --extension --init-script --enable --user-agent --proxy
@@ -294,9 +302,15 @@ VALUE_FLAGS = frozenset("""
     --download-path --max-output --max-sessions --allowed-domains --capture
     --action-policy --confirm-actions --idle-timeout --engine --model --headers
     --restore-save --restore-check-url --restore-check-text --restore-check-fn
-    --session-name --state --port --allowed-origins --depth -d --selector -s
+    --session-name --state
 """.split())
-BOOL_FLAGS = frozenset(("--headed", "--auto-connect", "--hide-scrollbars", "--smooth-scrolling"))
+# Union of GLOBAL_BOOL_FLAGS in agent-browser v0.32.0 and v0.45.1
+# cli/src/flags.rs; checked against each release's --help.
+BOOL_FLAGS = frozenset("""--json --headed --webgpu --smooth-scrolling --no-webmcp
+    --debug --ignore-https-errors --allow-file-access --hide-scrollbars
+    --auto-connect --no-auto-connect --pin-tab --no-pin-tab --no-ca-cert
+    --use-system-ca --annotate --content-boundaries --observe --confirm-interactive
+    --no-auto-dialog --relaunch -v --verbose -q --quiet --offline --quick --fix""".split())
 BLOCKED_FLAGS = frozenset(("--cdp", "--provider", "-p", "--profile"))
 # The optional restore name cannot consume a command.
 COMMANDS = frozenset("""
@@ -305,16 +319,23 @@ COMMANDS = frozenset("""
     screenshot pdf snapshot eval connect close back forward reload pushstate get is find
     mouse set network cookies storage tab diff trace profiler record console errors
     highlight inspect clipboard stream frame state flow react vitals dialog auth webmcp
-    session plugin skills install upgrade doctor profiles dashboard chat help
+    session plugin skills install upgrade doctor profiles dashboard chat help batch
+    key scrollinto quit exit confirm deny window swipe device web-vitals a11y
+    removeinitscript mcp plugins poppy
 """.split())
 
 
-def cli_options(args: list[str]) -> tuple[Optional[str], dict[str, str]]:
+def cli_options(args: list[str]) -> tuple[Optional[str], dict[str, str], list[str]]:
     command = None
     flags = {}
+    configs = []
     tail = iter(range(len(args)))
     for index in tail:
         arg = args[index]
+        if arg == "--":
+            if command is None:
+                raise ValueError("unrecognised browser option")
+            break
         name, separator, value = arg.partition("=")
         following = args[index + 1] if index + 1 < len(args) else ""
         if name == "--restore" and not separator:
@@ -326,34 +347,42 @@ def cli_options(args: list[str]) -> tuple[Optional[str], dict[str, str]]:
             # A trailing "-p" in a text operand has no provider value.
             if value or command is None:
                 flags[name] = value
+            if name == "--config":
+                configs.append(value)
         elif name in BOOL_FLAGS:
             if not separator and following in ("true", "false"):
                 value = args[next(tail)]
             flags[name] = value if separator or value else "true"
-        elif name == "--no-auto-connect":
-            flags["--auto-connect"] = "false"
+            if name == "--auto-connect" and flags[name] != "false":
+                raise ValueError("use a locally launched browser without an existing profile or connection")
         elif not arg.startswith("-") and command is None:
             command = arg
-    return command, flags
+        elif command is None:
+            raise ValueError("unrecognised browser option")
+    return command, flags, configs
 
 
 def browser_settings(args: list[str]) -> tuple[str, str, Optional[bool]]:
-    command, flags = cli_options(args)
+    command, flags, configs = cli_options(args)
     if "--idle-timeout" in flags:
         raise ValueError("set the managed idle limit with de browser --idle")
     explicit = flags.get("--config") or os.environ.get("AGENT_BROWSER_CONFIG")
-    paths = [Path(explicit)] if explicit else [Path.home() / ".agent-browser/config.json",
-                                               Path.cwd() / "agent-browser.json"]
+    paths = [Path(p) for p in configs] if configs else ([Path(explicit)] if explicit else [
+        Path.home() / ".agent-browser/config.json", Path.cwd() / "agent-browser.json"])
     settings: dict[str, Any] = {}
     for path in paths:
         try:
-            settings.update(json.loads(path.read_text()))
+            config = json.loads(path.read_text())
+            if (any(config.get(key) for key in ("cdp", "provider", "profile"))
+                    or not is_off(config.get("autoConnect"))):
+                raise ValueError("use a locally launched browser without an existing profile or connection")
+            settings.update(config)
         except FileNotFoundError:
             if explicit:
                 raise
     if (BLOCKED_FLAGS.intersection(flags) or flags.get("--auto-connect", "false") != "false"
-            or enabled(os.environ.get("AGENT_BROWSER_AUTO_CONNECT", ""))
-            or settings.get("autoConnect") is True or command == "connect"
+            or not is_off(os.environ.get("AGENT_BROWSER_AUTO_CONNECT"))
+            or not is_off(settings.get("autoConnect")) or command in ("connect", "batch")
             or any(os.environ.get(f"AGENT_BROWSER_{key}") for key in
                    ("CDP", "PROVIDER", "PROFILE"))
             or any(settings.get(key) for key in ("cdp", "provider", "profile"))):
@@ -372,6 +401,11 @@ def browser_settings(args: list[str]) -> tuple[str, str, Optional[bool]]:
     if headed is None and "headed" in settings:
         headed = "true" if settings["headed"] is True else "false"
     return session, namespace, enabled(headed) if headed is not None else None
+
+
+def is_off(value: Any) -> bool:
+    return value is None or value is False or value == 0 or (
+        isinstance(value, str) and value.lower() in ("", "0", "false", "no"))
 
 
 def enabled(value: str) -> bool:

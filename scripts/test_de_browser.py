@@ -15,6 +15,7 @@ from unittest.mock import patch
 BIN = Path(__file__).resolve().parents[1] / "bin"
 sys.path.insert(0, str(BIN))
 from de_browser import MARK, Processes, finish_session, read_record, session_record, stop_marked
+import de_browser
 
 # The stand-in daemon has its own idle timeout and launches a detached browser
 # substitute. Neither knows about the wrapper's record or cleanup procedure.
@@ -400,12 +401,57 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout)["args"], list(args))
         for args in (("connect", "9222"), ("--cdp", "9222", "open"),
+                     ("batch", "connect 9222"), ("--restore", "batch", "connect 9222"),
                      ("--headers", "x", "connect", "9222"), ("--restore", "named", "--json", "connect", "9222"),
                      ("open", "--profile", "/existing"), ("--provider", "somewhere", "open")):
             with self.subTest(args=args):
                 result = self.run_de(*args, caller="never-starts")
                 self.assertEqual(result.returncode, 1)
                 self.assertFalse(result.stdout)
+
+    def test_all_global_flags_cannot_hide_connect(self):
+        for flag in de_browser.VALUE_FLAGS | de_browser.BOOL_FLAGS:
+            for value in ("true", "false"):
+                with self.subTest(flag=flag, value=value):
+                    with self.assertRaises((ValueError, OSError)):
+                        de_browser.browser_settings([flag, value, "connect", "9222"])
+
+    def test_connection_settings_cannot_be_hidden(self):
+        for name in ("CDP", "PROVIDER", "PROFILE", "AUTO_CONNECT"):
+            for value in ("1", "true", "yes", "on", "TRUE"):
+                with self.subTest(name=name, value=value):
+                    with patch.dict(os.environ, {"AGENT_BROWSER_" + name: value}):
+                        with self.assertRaises(ValueError):
+                            de_browser.browser_settings(["open"])
+        for key in ("cdp", "provider", "profile", "autoConnect"):
+            for value in (True, 1, "true", "yes", "on"):
+                with self.subTest(key=key, value=value):
+                    config = self.root / "settings.json"
+                    config.write_text(json.dumps({key: value}))
+                    with self.assertRaises(ValueError):
+                        de_browser.browser_settings(["--config", str(config), "open"])
+        first, second = self.root / "first.json", self.root / "second.json"
+        first.write_text('{"cdp":"9222"}')
+        second.write_text('{}')
+        with self.assertRaises(ValueError):
+            de_browser.browser_settings(["--config", str(first), "--config", str(second), "open"])
+
+    def test_unreadable_starting_process_is_rechecked(self):
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"],
+                                 env={MARK: "a" * 32})
+        self.addCleanup(child.wait)
+        self.addCleanup(lambda: child.kill() if child.poll() is None else None)
+        marked, seen = self.process.marked, []
+
+        def unreadable_once(pid, *args):
+            if pid == child.pid and not seen:
+                seen.append(pid)
+                raise OSError(5, "injected")
+            return marked(pid, *args)
+
+        with patch.object(self.process, "marked", side_effect=unreadable_once):
+            stop_marked(self.process, "a" * 32)
+        self.assertEqual(child.wait(3), -signal.SIGTERM)
 
     def test_signals_during_wrapped_cleanup_do_not_interrupt_it(self):
         script = (

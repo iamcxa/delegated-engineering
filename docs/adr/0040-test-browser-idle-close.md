@@ -27,4 +27,4 @@ Apply the limit to headless sessions opened with `de browser`, including when th
 
 ## Consequences
 
-A caller can begin a new session after the old one closes. A wrapped test can keep running and gets cleanup on exit. A managed browser inside it still closes after the idle limit between browser commands. Cleanup depends on identifying processes by ownership. Leave an unreadable process alone.
+A caller can begin a new session after the old one closes. A wrapped test can keep running and gets cleanup on exit. A managed browser inside it still closes after the idle limit between browser commands. Cleanup depends on identifying processes by ownership. Recheck briefly when a process is unreadable while starting; leave it alone if ownership still cannot be read.
