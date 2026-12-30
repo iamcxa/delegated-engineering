@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { View, type ViewStyle } from 'react-native';
+import { Platform, View, type ViewStyle, type TextStyle } from 'react-native';
 import type { Question } from '../../shared/work.ts';
 import { Arrow, Press, Words, keyOf, useScreen, useSight, type Pop, type Tone } from './parts.tsx';
 import { useLeft } from './stack.tsx';
@@ -15,6 +15,8 @@ export const rowStyle = {
 
 // A part of a small line; what is not there leaves no gap.
 export type Bit = string | false | null | undefined | { text: string; tone: Tone };
+const together =
+  Platform?.OS === 'web' ? ({ wordBreak: 'keep-all', overflowWrap: 'anywhere' } as TextStyle) : undefined;
 export function Small({
   bits,
   lines,
@@ -34,7 +36,7 @@ export function Small({
       {said.map(({ text, tone }, index) => (
         <Words key={text} as={as} tone={plain}>
           {index > 0 && ' · '}
-          <Words as={as} tone={tone}>
+          <Words as={as} tone={tone} style={together}>
             {wide ? text : text.replaceAll(' ', '\u00a0')}
           </Words>
         </Words>
@@ -46,7 +48,17 @@ export function Small({
 // The number a thing is known by, in one column wherever such things stand. Something without one leaves its room.
 const column = { width: 50, flexShrink: 0, alignSelf: 'flex-start' } as const;
 // `broad`: a word stands before it.
-export function Numeral({ id, tone = 'muted', broad }: { id: string; tone?: Tone; broad?: boolean }) {
+export function Numeral({
+  id,
+  tone = 'muted',
+  broad,
+  drawer,
+}: {
+  id: string;
+  tone?: Tone;
+  broad?: boolean;
+  drawer?: number;
+}) {
   const { shut, timeline } = useScreen();
   return (
     <Words
@@ -56,7 +68,7 @@ export function Numeral({ id, tone = 'muted', broad }: { id: string; tone?: Tone
       style={{
         ...column,
         width: broad ? 66 : shut ? 28 : timeline ? 28 : column.width,
-        alignSelf: shut ? 'center' : 'flex-start',
+        alignSelf: shut && !drawer ? 'center' : 'flex-start',
         lineHeight: 21,
         fontVariant: ['tabular-nums'],
       }}
@@ -88,7 +100,7 @@ function endBelow(screen: ReturnType<typeof useScreen>, drawer?: number) {
   return !(screen.timeline || drawer !== undefined || screen.popped || screen.wide || screen.phone);
 }
 function timelineStyle(wide: boolean, action: boolean) {
-  return { minHeight: 48, paddingVertical: 5, paddingRight: action ? 96 : wide ? 92 : 76 };
+  return { minHeight: 48, paddingVertical: 5, paddingRight: action ? 76 : wide ? 92 : 76 };
 }
 function goEnd(
   press: unknown,
@@ -176,7 +188,7 @@ export function Row({
   const action = Boolean(does || beside);
   const body = (
     <>
-      {lead ?? (id !== undefined && <Numeral id={id} tone={tone} broad={broad} />)}
+      {lead ?? (id !== undefined && <Numeral drawer={drawer} id={id} tone={tone} broad={broad} />)}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Name quiet={quiet} lines={titleLines(shut, popped)}>
           {title}
@@ -273,7 +285,7 @@ function Lines({
   const lines = popped && timeline ? 2 : 1;
   return (
     <>
-      <View style={{ flexDirection: 'row', gap: 6 }}>
+      <View style={{ flexDirection: 'row', gap: 6, paddingRight: timeline && !extend ? 20 : 0 }}>
         {sign && <View style={{ height: 18, justifyContent: 'center' }}>{sign}</View>}
         <View style={{ flex: 1, minWidth: 0 }}>
           <Small bits={bits} lines={full ? undefined : 2} />

@@ -19,7 +19,7 @@ import {
   unitsOff,
   whoOf,
 } from '../client/work/model.ts';
-import { madeIn } from '../client/work/view.ts';
+import { madeIn, lineOfPiece, piecesOf } from '../client/work/view.ts';
 import { Answers } from '../server/answers.ts';
 import { dropFor, makeDrop, pressId } from '../server/replies.ts';
 import { forScreen, WorkCommand } from '../server/work.ts';
@@ -59,6 +59,38 @@ test('the screen gets every step and the waiting question', async t => {
     work?.boards.questions.map(row => [row.id, row.waits]),
     [['Q1', true]],
   );
+});
+
+test('the reader changes a started step to waiting, while the register or another active step can keep its piece doing', async t => {
+  const { root } = await projectWithBoard(t, [
+    { type: 'run.start', title: 'Paint a gate' },
+    { type: 'ticket.add', id: 'T1', title: 'Paint', status: 'working' },
+    { type: 'ticket.add', id: 'T2', title: 'Oil hinges', status: 'not_started' },
+    { type: 'question.ask', id: 'Q1', title: 'Which blue?', question: 'Which?', ticket: 'T1' },
+  ]);
+  const { work } = await endpoint([root])(workRead);
+  assert.ok(work);
+  const [gate] = work.boards.purposes;
+  const [first, second] = gate.steps;
+  assert.equal(first.state, 'waiting');
+  assert.ok(first.started);
+  const asks = new Set(work.boards.questions.map(q => q.key));
+  const piece = () => piecesOf(work, { kind: 'all', missing: false }, { asks })[0];
+  assert.equal(lineOfPiece(work, piece())?.line, 'waiting');
+  second.state = 'working';
+  assert.equal(lineOfPiece(work, piece())?.line, 'doing');
+  second.state = 'todo';
+  const registered = piece();
+  registered.unit.record = {
+    id: 'P1',
+    owner: agent,
+    title: 'Gate',
+    at: at(1),
+    order: 1,
+    legacy: false,
+    place: 'doing',
+  };
+  assert.equal(lineOfPiece(work, registered)?.line, 'doing');
 });
 
 function countedWork() {

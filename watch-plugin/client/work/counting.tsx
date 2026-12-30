@@ -214,7 +214,14 @@ export function AnswerRow({
             <Small as="note" bits={bits(soon)} />
           </View>
         ) : (
-          <NumberedLine id={id} title={title ?? text ?? id} waits={over && !held} lines={lines} onPress={onPress ?? go}>
+          <NumberedLine
+            drawer={drawer}
+            id={id}
+            title={title ?? text ?? id}
+            waits={over && !held}
+            lines={lines}
+            onPress={onPress ?? go}
+          >
             {subtitle(soon)}
           </NumberedLine>
         )
@@ -240,6 +247,7 @@ export function AnswerRow({
 // A number and what it names, with a small line under it, as every row of the lists has them. `waits`: it is still his to
 // do, so it is as loud as those.
 export function NumberedLine({
+  drawer,
   id,
   title,
   waits,
@@ -247,6 +255,7 @@ export function NumberedLine({
   onPress,
   children,
 }: {
+  drawer?: number;
   id?: string;
   title: string;
   waits?: boolean;
@@ -256,7 +265,7 @@ export function NumberedLine({
 }) {
   return (
     <Press onPress={onPress} hover="transparent" style={{ ...rowStyle, flex: 1, minWidth: 0, marginHorizontal: 0 }}>
-      {id && <Numeral id={id} tone={waits ? 'his' : 'muted'} />}
+      {id && <Numeral drawer={drawer} id={id} tone={waits ? 'his' : 'muted'} />}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Name quiet={!waits} lines={lines}>
           {title}

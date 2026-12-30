@@ -123,7 +123,7 @@ export function useStepStands() {
   const loud = (text: string, tone: Tone): Bit => ({ text, tone });
   const needStands = useNeedStands();
   return (board: string, step: Step): Stands => {
-    const { by, ended, eta, note, outputs, stage, started, state, state_since: since, updated, waits_for_stuck } = step;
+    const { by, ended, eta, note, stage, started, state, state_since: since, updated, waits_for_stuck } = step;
     const who = called(by);
     const long = since ? ago(since, work.at, say) : undefined;
     const doing = stage ? stageName(stage, chinese) : (note ?? undefined);
@@ -135,7 +135,7 @@ export function useStepStands() {
     const stop = halted?.get(step);
     if (stop)
       return {
-        state: loud(say(haltWord[stop.why]), stop.why === 'permission' ? 'his' : 'danger'),
+        state: loud(say(haltWord[stop.why]), 'his'),
         who: called(stop.id),
         when: ago(stop.since, work.at, say),
         more: [whyOf(stop, say), stop.parent?.command],
@@ -152,10 +152,7 @@ export function useStepStands() {
     };
     const over = (word: Bit): Stands => ({
       ...{ state: word, who, when: ended ? dayTime(ended, work.at, say) : undefined },
-      more: [
-        started && ended && say('stageTook', { time: lasted(started, ended, say) }),
-        outputs.length > 0 && say('outputCount', { count: outputs.length }),
-      ],
+      more: [started && ended && say('stageTook', { time: lasted(started, ended, say) })],
     });
     return {
       waiting: () => resting([step], who) ?? waiting(),
@@ -200,7 +197,7 @@ export function usePieceStands() {
       ? steps.find(row => row.needs && !isOver(row.state))
       : steps.find(row => (state === 'halted' ? isHalted(row, halted) : lead[state]?.includes(row.state)));
   const stopped = (stop: Stopped | undefined, who: Stands['who']): Stands => ({
-    state: { text: say(stop ? haltWord[stop.why] : 'stuck'), tone: stop?.why === 'permission' ? 'his' : 'danger' },
+    state: { text: say(stop ? haltWord[stop.why] : 'stuck'), tone: stop ? 'his' : 'danger' },
     who,
     more: [],
   });

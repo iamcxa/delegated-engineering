@@ -32,11 +32,12 @@ function useStepBits(board: string, step: Step) {
     .map(key => work.boards.questions.find(q => q.key === key)?.id)
     .filter(Boolean);
   const count = step.outputs.length;
+  const timing = stepTiming(step, work.at, say);
   const waiting = questions.length && step.state === 'waiting';
   return [
     useNews(board, undefined, step.id),
-    !waiting && stands.state,
-    stepTiming(step, work.at, say),
+    !waiting && step.state !== 'stuck' && stands.state,
+    step.state === 'stuck' ? { text: timing, tone: 'danger' as const } : timing,
     !!questions.length && { text: `${questions.join('、')} ${say('waiting')}`, tone: 'his' as const },
     count > 0 && say('outputCount', { count }),
   ];

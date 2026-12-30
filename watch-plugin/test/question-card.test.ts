@@ -172,6 +172,16 @@ test('the quiet row follows a correction back to the first choice while the boar
   }
 });
 
+test('a reopened question shows its failed change only in the open row', async () => {
+  const actions: Record<string, () => void> = {};
+  const draw = await onScreen(actions);
+  draw({
+    waits: [mine],
+    sent: { ...given, state: 'gone', choice: 'B', from: { choice: 'A', at: at(1), said: 'Red', words: null } },
+  });
+  assert.equal(actions['watch-receipt'], undefined);
+});
+
 test('a countdown cannot hide behind more questions', async () => {
   const draw = await onScreen();
   const waits = [mine, child, ...['first', 'second', 'rest'].map(key => question({ key }))];

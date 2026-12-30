@@ -1,6 +1,8 @@
 import { defineTranslations } from '@getpaseo/plugin/client';
 
 const chinese = {
+  alsoWaits: '也等你 {{ids}}',
+  startedStep: '開始步驟 {{n}}：{{name}}',
   pauseDate: '{{month}} 月 {{date}} 日再問你',
   unregistered: '在做事，沒有登記是哪一件',
   belowLimit: '其中 {{count}} 件卡住',
@@ -664,6 +666,8 @@ const chinese = {
 };
 type Words = Record<keyof typeof chinese, string>;
 const english: Words = {
+  alsoWaits: 'Also waiting for you on {{ids}}',
+  startedStep: 'Started step {{n}} – {{name}}',
   pauseDate: 'Ask again on {{month}}/{{date}}',
   unregistered: 'Working without a recorded piece',
   belowLimit: '{{count}} stuck',

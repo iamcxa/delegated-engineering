@@ -129,7 +129,7 @@ function Explanation() {
   if (place.kind !== 'mine') return null;
   const { note, args } = namedOf(work, place.whose, say);
   return note ? (
-    <Words as="small" tone="muted">
+    <Words as="small" tone="muted" style={{ marginTop: 8, paddingHorizontal: 8 }}>
       {say(note, args)}
     </Words>
   ) : null;

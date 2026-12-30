@@ -7,7 +7,7 @@ import { useScreen, Press, Words } from './parts.tsx';
 
 // The place where a question was talked about before, when the agent that asks named one.
 export function Earlier({ question }: { question: Question }) {
-  const { say, workspaceId, colors, open } = useScreen();
+  const { say, workspaceId, colors, open, wide } = useScreen();
   const read = useRpc(askedRead);
   const id = question.earlier?.split('#').at(-1);
   const found = useQuery({
@@ -30,7 +30,7 @@ export function Earlier({ question }: { question: Question }) {
       hover={colors.surface2}
       style={{ paddingVertical: 6 }}
     >
-      <Words as="small" tone="muted" lines={1}>
+      <Words as="small" tone="muted" lines={wide ? 1 : 2}>
         {say('earlierLabel')}{' '}
         <Words as="small" tone="muted" bold>
           {found.id}

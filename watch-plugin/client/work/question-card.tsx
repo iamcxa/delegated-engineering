@@ -567,7 +567,9 @@ function useLast(rows: Question[], agent: string) {
   const newest = questions
     .flatMap(q => {
       const row = of(q);
-      return row?.kind === 'answer' && !row.unsure && (row.state === 'sent' || (row.from && row.state === 'gone'))
+      return row?.kind === 'answer' &&
+        !row.unsure &&
+        (row.state === 'sent' || (row.from && row.state === 'gone' && !rows.some(open => boxOf(open) === boxOf(q))))
         ? [{ q, row }]
         : [];
     })

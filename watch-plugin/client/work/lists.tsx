@@ -1,5 +1,5 @@
 import type { Activity, Deliverable } from '../../shared/work.ts';
-import { moveTime, type Move } from './view.ts';
+import { moveTimes, noteLines, type Move } from './view.ts';
 import { FileRow } from './files.tsx';
 import { PopView, besideOf } from './frame.tsx';
 import { EntryQuiet } from './grounds.tsx';
@@ -15,8 +15,8 @@ function useDetails(move: Move | undefined, title: string) {
   const { say } = useScreen();
   const note = move?.notes.at(-1)?.text;
   return {
-    time: move && moveTime(move, say),
-    under: note && note !== title ? [note] : [],
+    time: move ? moveTimes(move, say) : [],
+    under: move?.first ? noteLines(move, title) : note && note !== title ? [note] : [],
   };
 }
 export function ActivityRow({
@@ -34,7 +34,7 @@ export function ActivityRow({
       testID={`work-activity-${id}`}
       id={id}
       title={title}
-      bits={[step || (owner !== by && called(by)), time]}
+      bits={[step || (owner !== by && called(by)), ...time]}
       under={under}
       pop={asPop(made)}
     />
@@ -53,7 +53,7 @@ export function OutputRow({ step, row, board, move }: Made<Deliverable> & { step
       id={id}
       name={title ?? path ?? url ?? id}
       about={{ board, ticket, at, id, by }}
-      bits={[say('handedIn'), step || called(by), time]}
+      bits={[say('handedIn'), step || called(by), ...time]}
       under={under}
     />
   );

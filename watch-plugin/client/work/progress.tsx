@@ -59,6 +59,9 @@ export function PieceRow({ piece, active, bet }: PieceProps) {
 
   return <BoardRow piece={piece} active={active} bet={bet} news={news} missed={missed} />;
 }
+function showMoving({ state, unit }: Piece) {
+  return state === 'moving' || (unit.record?.place === 'doing' && ['his', 'lost'].includes(state));
+}
 function BoardRow({ piece, active, bet, news, missed }: PieceProps & { news: Bit; missed: Bit }) {
   const { say } = useScreen();
   const stands = usePieceStands()(piece);
@@ -78,7 +81,7 @@ function BoardRow({ piece, active, bet, news, missed }: PieceProps & { news: Bit
   if (state === 'stuck') return <StuckPiece piece={piece} />;
   if (state === 'halted') return <Halted piece={piece} />;
   if (state === 'silent') return <QuietPiece piece={piece} missed={missed} />;
-  if (active && state === 'moving') return <Moving piece={piece} extra={[missed, news]} />;
+  if (active && showMoving(piece)) return <Moving piece={piece} extra={[missed, news]} />;
   return (
     <Row
       testID={`work-unit-${unit.id}`}
@@ -106,12 +109,8 @@ function Halted({ piece }: { piece: Piece }) {
       testID={`work-unit-${piece.unit.id}`}
       lead={<PieceNumber unit={piece.unit} />}
       title={nameOf(piece.unit.row)}
-      bits={[
-        { text: say(permission ? 'haltPermission' : 'haltError'), tone: permission ? 'his' : 'danger' },
-        when,
-        label,
-      ]}
-      sign={signOf(permission ? 'halted' : 'stuck')}
+      bits={[{ text: say(permission ? 'haltPermission' : 'haltError'), tone: 'his' }, when, label]}
+      sign={signOf('halted')}
       pop={pieceAsPop(piece)}
     />
   );
@@ -408,12 +407,19 @@ function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
             key={piece.unit.id}
             style={{
               paddingBottom: i === active.length - 1 ? 8 : 0,
-              backgroundColor: helped === piece.unit.id ? colors.surface1 : undefined,
+              ...(helped === piece.unit.id && {
+                backgroundColor: colors.surface1,
+                borderWidth: 1,
+                borderRadius: 10,
+                borderColor: colors.border,
+                paddingHorizontal: 8,
+                marginHorizontal: -9,
+              }),
             }}
           >
             {(!prev || prev !== goal(piece).bet) && <Reason piece={piece} />}
             <PieceRow piece={piece} active />
-            {piece.state !== 'moving' && piece.unit.kind === 'purpose' && <RestCourse piece={piece} />}
+            {!showMoving(piece) && piece.unit.kind === 'purpose' && <RestCourse piece={piece} />}
           </View>
         );
       })}
@@ -462,7 +468,7 @@ function useMoving(piece: Piece, extra: Bit[]) {
     steps.filter(step => !halted.has(step)),
     asks,
   );
-  const current = newest ?? steps.find(s => s.state === 'working');
+  const current = newest ?? steps.find(s => s.state === 'working') ?? steps.find(s => s.state === 'waiting');
   const way = useWay(unit.row.board, unit.id, unit.kind === 'purpose' ? steps : []);
   const n = way.rows.findIndex(r => r.step === current) + 1;
   const ids = useIds()(askedBy(steps, asks));
@@ -486,7 +492,7 @@ function useMoving(piece: Piece, extra: Bit[]) {
     number,
     time,
     [report, eta && say('stepLeft', { time: eta })].filter(Boolean).join(say('comma')),
-    ids && `${ids} ${say('waiting')}`,
+    ids && (newest && !unit.record ? say('alsoWaits', { ids }) : `${ids} ${say('waiting')}`),
     !n && current?.news,
   ];
   return { way, bits, steps, stuck, held, live };

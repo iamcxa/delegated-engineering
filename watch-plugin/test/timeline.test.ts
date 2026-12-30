@@ -190,7 +190,7 @@ test('the timeline holds what was asked, made, talked over and done, the newest 
   );
   assert.deepEqual(rows, [
     ...['output D1 shed', 'talk Why?', 'question Q1 shed', 'noted A1 shed', 'question Q2 shed'],
-    ...['move workAdded', 'move workChanged first side done', 'move started'],
+    ...['move workAdded', 'move workChanged first side done', 'move startedStep 1 sand'],
   ]);
   assert.equal((await timelineOf(work, { place: all })).unread, false);
   assert.deepEqual(
@@ -251,7 +251,7 @@ test('unknown status tokens do not leak through a translation', async () => {
   const odd = stepOf('working', { id: 'T01', title: 'sand', line: [{ ...line[0], stage: 'constructor' }] });
   const work = workOf({ purposes: [purposeOf('shed', [odd])], people });
   const { rows } = await timelineOf(work, { place: { kind: 'all', missing: false } }, { talks: { why: '', kept: [] } });
-  assert.deepEqual(rows, ['move workAdded', 'move started']);
+  assert.deepEqual(rows, ['move workAdded', 'move startedStep 1 sand']);
 });
 
 test('a failed refresh stops live marks immediately and recovery restores them', async t => {
@@ -478,7 +478,7 @@ test('first notes survive on a step and under a lone addition', async () => {
   const step = stepOf('working', { line: [start] });
   const work = workOf({ purposes: [purposeOf('gate', [step])] });
   const moves = () => timelineOf(work, { place });
-  assert.deepEqual((await moves()).rows, ['move started Dry paint', 'move workAdded']);
+  assert.deepEqual((await moves()).rows, ['move startedStep 1 step working Dry paint', 'move workAdded']);
   const lone = loneOf('T1', 'working', { line: [start], since: at(1) });
   assert.deepEqual((await timelineOf(workOf({ tickets: [lone] }), { place })).rows, ['move workAdded Dry paint']);
   const first = work.boards.purposes[0].steps[0].line[0];
@@ -500,4 +500,33 @@ test('an activity or output at the first move carries the note without a second 
     const found = view.moveFor(view.movesIn(work, place), { row: made, of: 'shed', board: 'shed', past: false });
     assert.deepEqual(found?.notes, [note]);
   }
+});
+
+test('a covering activity displays both first notes and the estimate, without repeating its title', async () => {
+  const notes = ['Sand', 'Dry'].map(text => ({ at: made.at, text }));
+  const step = stepOf('working', {
+    id: 'T01',
+    estimate: 5,
+    line: [{ at: made.at, by: agent, stage: 'working', notes }],
+  });
+  const activity = { id: 'A1', ticket: 'T01', at: made.at, by: agent, text: 'Ready' };
+  const work = workOf({ purposes: [purposeOf('shed', [step], { activity: [activity] })] });
+  const move = view.moveFor(view.movesIn(work, { kind: 'all', missing: false }), {
+    board: 'shed',
+    of: 'shed',
+    past: false,
+    row: activity,
+  });
+  assert.ok(move);
+  const { ActivityRow } = (await compiled('lists.tsx', {
+    'react/jsx-runtime': jsx,
+    './model.ts': model,
+    './view.ts': view,
+    './stands.tsx': { useCalled: () => nothing },
+    './parts.tsx': { useScreen: () => ({ say: sayIn(true) }) },
+  })) as { ActivityRow: (props: object) => { props: { bits: string[]; under: string[] } } };
+  const row = (text: string) => ActivityRow({ board: 'shed', row: { ...activity, text }, move }).props;
+  assert.deepEqual(row('Ready').under, ['Sand', 'Dry']);
+  assert.ok(row('Ready').bits.includes('預估 5 分鐘'));
+  assert.deepEqual(row('Sand').under, ['Dry']);
 });

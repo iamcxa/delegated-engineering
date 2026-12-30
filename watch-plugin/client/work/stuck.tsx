@@ -58,6 +58,7 @@ function useStop(row: Halt, on?: boolean) {
   const title = on ? piece || name : whyOf(row, say);
   const bits = [
     piece || name,
+    !!piece && row.why === 'error' && name,
     say('waited', { time: ago(row.since, work.at, say) }),
     !row.parent?.detail && row.parent?.command,
     row.parent?.failed && parentLine(row, say),
@@ -75,11 +76,7 @@ export function StoppedRow({ row, lead, on, drawer }: { row: Halt; lead?: boolea
       drawer={drawer}
       lead={
         <View style={{ width: shut ? 28 : 50, height: 21, justifyContent: 'center' }}>
-          <Icon
-            name={permission ? 'Hand' : 'TriangleAlert'}
-            size={16}
-            color={permission ? his?.fill : colors.statusDanger}
-          />
+          <Icon name={permission ? 'Hand' : 'TriangleAlert'} size={16} color={his?.fill} />
         </View>
       }
       title={title}

@@ -476,10 +476,10 @@ function Sheet({
           }}
         >
           {back}
-          <Words bold lines={1} style={{ flex: 1, flexShrink: 1, minWidth: 0 }}>
+          <Words bold lines={1} style={{ flexGrow: 1, flexShrink: tools === 'question' ? 0 : 1, minWidth: 0 }}>
             {title}
           </Words>
-          {tools && <View style={{ width: wide && tools === 'question' ? 266 : 72 }} />}
+          {tools && <View style={{ width: wide && tools === 'question' ? 266 : 72, flexShrink: 1 }} />}
           <IconButton
             testID="work-close"
             act="close"

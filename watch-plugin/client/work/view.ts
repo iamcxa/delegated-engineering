@@ -1,6 +1,7 @@
 import type { Activity, Deliverable, Question, Step, Work } from '../../shared/work.ts';
 import {
   calledOf,
+  clock,
   doneAt,
   everyUnit,
   isOver,
@@ -103,7 +104,7 @@ export type State =
   // He took away what it asked him, and its agent has not gone on yet.
   | 'dropped'
   | 'resting';
-export type Piece = { unit: Unit; state: State; steps: Step[] };
+export type Piece = { unit: Unit; state: State; steps: Step[]; waiting?: boolean };
 // The questions a step can wait for, by their keys: those without his answer, those of them whose asker is gone, those
 // he answered while the records still say that they wait, and those whose answer is still being noted.
 export type Asked = { asks: Set<string>; gone?: Set<string>; told?: Set<string>; noted?: Map<string, unknown> } & {
@@ -201,7 +202,10 @@ export function piecesOf(work: Work, place: Place, asked: Asked): Piece[] {
             unit => unit.record || unit.kind === 'lone' || unit.row.finished || unit.row.steps.length,
           );
   return units
-    .map(unit => ({ unit, state: stateOf(work, unit, asked), steps: stepsIn(unit) }))
+    .map(unit => {
+      const steps = stepsIn(unit);
+      return { unit, state: stateOf(work, unit, asked), steps, waiting: askedBy(steps, asked.asks).length > 0 };
+    })
     .sort((a, b) => Date.parse(lastOf(b.unit)) - Date.parse(lastOf(a.unit)));
 }
 
@@ -324,6 +328,16 @@ export function moveTime({ step, at, until }: Move, say: Say) {
   return until && say('stageTook', { time: lasted(at, until, say) });
 }
 
+export function noteLines({ at, notes }: Pick<Move, 'at' | 'notes'>, title?: string) {
+  return notes
+    .filter(note => note.text !== title)
+    .map(note => (clock(note.at) === clock(at) ? note.text : `${note.text} · ${clock(note.at)}`));
+}
+export function moveTimes(move: Move, say: Say) {
+  const estimate = move.first && move.step.estimate;
+  const end = estimate && new Date(Date.parse(move.at) + estimate * 60000).toISOString();
+  return [moveTime(move, say), end ? say('estimated', { estimate: lasted(move.at, end, say) }) : undefined];
+}
 export function moveFor(moves: Move[], made: Row<Activity | Deliverable>) {
   const { ticket, at } = made.row;
   if (!ticket) return;
@@ -343,6 +357,7 @@ export function lineOfPiece(work: Work, piece: Piece): { line: Line; reason: Sta
   const record = piece.unit.record;
   if (record && record.place !== 'done') return { line: record.quiet ? 'waiting' : record.place, reason };
   if (reason === 'done') return standOf(work, piece) === 'today' ? { line: 'today', reason } : undefined;
+  if (piece.waiting && reason !== 'moving') return { line: 'waiting', reason };
   if (['his', 'lost', 'resting', 'noting', 'told', 'dropped', 'announced', 'paused'].includes(reason))
     return { line: 'waiting', reason };
   if (reason === 'next' || (reason === 'old' && piece.steps.every(s => !s.started))) return { line: 'next', reason };

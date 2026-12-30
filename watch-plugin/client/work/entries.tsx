@@ -10,7 +10,7 @@ import { useReach } from './answering.tsx';
 import { askedIn, useAskedOf } from './asked.tsx';
 import { useFollowing } from './following.tsx';
 import { ActivityRow, OutputRow } from './lists.tsx';
-import { clock, dayTime, lasted, nameOf, everyUnit, calledOf, pieceTitle, stageName, stepAt } from './model.ts';
+import { clock, dayTime, nameOf, everyUnit, calledOf, pieceTitle, stageName, stepAt } from './model.ts';
 import { Words, useScreen } from './parts.tsx';
 import { AskedRow, useSaidOf } from './question.tsx';
 import { Dot, Row, Small, rowStyle } from './rows.tsx';
@@ -18,7 +18,17 @@ import { useCalled, useNumbered } from './stands.tsx';
 import { pieceThing } from '../../shared/away.ts';
 import { useTaking } from './taking.tsx';
 import { TalkRow, useSaid, useTalks } from './talks.tsx';
-import { belongsTo, madeIn, moveFor, moveTime, movesIn, movesOfStep, type Move, type Place } from './view.ts';
+import {
+  belongsTo,
+  madeIn,
+  moveFor,
+  noteLines,
+  moveTimes,
+  movesIn,
+  movesOfStep,
+  type Move,
+  type Place,
+} from './view.ts';
 import { useRound } from './waiting-list.tsx';
 
 // Whose timeline it is. `step`: that of one step alone, which stands in the piece of work of `place`.
@@ -45,19 +55,13 @@ function useCame() {
     return Object.hasOwn(states, stage) ? say(states[stage as keyof typeof states]) : label;
   };
 }
-function noteLines({ at, notes }: Pick<Move, 'at' | 'notes'>) {
-  return notes.map(note => (clock(note.at) === clock(at) ? note.text : `${note.text} · ${clock(note.at)}`));
-}
 // A move of a step. On the page of that step it opens nothing, and the notes the agent wrote with it stand under it.
 function MoveRow({ move, own }: { move: Move; own: boolean }) {
   const { say, work, popped } = useScreen();
   const came = useCame()(move);
   const called = useCalled();
   const { at, by, first, notes, step, unit } = move;
-  const time = [
-    moveTime(move, say),
-    first && !!step.estimate && say('estimated', { estimate: lasted(at, plus(at, step.estimate), say) }),
-  ];
+  const time = moveTimes(move, say);
   if (!own) {
     const pop =
       unit.kind === 'lone'
@@ -69,7 +73,11 @@ function MoveRow({ move, own }: { move: Move; own: boolean }) {
       <Row
         testID="work-move"
         id=""
-        title={came}
+        title={
+          !popped && first && unit.kind === 'purpose'
+            ? say('startedStep', { n: unit.row.steps.indexOf(step) + 1, name: nameOf(step) })
+            : came
+        }
         bits={[label, ...time]}
         under={first ? noteLines(move) : notes.slice(-1).map(note => note.text)}
         pop={pop}
@@ -94,9 +102,6 @@ function MoveRow({ move, own }: { move: Move; own: boolean }) {
     </View>
   );
 }
-const plus = (at: string, minutes: number) => new Date(Date.parse(at) + minutes * 60_000).toISOString();
-
-// The step something was made or asked for, by its number and name; nothing on the page of that step itself.
 function useStepLine({ place, step }: Of) {
   const { popped, work } = useScreen();
   const numbered = useNumbered();
