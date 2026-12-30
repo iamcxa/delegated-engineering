@@ -41,10 +41,7 @@ export function PracticeCount({
   if (!book || !held?.press) return null;
   const { said, words, press } = held;
   const act = say(said === 'rewrite' ? 'practiceReplacing' : said === 'restore' ? 'putBack' : 'tookAway');
-  const back = () => {
-    book.cancel(press);
-    if (words) undoEdit?.(words);
-  };
+  const back = () => book.cancel(row.id, press, words, undoEdit);
   return (
     <Counting
       key={press}
@@ -284,10 +281,14 @@ function PracticeDetail({ row, book }: { row: Practice; book: PracticeBook }) {
   const begin = (words: string) => setDraft({ words, rev: row.rev });
   const failed = book.of(row.id);
   const retry = failed?.state === 'failed' && failed.words;
+  const discard = () => {
+    book.discard(row.id);
+    setDraft(undefined);
+  };
   const send = () => {
     if (!draft?.words.trim() || busy) return;
+    discard();
     if (draft.words !== title) book.edit({ ...row, rev: draft.rev }, 'rewrite', draft.words);
-    setDraft(undefined);
   };
   const beside = !draft && row.active ? besideOf(book.active, book.active.indexOf(row), page) : undefined;
   const editing = draft && (
@@ -301,7 +302,7 @@ function PracticeDetail({ row, book }: { row: Practice; book: PracticeBook }) {
     />
   );
   const act = draft ? (
-    <RewriteButtons valid={!!draft.words.trim()} busy={busy} cancel={() => setDraft(undefined)} send={send} />
+    <RewriteButtons valid={!!draft.words.trim()} busy={busy} cancel={discard} send={send} />
   ) : row.active ? (
     <IconButton
       act="rewrite"
@@ -309,7 +310,7 @@ function PracticeDetail({ row, book }: { row: Practice; book: PracticeBook }) {
       word={say('practiceRewrite')}
       short={say('practiceRewrite')}
       off={busy}
-      onPress={() => begin(retry || title)}
+      onPress={() => begin(book.draftOf(row.id) || retry || title)}
     />
   ) : (
     <Restore row={row} />

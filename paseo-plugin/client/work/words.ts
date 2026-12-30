@@ -6,7 +6,7 @@ const chinese = {
   projectWide: '整個專案共用',
   practiceNew: '新的',
   practiceSeen: '看過的',
-  practiceIntro: '從你說過的話和工作紀錄整理，可能理解錯。代理開始工作時才會讀到變更。',
+  practiceIntro: '從你說過的話自動整理，可能理解錯。每個代理開始工作時都會讀。',
   practiceEmpty: '還沒有慣例。你跟代理說過「以後都要這樣做」的事，會自動變成一條，每個代理開始工作時都會讀。',
   practiceFrom: '你對{{name}}說的',
   practiceQuote: '你說：「{{quote}}」',
@@ -472,7 +472,7 @@ const english: Words = {
   practiceNew: 'New',
   practiceSeen: 'Seen',
   practiceIntro:
-    'Drawn from your corrections and task records. These can be wrong. Agents read changes when they start again.',
+    'Collected automatically from what you said. These can be wrong. Every agent reads them when starting work.',
   practiceEmpty:
     'No practices yet. When you tell an agent how to work from now on, it can become a practice that agents read when they start.',
   practiceFrom: 'You told {{name}}',

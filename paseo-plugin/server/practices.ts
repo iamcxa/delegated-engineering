@@ -17,6 +17,12 @@ export function practiceCommand(flow: FlowTool, root: string): Command {
   };
 }
 
+async function list(command: Command) {
+  const listed = await command(['list', '--json']);
+  if (listed.exit !== 0) throw new Error('Cannot read practices');
+  return practices.parse(JSON.parse(listed.stdout));
+}
+
 // Only a pending press needs the host. Keeping a file here would duplicate private wording after the project is gone.
 export class Practices extends Kept<Target, z.infer<typeof change>> {
   private command: Command;
@@ -27,7 +33,12 @@ export class Practices extends Kept<Target, z.infer<typeof change>> {
       const args = [said, key, '--if-rev', String(rev)];
       if (said === 'rewrite') args.push('--stdin');
       const result = await command(args, words ?? undefined);
-      return result.exit === 0 ? 'sent' : 'failed';
+      if (result.exit === 0) return 'sent';
+      if (said === 'rewrite') {
+        const row = (await list(command)).find(r => r.id === key);
+        if (row?.versions.at(-1)?.zh === words) return 'sent';
+      }
+      return 'failed';
     });
     this.command = command;
   }
@@ -65,19 +76,17 @@ export class Practices extends Kept<Target, z.infer<typeof change>> {
     // leftBy subtracts the time spent waiting for the command from this clock.
     const now = Date.now();
     const refused = await this.apply(request);
-    const listed = await this.command(['list', '--json']);
-    if (listed.exit !== 0) throw new Error('Cannot read practices');
-    const rows = practices.parse(JSON.parse(listed.stdout));
+    const { given: changes } = await this.read();
+    const rows = await list(this.command);
     if (request.action === 'open' && !this.translating) {
       const todo = rows.filter(r => {
         const v = r.versions.at(-1);
-        return v?.en && !v.zh && !v.translation;
+        return v?.en && !v.zh && v.translation !== 'failed';
       });
       this.translating = this.backfill(todo).finally(() => {
         this.translating = undefined;
       });
     }
-    const { given: changes } = await this.read();
     return { rows, changes, now, refused };
   }
 

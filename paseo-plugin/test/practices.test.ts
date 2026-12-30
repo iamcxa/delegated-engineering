@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -65,6 +65,8 @@ test('real practice RPC and command share a temporary project, reject a stale pr
   const rpc = endpoint(roots);
   const call = (request: PracticeRequest, workspaceId = 'ws0') => rpc(projectPractices, { workspaceId, request });
   assert.equal((await call(read, 'ws1')).rows.length, 0);
+  await call({ action: 'open' }, 'ws1');
+  assert.equal((await readdir(join(roots[1], '.git'))).includes('de-practice'), false);
   await assert.rejects(call(read, 'missing'));
   const { rows } = await call(read);
   assert.deepEqual(
@@ -93,22 +95,93 @@ test('only opening the page asks for missing Chinese and the old English remains
   const old = { ...one, source: null, seen: true, active: true, removedAt: null, versions: [version] };
   const pending = { ...old, id: 'P2', versions: [version, { at: null, zh: '每盤記下時間。', en: null }] };
   const failed = { ...old, id: 'P3', versions: [{ ...version, translation: 'failed' }] };
+  const interrupted = { ...old, id: 'P4', versions: [{ ...version, translation: 'pending' }] };
   const calls: string[][] = [];
   const book = new Practices(async args => {
     if (args[0] !== 'list') calls.push(args);
-    return { exit: 0, stdout: JSON.stringify([old, pending, failed]) };
+    return { exit: 0, stdout: JSON.stringify([old, pending, failed, interrupted]) };
   });
   const { rows } = await book.handle(read);
   assert.deepEqual(calls, []);
-  assert.deepEqual(rows.map(titleOfPractice), [version.en, pending.versions[1].zh, version.en]);
+  assert.deepEqual(rows.map(titleOfPractice), [version.en, pending.versions[1].zh, version.en, version.en]);
   assert.equal(agentText(rows[1]), version.en);
   await book.handle({ action: 'open' });
-  assert.deepEqual(calls, [['translate', 'P1', '--missing']]);
+  await tick();
+  assert.deepEqual(calls, [
+    ['translate', 'P1', '--missing'],
+    ['translate', 'P4', '--missing'],
+  ]);
   await book.handle({ action: 'seen', ids: ['P1', 'P2'] });
   assert.deepEqual(calls.at(-1), ['seen', 'P1', 'P2']);
 });
 
-test('leaving the list marks its displayed new IDs and an edit keeps the revision the person began with', async () => {
+test('a poll spanning delivery cannot pair the old list with a sent removal', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  let deliver = false;
+  const row = {
+    ...one,
+    source: null,
+    seen: true,
+    active: true,
+    removedAt: null,
+    versions: [{ at: null, zh: null, en: 'Label trays.' }],
+  };
+  const book = new Practices(async args => {
+    if (args[0] === 'remove') row.active = false;
+    const stdout = JSON.stringify([row]);
+    if (args[0] === 'list' && deliver) {
+      deliver = false;
+      t.mock.timers.tick(holdFor);
+      await tick();
+    }
+    return { exit: 0, stdout };
+  });
+  await book.handle({ ...one, action: 'remove', press: 'first' });
+  deliver = true;
+  const during = await book.handle(read);
+  assert.equal(during.rows[0].active, true);
+  assert.equal(during.changes[0].state, 'held');
+  const after = await book.handle(read);
+  assert.equal(after.changes[0].state, 'sent');
+  assert.equal(after.rows[0].active, false);
+});
+
+test('a saved rewrite survives translation failure and retry while a stale change fails', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const words = '每盤都標時間。';
+  const version = { at: null, en: 'Label trays.', zh: null };
+  const row = {
+    ...one,
+    source: null,
+    seen: true,
+    active: true,
+    removedAt: null,
+    versions: [version] as practice.Practice['versions'],
+  };
+  const book = new Practices(async args => {
+    if (args[0] === 'list') return { exit: 0, stdout: JSON.stringify([row]) };
+    if (row.rev === 1) {
+      row.versions.push({ at: null, zh: words, en: null, translation: 'failed' });
+      row.rev++;
+    }
+    return { exit: 1, stdout: '' };
+  });
+  const state = async () => (await book.handle(read)).changes[0].state;
+  const send = async (press: string, text: string) => {
+    await book.handle({ ...one, action: 'rewrite', words: text, press });
+    t.mock.timers.tick(holdFor);
+    await tick();
+    return state();
+  };
+  assert.equal(await send('first', words), 'sent');
+  row.versions[1] = { at: null, zh: words, en: 'Label each tray with the time.' };
+  assert.equal(await state(), 'sent');
+  assert.equal(await send('second', '每盤都要編號。'), 'failed');
+});
+
+async function practiceScreen() {
+  let refuse = false;
+  const changes: { key: string; press: string; state: string; said: string; words: string }[] = [];
   const row = {
     ...one,
     active: true,
@@ -119,26 +192,32 @@ test('leaving the list marks its displayed new IDs and an edit keeps the revisio
   };
   const readRows = [row, { ...row, id: 'P2', active: false }, { ...row, id: 'P3', seen: true }];
   const actions: PracticeRequest[] = [];
-  const books = (await compiled('practice-book.ts', {
+  const { usePracticeBook: createBook } = (await compiled('practice-book.ts', {
+    react: { useRef: (current: unknown) => ({ current }) },
     '@tanstack/react-query': {
-      useQuery: () => ({ data: { rows: readRows, changes: [] } }),
+      useQuery: () => ({ data: { rows: readRows, changes } }),
       useQueryClient: () => ({ setQueryData: () => {} }),
     },
     '@getpaseo/plugin/client': {
       useRpc:
         () =>
-        ({ request }: { request: PracticeRequest }) =>
-          actions.push(request),
+        ({ request }: { request: PracticeRequest }) => {
+          actions.push(request);
+          if (request.action === 'cancel') changes.length = 0;
+          return { refused: false };
+        },
     },
     './answering.tsx': {
+      leftBy: () => 4,
       timed: async (call: () => unknown) => call(),
       usePresses: () => ({
         goingOf: () => undefined,
-        press: (_key: string, _act: unknown, way: { send: (id: string) => void }) => way.send('press'),
+        press: (_key: string, _act: unknown, way: { send: (id: string) => void; back: (saved: boolean) => void }) =>
+          refuse ? way.back(false) : way.send('press'),
       }),
     },
   })) as typeof import('../client/work/practice-book.ts');
-  const book = books.usePracticeBook('host', 'ws', true);
+  const book = createBook('host', 'ws', true);
   let leave: () => void = () => {};
   let draft: unknown;
   const screen = { practices: book, say: (key: string) => key, work: { at: '' } };
@@ -162,15 +241,63 @@ test('leaving the list marks its displayed new IDs and an edit keeps the revisio
     '../../shared/practices.ts': practice,
   })) as typeof import('../client/work/practices.tsx');
   page.PracticesPage({ book });
+  const detail = () => {
+    const element = page.PracticeView({ id: 'P1' });
+    return element?.type(element.props).props;
+  };
+  return {
+    page,
+    detail,
+    book,
+    actions,
+    row,
+    changes,
+    leave,
+    refuse: () => {
+      refuse = true;
+    },
+  };
+}
+
+test('discarding a reopened rewrite clears the taken-back words', async () => {
+  const { page, row, changes, detail } = await practiceScreen();
+  const words = '標明順序。';
+  changes.push({ key: row.id, press: 'press', state: 'held', said: 'rewrite', words });
+  const count = detail().children[1].props.children;
+  page.PracticeCount(count.props)!.props.back.press();
+  await tick();
+  assert.equal(detail().above.props.box.value, words);
+  detail().foot.act.props.cancel();
+  detail().foot.act.props.onPress();
+  assert.equal(detail().above.props.box.value, row.versions[0].zh);
+});
+
+test('rewrite recovers words taken back on a row or refused by the host', async t => {
+  for (const mode of ['cancel', 'refused'])
+    await t.test(mode, async () => {
+      const { page, row, changes, detail, refuse } = await practiceScreen();
+      const words = '每條都標示。';
+      if (mode === 'refused') refuse();
+      detail().foot.act.props.onPress();
+      detail().above.props.box.onChange(words);
+      detail().above.props.send();
+      if (mode === 'cancel') {
+        changes.push({ key: row.id, press: 'press', state: 'held', said: 'rewrite', words });
+        page.PracticeCount({ row })!.props.back.press();
+        await tick();
+      }
+      detail().foot.act.props.onPress();
+      assert.equal(detail().above.props.box.value, words);
+    });
+});
+
+test('leaving the list marks its displayed new IDs and an edit keeps the revision the person began with', async () => {
+  const { detail, actions, row, book, leave } = await practiceScreen();
   assert.deepEqual(actions, [{ action: 'open' }]);
   assert.deepEqual(
     book.active.map(r => r.id),
     ['P1', 'P3'],
   );
-  const detail = () => {
-    const element = page.PracticeView({ id: 'P1' });
-    return element?.type(element.props).props;
-  };
   detail().foot.act.props.onPress();
   assert.equal(detail().above.props.box.value, row.versions[0].zh);
   detail().above.props.box.onChange('每盤都要標時間。');

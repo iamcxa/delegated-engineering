@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import { projectPractices, type Practice, type PracticeRequest, type PracticeResult } from '../../shared/practices.ts';
@@ -9,6 +10,8 @@ export function usePracticeBook(hostId: string, workspaceId: string, enabled: bo
   const rpc = useRpc(projectPractices);
   const client = useQueryClient();
   const queryKey = ['work-practices', hostId, workspaceId];
+  const drafts = useRef(new Map<string, string>()).current;
+  const draftKey = (id: string) => JSON.stringify([...queryKey, id]);
   const call = (request: PracticeRequest) => timed(() => rpc({ workspaceId, request }));
   const query = useQuery({
     queryKey,
@@ -51,7 +54,19 @@ export function usePracticeBook(hostId: string, workspaceId: string, enabled: bo
     lost: (id: string) => lostOf(id) || of(id)?.state === 'failed',
     busy: (id: string) => !!goingOf(id) || !!held(id) || of(id)?.state === 'sending',
     left: (due: number) => leftBy(due, data?.now, data?.since),
-    cancel: (press: string) => update({ action: 'cancel', press }),
+    draftOf: (id: string) => drafts.get(draftKey(id)),
+    discard: (id: string) => drafts.delete(draftKey(id)),
+    cancel: (id: string, press: string, words?: string | null, reopen?: (words: string) => void) =>
+      void call({ action: 'cancel', press }).then(
+        result => {
+          if (!result.refused && words) {
+            drafts.set(draftKey(id), words);
+            reopen?.(words);
+          }
+          take(result);
+        },
+        () => query.refetch(),
+      ),
     visit: () => update({ action: 'open' }),
     leave: () => {
       if (fresh.length) update({ action: 'seen', ids: fresh.map(row => row.id) });
@@ -64,7 +79,9 @@ export function usePracticeBook(hostId: string, workspaceId: string, enabled: bo
           send: press => call({ action, id, rev, words, press }),
           look: press => call({ action: 'look', press }),
           take,
-          back: () => {},
+          back: () => {
+            if (words) drafts.set(draftKey(id), words);
+          },
         },
       ),
   };
