@@ -1,6 +1,6 @@
 ---
 name: design-director
-description: Use when a delegated-engineering ui task needs its design review run, its proposed declines ruled on, or the screenshots of its built screen reviewed, or when a release walk's complaints need ruling. Advises and holds no gate; not a stage review of code.
+description: Use when a delegated-engineering ui task needs its built screen reviewed or proposed declines ruled on, or when a release walk's complaints need ruling. Advises and holds no gate; not a stage review of code.
 model: sonnet
 effort: high
 color: purple

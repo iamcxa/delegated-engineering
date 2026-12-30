@@ -8,13 +8,11 @@ Protocol: @${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md (Claude Code loads it when this ski
 
 Invocation: `delegated-engineering:design-align`
 
-Follow this skill before putting a design in front of him, called from the plan skill's `Cut` step, a development task at `scope`, or his direct request. Write six answers on the card before a picture reaches him and end with one line naming the design he said yes to.
-
-The calling card is the plan or development card; for a direct request, `design-align/<slug>.md` inside the worktree, which you create. Parts 1 to 3 need no reply from him except where they ask; each ladder step starts only on his yes to the one before, never on a reply that merely raises no objection. Step back on a wrong turn.
+At plan `Cut` or development `scope`, use the calling card. For a direct request create `design-align/<slug>.md` in the worktree. Parts 1–3 need replies only where stated. Advance only on an explicit yes. Step back on a wrong turn.
 
 ## The six answers
 
-The calling card holds six answers under `Design alignment:`, one for each of parts 1 to 6; `Design:` is not one. Write each on reaching its part, also when you stop there; all written are on the card before any picture.
+Under `Design alignment:` record each answer as you reach its part, even if stopping there. Complete all six before showing him a picture. `Design:` is separate.
 
 1. Does the work change something he sees, and is there a design he said yes to?
 2. In one sentence, what can its user do after this that they cannot do now? And the real case that shows it: who, what they did, what happened, and what they do today without it.
@@ -27,7 +25,7 @@ A part with nothing to read or open says so.
 
 ## 1. When to enter
 
-Text a script or command prints for him to read is something he sees; a change he cannot see or read (a refactor, an internal rename) is not. Go on only if the work changes what he sees and no design he said yes to exists; otherwise leave, with one line why. The exception: when he questions the look or motion of something already built, enter at ladder step 3 before any rebuild; a design-director ruling or a token mapping does not stand in for his yes to a clickable mock-up. Default to one component, rendered the same for every role; a difference between roles needs a named privacy reason, which he confirms. A proof of concept, as he calls it, leaves too. A way out owes none of answers 2 to 6. The component IA of step 1 is kept up at every use, also when alignment is skipped or entered at step 3.
+Text a script or command prints for him to read is something he sees; a change he cannot see or read (a refactor, an internal rename) is not. Go on only if the work changes what he sees and no design he said yes to exists; otherwise leave, with one line why. The exception: when he questions the look or motion of something already built, enter at ladder step 2 before any rebuild; a design-director ruling or a token mapping does not stand in for his yes to a clickable mock-up. Default to one component, rendered the same for every role; a difference between roles needs a named privacy reason, which he confirms. A proof of concept, as he calls it, leaves too. A way out owes none of answers 2 to 6. The component IA of step 1 is kept up at every use, also when alignment is skipped or entered at step 2.
 
 ## 2. A real case
 
@@ -49,25 +47,55 @@ Put the questions from parts 2 and 3 and step 1 together in words. For a develop
   - For a screen, read the product’s information architecture (IA) page and approved designs first and walk the running screen where it exists. For a new screen, settle the things on it in conversation, no picture, file or worker. Tell him each thing it holds and where it is made, edited, moved and shown; ask whether that is all. Settled only when he says that is all and adds nothing; a reply that adds, refuses, or does not say so is not.
   - For an existing screen, list what it does today from its code and a capture of it running. Mark each item kept, changed, removed or deferred. Ask him about each removal or deferral with the other questions before building. If a capture is impossible, say so and settle the list as for a new screen.
   - Before pictures, write the settled IA on the screen's page. Say what people come to do and how often, what they see at once, what they can ask for and what lives elsewhere. Name the one source that decides each thing shown. On the IA page, link the screens into one clickable path. Say what stays, what moves, how people know where they are and how they get back. Give one rule for when a view is large or small.
-  - The frame or shared component sets the spacing. Use one theme value per kind of gap (edge to content, between groups, between items, label to value). Measure each on the running screen before drawing. At step 3 apply the [review brief's first-glance rules](../design-director/review-brief.md) for hierarchy, section gaps and proximity. If the frame's spacing falls short of the ratio, separate sections with a divider or filled container.
-- Ladder step 2: the story. One worker takes three commands in order, each saying the next, and starts nothing in between; the only sessions it starts are the readers the last one names. Before the first picture file is written, write `<card>/design/story.md` as `${CLAUDE_PLUGIN_ROOT}/bin/de design story` says, and run `${CLAUDE_PLUGIN_ROOT}/bin/de design story <file>` until it prints `ok`. Then draw `<card>/design/index.html` as `${CLAUDE_PLUGIN_ROOT}/bin/de design draw` says. Then run `${CLAUDE_PLUGIN_ROOT}/bin/de design look <card>/design/index.html <his window width>` and do what it says. `<card>` is the calling card's own folder beside the card; for a direct request it is `design-align/<slug>`. The first picture is that story as a clickable page in the product's real look: one person finishing one real task in three to five steps, which shows the reason he gave for the screen being met. It is one artboard, drawn at his actual window width. His yes to it is a yes to the direction, not to the whole mock-up.
-- Ladder step 3: the rest of the mock-up: options, states, widths, light and dark. The icon rule that `${CLAUDE_PLUGIN_ROOT}/bin/de design draw` prints holds here too, and two readers in clean sessions, started as for `de design look`, are asked about icons as it says.
-- At step 3, save `First look: <first>; <second>; quiet: <what>` on the calling card, naming groups, before the first mock-up file is written. Make the whole picture read in that order at each width and keep quiet groups from taking either place. Draw the mock-up at his actual window width and at the narrow width. For a screen inside a host, draw inside a capture of the host's real frame. When answer 4's decision has more than one reasonable look, draw two or three options in the mock-up step (step 3), each its own artboard in that one design, and name one as recommended with one line why. Every mock-up of a screen whose content differs by viewer has a toggle for each identity it serves (for example guest, signed-in reader, owner) and for each open and closed state of its menus, and shows the phone and desktop widths, light and dark, where the product has them. Options share one tokens and fonts stylesheet and differ in tokens only when the tokens are the decision.
-- Ladder step 4: the build. Not started here: his yes to the last step needed settles the design; the build follows the task list and development workflow.
+- Ladder step 2: the drawing.
 
-Steps 2 and 3 are drawn on the Paseo Design canvas where present, and his comments come from it; before step 2, read the [design-canvas extension](../../extensions/design-canvas/EXTENSION.md) and do what it says; the canvas may hold several versions. Where absent, the story page is one self-contained HTML file he opens, and the mock-up is one such file with each option as its own section. The final design goes on the canvas where present.
+Before drawing, follow the [design-canvas extension](../../extensions/design-canvas/EXTENSION.md). Where present, use the Paseo Design canvas for versions, comments and the final design. Otherwise give him one self-contained HTML file per drawing.
 
-Rounds he has not approved stay out of git. Commit only the version he said yes to, with at most one picture per state that has to be seen.
+Commit only the version he approved, with at most one picture per required state.
 
-## 5. Read before him
+## 5. Brief, skill, drawing, look
 
-Include the card's `First look:` line and, where `<card>/design/story.md` exists, the lines of that file, verbatim inside `UI proposal:` for pass 1a. Name the ladder step there: story page or mock-up.
+**Choose before drawing, critique or wording.** Read the project's `docs/reference/design-skills.md` first if present, then [skills.md](skills.md). Skip rows whose Host excludes this host. If this session does not list a named skill, tell him and wait. For a named skill missing from both tables, read its first page and scripts and add the row to the project, creating the table with the same columns if needed. Drawing skills list `new page` or `change of a screen` under Kinds.
 
-After the story page or a mock-up is drawn, before he sees it, dispatch `delegated-engineering:design-director` for pass 1a with the UI proposal, picture paths and context, and the product ADR folder (default `docs/adr`, or `none`). If dispatch is unavailable, hold. Save its unedited report beside the card as `design/ideation-<N>.yaml`; record `Design review:` and one `Design finding <n>:` disposition per finding on the card: `fixed:`, a criterion, `declined:` (MINOR only), or `Needs decision:`. Fix a MAJOR finding and review the redraw, at most twice. For a limitation, draw the missing state or size or record it in the design and a criterion; name the running screen if only it settles it. A MAJOR still open after the second redraw becomes a criterion on the card, copied into the scope of each task that builds the design, met by build and checked by verify; ask him nothing about it separately and dispatch no third review.
+1. Take the skill he names. If it has no row for this host, tell him and wait.
+2. If he names none, the first officer reads the current stage's `skills:` on the project's workflow page. A worker reads them in the assignment. For drawings take the first drawing skill whose `if:` holds or is absent.
+3. If neither names one, take the first matching row in table order whose skill this session lists. Match inputs, kind (new page, change of a screen, critique, motion, words) and place (own page or embedded panel, require both if unknown). Without a match draw from the brief alone or do other work without a skill.
+4. If Runs lists downloads, commits, sends or hooks without his recorded permission, naming the skill alone grants none. If he named it, ask and wait. Record his yes and its limits under Runs in the project row, copying a package row into the project if needed. If he did not name it, skip it immediately without asking, take the next fit and mention the skip in the line below.
+5. One skill per page unless he names more. His words outrank the brief, which outranks the skill. Say in his language: `Using <skill or brief alone> for <kind>: <why>. Name another to swap it.`
 
-For any proposed MINOR decline, dispatch pass 1b with the last report, the reasons verbatim, cited pictures, host component declarations, and ADR folder; a host component reason names its declaring file. Save that report unedited as `design/declines-<N>.yaml` beside the card; record `Decline check:` there. `upheld` keeps the decline; `overruled` becomes fixed, a criterion, or a decision; `decision` becomes `Needs decision:`. For an unsettled host-look decision, name the ADR title, reusing a draft title for the same question. The director advises, neither operating the preview nor holding a gate.
+**Brief.** At most 250 words, on the card, after he said yes to what the screen holds:
+- first picture of a screen (ADR 0025): one person finishing one real task in three to five clickable steps, including existing functions and earlier requests;
+- outcome or bet, audience, timing and duration;
+- `Situation:` when he looks and what happened last time;
+- essentials in order of need, possible actions, what each press does, whether it can be undone and whether he can answer in his own words;
+- for each wait, who asks, what stops and the label. Distinguish waiting for him from being stuck;
+- states, viewers, open menus, themes and widths by round, real host frame, product parts, rulings in force and exact permissions from the project row;
+- facts in one data file;
+- `Not settled:` our proposals, marked as ours.
 
-Then show it to any further reader the Captain has named, who looks at the picture, not the code; this skill names none beyond the readers of `de design look`.
+**Draw.** Give the drawer the skill if any, brief, data and frame. Start any reading sessions yourself. Send only the applicable opening and shared instructions.
+
+> This round: the first picture. He agreed to what the screen holds. He has yet to approve any drawing. Draw only one person finishing one real task in three to five clickable steps. Leave all other states and widths for later.
+
+After Look, show him the first picture. His yes settles direction only. Wait for it before sending:
+
+> This round: the rest, he said yes to the first. Draw every state, theme and width named in the brief.
+
+When he questions the look or motion of a built screen, send only this round, for one yes:
+
+> This round: a built screen whose look or motion he questions. What it holds and does stays. Draw every state, theme and width named in the brief.
+
+Shared instructions:
+
+> Return a pressable `index.html` for this round and `choices.md` (ten lines maximum). The brief wins. Record unresolved choices in `choices.md`. Show an action as an icon with its word beside it. An icon stands alone only for close, find and zoom, or in a list or row where its word stands once in view, with its name on hover and focus. Start nobody, interview nobody and offer no directions. Write no product or design document except files the chosen skill's commands require. Download, commit, send or add hooks only as expressly approved in the brief.
+
+**Look each round.** Capture each state, theme and width due this round. Give the pictures and relevant brief requirements to one reader who did not draw. Ask four questions (what needs you, what do you press, what moves, what is wrong). Any reader he named looks too. Hold if a required reader is unavailable.
+
+Ask the reader to flag a repeated fact, one state drawn two ways, an irreversible one-press action, a state or theme due this round but missing from the pictures, phone touch targets too small and a broken ruling in force.
+
+Get at most five faults. Return wrong facts and blockers before he sees it. Add missing rules to the brief. Send other faults to the drawer. At most two review rounds, then he looks. A fault still open becomes a criterion on the card, for build to meet and verify to check.
+
+**His yes.** He may swap skills and reuse the brief. Record `Drawn with <skill>; rounds <n>; he sent back: <words>`.
 
 ## 6. He can open it
 
