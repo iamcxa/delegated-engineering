@@ -434,3 +434,36 @@ test('the talk can read what was sent after the board changes, only for its own 
   assert.deepEqual(reopened.context(project, first.press), { press: first.press, along: first.along });
   assert.equal(reopened.context('/another', first.press), null);
 });
+
+test('a new holder can receive the preset during the same stop', async t => {
+  const { work, ticket, store, aim, later, sent } = fixture(t);
+  const next = 'helper';
+  work.boards.agents[next] = { ...work.boards.agents[agent] };
+  for (const holder of [agent, next]) {
+    ticket.by = holder;
+    const to = { ...aim, agent: holder };
+    const preview = await store.preview(work, project, to, de);
+    t.after(() => rmSync(dropFor(preview.press), { recursive: true, force: true }));
+    const result = await store.ask(work, project, { ...to, ...preview, preset: true, said: 'Hot?' }, de);
+    assert.equal(result.rows.at(-1)?.agent, holder);
+    await later();
+  }
+  assert.equal(sent.length, 2);
+});
+
+test('a typed hold refuses the preset for just the remaining hold', async t => {
+  const { work, store, aim, send, later, sent } = fixture(t);
+  const typed = await send('How many?');
+  const ask = async () => {
+    const preview = await store.preview(work, project, aim, de);
+    t.after(() => rmSync(dropFor(preview.press), { recursive: true, force: true }));
+    return store.ask(work, project, { ...aim, ...preview, preset: true, said: 'Hot?' }, de);
+  };
+  const refused = await ask();
+  assert.equal(refused.rows[0].press, typed.press);
+  assert.equal(refused.refused, true);
+  await later();
+  assert.equal((await ask()).refused, false);
+  await later();
+  assert.equal(sent.length, 2);
+});

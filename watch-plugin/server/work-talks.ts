@@ -210,7 +210,12 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
   private alreadyAsked(key: string, step: Step) {
     const since = Date.parse(step.state_since ?? step.updated);
     return this.file.given.some(
-      r => r.key === key && r.choice === step.state && !missed(r) && Date.parse(r.at) >= since,
+      r =>
+        r.key === key &&
+        r.target.agent === step.by &&
+        r.choice === step.state &&
+        !missed(r) &&
+        Date.parse(r.at) >= since,
     );
   }
   async ask(work: Work, project: string, input: z.infer<typeof askWork.input>, de: string) {

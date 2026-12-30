@@ -1226,6 +1226,8 @@ test('a preset leaves a draft visible during preparation and hold and owns its f
   const page = await workPage();
   const draft = 'A different question';
   page.draft.value = draft;
+  page.ticket.state = 'stuck';
+  page.ticket.state_since = at(1);
   page.row.preset = 'stuck';
   page.row.state = 'held';
   assert.ok(page.box().includes(draft));
@@ -1283,4 +1285,19 @@ test('the piece ask hint uses the full bare title or registered name in both lan
     assert.ok(partsOf(renderBox(page.ticket).above).includes(say('askPiece', { name: 'Baker' })));
     page.work.boards.agents[agent].name = title;
   }
+});
+
+test('a failed preset stops showing on the page and progress row when the stop or holder changes', async () => {
+  const { ticket, row, ask } = await workPage();
+  ticket.state = 'silent';
+  ticket.state_since = at(1);
+  row.preset = 'silent';
+  row.state = 'failed';
+  assert.ok(ask(row.said).failed);
+  ticket.state_since = at(3);
+  assert.ok(!ask(row.said).failed);
+  assert.ok(!ask().failed);
+  ticket.state_since = at(1);
+  ticket.by = 'other';
+  assert.ok(!ask(row.said).failed);
 });

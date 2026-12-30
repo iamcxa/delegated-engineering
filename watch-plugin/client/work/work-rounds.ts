@@ -20,7 +20,17 @@ import { leftBy, usePresses, useTyped } from './answering.tsx';
 import { useAway } from './parts.tsx';
 
 // Refusal of a preset belongs to its button, independently of anything he typed in this box.
-const pressKey = (key: string, preset?: boolean | string) => (preset ? `preset ${key}` : key);
+const pressKey = (key: string, stop?: string) => (stop ? JSON.stringify([key, stop]) : key);
+
+// A typed hold can block a preset in a stale pane. Its refusal expires with that hold.
+function standing({ rows }: Rounds, key: string) {
+  const parts = JSON.parse(key);
+  const preset = parts.length === 2;
+  const location = preset ? parts[0] : key;
+  return rows
+    .filter(r => locationKey(r.where) === location && (preset ? !!r.preset || r.state === 'held' : !r.preset))
+    .at(-1)?.press;
+}
 
 export function useWorkRounds(hostId: string, workspaceId: string) {
   const client = useQueryClient();
@@ -52,10 +62,7 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
     client.setQueryData<Rounds>(queryKey, data => data && { ...data, drafts: { ...data.drafts, [key]: text } });
   }, query.data?.drafts);
   useAway(flush);
-  const { goingOf, lostOf, press } = usePresses<{ said: string; preset: boolean }, Rounds>(
-    query.data,
-    ({ rows }, key) => rows.filter(r => pressKey(locationKey(r.where), r.preset) === key).at(-1)?.press,
-  );
+  const { goingOf, lostOf, press } = usePresses<{ said: string; preset: boolean }, Rounds>(query.data, standing);
   const mark = useCallback(
     (press: string) => {
       void seen({ workspaceId, press }).then(
@@ -81,18 +88,18 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
     ready: !!query.data,
     rows: query.data?.rows ?? [],
     boxOf,
-    goingOf: (key: string) => goingOf(key) ?? goingOf(pressKey(key, true)),
-    lostOf: (key: string, preset = false) => lostOf(pressKey(key, preset)),
+    goingOf: (key: string, stop?: string) => goingOf(key) ?? goingOf(pressKey(key, stop)),
+    lostOf: (key: string, stop?: string) => lostOf(pressKey(key, stop)),
     mark,
     fresh: (r: Round) => !!r.reply && !r.seen,
     unsaved: (key: string) => !!typed[key]?.failed,
     left: (r: Round) => leftBy(r.due, query.data?.now, query.dataUpdatedAt),
-    send: (aim: Aim, preview: Preview | undefined, said: string) => {
+    send: (aim: Aim, preview: Preview | undefined, said: string, stop?: string) => {
       const key = locationKey(aim.where);
       const preset = !preview;
       if (!preset) forget(key);
       press(
-        pressKey(key, preset),
+        pressKey(key, stop),
         { said, preset },
         {
           send: async () => {

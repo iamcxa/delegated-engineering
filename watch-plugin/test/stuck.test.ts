@@ -754,3 +754,61 @@ test('both preset buttons stay visible but disabled while preparing on the row a
     assert.deepEqual(f.sent, []);
   }
 });
+
+for (const state of ['silent', 'stuck'] as const) {
+  test(`a held ${state} preset stays in its row and under Now when a step resumes`, async () => {
+    const purpose = purposeOf('Bake', [stepOf('working', { id: 'T9', state_since: at(4) })]);
+    const f = await rowFixture(workOf({ purposes: [purpose], starts: { Bake: at(0) } }), []);
+    f.rounds.push({
+      agent,
+      where: { board: 'Bake', piece: 'Bake', run: at(0), step: 'T9' },
+      preset: state,
+      state: 'held',
+      said: 'Ready?',
+      at: at(3),
+      press: 'one',
+      due: 5000,
+      talk: 'bread',
+      number: 1,
+    });
+    const row = state === 'silent' ? f.progress() : f.cardRows()[0];
+    assert.ok(row?.counts);
+    row.back?.press();
+    const held = (await f.page()).shown.filter(r => r.counts);
+    assert.equal(held.length, 1);
+    held[0].back?.press();
+    assert.deepEqual(f.undone, ['one', 'one']);
+    f.rounds.length = 0;
+    assert.ok(!(await f.page()).shown.some(r => r.counts || r.act));
+  });
+}
+for (const say of [zh, en]) {
+  test(`a typed question still held explains a refused preset in ${say === zh ? 'Chinese' : 'English'} until it goes`, async () => {
+    const f = await rowFixture(
+      workOf({ tickets: [loneOf('T8', 'stuck', { state_since: at(1) })], starts: { shared: at(0) } }),
+      [],
+      say,
+    );
+    const held: Round = {
+      agent,
+      where: { board: 'shared', piece: 'shared#T8', run: at(0), step: null },
+      state: 'held',
+      said: 'Ready?',
+      at: at(3),
+      press: 'one',
+      due: 5000,
+      talk: 'bread',
+      number: 1,
+    };
+    f.rounds.push(held);
+    const line =
+      say === zh
+        ? '你寫的問題還能收回，等它送出後再問'
+        : 'Your typed question can still be taken back. Ask again after it goes out.';
+    assert.ok(JSON.stringify(f.cardRows()[0].bits).includes(line));
+    assert.ok((await f.page()).shown.some(r => r.text === line));
+    held.state = 'sent';
+    assert.ok(!JSON.stringify(f.cardRows()[0].bits).includes(line));
+    assert.ok(!(await f.page()).shown.some(r => r.text === line));
+  });
+}

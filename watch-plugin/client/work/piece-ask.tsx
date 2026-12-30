@@ -1,6 +1,6 @@
 import { View } from 'react-native';
 import type { Step } from '../../shared/work.ts';
-import { missed, onWork, roundsHere, type Round, type Location } from '../../shared/work-talks.ts';
+import { missed, sameStop, onWork, roundsHere, type Round, type Location } from '../../shared/work-talks.ts';
 import { IconButton } from './acts.tsx';
 import { Counting, NumberedLine } from './counting.tsx';
 import { useFollowing } from './following.tsx';
@@ -21,17 +21,9 @@ function sentence(say: Say, quiet: boolean, piece: Piece) {
 // A follow-up in the same talk has its own answer. Find the original question in either language,
 // for this stop, signer and run only. The board alone decides whether the work is still stuck.
 function sentFor(rows: Round[], where: Location, step: Step) {
-  const since = Date.parse(step.state_since ?? step.updated);
   return roundsHere(rows, where)
     .reverse()
-    .find(
-      r =>
-        r.where.step === where.step &&
-        r.agent === step.by &&
-        Date.parse(r.at) >= since &&
-        r.preset === step.state &&
-        !missed(r),
-    );
+    .find(r => r.where.step === where.step && sameStop(r, step) && !missed(r));
 }
 
 function sentStatus(sent: Round, now: string, say: Say): Bit {
@@ -40,11 +32,54 @@ function sentStatus(sent: Round, now: string, say: Say): Bit {
   return sent.state === 'sent' ? say('askedIt', { time: dayTime(sent.at, now, say) }) : say('onItsWay');
 }
 
+// The hold belongs to the press. A board refresh can change the step before the five seconds end.
+export function usePresetHold() {
+  const { open, say, work } = useScreen();
+  const { tied } = useFollowing();
+  const held = tied.rows.filter(r => r.preset && r.state === 'held');
+  return (piece: Piece, kind?: Round['preset']) => {
+    if (!held.length) return;
+    const { unit } = piece;
+    const { row } = unit;
+    const sent = roundsHere(held, onWork(work, row)).find(r => !kind || kind === r.preset);
+    if (!sent) return;
+    const page = !kind;
+    const pop = { kind: 'work', id: unit.id } as const;
+    const id = unit.kind === 'purpose' ? say('whole') : row.id;
+    const line = (soon: Bit) => {
+      const time = soon && typeof soon === 'object' ? soon.text : '';
+      const text = (
+        <Words as="note" style={{ flexShrink: 1 }}>
+          {[time, say('sendingPreset', { said: sent.said })].filter(Boolean).join('　')}
+        </Words>
+      );
+      if (page) return <View style={{ flex: 1, minWidth: 0 }}>{text}</View>;
+      return (
+        <NumberedLine id={id} title={nameOf(row)} lines={3} onPress={() => open(pop)}>
+          {sent.preset === 'stuck' && piece.state === 'stuck' && <Words as="note">{say('noWords')}</Words>}
+          {text}
+        </NumberedLine>
+      );
+    };
+    return (
+      <Counting
+        key={sent.press}
+        name={`work ${sent.press}`}
+        testID="work-piece-held"
+        alone={page}
+        counts={{ left: tied.left(sent) }}
+        back={{ word: say('takeBack'), press: () => tied.undo(sent.press) }}
+        line={line}
+      />
+    );
+  };
+}
+
 function failure(failed: boolean, preparing: boolean, say: Say): Bit {
   return failed && !preparing && { text: say('talkFailed'), tone: 'danger' };
 }
 
-export function usePieceAsk(piece: Piece, lead = false, page = false) {
+export function usePieceAsk(piece: Piece, lead = false) {
   const { open, say, work } = useScreen();
   const { tied } = useFollowing();
   const { unit, state, steps } = piece;
@@ -53,7 +88,7 @@ export function usePieceAsk(piece: Piece, lead = false, page = false) {
   const step = quiet ? steps.find(s => s.state === 'silent') : blockedStep(piece);
   const part = unit.kind === 'purpose' ? step : undefined;
   const said = sentence(say, quiet, piece);
-  const { failed, send, preparing } = useWorkAsk(row, part, said);
+  const { failed, send, preparing, last } = useWorkAsk(row, part, said);
   if (!step || (!quiet && byProgram(step))) return {};
   const pop = { kind: 'work', id: unit.id } as const;
   const look = lead ? 'lead' : 'end';
@@ -74,38 +109,8 @@ export function usePieceAsk(piece: Piece, lead = false, page = false) {
   }
   const where = onWork(work, row, part);
   const sent = sentFor(tied.rows, where, step);
-  if (sent?.state === 'held') {
-    const id = part ? say('whole') : row.id;
-    const line = (soon: Bit) => {
-      const time = soon && typeof soon === 'object' ? soon.text : '';
-      const text = (
-        <Words as="note" style={{ flexShrink: 1 }}>
-          {[time, say('sendingPreset', { said: sent.said })].filter(Boolean).join('　')}
-        </Words>
-      );
-      if (page) return <View style={{ flex: 1, minWidth: 0 }}>{text}</View>;
-      return (
-        <NumberedLine id={id} title={nameOf(row)} lines={3} onPress={() => open(pop)}>
-          {!quiet && <Words as="note">{say('noWords')}</Words>}
-          {text}
-        </NumberedLine>
-      );
-    };
-    return {
-      count: (
-        <Counting
-          key={sent.press}
-          name={`work ${sent.press}`}
-          testID="work-piece-held"
-          alone={page}
-          counts={{ left: tied.left(sent) }}
-          back={{ word: say('takeBack'), press: () => tied.undo(sent.press) }}
-          line={line}
-        />
-      ),
-    };
-  }
   if (sent) return { status: sentStatus(sent, work.at, say) };
+  if (last?.state === 'held' && !last.preset) return { status: say('typedHeld'), typedHeld: true };
   const status = failure(failed, preparing, say);
   const act = (send || preparing) && (
     <IconButton
@@ -125,8 +130,11 @@ export function usePieceAsk(piece: Piece, lead = false, page = false) {
 // A preset counts down under Now before it enters the timeline.
 export function PiecePrompt({ piece }: { piece: Piece }) {
   const { say } = useScreen();
-  const { count, act, said, failed } = usePieceAsk(piece, false, true);
-  if (count) return count;
+  const held = usePresetHold()(piece);
+  const { act, said, failed, typedHeld } = usePieceAsk(piece);
+  if (held) return held;
+  if (piece.state !== 'silent' && piece.state !== 'stuck') return null;
+  if (typedHeld) return <Words as="note">{say('typedHeld')}</Words>;
   if (!act || !said) return null;
   return (
     <View style={{ alignItems: 'flex-start', marginTop: 6, gap: 4 }}>

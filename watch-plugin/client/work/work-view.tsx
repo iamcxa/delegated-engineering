@@ -175,7 +175,7 @@ export function WorkView({
               onPress={() => openAgent(stop.id)}
             />
           ))}
-        {!away && !stops.length && (state === 'silent' || state === 'stuck') && <PiecePrompt piece={piece} />}
+        {!away && !stops.length && <PiecePrompt piece={piece} />}
         {inNeed && !away && <NeedPart inNeed={inNeed} />}
       </NowPart>
       <AskBlock questions={waits} />

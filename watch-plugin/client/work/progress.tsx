@@ -1,4 +1,4 @@
-import { usePieceAsk } from './piece-ask.tsx';
+import { usePieceAsk, usePresetHold } from './piece-ask.tsx';
 import { useWorkAsk } from './work-box.tsx';
 import { useNews } from './following.tsx';
 import { useState } from 'react';
@@ -35,6 +35,8 @@ export function PieceRow({ piece }: { piece: Piece }) {
   const { held, mayTell } = useNeeding();
   const told = held.find(row => inNeed && nameOfNeed(row) === nameOfNeed(inNeed.need));
   const going = useTaking().of(pieceThing(unit.id));
+  const countdown = usePresetHold()(piece, 'silent');
+  if (countdown) return countdown;
   if (going?.state === 'held') return <AwayCount last={going} id={id} out="away" />;
   if (told) return <NeedCount told={told} id={id} title={nameOf(unit.row)} by={inNeed?.step.by ?? null} pop={pop} />;
   if (state === 'silent') return <QuietPiece piece={piece} missed={missed} />;
@@ -58,7 +60,6 @@ function QuietPiece({ piece, missed }: { piece: Piece; missed: Bit }) {
   const stands = usePieceStands()(piece);
   const news = useNews(unit.row.board, unit.id);
   const ask = usePieceAsk(piece);
-  if (ask.count) return ask.count;
   return (
     <Row
       testID={`work-unit-${unit.id}`}

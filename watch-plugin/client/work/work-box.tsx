@@ -10,6 +10,7 @@ import {
   inTalk,
   readWorkContext,
   roundsHere,
+  sameStop,
   unsent,
   onWork,
   owner,
@@ -68,6 +69,11 @@ function Unavailable({ agent, workspace }: { agent: string | null; workspace?: s
   );
 }
 
+function stopOf(row: Lone | Purpose, step?: Step) {
+  const part = step ?? ('steps' in row ? undefined : row);
+  return part && JSON.stringify([part.state, part.by, part.state_since ?? part.updated]);
+}
+
 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 function useRecipient(row: Lone | Purpose, step?: Step, fixed?: string) {
   const { work, workspaceId, chinese } = useScreen();
@@ -85,7 +91,8 @@ function useRecipient(row: Lone | Purpose, step?: Step, fixed?: string) {
   const [split, setSplit] = useState<string>();
 
   const talk = prior && prior.talk !== split ? prior.talk : null;
-  const pending = tied.goingOf(key);
+  const stop = stopOf(row, step);
+  const pending = tied.goingOf(key, stop);
   const preparing = !!pending?.preset;
   const busy = !!pending || last?.state === 'held' || last?.state === 'sending';
   const locked = busy && !(preparing || (!pending && last?.preset));
@@ -107,6 +114,7 @@ function useRecipient(row: Lone | Purpose, step?: Step, fixed?: string) {
     box,
     locked,
     preparing,
+    stop,
     busy,
     written,
     failed,
@@ -117,16 +125,22 @@ function useRecipient(row: Lone | Purpose, step?: Step, fixed?: string) {
 
 export function useWorkAsk(row: Lone | Purpose, step?: Step, preset?: string) {
   const { tied } = useFollowing();
-  const { aim, available, busy, preparing, failed, lost, last, key } = useRecipient(row, step);
+  const { aim, available, busy, preparing, failed, lost, last, key, stop } = useRecipient(row, step);
   const lostStep =
     !step && 'steps' in row && row.steps.some(s => tied.lostOf(locationKey({ ...aim.where, step: s.id })));
   const ready = tied.ready && available && !busy;
   const send = ready
     ? (said: string) => {
-        if (preset === undefined || said === preset) tied.send(aim, undefined, said);
+        if (preset === undefined || said === preset) tied.send(aim, undefined, said, stop);
       }
     : undefined;
-  const missed = preset ? tied.lostOf(key, true) || failed.some(r => r.preset) : lost || lostStep || failed.length > 0;
+  const missed = preset
+    ? tied.lostOf(key, stop) ||
+      failed.some(r => {
+        const part = step ?? ('steps' in row ? undefined : row);
+        return part && r.where.step === aim.where.step && sameStop(r, part);
+      })
+    : lost || lostStep || failed.some(r => !r.preset);
   return { last, failed: missed, preparing, send };
 }
 

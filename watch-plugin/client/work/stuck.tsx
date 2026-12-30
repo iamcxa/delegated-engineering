@@ -9,7 +9,7 @@ import { ago, calledOf, nameOf } from './model.ts';
 import { AskMe } from './need.tsx';
 import { useNeedIn, useNeeding } from './needing.tsx';
 import { Words, useScreen } from './parts.tsx';
-import { usePieceAsk } from './piece-ask.tsx';
+import { usePieceAsk, usePresetHold } from './piece-ask.tsx';
 import { usePieces } from './pieces.ts';
 import { pieceAsPop } from './progress.tsx';
 import { AllLine, Row } from './rows.tsx';
@@ -118,7 +118,8 @@ function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
   const reason = reasonOf(step, say);
   const news = useNews(row.board, piece.unit.id);
   const ask = usePieceAsk(piece, lead);
-  if (ask.count) return ask.count;
+  const countdown = usePresetHold()(piece, 'stuck');
+  if (countdown) return countdown;
   return (
     <Row
       testID={`work-stuck-${piece.unit.id}`}
@@ -179,15 +180,21 @@ const few = 3;
 // What cannot go on, over the questions; it is there only while something is stuck.
 export function StuckCard() {
   const { say } = useScreen();
-  const blocks = useStuck();
+  const { blocks, open } = usePieces();
+  const held = usePresetHold();
+  const resumed = open
+    .filter(p => !blocks.pieces.includes(p))
+    .map(p => held(p, 'stuck'))
+    .filter(Boolean);
   const { count } = blocks;
   const went = useWent(useRound().over, blocks.agents);
-  if (!count && !went.length) return null;
+  if (!count && !went.length) return resumed.length ? <Card testID="work-halt">{resumed}</Card> : null;
   return (
     <Card testID="work-halt">
       <Words testID="work-head" bold style={{ fontSize: 18, lineHeight: 28, marginBottom: 4 }}>
         {say('stuck')} {count}
       </Words>
+      {resumed}
       <StuckRows blocks={blocks} went={went} />
     </Card>
   );

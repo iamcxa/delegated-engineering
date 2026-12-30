@@ -69,6 +69,12 @@ const round = z.object({
   reply: z.object({ answer: z.string(), at: z.string() }).optional(),
 });
 export type Round = z.infer<typeof round>;
+export function sameStop(r: Round, step: Step) {
+  return (
+    r.preset === step.state && r.agent === step.by && Date.parse(r.at) >= Date.parse(step.state_since ?? step.updated)
+  );
+}
+
 export const missed = (r: Pick<Round, 'state'>) => ['closed', 'gone', 'failed'].includes(r.state);
 
 // A held preset stays where it was pressed. A typed question, even with the same words, counts down in its talk.
