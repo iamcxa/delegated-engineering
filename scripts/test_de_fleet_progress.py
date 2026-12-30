@@ -454,6 +454,7 @@ class FleetProgress(unittest.TestCase):
         self.board(event("run.start", 90, title="paint"), ticket("T01", 80, status="done"), ticket("T02", 5, status="working"), ticket("T03", 80, status="blocked"),
                    ticket("T04", 80, status="working", waitsFor="T03"), ticket("T05", 80), event("question.ask", 70, id="Q1", question="Which red?", ticket="T05"),
                    event("run.finish", 2))
+        self.assertEqual(list(self.boards()["starts"].values()), [ago(90)])
         self.assertEqual(self.since(), {"T01": ("done", None), **{name: ("unfinished", ago(2)) for name in ("T02", "T03", "T04", "T05")}})
 
     def test_what_is_reported_blocked_is_stuck_at_once_and_the_step_behind_it_says_so(self):

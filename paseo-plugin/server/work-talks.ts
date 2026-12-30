@@ -1,4 +1,28 @@
-import { isAbsolute } from 'node:path';
+import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server';
+import { isAbsolute, join } from 'node:path';
+import { z } from 'zod';
+import { given, idIn } from '../shared/answer.ts';
+import { workspaceOf } from '../shared/need.ts';
+import {
+  askWork,
+  readWorkTalks,
+  undoWork,
+  draftWork,
+  lookWork,
+  location,
+  locationKey,
+  prepareWork,
+  missed,
+  type Aim,
+  type Round,
+  type Rounds,
+} from '../shared/work-talks.ts';
+import type { Work } from '../shared/work.ts';
+import { Kept, type Deliver } from './answers.ts';
+import { collectReply, dropFor, makeDrop, pressId } from './replies.ts';
+import { reached, tell, type Paseo } from './send-answer.ts';
+import type { TalkNumbers } from './talk-numbers.ts';
+import { recipient, enclosure } from './work-context.ts';
 
 export function workPrompt(said: string, context: string, de: string, press: string) {
   if (!isAbsolute(de) || /[\r\n]/.test(de) || !/^[a-f0-9]{32}$/.test(press)) throw new Error('Invalid reply command');
@@ -12,4 +36,146 @@ export function workPrompt(said: string, context: string, de: string, press: str
     command,
     'If the command cannot run, answer in this chat as usual.',
   ].join('\n');
+}
+
+const target = z.object({
+  key: z.string(),
+  asked: z.string(),
+  where: location,
+  project: z.string(),
+  agent: z.string(),
+  talk: z.string(),
+  tiedBy: z.literal('captain'),
+  along: z.string(),
+  drop: z.string(),
+});
+const row = given.extend({ target, press: z.string().regex(/^[a-f0-9]{32}$/) });
+type Target = z.infer<typeof target>;
+type Fresh = (project: string) => Promise<Work>;
+
+export const sendWork =
+  (paseo: Paseo, fresh: Fresh): Deliver<Target> =>
+  async (to, { said }) => {
+    const agent = await reached(paseo, to.agent, workspaceOf(to.where.board));
+    if (!agent) return 'failed';
+    if (!recipient(await fresh(to.project), to)) return 'failed';
+    makeDrop(to.drop);
+    await tell(agent, `${said}\n\n${to.along}`);
+    return 'sent';
+  };
+
+const prefix = (project: string) => `${JSON.stringify(project)} `;
+const keyOf = (project: string, where: Aim['where']) => prefix(project) + locationKey(where);
+
+export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
+  private pane: string;
+  private numbers: TalkNumbers;
+  constructor(pane: string, numbers: TalkNumbers, deliver: Deliver<Target>) {
+    super(join(pane, 'work-talks.json'), row, deliver);
+    this.pane = pane;
+    this.numbers = numbers;
+    for (const item of this.file.given) collectReply(pane, item);
+  }
+  protected lost(file: Parameters<WorkTalks['restore']>[0], entry: z.infer<typeof row>) {
+    super.lost(file, entry);
+    collectReply(this.pane, entry);
+  }
+  async rounds(project: string, refused = false): Promise<Rounds> {
+    const given = this.file.given.filter(r => r.target.project === project);
+    const numbers = this.numbers.of(given.map(r => ({ id: r.target.talk, asked: r.at })));
+    const rows = given.map((r): Round => {
+      const {
+        target: { where, agent, talk },
+        press,
+        said,
+        due,
+        state,
+        unsure,
+      } = r;
+      return {
+        where,
+        agent,
+        talk,
+        press,
+        said,
+        due,
+        state,
+        unsure,
+        number: numbers[talk] ?? null,
+        reply: collectReply(this.pane, r),
+      };
+    });
+    const { drafts, now } = await this.read();
+    const start = prefix(project);
+    const mine = Object.entries(drafts)
+      .filter(([k]) => k.startsWith(start))
+      .map(([k, v]) => [k.slice(start.length), v]);
+    return { rows, drafts: Object.fromEntries(mine), now, refused };
+  }
+  async preview(work: Work, project: string, aim: Aim, de: string, press = pressId()) {
+    const prior = aim.talk
+      ? (await this.rounds(project)).rows.filter(
+          r => r.talk === aim.talk && !missed(r) && locationKey(r.where) === locationKey(aim.where),
+        )
+      : [];
+    if (aim.talk && !prior.length) throw new Error('No such talk here');
+    const along = workPrompt('', enclosure(work, aim, prior), de, press).slice(2);
+    return { press, along };
+  }
+  async ask(work: Work, project: string, input: z.infer<typeof askWork.input>, de: string) {
+    const { agent, where, said, along, press, talk } = input;
+    const checked = await this.preview(work, project, input, de, press);
+    if (checked.along !== along) throw new Error('The preview changed');
+    const aim = {
+      key: keyOf(project, where),
+      asked: where.run,
+      project,
+      where,
+      agent,
+      along,
+      talk: talk ?? `work-${press}`,
+      drop: dropFor(press),
+      tiedBy: 'captain' as const,
+    };
+    const { refused } = await this.give(aim, { said }, () => true, { press });
+    return this.rounds(project, refused);
+  }
+  async undo(project: string, press: string) {
+    const found = this.file.given.find(r => r.press === press && r.target.project === project);
+    if (found) await this.takeBack(idIn(found.key, found));
+    return this.rounds(project);
+  }
+}
+
+type Tools = {
+  project: (context: PluginHandlerContext, id: string) => Promise<string>;
+  board: Fresh;
+  fresh: Fresh;
+  de: () => Promise<string>;
+};
+export function registerWorkTalks(server: PluginServerContext, pane: string, numbers: TalkNumbers, tools: Tools) {
+  let deliver: Deliver<Target>;
+  const store = new WorkTalks(pane, numbers, (...args) => deliver(...args));
+  server.handle(readWorkTalks, async ({ workspaceId }, ctx) => store.rounds(await tools.project(ctx, workspaceId)));
+  server.handle(draftWork, async ({ workspaceId, where, text }, ctx) => {
+    await store.draft(keyOf(await tools.project(ctx, workspaceId), where), text);
+    return true;
+  });
+  server.handle(prepareWork, async (input, ctx) => {
+    const project = await tools.project(ctx, input.workspaceId);
+    return store.preview(await tools.board(project), project, input, await tools.de());
+  });
+  server.handle(askWork, async (input, ctx) => {
+    const project = await tools.project(ctx, input.workspaceId);
+    deliver ??= sendWork(ctx.paseo, tools.fresh);
+    return store.ask(await tools.board(project), project, input, await tools.de());
+  });
+  server.handle(lookWork, async ({ workspaceId, press }, ctx) => {
+    const project = await tools.project(ctx, workspaceId);
+    return store.rounds(project, (await store.look(press)).refused);
+  });
+  server.handle(undoWork, async ({ workspaceId, press }, ctx) =>
+    store.undo(await tools.project(ctx, workspaceId), press),
+  );
+  return () => store.stop();
 }

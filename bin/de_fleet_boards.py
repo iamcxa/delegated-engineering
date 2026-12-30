@@ -577,5 +577,6 @@ def read_boards(home, folders, cards, top_of, now, agents):
     carried = carried_by(found, agents, failed)
     each(((board.where, board) for board in found), tell, failed)
     return {"purposes": purposes, "tickets": tickets, "questions": questions, "failed": failed,
+            "starts": {board.key: board.run.started for board in found},
             "runs": {board.key: board.since for board in found}, "closed": [key for board in found for key in board.closed],
             "answered": {key: answer for board in found for key, answer in board.closed.items() if answer}}

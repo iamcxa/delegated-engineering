@@ -1,0 +1,57 @@
+import type { Step, Work } from '../shared/work.ts';
+import { locate, type Aim, type Round } from '../shared/work-talks.ts';
+import { workspaceOf } from '../shared/need.ts';
+import { hasLeft } from './send-answer.ts';
+
+export function recipient(work: Work, aim: Pick<Aim, 'where' | 'agent'>) {
+  const found = locate(work, aim.where);
+  if (found?.agent !== aim.agent || hasLeft(work.boards, aim.agent, workspaceOf(aim.where.board))) return;
+  return found;
+}
+
+const stateNames: Record<Step['state'], string> = {
+  working: '進行中',
+  done: '做完',
+  stuck: '卡住',
+  waiting: '等你回答',
+  paused: '暫停',
+  announced: '等候',
+  queued: '排隊中',
+  todo: '未開始',
+  unfinished: '未完成',
+  skipped: '跳過',
+};
+function recent(steps: Step[]) {
+  return steps
+    .flatMap(s => [
+      ...s.line.map(move => ({ at: move.at, text: [s.id, move.stage, ...move.notes.map(n => n.text)].join(' ') })),
+      ...s.activity,
+      ...s.outputs.map(o => ({ at: o.at, text: o.title })),
+    ])
+    .filter(e => e.text)
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .slice(0, 3);
+}
+
+export function enclosure(work: Work, aim: Aim, prior: Round[]) {
+  const found = recipient(work, aim);
+  if (!found) throw new Error('The recipient changed');
+  const { row, step } = found;
+  const zh = aim.language === 'zh';
+  const steps = step ? [step] : 'steps' in row ? row.steps : [row];
+  const name = work.boards.people[aim.agent]?.name ?? work.boards.agents[aim.agent]?.name ?? aim.agent.slice(0, 8);
+  const label = 'steps' in row ? '' : ` ${row.id}`;
+  const current = steps.filter(s => !['done', 'skipped'].includes(s.state));
+  const now = current.length ? current : steps.slice(-1);
+  const lines = [
+    `${zh ? '工作' : 'Work'}${label} · ${row.name ?? row.title}`,
+    step && `${zh ? '步驟' : 'Step'} ${step.id} · ${step.name ?? step.title}`,
+    ...now.map(s =>
+      [s.id, zh ? stateNames[s.state] : s.state, s.stage, s.detail ?? s.note].filter(Boolean).join(' · '),
+    ),
+    `${zh ? '負責' : 'Owner'} · ${name}`,
+    ...recent(steps).map(e => `${e.at} · ${e.text}`),
+    ...prior.flatMap(r => [`${zh ? '先前問過' : 'Previously asked'} · ${r.said}`, r.reply?.answer]),
+  ];
+  return lines.filter(Boolean).join('\n');
+}

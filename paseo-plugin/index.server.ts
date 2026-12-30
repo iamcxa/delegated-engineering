@@ -27,6 +27,7 @@ import {
 } from './shared/answer.ts';
 import { WorkCommand, answerTo, forScreen } from './server/work.ts';
 import { DiscussionCommand, talksOf } from './server/discussion.ts';
+import { registerWorkTalks } from './server/work-talks.ts';
 import { TalkNumbers } from './server/talk-numbers.ts';
 import { Tellings, sendTelling, stepInNeed } from './server/needs.ts';
 import { TakenAway, aboutPiece, aboutQuestion, aboutTalk, sendAway } from './server/away.ts';
@@ -329,6 +330,25 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     if (!read.ok) throw new Error(read.why);
     return read.data;
   };
+  const stopWorkTalks = registerWorkTalks(server, join(homedir(), FIXED_STATE, '..', 'pane'), numbers, {
+    project: async (context, id) => {
+      const [project] = await rootsOf(context, id, false);
+      mustRun();
+      if (!project) throw new Error('No project for this workspace');
+      return project.root;
+    },
+    board: async root => {
+      const read = await work.boards(root);
+      if (!read.ok) throw new Error(read.why);
+      return read.data;
+    },
+    fresh: freshWork,
+    de: async () => {
+      const tool = await flow.tool();
+      if (!('de' in tool)) throw new Error(tool.why);
+      return tool.de;
+    },
+  });
   let keptTellings: Tellings | undefined;
   const tellings = ({ paseo }: PluginHandlerContext) => {
     mustRun();
@@ -508,6 +528,7 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     try {
       keptAnswers?.stop();
     } finally {
+      stopWorkTalks();
       keptFollowUps?.stop();
       keptTellings?.stop();
       keptAway?.stop();
