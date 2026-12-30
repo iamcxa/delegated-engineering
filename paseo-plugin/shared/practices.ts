@@ -37,6 +37,7 @@ const edit = z.object({
 });
 const request = z.union([
   edit,
+  z.object({ action: z.literal('translate'), id }),
   z.object({ action: z.enum(['read', 'open']) }),
   z.object({ action: z.literal('seen'), ids: z.array(id).min(1) }),
   z.object({ action: z.enum(['cancel', 'look']), press: z.string().min(1) }),

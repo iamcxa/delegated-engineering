@@ -26,6 +26,7 @@ async function list(command: Command) {
 // Only a pending press needs the host. Keeping a file here would duplicate private wording after the project is gone.
 export class Practices extends Kept<Target, z.infer<typeof change>> {
   private command: Command;
+  private retries = new Set<string>();
   private translating?: Promise<void>;
   private closed = false;
   constructor(command: Command) {
@@ -54,6 +55,15 @@ export class Practices extends Kept<Target, z.infer<typeof change>> {
       case 'read':
       case 'open':
         return false;
+      case 'translate': {
+        if (this.retries.has(request.id)) return true;
+        this.retries.add(request.id);
+        try {
+          return (await this.command(['translate', request.id])).exit !== 0;
+        } finally {
+          this.retries.delete(request.id);
+        }
+      }
       case 'seen':
         return (await this.command(['seen', ...request.ids])).exit !== 0;
       case 'look':

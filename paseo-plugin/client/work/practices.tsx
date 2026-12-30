@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { agentText, titleOfPractice, type Practice } from '../../shared/practices.ts';
+import type { Work } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
 import { useRemoval } from './away.tsx';
 import { Counting, NumberedLine } from './counting.tsx';
 import { besideOf, PopView } from './frame.tsx';
-import { calledOf, clock, dayTime } from './model.ts';
+import { calledOf, clock, dayTime, nameOf } from './model.ts';
 import { useScreen, Words, type Pop } from './parts.tsx';
 import type { PracticeBook } from './practice-book.ts';
 import { Empty, Row, Small, type Bit } from './rows.tsx';
@@ -15,6 +16,18 @@ import { Mild, Quiet } from './who.tsx';
 import { OwnBox } from './writing.tsx';
 
 const page = ({ id }: Practice): Pop => ({ kind: 'practice', id });
+function closedWork({ tickets, purposes }: Work['boards'], slug: string) {
+  const card = `dev/${slug}`;
+  const matches = [
+    ...tickets.filter(row => row.card === card || row.root === card),
+    ...purposes.flatMap(row => row.steps.filter(step => step.card === card)),
+  ];
+  if (matches.length !== 1) return;
+  const [step] = matches;
+  const name = nameOf(step).trim();
+  if (name && name !== slug && !name.includes(card) && !name.includes(`${slug}.md`)) return { id: step.id, name };
+}
+
 function useOrigin(row: Practice) {
   const { say, work } = useScreen();
   const source = row.source;
@@ -22,8 +35,11 @@ function useOrigin(row: Practice) {
   const agent = correction?.agent;
   const name = correction?.name || (agent && calledOf(work, agent, say));
   const at = correction ? correction.at : row.versions[0].at;
-  const from =
-    source?.kind === 'close' ? say('practiceClose', { slug: source.slug }) : name && say('practiceFrom', { name });
+  let from = name && say('practiceFrom', { name });
+  if (source?.kind === 'close') {
+    const task = closedWork(work.boards, source.slug);
+    from = task ? say('practiceClose', task) : say('practiceCompleted');
+  }
   return { from, agent, name, quote: correction?.quote, time: at && dayTime(at, work.at, say) };
 }
 
@@ -91,6 +107,7 @@ export function PracticeRow({ row, removed = false }: { row: Practice; removed?:
     : edited
       ? [say('practiceEdited'), latest?.at && dayTime(latest.at, work.at, say)]
       : [from, time];
+  if (!removed && !latest?.en) bits.unshift({ text: say('practicePending'), tone: 'warning' });
   if (book?.lost(row.id)) bits.push({ text: say('practiceLost'), tone: 'danger' });
   return (
     <Row
@@ -169,26 +186,33 @@ function Versions({ row }: { row: Practice }) {
   const { quote, time } = useOrigin(row);
   return (
     <>
-      <Section name={say('practiceSaid')}>
-        {quote ? (
-          <View style={{ alignSelf: 'flex-end', maxWidth: '90%', gap: 4 }}>
-            {time && (
-              <Words as="small" tone="muted" style={{ alignSelf: 'flex-end' }}>
-                {say('youAt', { time })}
-              </Words>
-            )}
-            <View
-              style={{ borderRadius: 14, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: colors.surface2 }}
-            >
-              <Words>{quote}</Words>
+      {row.source?.kind !== 'close' && (
+        <Section name={say('practiceSaid')}>
+          {quote ? (
+            <View style={{ alignSelf: 'flex-end', maxWidth: '90%', gap: 4 }}>
+              {time && (
+                <Words as="small" tone="muted" style={{ alignSelf: 'flex-end' }}>
+                  {say('youAt', { time })}
+                </Words>
+              )}
+              <View
+                style={{
+                  borderRadius: 14,
+                  paddingHorizontal: 16,
+                  paddingVertical: 10,
+                  backgroundColor: colors.surface2,
+                }}
+              >
+                <Words>{quote}</Words>
+              </View>
             </View>
-          </View>
-        ) : (
-          <Words as="note" tone="muted">
-            {say('practiceUnknown')}
-          </Words>
-        )}
-      </Section>
+          ) : (
+            <Words as="note" tone="muted">
+              {say('practiceUnknown')}
+            </Words>
+          )}
+        </Section>
+      )}
       <Section name={say('practiceEnglish')}>
         <Words tone="soft">{agentText(row)}</Words>
       </Section>
@@ -214,6 +238,7 @@ function PracticeState({ row }: { row: Practice }) {
   const { say, practices } = useScreen();
   const current = row.versions.at(-1);
   const failed = current?.translation === 'failed';
+  const retrying = practices?.retrying(row.id);
   const state = !row.active ? 'practiceRemoved' : !current?.en ? 'practicePending' : 'practiceRead';
   return (
     <View style={{ gap: 6 }}>
@@ -221,11 +246,23 @@ function PracticeState({ row }: { row: Practice }) {
         <Words bold>{say(row.active ? 'practiceActive' : 'tookAway')}</Words>
         {'  '}
         <Words tone="soft">{say(state)}</Words>
+        {state === 'practiceRead' && row.rev > 1 && <Words tone="soft"> {say('practiceRestart')}</Words>}
       </Words>
-      {failed && (
+      {failed && current.en && (
         <Words as="note" tone="warning">
-          {say('practiceTranslateFailed', { id: row.id })}
+          {say('practiceNoChinese')}
         </Words>
+      )}
+      {row.active && (failed || !current?.en || retrying) && (
+        <IconButton
+          act="retry"
+          look="row"
+          testID="practice-retry"
+          word={say('practiceRetry')}
+          short={say('practiceRetry')}
+          off={retrying || practices?.busy(row.id)}
+          onPress={() => practices?.retry(row.id)}
+        />
       )}
       {!failed && practices?.lost(row.id) && (
         <Words as="note" tone="danger">

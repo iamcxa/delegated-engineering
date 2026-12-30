@@ -255,18 +255,18 @@ export function AwayView() {
   const awaited = useAwaited();
   const heads = { piece: 'piece', question: 'lineQuestion', talk: 'talkHead' } as const;
   const here = (['piece', 'question', 'talk'] as const).filter(kind => away.some(row => row.kind === kind));
+  const lines = [
+    ...away.map(last => ({ at: Date.parse(last.at), item: <AwayRow key={nameOfThing(last)} last={last} /> })),
+    ...awaited.map(last => ({ at: Date.parse(last.at), item: <AwaitedRow key={nameOfThing(last)} last={last} /> })),
+    ...removed.map(row => ({
+      at: row.removedAt ? Date.parse(row.removedAt) : -Infinity,
+      item: <PracticeRow removed key={row.id} row={row} />,
+    })),
+  ].sort((a, b) => b.at - a.at);
   return (
-    <PopView title={`${say('awayList')} ${away.length + awaited.length + removed.length}`} bits={[]}>
-      {away.map(last => (
-        <AwayRow key={nameOfThing(last)} last={last} />
-      ))}
-      {awaited.map(last => (
-        <AwaitedRow key={nameOfThing(last)} last={last} />
-      ))}
-      {removed.map(row => (
-        <PracticeRow removed key={row.id} row={row} />
-      ))}
-      {!removed.length && !away.length && !awaited.length && <Empty text={say('awayNone')} />}
+    <PopView title={`${say('awayList')} ${lines.length}`} bits={[]}>
+      {lines.map(line => line.item)}
+      {!lines.length && <Empty text={say('awayNone')} />}
       {(here.length > 0 || removed.length > 0) && (
         <Section name={say('afterBack')}>
           {removed.length > 0 && (

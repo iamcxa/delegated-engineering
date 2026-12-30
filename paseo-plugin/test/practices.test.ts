@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
+import * as model from '../client/work/model.ts';
+import { sayIn } from '../client/work/words.ts';
+import { loneOf, purposeOf, stepOf, workOf } from './work-harness.ts';
 import * as practice from '../shared/practices.ts';
 import { compiled } from './compiled.ts';
 import { FlowTool } from '../server/flow.ts';
@@ -179,10 +182,10 @@ test('a saved rewrite survives translation failure and retry while a stale chang
   assert.equal(await send('second', '每盤都要編號。'), 'failed');
 });
 
-async function practiceScreen() {
+async function practiceScreen(chinese = true) {
   let refuse = false;
   const changes: { key: string; press: string; state: string; said: string; words: string }[] = [];
-  const row = {
+  const row: practice.Practice = {
     ...one,
     active: true,
     seen: false,
@@ -193,7 +196,7 @@ async function practiceScreen() {
   const readRows = [row, { ...row, id: 'P2', active: false }, { ...row, id: 'P3', seen: true }];
   const actions: PracticeRequest[] = [];
   const { usePracticeBook: createBook } = (await compiled('practice-book.ts', {
-    react: { useRef: (current: unknown) => ({ current }) },
+    react: { useRef: (current: unknown) => ({ current }), useReducer: () => [0, () => {}] },
     '@tanstack/react-query': {
       useQuery: () => ({ data: { rows: readRows, changes } }),
       useQueryClient: () => ({ setQueryData: () => {} }),
@@ -211,6 +214,7 @@ async function practiceScreen() {
       leftBy: () => 4,
       timed: async (call: () => unknown) => call(),
       usePresses: () => ({
+        lostOf: () => false,
         goingOf: () => undefined,
         press: (_key: string, _act: unknown, way: { send: (id: string) => void; back: (saved: boolean) => void }) =>
           refuse ? way.back(false) : way.send('press'),
@@ -220,7 +224,7 @@ async function practiceScreen() {
   const book = createBook('host', 'ws', true);
   let leave: () => void = () => {};
   let draft: unknown;
-  const screen = { practices: book, say: (key: string) => key, work: { at: '' } };
+  const screen = { practices: book, say: sayIn(chinese), work: workOf() };
   const page = (await compiled('practices.tsx', {
     'react/jsx-runtime': jsx,
     react: {
@@ -236,17 +240,26 @@ async function practiceScreen() {
       ],
     },
     './parts.tsx': { useScreen: () => screen },
+    './model.ts': model,
+    './answering.tsx': { useAnswering: () => ({}) },
     './away.tsx': { useRemoval: () => ({}) },
     './frame.tsx': { besideOf: () => undefined },
     '../../shared/practices.ts': practice,
   })) as typeof import('../client/work/practices.tsx');
-  page.PracticesPage({ book });
+  const list = page.PracticesPage({ book });
   const detail = () => {
     const element = page.PracticeView({ id: 'P1' });
     return element?.type(element.props).props;
   };
+  const state = () => {
+    const current = detail().children[1].props.children;
+    return current.type(current.props).props.children;
+  };
   return {
     page,
+    screen,
+    list,
+    state,
     detail,
     book,
     actions,
@@ -257,6 +270,123 @@ async function practiceScreen() {
       refuse = true;
     },
   };
+}
+
+test('translation retry uses the project command once while a request is in flight', async () => {
+  const calls: string[][] = [];
+  const book = new Practices(async args => {
+    if (args[0] !== 'list') calls.push(args);
+    await tick();
+    return { exit: 0, stdout: '[]' };
+  });
+  const retry = { action: 'translate', id: one.id } as const;
+  await Promise.all([book.handle(retry), book.handle(retry)]);
+  assert.deepEqual(calls, [['translate', one.id]]);
+  await book.handle(retry);
+  assert.equal(calls.length, 2);
+});
+
+for (const chinese of [true, false]) {
+  test(`failed English shows the old wording warning and one retry in ${chinese ? 'Chinese' : 'English'}`, async () => {
+    const { row, page, state, actions } = await practiceScreen(chinese);
+    row.versions.push({ at: null, zh: '標示時間。', en: null, translation: 'failed' });
+    const warning = chinese ? '英文還沒改好，代理讀到的還是舊的' : 'Agents still read the previous English';
+    const retry = () =>
+      state().find((child: React.ReactElement<{ testID: string }>) => child?.props?.testID === 'practice-retry')?.props;
+    const shown = () => JSON.stringify(page.PracticeRow({ row }).props);
+    assert.ok(shown().includes(warning));
+    assert.ok(JSON.stringify(state()).includes(warning));
+    assert.ok(!JSON.stringify(state()).includes('de practice'));
+    const button = retry();
+    assert.equal(button.short, chinese ? '再試一次' : 'Try again');
+    button.onPress();
+    button.onPress();
+    assert.equal(retry().off, true);
+    assert.deepEqual(actions.slice(1), [{ action: 'translate', id: one.id }]);
+    await tick();
+    assert.ok(!retry().off);
+    row.versions[1].translation = 'pending';
+    assert.ok(shown().includes(warning));
+    assert.ok(retry(), 'An interrupted translation remains retryable after the request ends');
+    row.versions[1] = { ...row.versions[1], en: 'Note the time.', translation: undefined };
+    assert.ok(!shown().includes(warning));
+    assert.equal(retry(), undefined);
+  });
+}
+
+for (const chinese of [true, false]) {
+  test(`closing work names its board step without quoting anyone in ${chinese ? 'Chinese' : 'English'}`, async () => {
+    const { screen, row, list, detail, page } = await practiceScreen(chinese);
+    const slug = 'kitchen-count';
+    const card = 'dev/' + slug;
+    const name = chinese ? '盤點烤盤' : 'Count the trays';
+    const fallback = chinese ? '來自一件做完的工作' : 'From a completed task';
+    const intro = chinese ? '從你說過的話和做完的工作自動整理' : 'what you said and completed work';
+    const from = () => page.PracticeRow({ row }).props.bits[0];
+    const headings = () => {
+      const versions = detail().children[2];
+      return JSON.stringify(versions.type(versions.props).props.children);
+    };
+    assert.ok(headings().includes(screen.say('practiceSaid')));
+    row.source = { kind: 'close', slug };
+    assert.equal(from(), fallback);
+    assert.ok(!headings().includes(screen.say('practiceSaid')));
+    assert.ok(headings().includes(screen.say('practiceEnglish')));
+    screen.work.boards.tickets = [loneOf('T13', 'done', { card, name, title: slug })];
+    assert.ok(from().includes('T13') && from().includes(name) && !from().includes(slug));
+    screen.work.boards.tickets = [loneOf('T13', 'done', { card, title: `docs/dev/${slug}/index.md` })];
+    assert.equal(from(), fallback);
+    screen.work.boards.tickets = [];
+    screen.work.boards.purposes = [purposeOf('bread', [stepOf('done', { id: 'T14', card, title: name })])];
+    assert.ok(from().includes('T14') && from().includes(name));
+    assert.ok(JSON.stringify(list.props.children[1]).includes(intro));
+  });
+}
+
+test('the removed list interleaves all kinds by time, unknown practice dates last', async () => {
+  const { screen, book, row } = await practiceScreen();
+  const removed = [
+    { ...row, id: 'P2', removedAt: null },
+    { ...row, id: 'P4', removedAt: '2026-01-01T10:05:00.100000+00:00' },
+    { ...row, id: 'P3', removedAt: '2026-01-01T10:02:00.000000+00:00' },
+  ];
+  const away = ['piece', 'question', 'talk'].map((kind, i) => ({
+    kind,
+    key: kind,
+    at: `2026-01-01T18:0${4 - i}:00.050+08:00`,
+  }));
+  const mod = (await compiled('away.tsx', {
+    'react/jsx-runtime': jsx,
+    './parts.tsx': { useScreen: () => ({ ...screen, practices: { ...book, removed } }) },
+    './taking.tsx': { useTaking: () => ({ away, back: [] }) },
+    '../../shared/away.ts': { nameOfThing: ({ key }: { key: string }) => key },
+  })) as typeof import('../client/work/away.tsx');
+  const items = mod
+    .AwayView()
+    .props.children.flat()
+    .filter((child: React.ReactElement) => child?.key);
+  assert.deepEqual(
+    items.map((child: React.ReactElement) => child.key),
+    ['P4', 'piece', 'question', 'talk', 'P3', 'P2'],
+  );
+});
+
+for (const chinese of [true, false]) {
+  test(`restart advice follows a rewrite or restore only in ${chinese ? 'Chinese' : 'English'}`, async () => {
+    const { row, state } = await practiceScreen(chinese);
+    const advice = chinese
+      ? '已經在工作的代理要等下次開始才會讀到變更'
+      : 'Running agents keep the old wording until they restart';
+    const includesAdvice = () => JSON.stringify(state()).includes(advice);
+    assert.equal(includesAdvice(), false);
+    row.rev = 3;
+    assert.equal(includesAdvice(), true);
+    row.active = false;
+    assert.equal(includesAdvice(), false);
+    row.active = true;
+    row.versions.push({ at: null, zh: '標示烤盤。', en: 'Label trays.' });
+    assert.equal(includesAdvice(), true);
+  });
 }
 
 test('discarding a reopened rewrite clears the taken-back words', async () => {
