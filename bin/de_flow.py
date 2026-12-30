@@ -39,7 +39,7 @@ HELP = """Usage: de flow <command>
   insert <workflow> <stage> --after <stage> --reach <source>=<result> ... [root]
   delete <workflow> <stage> --route <incoming>=<destination> ... --hand <replacement-stage|none> [root]
   check <workflow> [root]  print one line per problem, or ok
-  route <workflow> <stage> [root]  print the results a stage may report and where each goes
+  route <workflow> <stage> [root]  print the stage's result routes and skills
 
 [root] is the project folder that holds docs/ (default: the current folder). A workflow is the
 page docs/<workflow>/README.md under it.
@@ -165,7 +165,8 @@ else PASSED to the next stage (not when transitions leave the stage) and REJECTE
 A line back to feedback-to also gives on-limit, and rounds, when the stage has on-limit. A stage
 without `results:` lists the words those fields route: its on-result words, its transition labels,
 and PASSED and REJECTED when it has feedback-to. A line break in a word prints as an escape,
-so each line stays one line. It writes nothing.
+so each line stays one line. Then each skill in skills: gets one instruction in order, with its
+if: condition when given. A stage without skills adds no lines. It writes nothing.
 
 Unquoted values in a page: true, false; integers and decimals, negative ones too (no +, leading zero
 or exponent); text of letters, digits, spaces and _ . / - starting with a letter
@@ -1476,6 +1477,19 @@ def route_line(names, state, result, target):
     return line
 
 
+def skill_lines(skills):
+    if not isinstance(skills, list):
+        raise Refuse("expected a list of stage skills")
+    for entry in skills:
+        item = entry if isinstance(entry, dict) else {"skill": entry}
+        name, condition = item.get("skill"), item.get("if")
+        if not isinstance(name, str) or not name.strip() or ("if" in item and
+                (not isinstance(condition, str) or not condition.strip())):
+            raise Refuse("expected a skill name and optional text condition")
+        when = f" if {one_line(condition)}" if condition else ""
+        yield f"Use `{one_line(name)}`{when}"
+
+
 @guarded
 def flow_route(args):
     _, positional = parse_args(args, USAGE["route"], (), 2, 3)
@@ -1497,11 +1511,14 @@ def flow_route(args):
         raise Refuse(f"no stage {stage} in {relative}")
     state = states[names.index(stage)]
     found = routes_of(states, parsed[1].get("transitions", []), stage)
+    instructions = list(skill_lines(state.get("skills", [])))
     print(ROUTE_HEAD)
     for result, target in found:
         print(route_line(names, state, result, target))
     if not found:
         print(NO_ROUTES)
+    for instruction in instructions:
+        print(instruction)
     return 0
 
 

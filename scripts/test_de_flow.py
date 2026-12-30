@@ -1307,6 +1307,27 @@ class FlowRoute(unittest.TestCase):
         found = [re.fullmatch(r"- (.+?) -> [^`]*`([^`]+)`(.*)", line) for line in lines]
         return [(line[1], line[2], line[3]) for line in found]
 
+    def test_route_carries_the_skills_set_for_this_stage_in_order(self):
+        root = self.project(release=ROUTED)
+        def route():
+            result = run(root, "flow", "route", "release", "check")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.splitlines()
+
+        original = route()
+        first, second, condition = "team:draw", "team:read", "the page has icons"
+        changed = run(root, "flow", "set", "release", "check", "--skill", first,
+                      "--skill", f"{second}={condition}")
+        self.assertEqual(changed.returncode, 0, changed.stderr)
+        lines = route()
+        self.assertEqual(lines[:len(original)], original)
+        self.assertEqual([re.findall(r"team:\w+", line) for line in lines[len(original):]],
+                         [[first], [second]])
+        self.assertTrue(lines[-1].endswith(condition))
+        cleared = run(root, "flow", "set", "release", "check", "--no-skills")
+        self.assertEqual(cleared.returncode, 0, cleared.stderr)
+        self.assertEqual(route(), original)
+
     def test_passed_goes_to_the_next_stage(self):
         self.assertEqual(self.routes("check"), [("PASSED", "judge", "")])
 

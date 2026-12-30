@@ -16,7 +16,7 @@ Use `delegated-engineering:shape` within the stages as the workflow page directs
 
 First officer: hand the orchestration of the project's `docs/plan` workflow to `spacedock:first-officer`; this skill and the workflow page are the standard it runs to. A worker dispatched to one stage does only that stage (ADR 0002).
 
-You are the first officer and you plan with him directly. Create the plan with `spacedock new <slug> --workflow-dir docs/plan < <body>` in the project's planning workflow, then walk its stages (`intent` and `cut` are yours; `try` is dispatched); the [workflow page](../../workflow/README.md) says what each must hold.
+You are the first officer and you plan with him directly. Create the plan with `spacedock new <slug> --workflow-dir docs/plan < <body>` in the project's planning workflow, then walk its stages (`intent` and `cut` are yours; `try` is dispatched); the [workflow page](../../workflow/README.md) says what each must hold. At every stage dispatch, run `${CLAUDE_PLUGIN_ROOT}/bin/de flow route plan <stage> > <file>` from the project root and pass `--scope-notes-file <file>` to that stage's `spacedock dispatch build`.
 
 When you create a card, write `owner: <short name>` and, if you already made a Progress ticket for it, `ticket: T<n>` in the YAML frontmatter of the body you pass to `spacedock new`, or set those fields with `spacedock status --workflow-dir <dir> --set <slug> owner=<name> ticket=T<n>` (omit `ticket` when there is none).
 
