@@ -69,6 +69,8 @@ def classify(text: str) -> Optional[CouncilClass]:
     risk = {"true": "yes", "false": "no"}.get(risk, risk)
     if risk not in ("yes", "no") or undo not in ("easy", "hard"):
         return None
+    risk = cast(Literal["yes", "no"], risk)
+    undo = cast(Literal["easy", "hard"], undo)
     if type(places) is not int or type(options) is not int or places < 1 or options < 2:
         return None
     return "complex" if risk == "yes" or places >= 2 or undo == "hard" or options >= 3 else "simple"
@@ -115,7 +117,7 @@ def tally(text: str, cost: Cost = "standard") -> tuple[Optional[str], str]:
         if key:
             if key_seat is not None:
                 return None, "## Members may name only one key seat"
-            agent_type, item, option, reason = key.groups()
+            agent_type, item, option, reason = cast(tuple[str, Optional[str], Optional[str], str], key.groups())
             if option is not None and option not in options:
                 return None, f"key seat {agent_type}: option {option} is not on the card (it has {', '.join(sorted(options)) or 'none'})"
             key_seat = agent_type, item, option, reason
@@ -162,7 +164,7 @@ def tally(text: str, cost: Cost = "standard") -> tuple[Optional[str], str]:
         parsed = ANSWER.match(answer)
         if not parsed:
             return None, f"{model}: an answer is an option letter, or `his <PROTOCOL item>: <option>`"
-        item, recommended, choice = parsed.groups()
+        item, recommended, choice = cast(tuple[Optional[str], Optional[str], Optional[str]], parsed.groups())
         option = recommended or choice
         if option not in options:
             return None, f"{model}: option {option} is not on the card (it has {', '.join(sorted(options)) or 'none'})"
@@ -186,14 +188,14 @@ def tally(text: str, cost: Cost = "standard") -> tuple[Optional[str], str]:
         detail = ("the two members chose different options" if len(choices) == 2
                   else "the three members chose three different options")
     if key_seat:
-        agent_type, item, key_option, reason = key_seat
+        agent_type, item, option, reason = key_seat
         note = ""
-        if key_option is None:
+        if option is None:
             note = f"key seat {agent_type} is out — {reason}"
         elif item:
-            verdict, note = "his", f"key seat {agent_type} names PROTOCOL {item} and answers {key_option} — {reason}"
-        elif key_option != best:
-            verdict, note = "his", f"key seat {agent_type} answers {key_option} — {reason}"
+            verdict, note = "his", f"key seat {agent_type} names PROTOCOL {item} and answers {option} — {reason}"
+        elif option != best:
+            verdict, note = "his", f"key seat {agent_type} answers {option} — {reason}"
         if note:
             detail = f"{detail}; {note}" if detail else note
     return f"{verdict} {best}" + (f": {detail}" if detail else ""), ""
@@ -342,12 +344,13 @@ def main(argv: list[str]) -> int:
     if len(argv) != 3 or argv[1] not in ("classify", "tally", "brief", "facts"):
         print(__doc__.strip())
         return 2
+    action = cast(Literal["classify", "tally", "brief", "facts"], argv[1])
     try:
         text = Path(argv[2]).read_text()
     except OSError as error:
         print(f"cannot read {argv[2]}: {error}")
         return 2
-    if argv[1] == "facts":
+    if action == "facts":
         fact_result = facts(Path(argv[2]))
         if fact_result is None:
             print("the card has no `## Question`, or a `premise` block does not start with `$ <command>`")
@@ -355,7 +358,7 @@ def main(argv: list[str]) -> int:
         write_facts(Path(argv[2]), fact_result[0])
         print(fact_result[0].splitlines()[-1])
         return 1 if fact_result[1] else 0
-    if argv[1] == "brief":
+    if action == "brief":
         prompt = brief(Path(argv[2]))
         if prompt is None:
             print("the card has no `## Question`")
@@ -367,7 +370,7 @@ def main(argv: list[str]) -> int:
     except (OSError, ValueError) as error:
         print(error)
         return 2
-    if argv[1] == "classify":
+    if action == "classify":
         kind = classify(text)
         if kind is None:
             print("missing or unreadable: risk (yes|no), places (1 or more), undo (easy|hard), options (2 or more)")
