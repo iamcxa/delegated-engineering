@@ -5,13 +5,14 @@ type Agent = { id: string; name: string; halt: string };
 // A piece of work: `number` where he knows it by one.
 type Work = { id: string; number?: string; name: string };
 type Asked = { key: string; id: string; title: string };
-// Everything that may stand on the pill, what belongs to the open agent apart from what is of others. `takes`: what
-// he answered from here and can still take back; of the work that needs him and that nobody asked about, `told`: he just told its agent.
+// Everything that may stand on the pill, what belongs to the open agent apart from what is of others. `takes`: the
+// question he answered from here and that one answer, while he can still take it back; of the work that needs him and
+// that nobody asked about, `told`: he just told its agent.
 export type Waits = {
   agents: { mine: Agent[]; others: Agent[] };
   stuck: { mine: Work[]; others: Work[] };
   questions: { mine: Asked[]; others: Asked[] };
-  takes?: Asked;
+  takes?: { id: string; answer: string };
   needs: (Work & { told?: boolean })[];
 };
 export type To = { kind: 'agent' | 'work' | 'question' | 'ask' | 'back'; id: string };
@@ -48,10 +49,17 @@ function questionsIn(say: Say, { questions: { mine, others } }: Waits, led: bool
   return mine.length ? [`${say('waiting')} · ${say('pillOthers', { count: others.length })}`] : [say('otherAgents')];
 }
 // What he answered here can be taken back here alone, so for those seconds that comes before everything.
-function takingBack(say: Say, { id, key }: Asked): Pill {
+function takingBack(say: Say, { id, answer }: NonNullable<Waits['takes']>): Pill {
   const does = say('takeBackOne', { id });
   const says = [soon(say)];
-  return { sign: 'back', count: 0, says, does, whole: `${says}${say('comma')}${does}`, to: { kind: 'back', id: key } };
+  return {
+    sign: 'back',
+    count: 0,
+    says,
+    does,
+    whole: `${says}${say('comma')}${does}`,
+    to: { kind: 'back', id: answer },
+  };
 }
 // Where nothing is stuck and no question waits.
 function lesser(say: Say, { needs }: Waits): Pill | undefined {

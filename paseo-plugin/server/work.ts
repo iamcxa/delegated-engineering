@@ -15,11 +15,16 @@ const keep: Record<Part, number> = { boards: 10_000, work: 120_000 };
 const most: Record<Part, number> = { boards: 120_000, work: 900_000 };
 type Kept = { read: Promise<Read>; until: number; last: number; agents?: string; same?: () => boolean };
 
-// How the files stand; undefined when one was written since `begun`, so that the command may have read it before that.
+// How the files stand; undefined when one was written since `begun`, so that the command may have read it before that,
+// and null when one cannot be looked at.
 function standing(paths: string[], begun = Number.POSITIVE_INFINITY) {
-  const found = paths.map(path => statSync(path, { throwIfNoEntry: false }));
-  if (found.some(file => file && file.mtimeMs >= begun)) return undefined;
-  return found.map(file => (file ? `${file.mtimeMs} ${file.size}` : '')).join();
+  try {
+    const found = paths.map(path => statSync(path, { throwIfNoEntry: false }));
+    if (found.some(file => file && file.mtimeMs >= begun)) return undefined;
+    return found.map(file => (file ? `${file.mtimeMs} ${file.size}` : '')).join();
+  } catch {
+    return null;
+  }
 }
 const empty = { purposes: [], tickets: [], questions: [], people: {} };
 
@@ -93,14 +98,17 @@ export class WorkCommand {
       );
       return found.read;
     }
+    // Whether the next read may take this one too.
+    let keeps = true;
     const entry: Kept = {
       ...{ until: Number.POSITIVE_INFINITY, last: now + most[part], agents: agents ?? found?.agents },
       read: this.command(root, part).then(
         ({ sources, ...read }) => {
           // Who is there may be known the next time.
           const whole = read.ok && (part === 'work' || read.data.boards.agents_read);
-          const stood = whole && sources && standing(sources, now);
-          if (sources && stood) entry.same = () => standing(sources) === stood;
+          const stood = sources && standing(sources, now);
+          keeps = stood !== null;
+          if (whole && sources && stood) entry.same = () => standing(sources) === stood;
           return read;
         },
         (error: unknown): Read => ({ ok: false, why: error instanceof Error ? error.message : String(error) }),
@@ -108,7 +116,7 @@ export class WorkCommand {
     };
     this.kept.set(key, entry);
     void entry.read.then(({ ok }) => {
-      entry.until = ok ? Date.now() + keep[part] : 0;
+      entry.until = ok && keeps ? Date.now() + keep[part] : 0;
     });
     return entry.read;
   }

@@ -7,6 +7,7 @@ import {
   type PluginClientContext,
   type PluginWorkspacePanelProps,
 } from '@getpaseo/plugin/client';
+import { boxOf, idIn, type Given } from '../../shared/answer.ts';
 import type { Work } from '../../shared/work.ts';
 import { icons } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
@@ -39,6 +40,7 @@ const asWork = ({ unit }: Piece) => ({
   number: unit.kind === 'lone' ? unit.row.id : undefined,
   name: nameOf(unit.row),
 });
+const idOf = (given: Given) => idIn(boxOf(given), given);
 // What waits for him now, seen from the conversation of this agent. That one itself is left out where it is stopped:
 // Paseo asks him right there.
 function useWaits(agentId: string) {
@@ -58,7 +60,9 @@ function useWaits(agentId: string) {
       .map(row => ({ id: row.id, name: nameOfStopped(row), halt: say(haltWord[row.why]) }));
   const asked = (rows: typeof round.waits) =>
     rows.filter(({ key }) => asks.has(key)).map(({ id, key, title }) => ({ id, key, title: title ?? '' }));
-  const taking = here.find(row => held.some(({ key, asked }) => key === row.key && asked === row.asked));
+  const [taking] = here.flatMap(row =>
+    held.filter(given => boxOf(given) === boxOf(row)).map(given => ({ id: row.id, answer: idOf(given) })),
+  );
   const needs = all.his.flatMap(piece => {
     const found = piece.state === 'needs' && inNeed(piece);
     if (!found || (found.away && !needing.of(found.need))) return [];
@@ -72,7 +76,7 @@ function useWaits(agentId: string) {
       others: all.stuck.filter(({ state, unit }) => state === 'stuck' && !own.has(unit.id)).map(asWork),
     },
     questions: { mine: asked(round.waits), others: asked(round.others) },
-    takes: taking && { id: taking.id, key: taking.key, title: '' },
+    takes: taking,
     needs,
   };
   return { waits, needs };
@@ -84,7 +88,7 @@ function useLeft() {
   const needing = useNeeding();
   return ({ kind, id }: To, needs: ReturnType<typeof useWaits>['needs']) => {
     if (kind !== 'back') return undefined;
-    const given = answering.held.find(({ key }) => key === id);
+    const given = answering.held.find(row => idOf(row) === id);
     if (given) return answering.leftOf(given.due);
     const need = needs.find(row => row.id === id)?.found.need;
     const told = need && needing.of(need);
@@ -101,7 +105,7 @@ function usePress() {
     const { id } = to;
     const need = needs.find(row => row.id === id)?.found;
     const back = () => {
-      const given = held.find(({ key }) => key === id);
+      const given = held.find(row => idOf(row) === id);
       const told = need && of(need.need);
       if (given) takeBack(given);
       else if (told) untell(told.id);
