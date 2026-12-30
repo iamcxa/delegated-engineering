@@ -32,10 +32,11 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Collection, Iterable, Iterator, NamedTuple, Optional, Pattern, Protocol, Sequence, TypedDict, Union, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deferred  # noqa: E402  (path matching and the cards of a folder, as the deferred lookup reads them)
-import learn  # noqa: E402
+import learn as _learn  # noqa: E402
 import state_root  # noqa: E402
 
 WHO = "past_failures.py"
@@ -51,20 +52,48 @@ LOCATION = re.compile(r"([\w./ -]+?)(:\d+(?:-\d+)?)?")
 FINDING_REF = re.compile(r"(.+)/([^/]+)/(F\d+)")
 
 
+LearningEntry = NamedTuple("LearningEntry", [("key", str), ("time", str), ("merge", str), ("text", str)])
+Finding = NamedTuple("Finding", [("id", str), ("file", Optional[str]), ("quote", str), ("line", str)])
+Row = NamedTuple("Row", [("ref", str), ("files", str), ("title", str), ("path", str), ("text", str)])
+Quote = NamedTuple("Quote", [("ref", str), ("text", str), ("guard", Optional[str])])
+Anchor = TypedDict("Anchor", {"key": str, "when": str, "merge": str})
+DatedRow = tuple[datetime, str, str, str, str, str]
+RankedRow = tuple[int, datetime, str, str, str, str, str]
+
+
+class Learn(Protocol):
+    ENTRY: Pattern[str]
+    def git(self, where: Union[Path, str], *args: str) -> str: ...
+    def task_pages(self, root: Path, kind: str = "task") -> list[Path]: ...
+    def stages(self, page: Path) -> list[str]: ...
+    def trunk_of(self, folder: Path) -> str: ...
+    def front(self, path: Path) -> str: ...
+    def field(self, block: str, name: str) -> str: ...
+    def stamp(self, text: str) -> Optional[datetime]: ...
+    def blocks_of(self, text: str) -> Iterable[str]: ...
+    def anchors_at(self, base: Path) -> dict[str, str]: ...
+    def numbers_line(self, head: str) -> tuple[Optional[Anchor], list[str]]: ...
+    def sections(self, lines: Sequence[str]) -> list[tuple[str, Sequence[str]]]: ...
+    def prose_lines(self, text: str) -> list[str]: ...
+
+
+learn = cast(Learn, _learn)
+
+
 class Unreadable(Exception):
     pass
 
 
-def project(start="."):
+def project(start: Union[Path, str] = ".") -> Path:
     return Path(learn.git(start, "rev-parse", "--show-toplevel") or start).resolve()
 
 
-def cards_dir(root, folder):
+def cards_dir(root: Path, folder: str) -> Path:
     """Where a workflow folder keeps its cards; the folder itself when it holds no workflow page."""
     return state_root.resolve(root, folder, WHO)[0] if (root / folder / "README.md").is_file() else root / folder
 
 
-def find_card(root, folder, slug):
+def find_card(root: Path, folder: str, slug: str) -> Optional[Path]:
     if not (root / folder).is_dir():
         return None
     base = cards_dir(root, folder)
@@ -72,15 +101,15 @@ def find_card(root, folder, slug):
                              base / "_archive" / slug / "index.md") if c.is_file()), None)
 
 
-def slug_of(card):
+def slug_of(card: Path) -> str:
     return card.parent.name if card.name == "index.md" else card.stem
 
 
-def shown(root, card):
+def shown(root: Path, card: Path) -> str:
     return card.relative_to(root).as_posix() if card.is_relative_to(root) else str(card)
 
 
-def closed_cards(root, folder):
+def closed_cards(root: Path, folder: str) -> Iterator[Path]:
     """The cards of a workflow folder that are archived or stand at its last stage."""
     page = root / folder / "README.md"
     last = (learn.stages(page) or ["closed"])[-1] if page.is_file() else "closed"
@@ -90,14 +119,14 @@ def closed_cards(root, folder):
             yield card
 
 
-def when(text):
+def when(text: str) -> datetime:
     at = learn.stamp(text) if text else None
     if at is None:
         return datetime.min.replace(tzinfo=timezone.utc)
     return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
-def entries(root):
+def entries(root: Path) -> tuple[list[LearningEntry], int]:
     """([(key, time, merge commit, block)], heads that are not an entry) of `LEARNING.md` on the trunk."""
     pages = learn.task_pages(root)
     trunk = learn.trunk_of(pages[0].parent) if pages else "HEAD"
@@ -117,13 +146,13 @@ def entries(root):
             continue
         entry = learn.ENTRY.match(head.rstrip())
         if entry:
-            found.append((entry.group(1), entry.group(2), entry.groups()[-1], block.strip("\n")))
+            found.append(LearningEntry(key=entry.group(1), time=entry.group(2), merge=cast(str, entry.groups()[-1]), text=block.strip("\n")))
         else:
             unread += 1
     return found, unread
 
 
-def changed(root, sha):
+def changed(root: Path, sha: str) -> Optional[list[str]]:
     """The files a merge commit brought to the trunk; None when the commit cannot be read."""
     if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
         return None
@@ -131,7 +160,7 @@ def changed(root, sha):
     return None if done.returncode else [name for name in done.stdout.split("\0") if name]
 
 
-def entry_rows(root, wanted):
+def entry_rows(root: Path, wanted: Collection[str]) -> tuple[list[DatedRow], int]:
     found, unread = entries(root)
     rows = []
     for key, time, sha, block in found:
@@ -151,60 +180,61 @@ def entry_rows(root, wanted):
     return rows, unread
 
 
-def location(text, wanted):
+def location(text: str, wanted: Collection[str]) -> Optional[str]:
     """The file of a finding's location, or None. With a space in it, it needs a line number or to be an asked path."""
     where = LOCATION.fullmatch(text)
     if not where:
         return None
     path = deferred.norm(where.group(1))
-    if " " in path and (re.search(r"\.\w+ ", path) or not (where.group(2) or path in wanted)):
+    line_number: Optional[str] = where.group(2)
+    if " " in path and (re.search(r"\.\w+ ", path) or not (line_number or path in wanted)):
         return None
     return path
 
 
-def finding_lines(card, wanted=()):
+def finding_lines(card: Path, wanted: Collection[str] = ()) -> Iterator[Finding]:
     """[(id, file or None, quote, the line)] for each finding line of a card; no file when the line is in another shape."""
     for line in card.read_text(errors="replace").splitlines():
         if not FINDING.match(line):
             continue
         parts = [p.strip() for p in line.split(" | ")]
         file = location(parts[3], wanted) if len(parts) == 6 else None
-        yield parts[0], file, parts[4] if file else "", line
+        yield Finding(id=parts[0], file=file, quote=parts[4] if file else "", line=line)
 
 
-def finding_rows(root, review, wanted):
+def finding_rows(root: Path, review: str, wanted: Collection[str]) -> tuple[list[DatedRow], int]:
     rows, unread = [], 0
     for card in closed_cards(root, review):
         head = learn.front(card)
-        for name, file, quote, _ in finding_lines(card, wanted):
-            if file is None:
+        for finding in finding_lines(card, wanted):
+            if finding.file is None:
                 unread += 1
-            elif deferred.matches(file, wanted):
+            elif deferred.matches(finding.file, wanted):
                 rows.append((when(learn.field(head, "completed") or learn.field(head, "archived")),
-                             f"{review}/{slug_of(card)}/{name}", file, learn.field(head, "title"), shown(root, card), quote[:200]))
+                             f"{review}/{slug_of(card)}/{finding.id}", finding.file, learn.field(head, "title"), shown(root, card), finding.quote[:200]))
     return rows, unread
 
 
-def names(text, path):
+def names(text: str, path: str) -> bool:
     return re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w-]|\.\w)", text) is not None
 
 
-def given(line):
+def given(line: str) -> list[tuple[str, str]]:
     """The (question number, letter) pairs a line records as answered: a gate's `quote:`, or `his answer <letter> to ... Q<n>`."""
     if UNGIVEN.search(line):
         return []
     quoted = QUOTED.match(line)
-    return ([quoted.groups()] if quoted else []) + [(n, a) for a, n in ANSWERED.findall(line)]
+    return ([(quoted.group(1), quoted.group(2))] if quoted else []) + [(n, a) for a, n in ANSWERED.findall(line)]
 
 
-def settled(head):
+def settled(head: str) -> bool:
     return (learn.field(head, "status") == "done" and learn.field(head, "verdict") in ("ruled", "his")
             and bool(learn.field(head, "choice")))
 
 
-def recorded(root, reviews):
+def recorded(root: Path, reviews: Iterable[str]) -> dict[tuple[str, str], set[str]]:
     """{(question number, letter): the closed development and review cards with a line recording that answer}."""
-    out = {}
+    out: dict[tuple[str, str], set[str]] = {}
     folders = [p.parent.relative_to(root).as_posix() for p in learn.task_pages(root)] + list(reviews)
     for folder in folders:
         for card in closed_cards(root, folder):
@@ -214,7 +244,7 @@ def recorded(root, reviews):
     return out
 
 
-def ruling_rows(root, reviews, wanted):
+def ruling_rows(root: Path, reviews: Iterable[str], wanted: Iterable[str]) -> list[RankedRow]:
     if not (root / COUNCIL / "README.md").is_file():
         return []
     answers, rows = recorded(root, reviews), []
@@ -232,7 +262,7 @@ def ruling_rows(root, reviews, wanted):
     return rows
 
 
-def anchors(root, held=()):
+def anchors(root: Path, held: Collection[str] = ()) -> tuple[list[LearningEntry], int]:
     """([(key, time, merge commit, text)], anchors whose numbers line cannot be read) of the task workflows' committed
     anchors; one whose key is in `held` is left out."""
     found, unread = [], 0
@@ -244,11 +274,11 @@ def anchors(root, held=()):
             if not entry:
                 unread += 1
             elif entry["key"] not in held:
-                found.append((entry["key"], entry["when"], entry["merge"], text.strip("\n")))
+                found.append(LearningEntry(key=entry["key"], time=entry["when"], merge=entry["merge"], text=text.strip("\n")))
     return found, unread
 
 
-def anchor_rows(root, wanted, held):
+def anchor_rows(root: Path, wanted: Collection[str], held: Collection[str]) -> tuple[list[DatedRow], int]:
     found, unread = anchors(root, held)
     rows = []
     for key, time, sha, text in found:
@@ -270,7 +300,7 @@ def anchor_rows(root, wanted, held):
     return rows, unread
 
 
-def candidates(root, reviews, paths):
+def candidates(root: Path, reviews: Collection[str], paths: Iterable[str]) -> tuple[list[Row], int, int]:
     """(the lines of `list`, in its order, each a tuple starting with the ref; unread entries; unread finding lines)."""
     wanted = [p for p in map(deferred.norm, paths) if p and not p.startswith("/") and p != ".." and not p.startswith("../")]
     for review in reviews:
@@ -284,10 +314,10 @@ def candidates(root, reviews, paths):
         more, missed = finding_rows(root, review, wanted)
         rows, bad = rows + more, bad + missed
     rows.sort(key=lambda r: (-r[0].timestamp(), r[1]))
-    return [r[2:] for r in rulings] + [r[1:] for r in rows], unread, bad
+    return [Row(*r[2:]) for r in rulings] + [Row(*r[1:]) for r in rows], unread, bad
 
 
-def record(root, ref):
+def record(root: Path, ref: str) -> Optional[tuple[str, list[str]]]:
     """(what `show` prints, every line a quote may be taken from) for a ref; None when nothing is recorded under it."""
     for key, _, _, block in entries(root)[0]:
         if key == ref:
@@ -306,11 +336,11 @@ def record(root, ref):
         return ("\n".join(line for line in lines if CITED.search(line)), lines) if card else None
     finding = FINDING_REF.fullmatch(ref)
     card = find_card(root, finding.group(1), finding.group(2)) if finding else None
-    lines = [line for name, _, _, line in finding_lines(card) if name == finding.group(3)] if card else []
+    lines = [hit.line for hit in finding_lines(card) if hit.id == finding.group(3)] if finding and card else []
     return ("\n".join(lines), lines) if lines else None
 
 
-def sections(text):
+def sections(text: str) -> list[list[str]]:
     """The lines of each `## Past failures` section of a card, heading first, as written; fenced examples are not sections."""
     from scope_check import unfenced
     raw, plain = text.splitlines(keepends=True), unfenced(text).splitlines()
@@ -322,18 +352,18 @@ def sections(text):
     return found
 
 
-def reviews_of(root):
+def reviews_of(root: Path) -> list[str]:
     return sorted({page.parent.relative_to(root).as_posix() for task in learn.task_pages(root)
                    for page in task.parent.parent.glob("*/README.md") if learn.field(learn.front(page), "entity-type") == "review"})
 
 
-def problems(card_text, project_root):
+def problems(card_text: str, project_root: Union[Path, str]) -> list[str]:
     """What keeps the card's `## Past failures` section from being valid, one line each; empty when it is valid."""
     found = sections(card_text)
     if len(found) != 1:
         return [f"{HEADING}: is " + ("stated more than once" if found else "missing (workflows/dev/workflow/README.md, `scope`)")]
     lines = [line.rstrip() for line in found[0][1:] if line.strip()]
-    out, searched, none, items = [], [], False, []
+    out, searched, none, items = [], [], False, list[Quote]()
     if lines and lines[0].startswith("Searched:"):
         try:
             searched = shlex.split(lines.pop(0)[len("Searched:"):])
@@ -346,9 +376,9 @@ def problems(card_text, project_root):
         if line == NONE and not none:
             none = True
         elif item:
-            items.append([item.group(1), item.group(2), None])
-        elif re.fullmatch(r"[ \t]+Guards:.*", line) and items and items[-1][2] is None:
-            items[-1][2] = line.split(":", 1)[1].strip()
+            items.append(Quote(ref=item.group(1), text=item.group(2), guard=None))
+        elif re.fullmatch(r"[ \t]+Guards:.*", line) and items and items[-1].guard is None:
+            items[-1] = Quote(items[-1].ref, items[-1].text, line.split(":", 1)[1].strip())
         else:
             out.append(f"extra line: {line.strip()[:80]}")
     if none == bool(items):
@@ -356,7 +386,7 @@ def problems(card_text, project_root):
     if len(items) > 3:
         out.append(f"{len(items)} quotes: three at most")
     root = Path(project_root).resolve()
-    listed = {row[0] for row in candidates(root, reviews_of(root), searched)[0]} if items and searched else set()
+    listed = {row.ref for row in candidates(root, reviews_of(root), searched)[0]} if items and searched else set()
     for ref, quote, guarded in items:
         if not guarded:
             out.append(f"{ref}: no `Guards:` line with text under its quote")
@@ -372,13 +402,13 @@ def problems(card_text, project_root):
     return out
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
     args = argv[1:]
     try:
         if args[:1] == ["list"] and len(args) > 2:
             lines, unread, bad = candidates(project(), [deferred.norm(args[1])], args[2:])
             for line in lines:
-                print(" | ".join(line))
+                print(" | ".join((line.ref, line.files, line.title, line.path, line.text)))
             print(f"unread: {unread} entries, {bad} finding lines", file=sys.stderr)
             return 0
         if args[:1] == ["show"] and len(args) == 2:

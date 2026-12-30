@@ -12,13 +12,21 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Callable, Literal, Optional, TypedDict, TypeVar, Union, cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 from de_spacedock import binary as spacedock_binary
 
 
-@lru_cache(maxsize=None)
-def resolve(root, folder, who):
+Backend = Literal["single-root", "split-root"]
+SPLIT_ROOT: Backend = "split-root"
+BACKENDS: tuple[Backend, Backend] = ("single-root", SPLIT_ROOT)
+BootReply = TypedDict("BootReply", {"error": str, "entity_dir": str, "message": str, "state_backend": Backend}, total=False)
+Resolve = TypeVar("Resolve", bound=Callable[..., object])
+
+
+@cast(Callable[[Resolve], Resolve], lru_cache(maxsize=None))
+def resolve(root: Union[Path, str], folder: Union[Path, str], who: str) -> tuple[Path, Backend]:
     """(entity_dir, backend) of `folder` (relative to `root`), as `spacedock status --boot --json` reports; exits 3 with a diagnostic when the state checkout is not checked out and 2 on any other failure, a missing `spacedock` command included."""
     binary = spacedock_binary()
     if not shutil.which(binary):
@@ -27,25 +35,27 @@ def resolve(root, folder, who):
     try:
         done = subprocess.run([binary, "status", "--boot", "--json", "--workflow-dir", str(folder)], cwd=root,
                               capture_output=True, text=True, timeout=60)
-        data = json.loads(done.stdout)
+        data: BootReply = json.loads(done.stdout)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(_fail(who, f"cannot ask Spacedock where {folder} keeps its cards ({type(error).__name__}: {error})"))
     if not isinstance(data, dict):
         sys.exit(_fail(who, f"Spacedock answered for {folder} with {type(data).__name__}, not an object"))
-    if data.get("error") == "state-checkout-missing":
+    error_code: Optional[str] = data.get("error")
+    if error_code == "state-checkout-missing":
         sys.exit(_fail(who, f"{folder} keeps its cards in a state checkout that is not checked out; "
                             f"clone its branch there: `git clone -b spacedock-state/{Path(str(folder)).name} <records repository> {folder}/.spacedock-state` "
                             f"(README.md, \"Use in a project\"; `spacedock state init` fetches only from the code repository's origin and cannot get it)", 3))
-    entity_dir = data.get("entity_dir")
+    entity_dir: Optional[str] = data.get("entity_dir")
     if done.returncode or not isinstance(entity_dir, str) or not entity_dir:
-        sys.exit(_fail(who, f"Spacedock could not read {folder}: {data.get('message') or done.stderr.strip() or 'no usable entity_dir'}"))
-    backend = data.get("state_backend")
-    if backend not in ("single-root", "split-root"):
+        message: Optional[str] = data.get("message")
+        sys.exit(_fail(who, f"Spacedock could not read {folder}: {message or done.stderr.strip() or 'no usable entity_dir'}"))
+    backend: Optional[Backend] = data.get("state_backend")
+    if backend not in BACKENDS:
         sys.exit(_fail(who, f"Spacedock reported state_backend {backend!r} for {folder}, neither single-root nor split-root"))
     return Path(entity_dir), backend
 
 
-def _fail(who, message, status=2):
+def _fail(who: str, message: str, status: int = 2) -> int:
     print(f"{who}: {message}", file=sys.stderr)
     return status
 
