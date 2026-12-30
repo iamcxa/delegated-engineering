@@ -95,7 +95,7 @@ export const giveAnswer = defineRpc({
   name: 'work.answer.give',
   input: pressed,
   // `refused`: another answer to it is on its way, and this one is his draft.
-  output: kept.extend({ refused: z.boolean(), missing: z.boolean().optional() }),
+  output: kept.extend({ refused: z.boolean(), missing: z.boolean().optional(), changed: z.string().optional() }),
 });
 // Asked when a press got no reply. `refused`: the host does not have it, and will not take it any more.
 export const lookForAnswer = defineRpc({
@@ -133,6 +133,10 @@ export function currentAnswer(q: Question, last?: Given): Prior | undefined {
     const said = a.choice ? (q.options.find(o => o.letter === a.choice)?.label ?? a.choice) : (a.words ?? '');
     return { at: a.at, choice: a.choice, said, words: a.choice ? a.words : null };
   }
+  return sentAnswer(last);
+}
+
+export function sentAnswer(last?: Given): Prior | undefined {
   if (last?.kind === 'answer' && last.state === 'sent' && !last.unsure && !last.linked && !last.from) {
     const { at, choice, said, words } = last;
     return { at, choice, said, words };

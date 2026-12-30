@@ -22,6 +22,7 @@ type Typed = {
   show: (key: string, text: string) => void;
   boxOf: (key: string) => Required<Box>;
   forget: (key: string) => void;
+  restore: (key: string, text: string) => void;
 };
 // The real hook in one pane, with its state and its end held here instead of by React.
 async function paneWith(save: Save, reading = false) {
@@ -276,6 +277,7 @@ async function popUpOf(
         pickOf: () => '',
         boxOf: nothing,
         lostOf: () => lost,
+        changedOf: nothing,
         unsavedOf: nothing,
       }),
     },
@@ -1449,4 +1451,29 @@ test('a reply press also works on hosts without Web Crypto', async () => {
   const ids = Array.from({ length: 10 }, () => replyPress(null));
   assert.equal(new Set(ids).size, ids.length);
   for (const id of ids) assert.match(id, /^[a-f0-9]{32}$/);
+});
+
+test('a refused change restores only boxes not edited since the press', async () => {
+  const { now, close } = await paneWith(async () => {});
+  now().type('draft', 'What about blue?');
+  now().restore('draft', 'Green');
+  now().restore('choice', 'A');
+  assert.equal(now().boxOf('draft').value, 'What about blue?');
+  assert.equal(now().boxOf('choice').value, 'A');
+  close();
+});
+
+test('leaving a refused correction keeps the draft for reopening', async () => {
+  const seen: string[] = [];
+  const { useCancelChange } = (await compiled('waiting.tsx', {
+    './answering.tsx': {
+      useAnswering: () => ({
+        lostOf: () => true,
+        pick: () => seen.push('cleared option'),
+        boxOf: () => ({ onChange: () => seen.push('cleared words') }),
+      }),
+    },
+  })) as typeof import('../client/work/waiting.tsx');
+  useCancelChange(question(), () => seen.push('closed'))();
+  assert.deepEqual(seen, ['closed']);
 });

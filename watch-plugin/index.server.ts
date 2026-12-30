@@ -12,7 +12,7 @@ import { DeTool } from './server/de.ts';
 import { homedir } from 'node:os';
 import { dropFor } from './server/replies.ts';
 import { Answers } from './server/answers.ts';
-import { wroteSince, isAtWork, mayFollow, sendAnswer } from './server/send-answer.ts';
+import { wroteSince, isAtWork, mayFollow, recordedSince, sendAnswer } from './server/send-answer.ts';
 import {
   spokeAfter,
   currentAnswer,
@@ -24,6 +24,7 @@ import {
   readAnswers,
   takeAnswerBack,
   type Given,
+  type Prior,
   type PressedOn,
 } from './shared/answer.ts';
 import { WorkCommand, answerTo, forScreen } from './server/work.ts';
@@ -46,17 +47,27 @@ import {
 } from './server/follow-ups.ts';
 import { followAsk, followBack, followDraft, followLook, followRead } from './shared/follow-up.ts';
 import { discussionRead } from './shared/discussion.ts';
-import { hasLeft, pieceMove, pieceState, workRead } from './shared/work.ts';
+import { hasLeft, pieceMove, pieceState, workRead, type Question } from './shared/work.ts';
 import { pictureRead } from './shared/picture.ts';
 import { pictureOf, withPictures } from './server/pictures.ts';
 import { askedOf } from './server/asked.ts';
 import { askedRead } from './shared/asked.ts';
 
-function validPress(input: PressedOn, waits: boolean, previous?: string) {
-  if (input.kind === 'ask') return !input.change && waits && !('choice' in input.answer);
-  return input.kind === 'answer' && !!previous && previous === input.change;
+function validPress(input: PressedOn, question: Question, previous?: Prior, last?: Given) {
+  if (input.kind === 'ask') return !input.change && question.waits && !('choice' in input.answer);
+  if (input.kind !== 'answer' || !previous || !input.change) return false;
+  return previous.at === input.change || recordedSince(question, last, input.change);
 }
-function handingOver(last: Given | undefined, answer: Pick<Given, 'choice' | 'words' | 'said'>, change?: string) {
+function changedSince(input: PressedOn, question: Question, valid: boolean) {
+  return !valid && question.answer ? input.change : undefined;
+}
+function canAddress(
+  { press, to, change }: PressedOn,
+  last: Given | undefined,
+  answer: Pick<Given, 'choice' | 'words' | 'said'>,
+) {
+  if (!/^[0-9a-f]{32}$/.test(press)) return false;
+  if (!to) return true;
   return (
     !!change &&
     last?.state === 'gone' &&
@@ -121,12 +132,13 @@ export default function contribute(server: PluginServerContext) {
   server.handle(draftAnswer, ({ box, text }, context) => answers(context).draft(box, text));
   server.handle(takeAnswerBack, ({ id }, context) => answers(context).takeBack(id));
   // What he pressed, with the rest of it from the board.
+  const readForPress = (root: string, change?: string) => (change ? work.fresh(root) : work.boards(root));
   const pressedOn = async (
-    { key, asked, answer, to, kind }: PressedOn,
+    { key, asked, answer, to, kind, change }: PressedOn,
     project?: { root: string },
     context?: PluginHandlerContext,
   ) => {
-    const read = project && (await work.boards(project.root));
+    const read = project && (await readForPress(project.root, change));
     if (!project || !read?.ok) throw new Error('The boards cannot be read');
     const pressed = answerTo(read.data, key, asked, answer, to);
     const { boards } = read.data;
@@ -171,10 +183,10 @@ export default function contribute(server: PluginServerContext) {
     const last = (await store.read()).given.find(row => boxOf(row) === boxOf(question));
     if (kind === 'ask' || change) {
       const from = change ? currentAnswer(question, last) : undefined;
-      const valid = validPress(input, question.waits, from?.at);
-      const hand = handingOver(last, answer, change);
-      if (!question.by || (input.to && !hand) || !/^[0-9a-f]{32}$/.test(press) || !valid) {
-        return store.look(press, { ...answer, ...target, kind });
+      const valid = validPress(input, question, from, last);
+      if (!question.by || !canAddress(input, last, answer) || !valid) {
+        const result = await store.look(press, { ...answer, ...target, kind });
+        return { ...result, changed: changedSince(input, question, valid) };
       }
       const { send, missing } = await recipient(context, pressed, input.to);
       const result = await store.give(

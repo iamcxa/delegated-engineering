@@ -49,6 +49,7 @@ type Answering = {
   pressedOf: (question: Asked) => (Given & Pressed) | undefined;
   // His answer never reached the host; it stands again as he left it.
   lostOf: (question: Asked) => boolean;
+  changedOf: (question: Asked) => string | undefined;
   // What he wrote or chose is not with the host yet, and is tried again.
   unsavedOf: (question: Asked) => boolean;
   give: (question: Question, answer: Own, to?: string, after?: () => void, missing?: () => void) => void;
@@ -110,6 +111,7 @@ export function useTyped(save: (key: string, text: string) => Promise<unknown>, 
   useEffect(() => () => host.flush(), [host]);
   return {
     typed,
+    restore: (key: string, text: string) => setTyped(before => ({ [key]: { text }, ...before })),
     of,
     flush,
     show,
@@ -147,7 +149,7 @@ export function useTyped(save: (key: string, text: string) => Promise<unknown>, 
 
 // `unheard`: the press got no reply, so nobody knows yet whether the host has it.
 export type Pressed = { unheard?: true };
-type Outcome<Data> = Data & { refused: boolean };
+type Outcome<Data> = Data & { refused: boolean; changed?: string };
 type Press<Data> = {
   linked?: boolean;
   // Both name the press. `look` asks what became of it, and one that is not there then never comes in.
@@ -170,7 +172,7 @@ export function usePresses<Shown, Data>(
   standing: (data: Data, key: string) => string | undefined,
 ) {
   const [going, setGoing] = useState<Record<string, Shown & Pressed>>({});
-  const [lost, setLost] = useState<Record<string, string | undefined>>({});
+  const [lost, setLost] = useState<Record<string, { at?: string; changed?: string }>>({});
   const follow = async (key: string, { send, look, take, back, linked }: Press<Data>) => {
     const press = linked ? replyPress() : String(Date.now()) + ' ' + Math.random();
     const answered = await send(press).catch(() => undefined);
@@ -184,13 +186,14 @@ export function usePresses<Shown, Data>(
     take(data);
     if (data.refused) {
       back(!!answered);
-      setLost(before => ({ ...before, [key]: standing(data, key) }));
+      setLost(before => ({ ...before, [key]: { at: standing(data, key), changed: data.changed } }));
     }
     setGoing(({ [key]: _, ...rest }) => rest);
   };
   return {
     goingOf: (key: string) => going[key] as (Shown & Pressed) | undefined,
-    lostOf: (key: string) => key in lost && (!hosted || standing(hosted, key) === lost[key]),
+    lostOf: (key: string) => key in lost && (!hosted || standing(hosted, key) === lost[key].at),
+    changedOf: (key: string) => lost[key]?.changed,
     press: (key: string, shown: Shown & Pressed, call: Press<Data>) => {
       setLost(({ [key]: _, ...rest }) => rest);
       setGoing(before => ({ ...before, [key]: shown }));
@@ -296,15 +299,15 @@ export function AnsweringProvider({
   const kept = query.data;
   const leftOf = (due: number) => leftBy(due, kept?.now, kept?.since);
   const atWork = useAtWork(hostId, kept?.given ?? [], leftOf);
-  const { typed, of, type, show, boxOf, forget, flush } = useTyped(
+  const { typed, of, type, show, restore, boxOf, forget, flush } = useTyped(
     (box, text) => timed(() => draftCall({ box, text })).then(take),
     kept?.drafts,
   );
   useAway(flush);
-  const { goingOf, lostOf, press } = usePresses<Given, Timed<Kept> & { missing?: boolean; refused?: boolean }>(
-    kept,
-    ({ given }, box) => given.filter(row => nameOf(row) === box).map(row => idIn(box, row))[0],
-  );
+  const { goingOf, lostOf, changedOf, press } = usePresses<
+    Given,
+    Timed<Kept> & { missing?: boolean; refused?: boolean }
+  >(kept, ({ given }, box) => given.filter(row => nameOf(row) === box).map(row => idIn(box, row))[0]);
   const givenTo = (question: Question) =>
     kept?.given.find(row => row.key === question.key && row.asked === question.asked);
   const answering: Answering = {
@@ -349,7 +352,7 @@ export function AnsweringProvider({
             else if (!data.refused) after?.();
           },
           back: saved => {
-            const put = saved ? show : type;
+            const put = saved ? (change ? restore : show) : type;
             put(box, words);
             if (!ask) put(optionOf(box), choice ?? '');
           },
@@ -358,6 +361,7 @@ export function AnsweringProvider({
     },
     pressedOf: question => goingOf(nameOf(question)),
     lostOf: question => lostOf(nameOf(question)),
+    changedOf: question => changedOf(nameOf(question)),
     unsavedOf: question => [nameOf(question), optionOf(nameOf(question))].some(box => typed[box]?.failed),
     takeBack: given => {
       flush();

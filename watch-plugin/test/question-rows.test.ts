@@ -96,6 +96,7 @@ async function rowsOf(
           picked = choice;
         },
         lostOf: () => lost,
+        changedOf: nothing,
         ...{ of: (question: Question) => standsOf(question).given, here: work.boards.questions, held: [] },
         ...{ pressedOf: nothing, leftOf: () => 5000, give: accepted, takeBack: nothing },
         unsavedOf: nothing,

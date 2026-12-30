@@ -80,7 +80,16 @@ export function Unsent({ question, held }: { question: Question; held?: Given })
   const other = (held ? !begun : lostOf(question)) && (question.answer || (!held && isAnswered(reach)));
   return (
     <View testID="work-unsent">
-      <Status text={say(other ? 'otherNotSent' : 'unsent')} loud>
+      <Status
+        text={say(
+          held?.from && held.state === 'closed' && question.answer
+            ? 'answerChanged'
+            : other
+              ? 'otherNotSent'
+              : 'unsent',
+        )}
+        loud
+      >
         <Copy text={text} />
       </Status>
       <Words>{text}</Words>
@@ -255,6 +264,11 @@ function useWritingLabel(question: Question, chosen: string, compact: boolean, p
   return { label: question.by && !prior ? say('wordsYours') : say(label, { letter: chosen }), hint };
 }
 
+function failureWord(changed: string | undefined, beside: boolean, prior?: Prior): Word {
+  if (prior && changed === prior.at) return 'answerChanged';
+  return beside ? 'otherNotSent' : 'notSent';
+}
+
 // `beside`: another answer of his stands above, so the one that `failed` is told apart from it.
 export function Ask({
   question,
@@ -272,7 +286,7 @@ export function Ask({
   send?: () => void;
 }) {
   const { say, work } = useScreen();
-  const { boxOf, draftOf, pickOf, pick, unsavedOf } = useAnswering();
+  const { boxOf, draftOf, pickOf, pick, unsavedOf, changedOf } = useAnswering();
   const [asked, setAsked] = useState(0);
   const chosen = choiceOf(pickOf(question), draftOf(question));
   const { label, hint } = useWritingLabel(question, chosen, !!compact, prior);
@@ -289,7 +303,7 @@ export function Ask({
       {prior && <ChangeNote question={question} prior={prior} />}
       {failed && (
         <Words testID="work-not-sent" as="note" tone="danger" style={warning}>
-          {say(beside ? 'otherNotSent' : 'notSent')}
+          {say(failureWord(changedOf(question), beside, prior))}
         </Words>
       )}
       <Options
@@ -429,10 +443,12 @@ export function useSending(question: Question, shut: boolean, after?: () => void
 }
 
 export function useCancelChange(question: Question, close: () => void) {
-  const { pick, boxOf } = useAnswering();
+  const { pick, boxOf, lostOf } = useAnswering();
   return () => {
-    pick(question, '');
-    boxOf(question).onChange?.('');
+    if (!lostOf(question)) {
+      pick(question, '');
+      boxOf(question).onChange?.('');
+    }
     close();
   };
 }

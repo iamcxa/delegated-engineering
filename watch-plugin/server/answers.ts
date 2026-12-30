@@ -23,7 +23,7 @@ type Aim = Pick<AnswerTarget, 'key' | 'asked'>;
 type Entry<Target> = Given & { target: Target };
 type Wrote = Pick<Given, 'kind' | 'key' | 'asked' | 'said' | 'choice' | 'words'>;
 type Sent = Exclude<Given['state'], 'held' | 'sending'>;
-export type Answer = Pick<Given, 'kind' | 'from' | 'press' | 'said' | 'choice' | 'words' | 'to'>;
+export type Answer = Pick<Given, 'kind' | 'from' | 'press' | 'said' | 'choice' | 'words' | 'to'> & { previous?: Given };
 // `had`: the asker was sent this same answer before, option and words alike, and now it goes to another. `asker`: it went to the asker, whoever he named.
 export type Deliver<Target = AnswerTarget> = (
   target: Target,
@@ -39,6 +39,11 @@ export class Unsure extends Error {
     super('Nobody knows whether it arrived', { cause });
     this.asker = asker;
   }
+}
+
+function needsDraft({ kind, from, state }: Given) {
+  if (kind === 'ask') return state === 'gone' || state === 'closed';
+  return from && state === 'closed';
 }
 
 const fileOf = <Row>(row: z.ZodType<Row>) =>
@@ -298,7 +303,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
       if (end === 'asker') Object.assign(row, { to: null, unsure: unsure ?? (had ? had.unsure : undefined) });
       else if (unsure) row.unsure = unsure;
       if (end === 'failed') this.lost(file, row);
-      if (row.kind === 'ask' && ['gone', 'closed'].includes(end)) this.restore(file, row);
+      if (needsDraft(row)) this.restore(file, row);
     });
   }
 
@@ -345,7 +350,11 @@ export class Answers extends Kept<AnswerTarget> {
   constructor(path: string, deliver: Deliver, now?: () => number, endRest?: (target: Aim) => void) {
     const send: Deliver = (target, row, had, sender) => {
       endRest?.(target);
-      return deliver(target, row, had, sender);
+      if (!row.from) return deliver(target, row, had, sender);
+      const previous = this.file.given
+        .filter(sent => sent.state === 'sent' && sent.at === row.from?.at && boxOf(sent) === boxOf(target))
+        .at(-1);
+      return deliver(target, { ...row, previous }, had, sender);
     };
     super(path, answer, send, now);
     this.pane = dirname(path);
