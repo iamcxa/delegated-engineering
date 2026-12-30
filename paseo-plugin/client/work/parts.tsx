@@ -5,6 +5,7 @@ import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Talk } from '../../shared/discussion.ts';
 import type { Deliverable, Piece, Question, Work } from '../../shared/work.ts';
 import { useHint, type Hint } from './hints.tsx';
+import type { PracticeBook } from './practice-book.ts';
 import type { Place } from './view.ts';
 import type { Stopped } from './stopped.ts';
 import type { Say } from './words.ts';
@@ -18,6 +19,7 @@ export type Pop =
   | { kind: 'step'; board: string; id: string; block?: boolean }
   // `steps`: he wants all its steps.
   | { kind: 'work'; id: string; steps?: boolean }
+  | { kind: 'practice'; id: string }
   | { kind: 'outcome' | 'activity'; id: string }
   // `write`: he came to go on with it.
   | { kind: 'talk'; talk: Said; write?: boolean }
@@ -48,6 +50,7 @@ export type Said = {
   state?: Talk['state'];
 };
 export type Screen = {
+  practices?: PracticeBook;
   // Since when what stands here could not be read again.
   old?: string;
   colors: PluginTheme['colors'];
@@ -313,7 +316,7 @@ export function Tabs<Key extends string>({
   choose,
   edge,
 }: {
-  tabs: { key: Key; label: string; count?: number }[];
+  tabs: { key: Key; label: string; count?: number; badge?: string }[];
   chosen: Key;
   choose: (key: Key) => void;
   // How far the line under them goes beyond them, to the edge of what they stand in.
@@ -325,7 +328,8 @@ export function Tabs<Key extends string>({
       accessibilityRole="tablist"
       style={{
         flexDirection: 'row',
-        gap: 20,
+        columnGap: 20,
+        flexWrap: 'wrap',
         borderBottomWidth: 1,
         borderColor: colors.border,
         paddingHorizontal: edge,
@@ -352,6 +356,11 @@ export function Tabs<Key extends string>({
           <Words tone={tab.key === chosen ? 'plain' : 'muted'} bold={tab.key === chosen}>
             {tab.label}
           </Words>
+          {tab.badge && (
+            <Words as="small" tone="success">
+              {tab.badge}
+            </Words>
+          )}
           {tab.count !== undefined && (
             <Words as="small" tone="muted" style={{ lineHeight: 21, paddingTop: 1 }}>
               {tab.count}

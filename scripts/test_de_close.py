@@ -219,7 +219,7 @@ class CloseTests(unittest.TestCase):
         self.assertEqual(data['rests_on'], ['dev/bee', 'dev/cee', 'dev/first', 'dev/zero'])
         self.assertTrue(self.archived('bee') and self.archived('cee'))
 
-    def test_undo_before_retry_leaves_the_practice_removed_and_new_correction_can_add_it(self):
+    def test_undo_blocks_both_close_retry_and_new_correction(self):
         self.task('blocked', 'Practice: Record the outcome.', merged=False)
         self.assertNotEqual(self.close('blocked').returncode, 0)
         from practice import notice, append_line
@@ -236,8 +236,8 @@ class CloseTests(unittest.TestCase):
         self.assertEqual(json.loads((self.practice / 'pending.json').read_text()), [])
         self.assertTrue(self.archived('blocked'))
         correction = 'Record the outcome.'
-        self.assertTrue(append_line(self.practice, 'a-person', correction))
-        self.assertEqual((self.practice / 'lines.md').read_text().splitlines(), [correction])
+        self.assertFalse(append_line(self.practice, 'a-person', correction))
+        self.assertEqual((self.practice / 'lines.md').read_text(), '')
 
     def test_uncommitted_anchor_is_checked_after_sentence_validation(self):
         anchor = self.task('pending-anchor', 'Practice: Two sentences. Another sentence.', commit=False)

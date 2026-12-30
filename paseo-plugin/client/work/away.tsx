@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { nameOfThing, pieceOf, type Last, type Thing } from '../../shared/away.ts';
 import type { Question } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
+import { PracticeRow } from './practices.tsx';
 import { Counting, NumberedLine } from './counting.tsx';
 import { PopView, useGoOnTo } from './frame.tsx';
 import { calledOf, dayTime } from './model.ts';
@@ -67,19 +68,28 @@ export function AwayCount({ last, id, out }: { last: Last; id?: string; out?: La
 
 const after: Record<Last['kind'], Word> = { piece: 'backPiece', question: 'backQuestion', talk: 'backTalk' };
 
+type Extra = { menu: boolean; list: ReactNode; question?: Question; wake?: () => void };
+
 // What stands in the bar of a page, and the box over its foot: 更多, then 拿掉, then what that means, before anything
 // happens. `first`: what is different for this thing.
-export function useAwayTool(
-  thing: Thing,
-  { number, first }: { number: string | null; first: string },
-  extra?: { menu: boolean; list: ReactNode; question?: Question; wake?: () => void },
+export function useAwayTool(thing: Thing, { number, first }: { number: string | null; first: string }, extra?: Extra) {
+  const { of, take } = useTaking();
+  const named = useNamed()({ kind: thing.kind, number });
+  return useRemoval(named, first, after[thing.kind], of(thing)?.state === 'held', () => take(thing), extra);
+}
+
+export function useRemoval(
+  named: string,
+  first: string,
+  back: Word,
+  hidden: boolean,
+  remove: () => void,
+  extra?: Extra,
 ) {
   const { colors, say } = useScreen();
-  const { of, take } = useTaking();
   const goOnTo = useGoOnTo();
-  const named = useNamed()({ kind: thing.kind, number });
   const [stage, setStage] = useState<'menu' | 'box' | 'later'>();
-  if (of(thing)?.state === 'held') return { tool: null, box: null };
+  if (hidden) return { tool: null, box: null };
   const spaced = (word: Word) => say(word, { name: /^[A-Z]/.test(named) ? ` ${named}` : named });
   const word = say(extra?.wake ? 'askNow' : 'askLater');
   const actions = extra && (
@@ -143,7 +153,7 @@ export function useAwayTool(
         {first}
       </Words>
       <Words as="note" tone="soft">
-        {say('awayThen', { back: say(after[thing.kind]) })}
+        {say('awayThen', { back: say(back) })}
       </Words>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, marginTop: 10 }}>
         <IconButton
@@ -163,7 +173,7 @@ export function useAwayTool(
           short={spaced('takeAway')}
           onPress={() => {
             setStage(undefined);
-            take(thing);
+            remove();
             goOnTo(null, true);
           }}
         />
@@ -275,22 +285,31 @@ function AwayRow({ last }: { last: Last }) {
 }
 // Everything he took away, whoever's it was: the only way back.
 export function AwayView() {
-  const { say } = useScreen();
+  const { say, practices } = useScreen();
+  const removed = practices?.removed ?? [];
   const { away } = useTaking();
   const awaited = useAwaited();
   const heads = { piece: 'piece', question: 'lineQuestion', talk: 'talkHead' } as const;
   const here = (['piece', 'question', 'talk'] as const).filter(kind => away.some(row => row.kind === kind));
+  const lines = [
+    ...away.map(last => ({ at: Date.parse(last.at), item: <AwayRow key={nameOfThing(last)} last={last} /> })),
+    ...awaited.map(last => ({ at: Date.parse(last.at), item: <AwaitedRow key={nameOfThing(last)} last={last} /> })),
+    ...removed.map(row => ({
+      at: row.removedAt ? Date.parse(row.removedAt) : -Infinity,
+      item: <PracticeRow removed key={row.id} row={row} />,
+    })),
+  ].sort((a, b) => b.at - a.at);
   return (
-    <PopView title={`${say('awayList')} ${away.length + awaited.length}`} bits={[]}>
-      {away.map(last => (
-        <AwayRow key={nameOfThing(last)} last={last} />
-      ))}
-      {awaited.map(last => (
-        <AwaitedRow key={nameOfThing(last)} last={last} />
-      ))}
-      {!away.length && !awaited.length && <Empty text={say('awayNone')} />}
-      {here.length > 0 && (
+    <PopView title={`${say('awayList')} ${lines.length}`} bits={[]}>
+      {lines.map(line => line.item)}
+      {!lines.length && <Empty text={say('awayNone')} />}
+      {(here.length > 0 || removed.length > 0) && (
         <Section name={say('afterBack')}>
+          {removed.length > 0 && (
+            <Words as="note" tone="soft">
+              {say('afterBackOf', { kind: say('tabPractices'), what: say('backPractice') })}
+            </Words>
+          )}
           {here.map(kind => (
             <Words key={kind} as="note" tone="soft">
               {say('afterBackOf', { kind: say(heads[kind]), what: say(after[kind]) })}
@@ -302,10 +321,10 @@ export function AwayView() {
   );
 }
 
-// The way to that list, over both tabs, while something lies in it.
+// The way to that list, over the tabs, while something lies in it.
 export function AwayButton() {
-  const { open, say } = useScreen();
-  const count = useTaking().away.length + useAwaited().length;
+  const { open, say, practices } = useScreen();
+  const count = useTaking().away.length + useAwaited().length + (practices?.removed.length ?? 0);
   if (!count) return null;
   const word = say('awayCount', { count });
   return (

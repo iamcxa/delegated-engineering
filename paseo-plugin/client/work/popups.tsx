@@ -12,6 +12,8 @@ import { HintSurface } from './hints.tsx';
 import { ActivityView } from './lists.tsx';
 import { askedName, everyUnit, nameOf, placed, stepAt, type Found } from './model.ts';
 import { NeedingCarrier, useNeeding } from './needing.tsx';
+import { PracticeView } from './practices.tsx';
+import { titleOfPractice } from '../../shared/practices.ts';
 import { OutcomeView } from './outcome.tsx';
 import { ScreenProvider, Words, keyOf, useScreen, type AskedOf, type Pop } from './parts.tsx';
 import { isHis, isMoving, isOpen, standingOf } from './reach.ts';
@@ -53,7 +55,7 @@ const brief = ({ id, name }: Names, length: number) => id ?? cut(name, length);
 // What a pop-up says it is, in the line over it; and its name, for the ways to it from another one. Nothing when the
 // records no longer hold it.
 export function useNames() {
-  const { say, work } = useScreen();
+  const { say, work, practices } = useScreen();
   const found = useFound();
   const alone = (head: string): Names => ({ head, name: head, list: true });
   // What it is, with its number where it has one.
@@ -88,6 +90,10 @@ export function useNames() {
       case 'outcome': {
         const entry = found.outcome(pop.id);
         return entry && outcomeNames(entry);
+      }
+      case 'practice': {
+        const row = practices?.rows.find(row => row.id === pop.id);
+        return row && { ...numbered('tabPractices', row.id), name: titleOfPractice(row) };
       }
       case 'talk':
         return { ...numbered('talkHead', pop.talk.id), name: pop.talk.said };
@@ -147,6 +153,8 @@ function Shown({ pop }: { pop: Pop }) {
       const entry = found.outcome(pop.id);
       return entry && <OutcomeView outcome={entry.outcome} />;
     }
+    case 'practice':
+      return <PracticeView id={pop.id} />;
     case 'talk':
       return <TalkView talk={pop.talk} write={pop.write} />;
     case 'activity':

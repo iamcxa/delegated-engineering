@@ -10,12 +10,13 @@ import { AwayCount, nameOfAway } from './away.tsx';
 import { useTaking } from './taking.tsx';
 import { useNeeding } from './needing.tsx';
 import { softGround, useScreen } from './parts.tsx';
+import { PracticeCount } from './practices.tsx';
 import { TalkCount, nameOfTalk } from './talk-count.tsx';
 
 // Everything he sent of which something is to be said now, each with its row.
 export function useCounts() {
   const { held } = useFollowing();
-  const { work } = useScreen();
+  const { work, practices } = useScreen();
   const { held: away } = useTaking();
   const needs = useNeeding().held.flatMap(told => {
     const found = needsIn(work).find(({ board, step }) => `${board}#${step.id}` === told.key);
@@ -36,6 +37,9 @@ export function useCounts() {
         />
       ),
     })),
+    ...(practices?.rows
+      .filter(row => practices.held(row.id))
+      .map(row => ({ name: `practice ${row.id}`, row: <PracticeCount row={row} /> })) ?? []),
     ...away.map(last => ({ name: nameOfAway(last), row: <AwayCount last={last} /> })),
     ...held.map(talk => ({ name: nameOfTalk(talk), row: <TalkCount talk={talk} /> })),
   ];

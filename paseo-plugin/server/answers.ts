@@ -53,7 +53,7 @@ type File<Row> = Omit<z.infer<ReturnType<typeof fileOf>>, 'given'> & { given: Ro
 //   sending -> sent     the line broke or the host stopped meanwhile (`unsure`): it may have arrived, so it never goes
 //                       out again
 export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>> {
-  private path: string;
+  private path: string | null;
   private deliver: Deliver<Target>;
   protected onFailure?: (target: Aim) => void;
   private row: z.ZodType<Row>;
@@ -65,7 +65,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
   // Presses he was told did not arrive.
   private shut = new Set<string>();
 
-  constructor(path: string, row: z.ZodType<Row>, deliver: Deliver<Target>, now: () => number = Date.now) {
+  constructor(path: string | null, row: z.ZodType<Row>, deliver: Deliver<Target>, now: () => number = Date.now) {
     this.path = path;
     this.deliver = deliver;
     this.row = row;
@@ -270,6 +270,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
   }
 
   private load(): File<Row> {
+    if (!this.path) return { version: 1, given: [], drafts: {} };
     let bytes: Uint8Array = Buffer.from('{"given":[],"drafts":{}}');
     try {
       bytes = readFileSync(this.path);
@@ -295,6 +296,7 @@ export class Kept<Target extends Aim, Row extends Entry<Target> = Entry<Target>>
   }
 
   private write() {
+    if (!this.path) return;
     mkdirSync(dirname(this.path), { recursive: true });
     writeFileSync(`${this.path}.new`, JSON.stringify(this.file), { mode: 0o600, flush: true });
     renameSync(`${this.path}.new`, this.path);

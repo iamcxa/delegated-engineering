@@ -279,6 +279,7 @@ test('a read that fails leaves the last answer in place, and after two minutes t
     './model.ts': model,
     './open-agent.ts': { useOpenAgent: () => ({}) },
     './parts.tsx': { ScreenProvider: 'Screen' },
+    './practice-book.ts': { usePracticeBook: () => undefined },
     './held.tsx': { Held: 'Held' },
     './stopped.ts': { useStopped: () => [], watch: { stand: () => 'as listed' } },
     './stack.tsx': { useStack: () => ({ stack: [] }) },

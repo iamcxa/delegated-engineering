@@ -256,11 +256,7 @@ def close_locked(plugin_root, options, directory, root):
         print(f"After correcting the guard refusal, rerun de close {slug}.", file=sys.stderr)
     if code == 0 and archived:
         if line:
-            if line in practice.read(directory / "lines.md").splitlines():
-                print(f"Practice in force: {line}")
-                print(f"Undo: {practice.undo_command(directory, line)}")
-            elif line in practice.read(directory / "undone.md").splitlines():
-                print(f"Practice undone: {line}")
+            practice.report_close(directory, line)
         if again:
             print(f"Proposal: {record[1]}")
         for slice_card in waiting:

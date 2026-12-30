@@ -54,6 +54,7 @@ SUBCOMMANDS = {
     ("eval", "show"): show_eval,
     ("merge",): merge,
     ("close",): close,
+    ("practice",): lambda root, args: subprocess.call([sys.executable, "-B", root / "scripts/practice.py", "command", *args]),
     ("learn", "next"): lambda root, args: learn(root, args, "next"),
     ("learn", "progress"): lambda root, args: learn(root, args, "progress"),
     ("check", "title"): check_title,

@@ -11,6 +11,8 @@ import { clock, nameOf, openUnits, sameDay, signersOf, timeOf, type Unit } from 
 import { useOpenAgent } from './open-agent.ts';
 import { ScreenProvider, Tabs, Words, useScreen, type Screen } from './parts.tsx';
 import { Aside } from './popups.tsx';
+import { usePracticeBook } from './practice-book.ts';
+import { PracticesPage } from './practices.tsx';
 import { ProgressPart } from './progress.tsx';
 import { useFilterOff, useWork } from './reading.ts';
 import { useStack } from './stack.tsx';
@@ -203,11 +205,10 @@ function Page() {
   );
 }
 
-// How far the work is, and what he talked over with the agents, under one filter. The tab he is on stays when he opens
-// another conversation, and the page behind it stays as he left it.
+// Practices belong to the project even when work and talks follow the open conversation.
 function Pages({ visit, alone, children, ...ways }: Ways & { visit: string; alone: boolean; children: ReactNode }) {
-  const { line, off, old, say, wide } = useScreen();
-  const [tab, setTab] = useState<'work' | 'talks'>('work');
+  const { line, off, old, say, wide, practices, workspaceId } = useScreen();
+  const [tab, setTab] = useState<'work' | 'talks' | 'practices'>('work');
   const talks = useTalks(20, tab === 'talks');
   // Over a pop-up they stand in that.
   const all = useCounts();
@@ -216,6 +217,14 @@ function Pages({ visit, alone, children, ...ways }: Ways & { visit: string; alon
   const tabs = [
     { key: 'work', label: say('tabWork') },
     { key: 'talks', label: say('tabTalks') },
+    {
+      key: 'practices',
+      label: say('tabPractices'),
+      badge:
+        tab !== 'practices' && practices?.fresh.length
+          ? say('newPractices', { count: practices.fresh.length })
+          : undefined,
+    },
   ] as const;
   return (
     <>
@@ -228,7 +237,15 @@ function Pages({ visit, alone, children, ...ways }: Ways & { visit: string; alon
         )}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 8 }}>
           <View style={{ flexGrow: 1, flexShrink: 1, minWidth: 0 }}>
-            {tab === 'work' ? <WorkFilter {...ways} /> : <TalksFilter talks={talks} {...ways} />}
+            {tab === 'practices' ? (
+              <Words as="note" style={{ lineHeight: 32 }}>
+                {say('projectWide')}
+              </Words>
+            ) : tab === 'work' ? (
+              <WorkFilter {...ways} />
+            ) : (
+              <TalksFilter talks={talks} {...ways} />
+            )}
           </View>
           <AwayButton />
         </View>
@@ -243,6 +260,7 @@ function Pages({ visit, alone, children, ...ways }: Ways & { visit: string; alon
         <View key={visit} style={{ flex: 1, display: tab === 'work' ? 'flex' : 'none' }}>
           <Page />
         </View>
+        {tab === 'practices' && practices && <PracticesPage key={workspaceId} book={practices} />}
         {tab === 'talks' && <TalksPage key={`${line[0]} ${off}`} talks={talks} />}
       </Sight>
     </>
@@ -293,6 +311,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
   const [width, setWidth] = useState(0);
   const over = useRef(false);
   const { query, work, old, ask } = useWork(host.id, workspaceId);
+  const practices = usePracticeBook(host.id, workspaceId, !!work);
   const stopped = useStopped(workspaceId);
   const shown = usePlace(workspaceId, work);
   const { place, behind, off, line, count, show } = shown;
@@ -321,6 +340,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
     show,
     seeAll: () => shown.filter(true),
     stopped,
+    practices,
     stepAside,
   };
   const screen: Screen | undefined = work && place ? { ...told, work, place } : undefined;
