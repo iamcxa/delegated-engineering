@@ -100,6 +100,108 @@ class CodeChecks(unittest.TestCase):
         self.write("entry", "#!/usr/bin/env python3\nprint(missing)\nprint(missing)\n")
         self.check(1, base, self.commit())
 
+    def test_vulture_refuses_program_but_leaves_test_paths_and_disabled_check_alone(self):
+        self.write(".code-checks.json", settings("vulture"))
+        base = self.commit()
+        unused = "def unused_helper():\n    return 1\n"
+        for path in ("test/test_data.py", "tests/helper.py", "pkg/conftest.py", "test_entry.py", "pkg/entry_test.py"):
+            self.write(path, unused)
+        self.check(0, base, self.commit())
+        self.write("bin/run", "#!/usr/bin/env python3\n" + unused)
+        self.check(1, base, self.commit())
+
+        self.write(".code-checks.json", settings())
+        disabled = self.commit()
+        self.write("other.py", unused.replace("unused_helper", "extra_helper"))
+        self.check(0, disabled, self.commit())
+
+    def test_vulture_compares_program_uses_across_files_and_excludes_tests(self):
+        self.write(".code-checks.json", settings("vulture"))
+        self.write("lib.py", "def handle_request():\n    return 1\n")
+        self.write("app.py", "from lib import handle_request\nprint(handle_request())\n")
+        base = self.commit()
+        self.write("tests/helper.py", "from lib import handle_request\nprint(handle_request())\n")
+        self.check(0, base, self.commit())
+        self.write("app.py", "print(1)\n")
+        self.check(1, base, self.commit())
+
+    def test_vulture_allows_old_and_annotated_findings(self):
+        self.write(".code-checks.json", settings("vulture"))
+        self.write("app.py", "def already_unused():\n    return 1\n")
+        base = self.commit()
+        self.write("app.py", "def already_unused():\n    return 2\n")
+        self.check(0, base, self.commit())
+        self.write("plugin.py", "def callback():  # noqa: V103  # Routed by name.\n    return 1\n")
+        head = self.commit()
+        self.check(0, base, head)
+        with patch.object(code, "git", side_effect=lambda *args, data=None: subprocess.run(
+            ["git", *args], cwd=self.repo, input=data, capture_output=True, check=True
+        ).stdout):
+            _, added = code.compare(base, head, json.loads(settings("vulture")), {})
+        self.assertEqual(added, Counter({"plugin.py": 1}))
+
+    def test_vulture_uses_root_options_with_fixed_paths_and_report(self):
+        config = '[tool.vulture]\nignore_names = ["allowed"]\npaths = ["tests"]\n'
+        self.write("pyproject.toml", config)
+        self.write("tests/helpers.py", "def hidden():\n    return 1\n")
+        for tools in (("vulture",), ("vulture", "ruff", "jscpd")):
+            with self.subTest(tools=tools):
+                self.write(".code-checks.json", settings(*tools))
+                self.write("app.py", "print(1)\n")
+                base = self.commit()
+                self.write("app.py", "def allowed():\n    return 1\n")
+                self.check(0, base, self.commit())
+                self.write("app.py", "def hidden():\n    return 1\n")
+                finding = self.commit()
+                self.check(1, base, finding)
+                for option in ("verbose", "make_whitelist", "sort_by_size"):
+                    self.write("pyproject.toml", config + f"{option} = true\n")
+                    self.check(2, base, self.commit())
+                self.write("pyproject.toml", config)
+
+    def test_vulture_fails_closed_on_bad_input_or_missing_launcher(self):
+        self.write(".code-checks.json", settings("vulture"))
+        self.write("app.py", "def dormant():\n    return 1\n")
+        base = self.commit()
+        for invalid in ("def incomplete(\n", "# coding: nonexistent\nprint(1)\n"):
+            self.write("broken.py", invalid)
+            self.check(2, base, self.commit())
+        self.write("broken.py", "print(1)\n")
+        self.check(2, base, self.commit(), env={**os.environ, "PATH": os.defpath})
+
+    def test_vulture_install_targets_python_programs_and_leaves_pyproject_alone(self):
+        self.write("app.py", "print(1)\n")
+        self.commit()
+        for marker, contents in (
+            (None, None), ("pyproject.toml", "[tool.vulture]\nmin_confidence = 80\n"),
+            ("setup.py", "pass\n"), ("pyproject.toml", '[build-system]\nrequires = []\n'),
+        ):
+            with self.subTest(marker=marker, contents=contents):
+                if marker:
+                    self.write(marker, contents)
+                result = self.de("code", "install")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                config = self.repo / ".code-checks.json"
+                tools = json.loads(config.read_text())["tools"]
+                library = marker == "setup.py" or bool(contents and "[build-system]" in contents)
+                self.assertEqual(tools.get("vulture"), None if library else "2.16")
+                if library:
+                    self.assertEqual(self.show_rows()["Python", "unused code"][0],
+                                     code.Coverage("missing", "vulture"))
+                self.assertEqual((self.repo / "pyproject.toml").exists(), marker == "pyproject.toml")
+                config.unlink()
+                if marker:
+                    self.assertEqual((self.repo / marker).read_text(), contents)
+                    (self.repo / marker).unlink()
+
+    def test_vulture_install_skips_projects_with_only_python_tests(self):
+        self.write("tests/helpers.py", "def helper():\n    return 1\n")
+        self.commit()
+        result = self.de("code", "install")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        tools = json.loads((self.repo / ".code-checks.json").read_text())["tools"]
+        self.assertNotIn("vulture", tools)
+
     def test_ruff_settings_cannot_fix_or_hide_a_fault(self):
         self.write(".code-checks.json", settings("ruff"))
         for name, options, expected in (

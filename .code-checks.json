@@ -3,7 +3,8 @@
     "ruff": "0.17.8",
     "biome": "2.6.12",
     "shellcheck": "0.12.0.1",
-    "jscpd": "5.5.0"
+    "jscpd": "5.5.0",
+    "vulture": "2.16"
   },
   "leave": {
     "paseo-plugin": "Its own CI checks already run.",
