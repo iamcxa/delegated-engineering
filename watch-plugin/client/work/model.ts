@@ -31,7 +31,7 @@ export const counted = (steps: Step[]) => {
 // The step that holds the purpose stands first: one that waits for him, then a stuck one, then the one under way.
 export const underWay = (steps: Step[]) =>
   steps.filter(isActive).sort((a, b) => urgency.indexOf(a.state) - urgency.indexOf(b.state));
-export const isOpen = (purpose: Purpose) => {
+const isOpen = (purpose: Purpose) => {
   const { all, done } = counted(purpose.steps);
   return !purpose.finished && done < all;
 };
@@ -47,7 +47,7 @@ export const day = (value: string) => value.slice(5, 10).split('-').map(Number).
 const minutesBetween = (from: string, to: string) =>
   Math.max(0, Math.floor((Date.parse(to) - Date.parse(from)) / 60_000));
 export const daysBetween = (from: string, to: string) => Math.floor(minutesBetween(from, to) / 1440);
-export function long(minutes: number, say: Say) {
+function long(minutes: number, say: Say) {
   if (minutes < 1) return say('now');
   if (minutes < 60) return say('minutes', { count: minutes });
   const hours = Math.floor(minutes / 60);
@@ -202,28 +202,6 @@ export const byState = (outcomes: Outcome[]) => {
   return order.map(state => ({ state, rows: rows.filter(row => row.outcome.state === state) }));
 };
 
-// A circle for how much of it is done: filled for done, hollow for under way, dark for not begun. `edge` is the colour
-// of what is under way; `on` what the circle stands on.
-export function ring(
-  { done, now, rest }: { done: number; now: number; rest: number },
-  { full, edge, dark, on }: { full: string; edge: string; dark: string; on: string },
-) {
-  const round = 2 * Math.PI * 7;
-  const all = done + now + rest;
-  const least = now ? Math.max((round * now) / all, 8) : 0;
-  const share = (round - least) / Math.max(1, done + rest);
-  const gap = [done, now, rest].filter(Boolean).length > 1 ? 1.2 : 0;
-  const arc = (from: number, size: number, color: string, width: number) =>
-    `<circle cx="10" cy="10" r="7" fill="none" stroke="${color}" stroke-width="${width}" stroke-dasharray="${size.toFixed(2)} ${round.toFixed(2)}" transform="rotate(${((from / round) * 360 - 90).toFixed(1)} 10 10)"/>`;
-  const begun = done * share;
-  const arcs = [
-    done && arc(0, begun - gap, full, 4),
-    now && arc(begun, least - gap, edge, 5) + arc(begun + 1.1, least - gap - 2.2, on, 2.6),
-    rest && arc(begun + least, rest * share - gap, dark, 4),
-  ];
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">${arcs.filter(Boolean).join('')}</svg>`;
-}
-
 // The way from a piece of work to its steps, as recorded: all steps of one purpose, or one step among those of a plan.
 export function stepsOf(work: Work, piece: string) {
   const rows = [...work.boards.purposes].sort((a, b) => Number(!!a.same_as) - Number(!!b.same_as));
@@ -263,9 +241,6 @@ export const backgroundOf = (question: Question) =>
     .join('\n')
     .trim();
 
-// How a text begins: its first sentence, or its first line where that ends sooner.
-export const firstOf = (text: string) => /^[^\n]*?(?:[。！？]|[.!?](?=\s))/.exec(text)?.[0] ?? text.split('\n')[0];
-
 // Answering in his own words is a choice like the letters, and what he does when he writes and chooses nothing.
 export { inOwnWords };
 export const choiceOf = (picked: string, words: string) => picked || (words.trim() ? inOwnWords : '');
@@ -279,7 +254,7 @@ export function sayings(chosen: string, options: boolean): Record<'label' | 'hin
 }
 // What a press on the button sends (`does`), or why it cannot (`off`); the same in short, as it stands on the button;
 // and what the chosen option says goes out with it.
-export type Sending = { off?: true; does: Word; short: Word; goes?: Word };
+type Sending = { off?: true; does: Word; short: Word; goes?: Word };
 export function sending(chosen: string, words: boolean, options: boolean): Sending {
   if (!chosen) {
     return options

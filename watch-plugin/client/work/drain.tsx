@@ -6,7 +6,7 @@ import { faded, useScreen } from './parts.tsx';
 
 const steps = holdFor / 1000;
 // How much of the time has gone, a whole second at a time, for a run that begins at `share` of it.
-export const inSteps = (share: number) => (gone: number) => 1 - Math.ceil(steps * share * (1 - gone)) / (steps * share);
+const inSteps = (share: number) => (gone: number) => 1 - Math.ceil(steps * share * (1 - gone)) / (steps * share);
 
 // The ground of a button that empties to the left while what he sent can be taken back. It never turns: turning means
 // that an agent works.

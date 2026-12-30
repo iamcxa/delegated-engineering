@@ -12,7 +12,6 @@ import {
   doneAt,
   everyUnit,
   openUnits,
-  ring,
   stepAt,
   stepsOf,
   underWay,
@@ -458,23 +457,6 @@ test('outcomes are numbered by state and then by their newest move', () => {
     byState(work.outcomes).map(({ state, rows }) => [state, ...rows.map(row => `${row.number} ${row.outcome.id}`)]),
     [['done', '1 d', '2 c'], ['untried'], ['moving', '3 a'], ['stopped'], ['todo', '4 b']],
   );
-});
-
-test('the ring draws only the parts there are, and one step under way of many can still be seen', () => {
-  const colors = { full: 'green', edge: 'light', dark: 'dark', on: 'ground' };
-  const parts = (done: number, now: number, rest: number) =>
-    [...ring({ done, now, rest }, colors).matchAll(/stroke="(\w+)"[^>]*dasharray="([\d.]+)/g)].map(
-      ([, color, size]) => ({
-        color,
-        size: Number(size),
-      }),
-    );
-  const drawn = (...counts: [number, number, number]) => parts(...counts).map(({ color }) => color);
-  assert.deepEqual(drawn(22, 1, 0), ['green', 'light', 'ground']);
-  assert.deepEqual(drawn(0, 0, 3), ['dark']);
-  assert.deepEqual(drawn(3, 0, 0), ['green']);
-  const [, light] = parts(59, 1, 0);
-  assert.ok(light.size > 6, String(light.size));
 });
 
 test('an answer shows the option it picked, and his words only when they say more', () => {

@@ -4,7 +4,7 @@ import { dayTime } from '../client/work/model.ts';
 import type { Round } from '../shared/work-talks.ts';
 import { sayIn } from '../client/work/words.ts';
 import type { Stopped } from '../client/work/stopped.ts';
-import { type Place, lineOfPiece, groupedBy, inTurn, piecesOf } from '../client/work/view.ts';
+import { type Place, lineOfPiece, groupedBy, piecesOf } from '../client/work/view.ts';
 import { blocksOf, reasonOf, stopsOf, quietOf } from '../client/work/halts.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
@@ -40,7 +40,7 @@ test('a quiet piece waits with the last event, on the page and in progress', () 
   const work = workOf({ tickets: [row] });
   const pieces = piecesOf(work, all, { asks: new Set() });
   const groups = groupedBy(work, pieces);
-  assert.deepEqual([groups.waits[0]?.state, groups.stuck.length, inTurn([row])], ['silent', 0, [row]]);
+  assert.deepEqual([groups.waits[0]?.state, groups.stuck.length], ['silent', 0]);
   assert.deepEqual(quietOf(row, work.at, zh), ['3 小時沒消息', '最後 今天 09:00：ground flour']);
   assert.deepEqual(quietOf(row, work.at, en), ['no news for 3 hours', 'Last at today 09:00: ground flour']);
 });
@@ -277,7 +277,7 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
       signOf: nothing,
     },
     './acts.tsx': { IconButton: 'Button', IconSign: 'Sign' },
-    './rows.tsx': { Row: 'Row', AllLine: 'More', Small: 'Small' },
+    './rows.tsx': { Row: 'Row', Small: 'Small' },
     './progress.tsx': {
       lineNames: { doing: 'barMoving' },
       pieceAsPop: ({ unit }: { unit: { id: string } }) => ({ id: unit.id }),
@@ -349,7 +349,7 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
       './stuck.tsx': { useStoppedName: () => nothing, useReveal },
       './away.tsx': { useAwayFoot: nothing, useAwayTool: () => ({}) },
       './step.tsx': { reportOf: nothing },
-      './page-parts.tsx': { useFlow: () => nothing },
+      './page-parts.tsx': {},
     })) as typeof import('../client/work/work-view.tsx');
     const view = WorkView({ whole: groups.open[0].unit, write });
     const shown = rows(view);
@@ -445,7 +445,7 @@ test('a hidden piece does not reappear as a stopped agent of someone else', () =
   const { agents } = stopsOf(work, [stop('b')]);
   const place: Place = {
     kind: 'mine',
-    whose: { kind: 'own', id: 'b', units: [], over: [], steps: [], signed: true, name: null, waiting: [], others: [] },
+    whose: { kind: 'own', id: 'b', units: [], over: [], steps: [], signed: true, name: null },
   };
   const blocks = blocksOf(place, agents, []);
   assert.deepEqual([blocks.count, blocks.others.length], [0, 0]);
@@ -587,7 +587,7 @@ test('a stop supplies a parent missing from the board and can still use its titl
     people: { [agent]: { name: 'Bakery', seat: null } },
   });
   const worker = { ...stop('a'), parent: { id: agent, name: null, detail: 'Read the oven log', failed: true } };
-  const place = placeOf(work, whoseOf(work, agent, undefined, [worker]), false);
+  const place = placeOf(whoseOf(work, agent, undefined, [worker]), false);
   assert.equal(belongsTo(place)(question({ by: 'a' })), true);
   const { cardRows } = await rowFixture(work, [worker]);
   assert.ok(cardRows()[0].bits?.includes('無法通知派工的代理「Bakery」'));

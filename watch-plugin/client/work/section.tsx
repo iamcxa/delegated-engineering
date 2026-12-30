@@ -49,7 +49,7 @@ function Folding({
 }
 
 // The name of a part, and how many rows stand under it.
-export function Heading({ name, count }: { name: string; count?: number }) {
+function Heading({ name, count }: { name: string; count?: number }) {
   const as = useScreen().popped ? 'note' : 'body';
   return (
     <Words testID="work-head" as={as} bold style={{ flex: 1 }}>

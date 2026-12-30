@@ -101,7 +101,7 @@ export const aboutTalk = (talk: Talk, number: number | undefined): Omit<Taken, '
 
 type Text = { target: Taken; act: 'away' | 'back'; begun?: string };
 // `begun`: what he had begun to write to a question.
-export function awayText({ target: { kind, number, title }, act, begun }: Text) {
+function awayText({ target: { kind, number, title }, act, begun }: Text) {
   const named = `${number ? `${number}, ` : ''}${JSON.stringify(oneLine(title))}`;
   if (kind === 'question' && act === 'away')
     return `The user took away your question ${named}: he does not answer it. Remove it from the board, decide yourself how to go on, and do not ask it again.`;
@@ -116,7 +116,7 @@ export function awayText({ target: { kind, number, title }, act, begun }: Text) 
     : `The user put back the work ${named}. Go on with it from where it stopped.`;
 }
 
-export type Sources = {
+type Sources = {
   // The boards of a project as they are now.
   fresh: (project: string) => Promise<Work>;
   // What he had begun to write to a question.

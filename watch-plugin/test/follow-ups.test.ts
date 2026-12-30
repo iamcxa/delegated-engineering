@@ -18,7 +18,7 @@ import {
   waitsIn,
 } from '../server/follow-ups.ts';
 import { discussion, talk, type Talk } from '../shared/discussion.ts';
-import { newestOf, nextMove, overAll } from '../client/work/talking.ts';
+import { newestOf, nextMove } from '../client/work/talking.ts';
 import { followStates, type Followed } from '../shared/follow-up.ts';
 import { agent, at, question } from './work-harness.ts';
 
@@ -334,20 +334,13 @@ test('after a follow-up there is one way on at most: a new one, the same again, 
   assert.equal(nextMove(), 'goOn');
 });
 
-test('a record without a talk does not say that it shows the others', () => {
-  assert.equal(overAll(false, [agent], 0), 'seeAll');
-  assert.equal(overAll(false, [agent], 3), 'talksNone');
-  assert.equal(overAll(true, [agent], 3), 'seeAll');
-  assert.equal(overAll(false, [], 3), 'seeAll');
-});
-
-test('a talk in one row counts its rounds and tells his last word with its answer, or how far that is', () => {
+test('a talk in one row tells his last word with its answer, or how far that is', () => {
   const answered = (said: string, answer: string) => ({ said, state: 'answered', answer }) as const;
   const unseen = { said: 'And then?', state: 'unseen', answer: null } as const;
   const pine = answered('Which wood?', 'Pine');
-  assert.deepEqual(newestOf('Oak', []), { rounds: 1, said: undefined, answer: 'Oak', open: undefined });
-  assert.deepEqual(newestOf('Oak', [pine]), { rounds: 2, said: 'Which wood?', answer: 'Pine', open: undefined });
-  assert.deepEqual(newestOf('Oak', [pine, unseen]), { rounds: 3, said: 'And then?', answer: null, open: 'unseen' });
+  assert.deepEqual(newestOf('Oak', []), { said: undefined, answer: 'Oak', open: undefined });
+  assert.deepEqual(newestOf('Oak', [pine]), { said: 'Which wood?', answer: 'Pine', open: undefined });
+  assert.deepEqual(newestOf('Oak', [pine, unseen]), { said: 'And then?', answer: null, open: 'unseen' });
 });
 
 test('one that did not arrive stays where it stands, also after a restart, until it is sent again', async t => {

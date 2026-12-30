@@ -6,10 +6,9 @@ import * as model from '../client/work/model.ts';
 import type { Pop } from '../client/work/parts.tsx';
 import type { Entry, opened as Opened, turnedTo as TurnedTo, wentOn as WentOn } from '../client/work/stack.tsx';
 import * as talking from '../client/work/talking.ts';
-import { madeIn } from '../client/work/view.ts';
 import { sayIn } from '../client/work/words.ts';
 import { compiled, textReader, paneHooks } from './compiled.ts';
-import { agent, at, loneOf, purposeOf, stepOf, workOf } from './work-harness.ts';
+import { agent, at, loneOf, workOf } from './work-harness.ts';
 
 const react = { createContext: () => ({}) };
 
@@ -195,16 +194,6 @@ test('in the discussion a talk says in one line what came of it and has the way 
   assert.ok(!(await rowOf({ closed: true }, [])).beside);
   const listed = await rowOf({}, [], false);
   assert.deepEqual([listed.under, !!listed.beside], [[], false]);
-});
-
-test('an entry of a run that is over is marked, because its number was given again since', () => {
-  const made = { id: 'A1', at: at(1), by: null, text: 'sanded', ticket: 'T01' };
-  const steps = [stepOf('done', { id: 'T01', activity: [made] })];
-  const past = (finished: string | null) => {
-    const work = workOf({ purposes: [{ ...purposeOf('shed', steps), activity: [made], finished }] });
-    return madeIn(work, { kind: 'all', missing: false }).activity.map(row => row.past);
-  };
-  assert.deepEqual([past(null), past(at(9))], [[false], [true]]);
 });
 
 test('the goal page keeps the way to the map beside previous and next', async () => {

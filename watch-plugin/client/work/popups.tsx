@@ -164,7 +164,7 @@ function Shown({ pop }: { pop: Pop }) {
     }
     case 'work': {
       const unit = found.unit(pop.id);
-      return unit && <WorkView whole={unit} steps={pop.steps} write={pop.write} />;
+      return unit && <WorkView whole={unit} write={pop.write} />;
     }
     case 'outcome': {
       const entry = found.outcome(pop.id);

@@ -62,7 +62,7 @@ export const isAnswered = (reach: Reach) => !['open', 'failed', 'back'].includes
 // too, but he sent an option and nobody knows whether it arrived, so nothing can be sent. `noted`: it moves without him.
 // `held`: he can take his answer back. `told`: his answer went out. `over`: the board no longer has it open.
 // `putOff`: the choice can be undone. `rests`: listed separately until its deadline.
-export type Standing = 'open' | 'unsure' | 'noted' | 'held' | 'told' | 'over' | 'putOff' | 'rests';
+type Standing = 'open' | 'unsure' | 'noted' | 'held' | 'told' | 'over' | 'putOff' | 'rests';
 export function standingOf(
   { waits }: Question,
   { given, reach, rest }: { given?: Given; reach: Reach; rest: Rest | undefined },

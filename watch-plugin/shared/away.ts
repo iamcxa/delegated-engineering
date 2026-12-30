@@ -5,7 +5,7 @@ import { isAt, signersOf } from './signers.ts';
 import type { Lone, Purpose, Question, Work } from './work.ts';
 
 // What he can take away, and put back. `asked`: when a question was asked, for its number may be given again; else empty.
-export const kinds = ['question', 'piece', 'talk'] as const;
+const kinds = ['question', 'piece', 'talk'] as const;
 const thing = z.object({ kind: z.enum(kinds), key: z.string(), asked: z.string() });
 export type Thing = z.infer<typeof thing>;
 export const nameOfThing = ({ kind, key, asked }: Thing) => [kind, key, asked].filter(Boolean).join(' ');

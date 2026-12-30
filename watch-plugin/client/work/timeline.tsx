@@ -142,7 +142,7 @@ export function TimelinePart(of: Of) {
       {left > 0 && (
         <View>
           <RailLine last />
-          <AllLine testID="work-line-more" to="down" text={more} onPress={show} />
+          <AllLine testID="work-line-more" text={more} onPress={show} />
         </View>
       )}
       {kind === 'talk' && (

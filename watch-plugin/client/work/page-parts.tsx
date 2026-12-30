@@ -103,7 +103,7 @@ export function NowPart({
 }
 
 // Where the card of a step is among the stages of its workflow: those behind it, where it is, and what comes.
-export function useFlow() {
+function useFlow() {
   const { chinese, say, work } = useScreen();
   return ({ card, stage_of_card: at }: Step) => {
     if (!at) return undefined;

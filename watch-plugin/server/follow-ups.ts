@@ -15,7 +15,7 @@ const reply = z.object({
   answer: z.string().nullable(),
 });
 const row = given.extend({ target: followed, reply: reply.optional() });
-export type Row = z.infer<typeof row>;
+type Row = z.infer<typeof row>;
 
 export const followText = ({ kind, last, ...first }: Followed, words: string) => {
   const { said, answer } = last ?? first;
@@ -45,7 +45,7 @@ const isCounted = (entry: Talk): entry is Counted => counts.some(state => state 
 // Which entry answers which follow-up. Only a pair that fits in no other way counts: an entry that could be the reply
 // to two of them, or one of them with two such entries, is no reply yet. One that nobody knows went out gets none, and
 // what could be its reply is not another's either.
-export function repliesOf(rows: Row[], entries: Talk[]): Map<Row, Counted> {
+function repliesOf(rows: Row[], entries: Talk[]): Map<Row, Counted> {
   const fits = rows.map(of => ({
     of,
     fit: entries

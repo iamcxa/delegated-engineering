@@ -33,7 +33,7 @@ const name = text.default(null);
 
 // `by`: the agent that signed it, where one did.
 const by = text.default(null);
-export const activity = z.object({ id: z.string(), at: time, by, text, ticket: text.optional() });
+const activity = z.object({ id: z.string(), at: time, by, text, ticket: text.optional() });
 // The address comes from an agent's record, so only a web address may become a link.
 const webAddress = text.transform(value => (value && /^https?:\/\//i.test(value) ? value : null));
 // `open` is the full path while the file is there; `gone` says nothing is at the recorded path any more; `too_big`
@@ -144,7 +144,7 @@ export const question = z.object({
   outcome: text,
   bet: text,
 });
-export const piece = z.object({
+const piece = z.object({
   key: z.string(),
   title: z.string(),
   state: z.enum(['done', 'untried', 'moving', 'stopped', 'todo']),
@@ -165,10 +165,10 @@ const node = z.object({
   name,
   why,
 });
-export const outcome = node.extend({ bets: z.array(node) });
+const outcome = node.extend({ bets: z.array(node) });
 const person = z.object({ name: text, seat: text, workspaceId: text.optional() });
 // Every open agent: what its own labels name, and the agent that made it.
-export const maker = person
+const maker = person
   .extend({ seat: text.optional() })
   .extend({ created: text, parent: text, task: text, ticket: text });
 
@@ -265,7 +265,7 @@ export type Activity = z.infer<typeof activity>;
 
 // `open`: the questions he has open, wanted also when they no longer wait. `agents`: another text whenever another
 // agent is there, or one has another name or work.
-export const workRequest = z.object({
+const workRequest = z.object({
   workspaceId: z.string(),
   open: z.array(z.string()).optional(),
   agents: z.string().optional(),

@@ -45,14 +45,6 @@ export function useNew(keys: string[]) {
 }
 
 const all = { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, pointerEvents: 'none' } as const;
-// The edge of what waits for him, on its ground.
-export function CallingEdge() {
-  return (
-    <View aria-hidden style={{ ...all, borderRadius: 14, borderWidth: 1, borderColor: `${his.fill}38` }}>
-      <View style={{ ...all, right: undefined, width: 3, backgroundColor: his.fill }} />
-    </View>
-  );
-}
 // The frame around it, one layer of which the opacity alone moves; its glow goes beyond the ground.
 export function CallingFrame() {
   const calm = useCalm();

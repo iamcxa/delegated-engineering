@@ -135,7 +135,7 @@ function stepSource(step: Step, asked: unknown, say: Say) {
   if (byProgram(step)) return say('program');
   return !asked && !wordsOf(step) && say('noMoverKnown');
 }
-export function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
+export function StuckPiece({ piece }: { piece: Piece }) {
   const { say, work } = useScreen();
   const { kind, row } = piece.unit;
   const step = blockedStep(piece);
@@ -147,7 +147,7 @@ export function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
   const title = nameOf(row);
   const reason = reasonOf(step, say);
   const news = useNews(row.board, piece.unit.id);
-  const ask = usePieceAsk(piece, lead);
+  const ask = usePieceAsk(piece);
   const countdown = usePresetHold()(piece, 'stuck');
   if (countdown) return countdown;
   return (
@@ -167,12 +167,7 @@ export function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
       ]}
       act={
         program ? (
-          <IconSign
-            act="open"
-            look={lead ? 'lead' : 'end'}
-            word={say('openNamed', { name: title })}
-            short={say('openShort')}
-          />
+          <IconSign act="open" look="end" word={say('openNamed', { name: title })} short={say('openShort')} />
         ) : (
           ask.act
         )

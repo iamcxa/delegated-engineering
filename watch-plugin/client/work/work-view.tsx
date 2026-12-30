@@ -120,8 +120,8 @@ function usePageStands(
   return away ? { state: say('tookAway'), when: away.when, more: [] } : message ? { state: message, more: [] } : stands;
 }
 // Everything about one piece of work, from any page: where it stands, what waits for him, why it is done, its steps and
-// what happened. `steps`: he wants to see all of these.
-export function WorkView({ whole, write }: { whole: Unit; steps?: boolean; write?: true | string }) {
+// what happened.
+export function WorkView({ whole, write }: { whole: Unit; write?: true | string }) {
   const { id } = whole;
   const { say, work, place, conversation } = useScreen();
   const { visit, hint } = useReveal();

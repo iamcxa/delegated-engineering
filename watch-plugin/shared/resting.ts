@@ -25,7 +25,7 @@ export function restOf({ until, due }: RestRow, left: (moment: number) => number
   return due !== undefined && left(due) > 0 ? { state: 'putOff', until, due } : { state: 'rests', until };
 }
 
-export type Offer = {
+type Offer = {
   name: 'inAnHour' | 'todayMorning' | 'todayEvening' | 'nextMorning' | 'nextEvening';
   until: number;
 };

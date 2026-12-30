@@ -24,7 +24,7 @@ function Tag({ word }: { word: Word }) {
 }
 
 type Marked = { present?: boolean; own?: boolean; text?: string; ink: string; ground: string };
-export function Letter({ own, text, ink, ground, present }: Marked) {
+function Letter({ own, text, ink, ground, present }: Marked) {
   const { colors } = useScreen();
   const circle = { width: 22, height: 22, marginTop: -1, borderRadius: 11, backgroundColor: ground };
   return (

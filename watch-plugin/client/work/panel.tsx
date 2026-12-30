@@ -263,7 +263,7 @@ function usePlace(
   const turn = useRef<{ count: number; agent?: string }>({ count: 0 });
   if (turn.current.agent !== agent.id) turn.current = { count: turn.current.count + 1, agent: agent.id };
   const whose = work && agent.id ? whoseOf(work, agent.id, agent.live, stopped) : undefined;
-  const place = work && placeOf(work, whose, off);
+  const place = work && placeOf(whose, off);
   const line =
     place?.kind === 'mine'
       ? [place.whose.id]
@@ -314,7 +314,6 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
     open,
     width,
     incomplete: query.isError || !!work?.register?.failed.length || !!work?.failed.length || !work?.boards.agents_read,
-    seeAll: () => shown.filter(true),
     stopped,
     changes,
     practices,

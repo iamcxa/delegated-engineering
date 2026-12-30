@@ -1185,7 +1185,6 @@ test('a stuck piece keeps its reason, one ask box and one copy of the failed sen
     './stuck.tsx': { useStoppedName: () => nothing, useReveal: () => ({}) },
     './step.tsx': { reportOf: nothing },
     './page-parts.tsx': {
-      useFlow: () => nothing,
       NowPart: ({ stands }: { stands: { more: unknown[] } }) => stands.more,
     },
   })) as typeof import('../client/work/work-view.tsx');

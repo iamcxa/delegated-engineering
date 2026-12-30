@@ -457,7 +457,7 @@ test('a note and duration belong only to a move of that step at that instant', (
   const step = { ...sand, started: at(-180), line: [line[1], { ...line[0], at: at(20) }] };
   const work = workOf({ purposes: [purposeOf('shed', [step])] });
   const moves = view.movesIn(work, { kind: 'all', missing: false });
-  const item = { board: 'shed', of: 'shed', past: false, row: { ...made, at: at(-30), ticket: step.id } };
+  const item = { board: 'shed', of: 'shed', row: { ...made, at: at(-30), ticket: step.id } };
   const match = view.moveFor(moves, item);
   assert.deepEqual([match?.notes[0].text, match?.until], ['first side done', at(20)]);
   const finish = { ...moves[1], step: { ...step, started: at(-30), ended: at(20) } };
@@ -498,7 +498,7 @@ test('an activity or output at the first move carries the note without a second 
     const place = { kind: 'work', unit: model.everyUnit(work)[0] } as const;
     const { rows } = await timelineOf(work, { place, step }, { popped: true });
     assert.equal(rows.length, 1);
-    const found = view.moveFor(view.movesIn(work, place), { row: made, of: 'shed', board: 'shed', past: false });
+    const found = view.moveFor(view.movesIn(work, place), { row: made, of: 'shed', board: 'shed' });
     assert.deepEqual(found?.notes, [note]);
   }
 });
@@ -534,7 +534,6 @@ test('a covering activity displays both first notes and the estimate, without re
   const move = view.moveFor(view.movesIn(work, { kind: 'all', missing: false }), {
     board: 'shed',
     of: 'shed',
-    past: false,
     row: activity,
   });
   assert.ok(move);

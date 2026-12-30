@@ -4,7 +4,7 @@ import { question, type Question } from './work.ts';
 
 // What he was asked and answered: for one purpose (`of`), by one agent (`by`), or all; `find` searches the questions
 // and his answers.
-export const askedRequest = z.object({
+const askedRequest = z.object({
   workspaceId: z.string(),
   of: z.string().nullable(),
   by: z.string().nullable().default(null),

@@ -110,7 +110,7 @@ async function rowsOf(
       CopyButton: nothing,
     },
     './frame.tsx': {
-      ...{ PopView: 'PopView', useTurnTo: nothing, useShow: nothing, useStoodOn: nothing },
+      ...{ PopView: 'PopView', useShow: nothing, useStoodOn: nothing },
       useGoOnTo: () => (pop: { question: Question } | null) => went.push(pop?.question.id),
       besideOf: (rows: Question[]) => {
         beside = rows.map(({ id }) => id);
@@ -167,7 +167,6 @@ async function rowsOf(
       CallingCount: ({ count }: { count: number }) => `waiting ${count}`,
     },
     './section.tsx': {
-      Heading: ({ name, count }: { name: string; count: number }) => `${name} ${count}`,
       Section: ({ name, count, children }: { name: string; count?: number; children: unknown }) => [
         [name, count].join(' '),
         children,
@@ -544,7 +543,7 @@ test('the pane and pill count the open conversation and its workers and group th
     [agent, true, 6],
     ['missing', false, 0],
   ] as const) {
-    const place = view.placeOf(work, whose.whoseOf(work, open), off);
+    const place = view.placeOf(whose.whoseOf(work, open), off);
     const pieces = view.piecesOf(work, place, { ...asked, asks: new Set() });
     const blocks = blocksOf(place, asked.agents, view.groupedBy(work, pieces).open);
     const first = blocks.agents[0];

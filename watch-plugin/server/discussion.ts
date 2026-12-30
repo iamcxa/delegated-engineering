@@ -33,7 +33,7 @@ export class DiscussionCommand {
 
 // `taken`: the entries that stand in a thread of the panel. `from`: those a thread hangs on and the record dropped.
 // `hidden`: those he took away.
-export type Hung = { taken: Set<string>; from: Talk[]; hidden?: Set<string> };
+type Hung = { taken: Set<string>; from: Talk[]; hidden?: Set<string> };
 export type Asked = { line: string[]; off: boolean; find: string; limit: number };
 const newest = (rows: Talk[]) => [...rows].sort((a, b) => Date.parse(b.asked) - Date.parse(a.asked));
 

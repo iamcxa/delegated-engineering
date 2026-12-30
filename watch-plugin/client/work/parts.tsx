@@ -17,8 +17,8 @@ export type Pop =
   | { kind: 'question'; question: Question; among?: AskedOf }
   // `block`: he pressed its block, not its row.
   | { kind: 'step'; board: string; id: string; block?: boolean }
-  // `steps`: he wants all its steps. `write`: focus the box for the piece (true) or the step he came from.
-  | { kind: 'work'; id: string; steps?: boolean; write?: true | string }
+  // `write`: focus the box for the piece (true) or the step he came from.
+  | { kind: 'work'; id: string; write?: true | string }
   | { kind: 'practice'; id: string }
   | { kind: 'outcome' | 'activity'; id: string }
   // `write`: he came to go on with it.
@@ -85,9 +85,6 @@ export type Screen = {
   open: (pop: Pop | null) => void;
   // The pop-ups make room for what comes to the front beside the pane, and wait. `row`: what he pressed for that.
   stepAside: (row?: string) => void;
-  // The page shows this one piece of work alone; or everybody's. Neither where no page is.
-  show?: (work: string) => void;
-  seeAll?: () => void;
 };
 const ScreenContext = createContext<Screen | null>(null);
 export const ScreenProvider = ScreenContext.Provider;
@@ -181,7 +178,6 @@ export function Press({
   children,
   testID,
   disabled,
-  selected,
   checked,
   pressed,
   reach,
@@ -197,7 +193,6 @@ export function Press({
   children: ReactNode;
   testID?: string;
   disabled?: boolean;
-  selected?: boolean;
   // One of several of which he chooses one.
   checked?: boolean;
   // One that stays pressed until he presses it again.
@@ -213,7 +208,7 @@ export function Press({
   const { colors, phone } = useScreen();
   const { ref, onHoverIn, onHoverOut, ...focus } = useHint(phone ? undefined : hint);
   const [over, setOver] = useState(false);
-  const role = checked !== undefined ? 'radio' : selected !== undefined ? 'tab' : 'button';
+  const role = checked !== undefined ? 'radio' : 'button';
   return (
     <Pressable
       ref={button => {
@@ -225,7 +220,6 @@ export function Press({
       {...(pressed !== undefined && { 'aria-pressed': pressed })}
       accessibilityLabel={label}
       aria-expanded={open}
-      aria-selected={selected}
       disabled={disabled}
       testID={testID}
       hitSlop={reach}

@@ -4,10 +4,8 @@ import {
   belongsTo,
   byLine,
   byAgent,
-  courseOf,
   groupedBy,
   homeOf,
-  inTurn,
   madeIn,
   movesIn,
   movesOf,
@@ -32,7 +30,7 @@ const wait = (id: string, more: Partial<Question> = {}) => question({ id, key: `
 const signed = (state: Step['state'], id: string, more = {}) => stepOf(state, { id, by: agent, ...more });
 const shed = purposeOf('shed', [signed('done', 'T01'), signed('working', 'T02')]);
 const roof = purposeOf('roof', [signed('waiting', 'T01', { questions: ['shed#Q1'] })]);
-const seen = (work: Work, off: boolean, who = agent, opened?: string) => placeOf(work, whoseOf(work, who), off, opened);
+const seen = (work: Work, off: boolean, who = agent) => placeOf(whoseOf(work, who), off);
 
 test('a filter he took off stays off for the next conversation, and no record is not the same as off', () => {
   const work = workOf({ purposes: [shed] });
@@ -43,8 +41,6 @@ test('a filter he took off stays off for the next conversation, and no record is
   assert.ok(none.kind === 'all');
   assert.deepEqual([none.missing, none.back], [true, undefined]);
   assert.equal(seen(work, false).kind, 'mine');
-  assert.equal(seen(work, false, stranger, 'shed').kind, 'work');
-  assert.equal(seen(work, false, agent, 'gone').kind, 'mine', 'work that left the records is closed');
 });
 
 test('the filter names the agent, or the work when only a label or finished work leads there', () => {
@@ -100,7 +96,7 @@ test('with one agent in view a question stands with who asked it, and with one p
       ['roof', 'his'],
     ],
   );
-  const opened = questions.filter(belongsTo(seen(work, false, agent, 'roof')));
+  const opened = questions.filter(belongsTo({ kind: 'work', unit: everyUnit(work).find(unit => unit.id === 'roof')! }));
   assert.deepEqual(
     opened.map(row => row.id),
     ['Q1'],
@@ -249,21 +245,6 @@ test('once he has answered, the work no longer waits for him, whoever has read t
   assert.deepEqual([state(['q1'], ['q2']), state([], ['q1', 'q2']), state(['q1', 'q2'], [])], ['his', 'told', 'his']);
 });
 
-test('the steps of a piece of work begin with what is stuck and end with what was done first', () => {
-  const steps = [
-    signed('done', 'T01', { ended: at(1) }),
-    signed('todo', 'T02'),
-    signed('done', 'T03', { ended: at(2) }),
-    signed('working', 'T04'),
-    signed('waiting', 'T05'),
-    signed('stuck', 'T06'),
-  ];
-  assert.deepEqual(
-    inTurn(steps).map(({ id }) => id),
-    ['T06', 'T05', 'T04', 'T02', 'T03', 'T01'],
-  );
-});
-
 test('what nobody is at any more is told as past', () => {
   const said = (what?: string) => lastDoing(what, (word, args) => `${word} ${args?.what}`);
   assert.deepEqual([said('正在畫圖'), said('畫圖'), said()], ['lastDoing 畫圖', 'lastDoing 畫圖', undefined]);
@@ -305,10 +286,7 @@ test('one open piece of work with steps of its own fills the panel', () => {
   assert.equal(homeOf(seen(work, true)), undefined);
   const finished = { finished: at(2), steps: [signed('done', 'T01')] };
   const over = workOf({ purposes: [{ ...shed, ...finished }] });
-  const courses = (work: Work) => courseOf(work, seen(work, false))?.id;
-  assert.deepEqual([courses(work), courses(over), homeOf(seen(over, false))], ['shed', 'shed', undefined]);
-  const two = workOf({ purposes: ['shed', 'gate'].map(id => ({ ...shed, ...finished, id })) });
-  assert.equal(courses(two), undefined, 'of several that are finished none is shown whole');
+  assert.equal(homeOf(seen(over, false)), undefined);
 });
 
 test('an agent’s page tells what its own steps did and what it signed itself, everybody’s tells all, once', () => {

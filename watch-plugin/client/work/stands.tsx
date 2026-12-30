@@ -67,7 +67,7 @@ export function useNumbered() {
   };
 }
 // What has to be done before a step can go on, by its number.
-export function useBehind() {
+function useBehind() {
   const { say, work } = useScreen();
   const numbered = useNumbered();
   return (board: string, { waits_for: name, waits_for_id: id }: Step) => {
@@ -78,7 +78,7 @@ export function useBehind() {
 }
 
 // What is done on it now, in the words of the one who does it.
-export function useDoing() {
+function useDoing() {
   const { chinese, say } = useScreen();
   const { asks, halted } = useAsked();
   return ({ unit, steps }: Piece) => {
@@ -95,7 +95,7 @@ export function useDoing() {
 }
 
 // How it stands with an agent that cannot go on.
-export const haltWord: Record<Stopped['why'], Word> = { permission: 'haltPermission', error: 'haltError' };
+const haltWord: Record<Stopped['why'], Word> = { permission: 'haltPermission', error: 'haltError' };
 
 // How something stands, in the order every row has it: the state, who, when, and what else is known.
 import { recordedWords } from './record-words.ts';

@@ -18,7 +18,7 @@ const gap = 3;
 const least = 20;
 const goal = 23;
 // How much wider than a finished step the one is that holds the work.
-export const growth = (count: number) => (count < 2 ? 1 : Math.max(1.5, count / 9));
+const growth = (count: number) => (count < 2 ? 1 : Math.max(1.5, count / 9));
 // Whether each step of a row this wide is a place to press of its own.
 export const isApart = (width: number, count: number) => (width - gap - goal) / (count - 1 + growth(count)) >= least;
 
@@ -242,25 +242,13 @@ function Drawn({ way: { id, rows, there } }: { way: Way }) {
   );
 }
 // The steps too narrow to press one by one: one place that opens the list of all of them.
-function Together({
-  way,
-  word,
-  count,
-  id,
-  onAll,
-}: {
-  way: Way;
-  word: string;
-  count: number;
-  id: string;
-  onAll?: () => void;
-}) {
+function Together({ way, word, count, id }: { way: Way; word: string; count: number; id: string }) {
   const { colors, open, phone, say, popped } = useScreen();
-  const pop: Pop = { kind: 'work', id, steps: true };
+  const pop: Pop = { kind: 'work', id };
   const see = useSight(useLeft() === leftAt(pop));
   const all = say('stepsAll', { count });
   const side = useSide();
-  if (popped && !onAll)
+  if (popped)
     return (
       <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center' }}>
         <Drawn way={way} />
@@ -272,7 +260,7 @@ function Together({
         testID="work-blocks"
         label={`${word}${say('comma')}${all}`}
         hint={{ word: all, side }}
-        onPress={onAll ?? (() => open(pop))}
+        onPress={() => open(pop)}
         hover={colors.surface2}
         style={{ height: phone ? 44 : 30, flexDirection: 'row', alignItems: 'center', borderRadius: 6 }}
       >
@@ -283,20 +271,8 @@ function Together({
 }
 
 // The way of one piece of work, from its first step to its goal: one stretch for each step that was not skipped, in
-// their order. `onAll`: what shows all of them, on a page that has them itself.
-export function Course({
-  way,
-  steps,
-  board,
-  id,
-  onAll,
-}: {
-  way: Way;
-  steps: Step[];
-  board: string;
-  id: string;
-  onAll?: () => void;
-}) {
+// their order.
+export function Course({ way, steps, board, id }: { way: Way; steps: Step[]; board: string; id: string }) {
   const { phone, say } = useScreen();
   const { all, done } = counted(steps);
   const [width, setWidth] = useState(0);
@@ -321,7 +297,7 @@ export function Course({
           <Goal id={id} there={way.there} />
         </>
       ) : (
-        <Together way={way} word={word} count={steps.length} id={id} onAll={onAll} />
+        <Together way={way} word={word} count={steps.length} id={id} />
       )}
     </View>
   );

@@ -188,7 +188,7 @@ export function useRemoval(
   return { tool, box };
 }
 
-export function PutBack({ thing, named, end }: { thing: Thing; named: string; end?: boolean }) {
+function PutBack({ thing, named, end }: { thing: Thing; named: string; end?: boolean }) {
   const { say } = useScreen();
   const { pressedOf, putBack } = useTaking();
   return (

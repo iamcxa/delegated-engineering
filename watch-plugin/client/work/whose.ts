@@ -35,7 +35,7 @@ export function labelled(steps: Placed[], agent: Maker): Placed[] {
   return numbered.length === 1 ? [...new Set([...named, ...numbered])] : named;
 }
 
-export type Own = {
+type Own = {
   // The work still open: what it signed before what only its labels name, then the most pressing.
   units: Unit[];
   // The work that is over, by its ID, the newest first.
@@ -43,8 +43,6 @@ export type Own = {
   steps: { board: string; id: string }[];
   // Whether the agent signed any of it itself; if not, only its labels name it.
   signed: boolean;
-  // The questions it asked.
-  waiting: Question[];
 };
 
 const rank = ['waiting', 'stuck', 'working', 'silent', 'announced', 'paused', 'todo', 'queued'];
@@ -67,8 +65,8 @@ export function ownOf(
   const mine = [...new Set([...signed, ...named, ...steps.filter(step => scope.get(step.unit) === id)])].filter(
     step => !scope.has(step.unit) || scope.get(step.unit) === id,
   );
-  const waiting = work.boards.questions.filter(row => row.waits && row.by && workers.has(row.by));
-  if (!mine.length && !waiting.length && !assigned.length) return undefined;
+  const waiting = work.boards.questions.some(row => row.waits && row.by && workers.has(row.by));
+  if (!mine.length && !waiting && !assigned.length) return undefined;
   // Work that another board tells is found there under its own name.
   const ids = new Set(mine.map(({ unit, row }) => row.same_as ?? unit));
   for (const unit of assigned) ids.add(unit.id);
@@ -82,8 +80,7 @@ export function ownOf(
     units,
     over: [...ids].filter(unit => !open.has(unit)).sort((a, b) => moved(b) - moved(a)),
     steps: mine.map(({ board, step }) => ({ board, id: step.id })),
-    signed: assigned.length > 0 || signed.length > 0 || waiting.length > 0,
-    waiting,
+    signed: assigned.length > 0 || signed.length > 0 || waiting,
   };
 }
 
@@ -92,7 +89,6 @@ export type Whose =
       kind: 'own' | 'above';
       id: string;
       name: string | null;
-      others: Question[];
       workers?: Set<string>;
       worker?: { name: string | null; unit?: string };
     } & Own)
@@ -153,7 +149,6 @@ export function whoseOf(work: Work, open: string, live?: Maker, stopped: Stopped
   for (const worker of workersOf(work, open, stopped)) workers.add(worker);
   const own = ownOf(work, id, agent, workers, live ? { id: open, agent: live } : undefined);
   if (!own && !stopped.some(row => workers.has(row.id))) return { kind: 'none' };
-  const others = work.boards.questions.filter(q => q.waits && !(q.by && workers.has(q.by)));
   const worker = id === open ? undefined : helping(work, open, live ?? work.boards.agents[open]);
   return {
     kind: worker ? 'above' : 'own',
@@ -161,8 +156,7 @@ export function whoseOf(work: Work, open: string, live?: Maker, stopped: Stopped
     name: agent.name,
     workers,
     worker,
-    others,
-    ...(own ?? { units: [], over: [], steps: [], signed: false, waiting: [] }),
+    ...(own ?? { units: [], over: [], steps: [], signed: false }),
   };
 }
 

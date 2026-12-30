@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { agentOf } from '../client/work/open-agent-tab.ts';
-import { ownOf, asItIs, inOrder, isGone, nextIn, placed, roundOf, turnIn, whoseOf } from '../client/work/whose.ts';
+import {
+  inConversation,
+  ownOf,
+  asItIs,
+  inOrder,
+  isGone,
+  nextIn,
+  placed,
+  roundOf,
+  turnIn,
+  whoseOf,
+} from '../client/work/whose.ts';
 import type { Maker, Question } from '../shared/work.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
@@ -16,7 +27,7 @@ const wait = (id: string, more: Partial<Question> = {}) => question({ id, key: `
 const shed = purposeOf('shed', [signedBy('T01', agent, { questions: ['shed#Q1'] }), signedBy('T02', agent)]);
 const ids = (rows: Question[]) => rows.map(row => row.id);
 
-test('an open agent shows what it signed and what its labels name, and counts the questions of the others', () => {
+test('an open agent shows what it signed and what its labels name, and recognises its own questions', () => {
   const door = loneOf('T07', 'todo', { by: agent, root: 'dev/door', card: 'dev/door', questions: ['shed#Q3'] });
   const roof = purposeOf('roof', [signedBy('T01', worker, { id: 'T01' })]);
   const questions = [wait('Q1'), wait('Q2', { by: worker }), wait('Q3'), wait('Q4', { by: null })];
@@ -27,7 +38,7 @@ test('an open agent shows what it signed and what its labels name, and counts th
     [whose.units.map(unit => unit.id), whose.signed, whose.name],
     [['roof', 'shared#T07'], true, 'painter'],
   );
-  assert.deepEqual([ids(whose.waiting), ids(whose.others)], [['Q2'], ['Q1', 'Q3', 'Q4']]);
+  assert.deepEqual(ids(questions.filter(row => inConversation(whose, row.by))), ['Q2']);
 });
 
 test('a ticket label counts only on the board of the agent above, and only for a ticket that was there first', () => {
@@ -51,7 +62,7 @@ test('a cyclic parent chain ends and a worker shows the owner by name', () => {
   const work = workOf({ purposes: [shed], questions: [wait('Q1')], agents });
   const whose = whoseOf(work, worker);
   assert.ok(whose.kind === 'above');
-  assert.deepEqual([whose.id, whose.name, ids(whose.waiting)], [agent, 'first officer', ['Q1']]);
+  assert.deepEqual([whose.id, whose.name], [agent, 'first officer']);
   assert.equal(whoseOf(work, stranger).kind, 'none');
   assert.equal(
     whoseOf(work, stranger, maker({ parent: helper })).kind,
@@ -208,7 +219,7 @@ test('an unsigned parent still sees a worker question and a worker stop', () => 
     agent,
   );
   assert.ok(asked.kind === 'own');
-  assert.deepEqual(ids(asked.waiting), ['mine']);
+  assert.ok(inConversation(asked, worker));
   const halted = whoseOf(workOf({}), agent, undefined, [
     {
       id: worker,
@@ -235,6 +246,9 @@ test('a signed worker sees its owner, the task it helps with and sibling questio
   });
   const page = whoseOf(board, worker);
   assert.ok(page.kind === 'above');
-  assert.deepEqual([page.id, page.worker, ids(page.waiting)], [agent, { name: 'Painter', unit: 'roof' }, ['a', 'b']]);
+  assert.deepEqual(
+    [page.id, page.worker, ids(board.boards.questions.filter(row => inConversation(page, row.by)))],
+    [agent, { name: 'Painter', unit: 'roof' }, ['a', 'b']],
+  );
   assert.deepEqual(page.units.map(u => u.id).sort(), ['roof', 'shed']);
 });

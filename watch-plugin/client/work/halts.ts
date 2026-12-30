@@ -16,7 +16,6 @@ export function whyOf(row: Stopped, say: Say) {
   const why = say('errorWhy');
   return detail ? say('stopDetail', { why, detail }) : why;
 }
-export const moverOf = (row: Stopped, say: Say) => say(row.why === 'permission' ? 'permissionWho' : 'errorWho');
 
 // A ticket number is local to a run. Reuse the dispatcher's board and date checks, never a task label.
 function findUnit(work: Work) {

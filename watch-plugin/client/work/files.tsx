@@ -144,7 +144,7 @@ const kinds: Record<string, Word> = {
   ...{ md: 'kindText', txt: 'kindText', html: 'kindPage', json: 'kindData', csv: 'kindData' },
   ...{ png: 'kindPicture', jpg: 'kindPicture', jpeg: 'kindPicture', webp: 'kindPicture', gif: 'kindPicture' },
 };
-export function kindOf({ path, url }: Pick<FilePlace, 'path' | 'url'>): Word {
+function kindOf({ path, url }: Pick<FilePlace, 'path' | 'url'>): Word {
   if (url) return 'kindPage';
   return kinds[path?.split('.').at(-1)?.toLowerCase() ?? ''] ?? 'file';
 }

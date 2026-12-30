@@ -79,7 +79,7 @@ function failure(failed: boolean, preparing: boolean, say: Say): Bit {
   return failed && !preparing && { text: say('talkFailed'), tone: 'danger' };
 }
 
-export function usePieceAsk(piece: Piece, lead = false) {
+export function usePieceAsk(piece: Piece) {
   const { open, say, work } = useScreen();
   const { tied } = useFollowing();
   const { unit, state, steps } = piece;
@@ -91,14 +91,13 @@ export function usePieceAsk(piece: Piece, lead = false) {
   const { failed, send, preparing, last } = useWorkAsk(row, part, said);
   if (!step || (!quiet && byProgram(step))) return {};
   const pop = { kind: 'work', id: unit.id } as const;
-  const look = lead ? 'lead' : 'end';
   if (!quiet && wordsOf(step)) {
     const word = say('askIt');
     return {
       act: (
         <IconButton
           act="askMe"
-          look={look}
+          look="end"
           testID="work-ask-it"
           word={word}
           short={word}
@@ -116,7 +115,7 @@ export function usePieceAsk(piece: Piece, lead = false) {
     <IconButton
       act="askMe"
       off={preparing}
-      look={look}
+      look="end"
       side="left"
       testID="work-ask-preset"
       word={say('askMeDoes', { said })}

@@ -105,11 +105,11 @@ export function Counting({
   );
 }
 
-export type Way = 'taking' | 'unheard' | 'held' | 'missed' | 'unsure';
+type Way = 'taking' | 'unheard' | 'held' | 'missed' | 'unsure';
 // What the row of an answer says of it: on its way, still his to take back, or not arrived. One that went out needs none.
 // `here`: he gave it here and has not looked at what became of it. One that did not arrive may leave another panel's to
 // take back.
-export function waysOf(given: (Given & Pressed) | undefined, pressed: boolean, lost: boolean, here: boolean): Way[] {
+function waysOf(given: (Given & Pressed) | undefined, pressed: boolean, lost: boolean, here: boolean): Way[] {
   if (pressed) return [given?.unheard ? 'unheard' : 'taking'];
   if (given?.state === 'held') return lost && here ? ['missed', 'held'] : ['held'];
   if (!here || !(lost || given)) return [];
@@ -162,17 +162,7 @@ function useTold() {
 
 // The row of a question while something is to be said of the answer he gave: the same in every list, on the page of the
 // question (`alone`) and at the foot.
-export function AnswerRow({
-  question,
-  alone,
-  onPress,
-  drawer,
-}: {
-  question: Question;
-  drawer?: number;
-  alone?: boolean;
-  onPress?: () => void;
-}) {
+export function AnswerRow({ question, alone, drawer }: { question: Question; drawer?: number; alone?: boolean }) {
   const { popped, say, work, shut } = useScreen();
   const { leftOf, takeBack } = useAnswering();
   const { given, ways } = useWayOf()(question);
@@ -220,7 +210,7 @@ export function AnswerRow({
             title={title ?? text ?? id}
             waits={over && !held}
             lines={lines}
-            onPress={onPress ?? go}
+            onPress={go}
           >
             {subtitle(soon)}
           </NumberedLine>
@@ -236,7 +226,7 @@ export function AnswerRow({
             testID={`work-count-${id}-open`}
             word={say('openOne', { id })}
             short={say('openShort')}
-            onPress={onPress ?? go}
+            onPress={go}
           />
         </View>
       )}

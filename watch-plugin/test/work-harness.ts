@@ -41,7 +41,7 @@ const odd = [null, '', 'x', 0, true, [], ['x'], [{}], {}, { x: 1 }, '@huge', '@e
 export const damaged = (good: object) =>
   Object.keys(good).flatMap(key => odd.map(value => ({ ...good, [key]: value })));
 // The numbers that JSON can hold and `JSON.stringify` never writes.
-export const withOddNumbers = (json: string) =>
+const withOddNumbers = (json: string) =>
   json
     .replaceAll('"@huge"', `1${'0'.repeat(400)}`)
     .replaceAll('"@endless"', '1e999')

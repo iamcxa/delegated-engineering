@@ -323,7 +323,10 @@ function Goes({ does, to }: { does?: string | false; to: 'right' | 'beside' | 'o
 export function QuestionRow({
   question,
   ...row
-}: { question: Question } & Partial<Omit<Parameters<typeof Row>[0], 'lead' | 'testID'>>) {
+}: { question: Question } & Pick<
+  Parameters<typeof Row>[0],
+  'tone' | 'quiet' | 'drawer' | 'bits' | 'under' | 'act' | 'pop'
+>) {
   const { id, title, question: text } = question;
   return (
     <Row
@@ -336,27 +339,16 @@ export function QuestionRow({
   );
 }
 
-// The one line of a part to all of what it counts, in a list of its own; or, with `to`, to more of it in its place, or
-// less.
-export function AllLine({
-  text,
-  to,
-  pop,
-  onPress,
-  testID,
-}: { text: string; to?: 'down' | 'up'; testID: string } & (
-  | { pop: Pop; onPress?: undefined }
-  | { pop?: undefined; onPress: () => void }
-)) {
-  const { colors, open } = useScreen();
+export function AllLine({ text, onPress, testID }: { text: string; testID: string; onPress: () => void }) {
+  const { colors } = useScreen();
   return (
     <Press
       testID={testID}
-      onPress={onPress ?? (() => open(pop))}
+      onPress={onPress}
       hover={colors.surface2}
       style={{ ...rowStyle, gap: 6, alignSelf: 'flex-start' }}
     >
-      <Arrow to={to ?? 'list'} style={{ height: 20 }} />
+      <Arrow to="down" style={{ height: 20 }} />
       <Words as="note" tone="soft" style={{ flexShrink: 1 }}>
         {text}
       </Words>
@@ -395,11 +387,4 @@ export function Fact({ label, children }: { label: string; children: ReactNode }
       </View>
     </View>
   );
-}
-
-export function More({ left, step, show }: { left: number; step: number; show: (count: number) => void }) {
-  const { say } = useScreen();
-  if (left <= 0) return null;
-  const text = say('more', { count: Math.min(left, step), left });
-  return <AllLine testID="work-more" to="down" text={text} onPress={() => show(step)} />;
 }

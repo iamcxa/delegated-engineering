@@ -44,7 +44,7 @@ export function useCounts() {
     ...held.map(talk => ({ name: nameOfTalk(talk), row: <TalkCount talk={talk} /> })),
   ];
 }
-export type Count = ReturnType<typeof useCounts>[number];
+type Count = ReturnType<typeof useCounts>[number];
 
 // The same rows at the foot of a page, for those of which no row is in sight there.
 export function FootRows({ counts, out, style }: { counts: Count[]; out: string[]; style?: ViewStyle }) {

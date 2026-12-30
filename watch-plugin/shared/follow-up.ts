@@ -31,7 +31,7 @@ export const followStates = [
   'failed',
   'gone',
 ] as const;
-export const followUp = z.object({
+const followUp = z.object({
   id: z.string(),
   key: z.string(),
   said: z.string(),

@@ -12,7 +12,7 @@ import { Mild, Quiet, Who } from './who.tsx';
 const stepIn = (work: Work, { board, ticket }: Question) => stepAt(work, board, ticket)?.step;
 
 // The step something belongs to, and the way to it; an earlier run of the board may have held it.
-export function OfStep({ board, ticket, title }: { board: string; ticket?: string | null; title?: string | null }) {
+function OfStep({ board, ticket, title }: { board: string; ticket?: string | null; title?: string | null }) {
   const { open, phone, say, work } = useScreen();
   const found = stepAt(work, board, ticket);
   const step = found?.step;

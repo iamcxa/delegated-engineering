@@ -44,7 +44,7 @@ export const icons = {
   unfold: 'ChevronDown',
   whole: 'ZoomOut',
 } as const;
-export type Act = keyof typeof icons;
+type Act = keyof typeof icons;
 
 type Button = {
   setAttribute?: (name: string, value: string) => void;

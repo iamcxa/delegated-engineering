@@ -5,7 +5,7 @@ import { CallingFrame, CallingCount } from './calling.tsx';
 import { useCalm } from './calm.ts';
 import { ScreenProvider, Press, Words, his, isDark, useScreen } from './parts.tsx';
 
-export type Rest = 'shut' | 'open' | 'full';
+type Rest = 'shut' | 'open' | 'full';
 export function restAfter(rest: Rest, more: boolean, direction: number): Rest {
   if (direction < 0) return rest === 'full' ? 'open' : 'shut';
   if (rest === 'shut') return 'open';

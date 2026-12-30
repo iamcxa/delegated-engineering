@@ -27,7 +27,6 @@ type Frame = {
 };
 const FrameContext = createContext<Frame>({ turnTo: () => {}, brief: () => '', goOn: () => {} });
 export const FrameProvider = FrameContext.Provider;
-export const useTurnTo = () => useContext(FrameContext).turnTo;
 export const useGoOnTo = () => useContext(FrameContext).goOn;
 export const usePrevious = () => useContext(FrameContext).previous;
 export const useStoodOn = () => useContext(FrameContext).on;
@@ -200,7 +199,7 @@ const turns = {
 
 // Longer words, or a narrow phone, take a second line.
 const line = { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' } as const;
-export type Beside = { before?: Pop; after?: Pop };
+type Beside = { before?: Pop; after?: Pop };
 // The way to the one before and after it, and at the right the one thing to do here.
 type Foot = { unit?: Word; beside?: Beside; act?: ReactNode; spread?: boolean };
 function FootBar({ unit, beside, act, spread }: Foot) {

@@ -36,7 +36,7 @@ export const discussion = z.object({
 });
 export type Discussion = z.infer<typeof discussion>;
 
-export const discussionRequest = z.object({
+const discussionRequest = z.object({
   workspaceId: z.string(),
   // The open agent and those above it, the nearest first.
   line: z.array(z.string()),

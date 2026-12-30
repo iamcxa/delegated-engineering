@@ -28,9 +28,7 @@ type Mine = Exclude<Whose, { kind: 'none' }>;
 export type Place =
   { kind: 'work'; unit: Unit } | { kind: 'mine'; whose: Mine } | { kind: 'all'; missing: boolean; back?: Mine };
 
-export function placeOf(work: Work, whose: Whose | undefined, off: boolean, opened?: string | null): Place {
-  const unit = opened ? everyUnit(work).find(({ id }) => id === opened) : undefined;
-  if (unit) return { kind: 'work', unit };
+export function placeOf(whose: Whose | undefined, off: boolean): Place {
   const mine = whose && whose.kind !== 'none' ? whose : undefined;
   if (mine && !off) return { kind: 'mine', whose: mine };
   return { kind: 'all', missing: whose?.kind === 'none' && !off, back: mine };
@@ -54,12 +52,6 @@ export function homeOf(place: Place) {
       ? place.unit
       : place.kind === 'mine' && place.whose.units.length === 1 && place.whose.units[0];
   return unit && unit.kind === 'purpose' ? unit.row : undefined;
-}
-// The piece of work whose course the page shows: that one, or the only one there was, so that he sees it arrive.
-export function courseOf(work: Work, place: Place) {
-  const { units, over } = place.kind === 'mine' ? place.whose : { units: [], over: [] };
-  const last = !units.length && over.length === 1 && everyUnit(work).find(({ id }) => id === over[0]);
-  return homeOf(place) ?? (last && last.kind === 'purpose' ? last.row : undefined);
 }
 
 type Told = { name: string; note?: Word; args?: Record<string, string> };
@@ -237,8 +229,8 @@ export const askedBy = (steps: Step[], asks: Set<string>) => [
 ];
 
 // The groups of the bar over the work, in its order. Those after `today` are all that is not over.
-export const bar = ['today', 'moving', 'his', 'waits', 'stuck'] as const;
-export type Stand = (typeof bar)[number];
+const bar = ['today', 'moving', 'his', 'waits', 'stuck'] as const;
+type Stand = (typeof bar)[number];
 // Only where an agent is at it does work move: what is silent until a time it gave waits for that.
 const stands: Record<Exclude<State, 'done'>, Exclude<Stand, 'today'>> = {
   ...({ moving: 'moving', stuck: 'stuck', halted: 'stuck', his: 'his', lost: 'his', needs: 'his' } as const),
@@ -266,21 +258,7 @@ export function groupedBy(work: Work, pieces: Piece[]) {
   return { ...groups, open: open.sort((a, b) => Number(b.state === 'halted') - Number(a.state === 'halted')) };
 }
 
-// The steps of a piece of work as he reads them: what is stuck, what asks him, what moves, what has not begun, and what
-// is done, the newest first.
-export function inTurn(steps: Step[]) {
-  const over = steps.filter(step => isOver(step.state));
-  const ended = ({ ended, updated }: Step) => Date.parse(ended ?? updated);
-  return [
-    ...(['stuck', 'waiting', 'working', 'silent', 'announced', 'paused', 'queued', 'todo'] as const).flatMap(state =>
-      steps.filter(step => step.state === state),
-    ),
-    ...over.sort((a, b) => ended(b) - ended(a)),
-  ];
-}
-
-// `past`: from a run of the board that is over. Each run counts from 1, so such a number needs its date.
-export type Row<Kept> = { row: Kept; board: string; of: string; past: boolean };
+export type Row<Kept> = { row: Kept; board: string; of: string };
 type Made = { activity: Row<Activity>[]; outputs: Row<Deliverable>[] };
 // Whether a step of a piece of work belongs to what the panel shows. One open piece of work is shown whole.
 function shownIn(place: Place) {
@@ -296,11 +274,11 @@ export function madeIn(work: Work, place: Place): Made {
   const has = shownIn(place);
   const from = <Kept extends { by: string | null; ticket?: string | null }>(pick: (row: Unit['row']) => Kept[]) =>
     units.flatMap((unit): Row<Kept>[] => {
-      const { board, finished } = unit.row;
+      const { board } = unit.row;
       const rows = pick(unit.row).map(row => (unit.kind === 'lone' ? { ticket: unit.row.id, ...row } : row));
       return rows
         .filter(({ by, ticket }) => has(unit, ticket) || (place.kind === 'mine' && by === place.whose.id))
-        .map(row => ({ row, board, of: unit.id, past: !!finished }));
+        .map(row => ({ row, board, of: unit.id }));
     });
   return { activity: from(row => row.activity), outputs: from(row => row.outputs) };
 }

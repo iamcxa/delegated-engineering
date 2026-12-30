@@ -136,7 +136,6 @@ test('a step that needs him has his sign on its row and on its page, whatever it
       signOf: (state: string) => signs.push(state),
     },
     './frame.tsx': { besideOf: nothing, usePrevious: nothing },
-    './page-parts.tsx': { useFlow: () => nothing },
   });
   const toneOf = async (...told: Step[]) => {
     const { StepRow } = (await compiled('purpose.tsx', await sharedBy(...told))) as {

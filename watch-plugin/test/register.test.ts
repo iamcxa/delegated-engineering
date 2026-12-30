@@ -38,7 +38,7 @@ const linked = entry('P1', 'doing', { link: { board: 'gate', run: at(0), ticket:
 test('a registered owner takes precedence for a step, its question and the worker page', () => {
   const w = read([linked]);
   assert.equal(w.boards.purposes[0].steps[0].piece_id, 'P1');
-  const mine = placeOf(w, whoseOf(w, 'assistant'), false);
+  const mine = placeOf(whoseOf(w, 'assistant'), false);
   assert.ok(mine.kind === 'mine');
   assert.equal(mine.whose.id, 'owner');
   assert.equal(mine.whose.units[0].id, 'gate');
@@ -60,7 +60,7 @@ test('all five lines use the recorded order and local completion day even withou
     entry('P6', 'done'),
     entry('P7', 'done', { at: at(-2880) }),
   ]);
-  const place = placeOf(w, whoseOf(w, 'owner'), false);
+  const place = placeOf(whoseOf(w, 'owner'), false);
   const { open, today } = groupedBy(w, piecesOf(w, place, { asks: new Set() }));
   assert.deepEqual(
     [...byLine(w, [...open, ...today]).values()].map(group => group.map(p => p.unit.record?.id)),
@@ -123,7 +123,7 @@ test('piece numbers prefer the ticket then the registered piece, never a board k
 
 async function progress(w: Work) {
   const hooks = paneHooks();
-  const place = placeOf(w, whoseOf(w, 'owner'), false);
+  const place = placeOf(whoseOf(w, 'owner'), false);
   const groups = groupedBy(w, piecesOf(w, place, { asks: new Set() }));
   const screen = { work: w, place, colors: {}, say: sayIn(true), changes: {} };
   const tones = new Map<string, string>();
