@@ -121,30 +121,35 @@ test('up to four files stand open; of more a beginning stands there, and picture
   );
 });
 
-test('an agent without a name is told as the title of its conversation, cut, and never as a name', () => {
+test('a seat label never replaces the conversation title or a registered name', () => {
   const say = (word: string, args: object = {}) => [word, ...Object.values(args)].join(' ');
   const title = 'Please paint the shed as dark as you can';
   const called = (seat: string | null, names = {}) =>
     model.calledOf({ ...workOf({ people: { [agent]: { name: title, seat } } }), names }, agent, say);
-  assert.equal(called(null), 'titled Please paint the…');
-  assert.deepEqual([called('painter'), called(null, { [agent]: 'The painter' })], ['painter', 'The painter']);
+  const titled = 'titled Please paint the…';
+  assert.deepEqual([called(null), called('painter')], [titled, titled]);
+  assert.deepEqual(
+    [called(null, { [agent]: 'The painter' }), called('painter', { painter: 'Ari' })],
+    ['The painter', 'Ari'],
+  );
 });
 
 test('the talks and their filter name an agent as a question does', async () => {
   const say = (word: string, args: object = {}) => [word, ...Object.values(args)].join(' ');
   const [title, away] = ['Please paint the shed as dark as you can', '3'.repeat(8)];
-  const nameIn = async (seat: string | null) => {
-    const work = workOf({ people: { [agent]: { name: title, seat } } });
+  const nameIn = async (seat: string | null, name: string | null = title) => {
+    const work = workOf({ people: { [agent]: { name, seat } } });
     const { useTalker } = (await compiled('talks.tsx', {
       ...{ react, 'react/jsx-runtime': jsx, './model.ts': model },
       './parts.tsx': { useScreen: () => ({ say, work }) },
     })) as { useTalker: (agents: object) => (id: string) => string };
-    const named = useTalker({ [agent]: { name: title, closed: false }, [away]: { name: title, closed: true } });
+    const named = useTalker({ [agent]: { name, closed: false }, [away]: { name: title, closed: true } });
     return [named(agent), named(away), named('4')];
   };
   const titled = 'titled Please paint the…';
   assert.deepEqual(await nameIn(null), [titled, titled, 'anAgent']);
-  assert.deepEqual((await nameIn('painter'))[0], 'painter');
+  assert.deepEqual(await nameIn('painter'), [titled, titled, 'anAgent']);
+  assert.deepEqual(await nameIn('painter', null), ['anAgent', titled, 'anAgent']);
 });
 
 test('in the discussion a talk says in one line what came of it and has the way to go on, unless its agent is gone', async () => {
