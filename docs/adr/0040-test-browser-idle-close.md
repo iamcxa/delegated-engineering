@@ -1,0 +1,30 @@
+# 0040. A test browser closes after ten idle minutes, and its user is told
+
+Date: 2026-12-30
+
+## Status
+
+Accepted
+
+## Context
+
+Headless browsers from completed tests stayed open and consumed resources. A tool-wide idle setting would also affect browsers people open or watch.
+
+## Decision
+
+**Words:** 「如果做十分鐘的小程式不花太多時間，那我覺得可以自己做，因為雲端環境效能比較差，我不想要太浪費運算資源，但是要讓agent執行時就知道時間到閒置會自動關」 — Captain, 2026-12-30
+
+**Options considered:**
+- Give test callers a ten-minute idle limit and tell them when they run the browser.
+- Use the browser tool's one-hour default.
+
+**Recommended:** Give test callers a ten-minute idle limit and tell them when they run the browser.
+
+**Protects:**
+- `bin/de_browser.py` — the default idle limit for managed headless sessions
+
+Apply the limit to headless test sessions started through DE. Tell the caller on stderr and keep a windowed session exempt from the idle limit. The limit belongs to the managed session, so it leaves the host and user settings alone.
+
+## Consequences
+
+A caller can begin a new session after the old one closes. A test wrapped as a whole command retains its browser while the command runs and gets cleanup on exit. Cleanup depends on identifying processes by ownership. Leave an unreadable process alone.
