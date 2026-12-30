@@ -20,15 +20,35 @@ PAGE = ("---\nentity-type: task\nid-style: slug\nextensions: [progress]\nstate: 
 CARD = "---\ntitle: {title}\nestimate: {estimate}\nstatus: scope\n---\n"
 STUB = """#!/bin/sh
 echo "$@" >> "$STUB_LOG"
-[ -z "$FINISHED" ] || { echo "The run \\"Old\\" is finished. Start new work with: paseo-progress start"; exit 1; }
+board="$STUB_LOG.${PASEO_WORKSPACE_ID:-default}.board"
 case "$1 $2" in
-  "show ") echo "Run going";;
-  "ticket add") echo "Added T$(grep -c '^ticket add ' "$STUB_LOG")";;
-  "ticket update") [ "${FAIL_UPDATE:-0}" = 0 ] || exit 1
-    [ -z "$ON_BOARD" ] || case " $ON_BOARD " in *" $3 "*) ;; *) echo "No ticket $3 in this run. Tickets: $ON_BOARD."; exit 1;; esac;;
+  "show ")
+    [ -z "$NO_ANSWER" ] || exit 1
+    if [ -n "$FINISHED" ]; then
+        printf '%s\\n' 'Old' 'Finished 10:00 (1 hour ago): Done' 'This run is closed. Start new work with: paseo-progress start "<title>"'
+    fi
+    printf '\\nTickets\\n'
+    [ -z "$BOARD" ] || printf '%s\\n' "$BOARD"
+    [ ! -f "$board" ] || cat "$board"
+    ;;
+  "ticket add")
+    tick="T$(grep -c '^ticket add ' "$STUB_LOG")"
+    title="$3"
+    shift 3
+    while [ "$1" != "--source" ]; do shift; done
+    printf '  %s  Not started  %s\\n      Source: %s\\n' "$tick" "$title" "$2" >> "$board"
+    echo "Added $tick"
+    ;;
+  "ticket update")
+    [ "${FAIL_UPDATE:-0}" = 0 ] || exit 1
+    ;;
 esac
 """
 
+
+def board_row(ticket, title, source="", status="Not started"):
+    row = f"  {ticket}  {status}  {title}"
+    return f"{row}\n      Source: {source}" if source else row
 
 
 @unittest.skipUnless(shutil.which("spacedock"), "needs the spacedock command on PATH")
@@ -73,10 +93,11 @@ class Sync(unittest.TestCase):
         return self.log.read_text().splitlines() if self.log.is_file() else []
 
     def stub_env(self):
-        return {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "STUB_LOG": str(self.log)}
+        return {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "STUB_LOG": str(self.log),
+                "PASEO_WORKSPACE_ID": os.environ.get("PASEO_WORKSPACE_ID", "test")}
 
-    def mirror(self, resolver_says=None, command="true", seeded=None, cwd=None, fail_update=False):
-        env = self.stub_env()
+    def mirror(self, resolver_says=None, command="true", seeded=None, cwd=None, fail_update=False, board=""):
+        env = {**self.stub_env(), "BOARD": board}
         if resolver_says is not None:
             resolver = self.bin / "resolver"
             resolver.write_text(f"#!/bin/sh\nprintf '%s\\n' {shlex.quote(resolver_says)}\n")
@@ -105,6 +126,8 @@ class Sync(unittest.TestCase):
     def fresh_repo(self):
         shutil.rmtree(self.repo)
         self.log.unlink()
+        for board in self.tmp.glob("log.*.board"):
+            board.unlink()
         (self.repo / "docs/dev").mkdir(parents=True)
 
     def test_a_quoted_declaration_is_read_as_the_page_means_it(self):
@@ -151,7 +174,7 @@ class Sync(unittest.TestCase):
     def test_a_ticket_made_before_the_card_moved_gets_its_new_source(self):
         self.layout(".spacedock-state", True)
         update = self.mirror(command="spacedock status --set t status=scope --workflow-dir docs/dev",
-                             seeded={"docs/dev/t": "T1"})[2]
+                             seeded={"docs/dev/t": "T1"}, board=board_row("T1", "Old ticket", "docs/dev/t.md"))[2]
         self.assertIn("--source docs/dev/.spacedock-state/t.md", update)
 
     def test_a_resolver_answer_of_the_wrong_shape_exits_2_and_adds_no_ticket(self):
@@ -259,14 +282,15 @@ class Sync(unittest.TestCase):
     def test_hand_ticket_is_updated_and_keeps_its_title(self):
         self.layout("$inline", False)
         self.spacedock("status", "--set", "t", "owner=blueprint", "ticket=T5")
-        self.mirror(fail_update=True)
-        self.mirror()
+        board = board_row("T5", "Manual ticket", "docs/dev/t.md")
+        self.mirror(fail_update=True, board=board)
+        self.mirror(board=board)
         before = self.calls()
-        self.assertEqual(len(before), 2)
-        self.assertEqual(before[0], before[1])
-        self.assertTrue(before[1].startswith("ticket update T5 --status not_started --stage scope"))
-        self.assertTrue(before[1].endswith("--note Owner: blueprint"))
-        self.assertNotIn("--title", before[1])
+        self.assertEqual(len(before), 4)
+        self.assertEqual(before[1], before[3])
+        self.assertTrue(before[3].startswith("ticket update T5 --status not_started --stage scope"))
+        self.assertTrue(before[3].endswith("--note Owner: blueprint"))
+        self.assertNotIn("--title", before[3])
         self.mirror()
         self.assertEqual(self.calls(), before)
 
@@ -278,8 +302,8 @@ class Sync(unittest.TestCase):
         self.assertIn("--note Owner: blueprint", updated)
         self.spacedock("status", "--set", "t", "ticket=T5", "owner=helm")
         count = len(self.calls())
-        self.mirror()
-        self.assertEqual(len(self.calls()), count + 1)
+        self.mirror(board=board_row("T5", "Manual ticket", "docs/dev/t.md"))
+        self.assertEqual(len(self.calls()), count + 2)
         self.assertTrue(self.calls()[-1].startswith("ticket update T5 "))
         self.assertTrue(self.calls()[-1].endswith("--note Owner: helm"))
 
@@ -298,42 +322,167 @@ class Sync(unittest.TestCase):
         for name, ticket in (("t", "T5"), ("u", "T6"), ("v", "T1")):
             (self.repo / f"docs/dev/{name}.md").write_text(
                 CARD.format(title=name, estimate=5).replace("status:", f"ticket: {ticket}\nstatus:"))
-        with mock.patch.dict(os.environ, {"ON_BOARD": "T1", "PASEO_WORKSPACE_ID": "one"}):
-            self.mirror()
-            asked = [line.split()[2] for line in self.calls()]
-            self.assertEqual(asked, ["T5", "T1"])
-            self.mirror()
-            self.assertEqual(len(self.calls()), 2)
-            card = self.repo / "docs/dev/u.md"
-            card.write_text(card.read_text().replace("status: scope", "status: build"))
-            self.mirror()
-            self.mirror()
-            self.assertEqual([line.split()[2] for line in self.calls()[2:]], ["T6"])
-        with mock.patch.dict(os.environ, {"ON_BOARD": "T5 T6", "PASEO_WORKSPACE_ID": "two"}):
-            self.mirror()
-            self.mirror()
-        self.assertEqual([line.split()[2] for line in self.calls()[3:]], ["T5", "T6"])
+        one = board_row("T1", "Existing ticket", "docs/dev/v.md")
+        with mock.patch.dict(os.environ, {"PASEO_WORKSPACE_ID": "one"}):
+            self.mirror(board=one)
+            self.assertEqual(self.ticket_updates(), ["T1"])
+            before = self.calls()
+            self.mirror(board=one)
+            self.assertEqual(self.calls(), before)
+            self.set_stage("u", "build")
+            self.mirror(board=one)
+            self.mirror(board=one)
+            self.assertEqual(self.calls()[len(before):], ["show"])
+        two = "\n".join((board_row("T5", "First ticket", "docs/dev/t.md"),
+                         board_row("T6", "Second ticket", "docs/dev/u.md")))
+        with mock.patch.dict(os.environ, {"PASEO_WORKSPACE_ID": "two"}):
+            self.mirror(board=two)
+            self.mirror(board=two)
+        self.assertEqual(self.ticket_updates(), ["T1", "T5", "T6"])
 
     def test_a_finished_run_costs_one_call_and_the_cards_reach_the_next_run(self):
         self.layout("$inline", False)
-        for name in ("u", "v"):
-            (self.repo / f"docs/dev/{name}.md").write_text(
-                CARD.format(title=name, estimate=5).replace("status:", "ticket: T9\nstatus:"))
+        self.write_hand_card("u", "T9", "first")
+        board = "\n".join((board_row("T1", "Automatic ticket", "docs/dev/t.md"),
+                           board_row("T9", "Manual ticket", "docs/dev/u.md")))
         with mock.patch.dict(os.environ, {"FINISHED": "1"}):
-            self.mirror(seeded={"docs/dev/t": "T1"})
-        self.assertEqual(len(self.calls()), 1)
-        self.mirror()
-        self.assertEqual([line.split()[2] for line in self.calls()[1:]], ["T1", "T9", "T9"])
+            self.mirror(seeded={"docs/dev/t": "T1"}, board=board)
+        self.assertEqual(self.calls(), ["show"])
+        self.mirror(board=board)
+        self.assertEqual(self.ticket_updates(), ["T1", "T9"])
 
     def test_a_state_refused_before_is_asked_for_again_after_another_board_took_a_change(self):
         self.layout("$inline", False)
-        card = self.repo / "docs/dev/t.md"
-        first = CARD.format(title="t", estimate=5).replace("status:", "ticket: T5\nstatus:")
-        for board, text in (("", first), ("T5", first.replace("scope", "build")), ("T5", first)):
-            card.write_text(text)
-            with mock.patch.dict(os.environ, {"ON_BOARD": board or "T1", "PASEO_WORKSPACE_ID": "two" if "build" in text else "one"}):
-                self.mirror()
-        self.assertEqual(len(self.calls()), 3)
+        self.write_hand_card("t", "T5", "first")
+        board = board_row("T5", "Manual ticket", "docs/dev/t.md")
+        self.mirror()
+        with mock.patch.dict(os.environ, {"PASEO_WORKSPACE_ID": "two"}):
+            self.set_stage("t", "build")
+            self.mirror(board=board)
+        self.set_stage("t", "scope")
+        self.mirror(board=board)
+        self.assertEqual(self.ticket_updates(), ["T5", "T5"])
+        self.assertEqual(self.calls().count("show"), 3)
+
+    def write_hand_card(self, slug, ticket, owner, stage="scope"):
+        card = self.repo / f"docs/dev/{slug}.md"
+        card.write_text(f"---\ntitle: Synthetic\nstatus: {stage}\nticket: {ticket}\nowner: {owner}\n---\n")
+        return card
+
+    def set_stage(self, slug, stage):
+        card = self.repo / f"docs/dev/{slug}.md"
+        card.write_text("".join(f"status: {stage}\n" if line.startswith("status: ") else line
+                                for line in card.read_text().splitlines(keepends=True)))
+
+    def ticket_updates(self):
+        return [line.split()[2] for line in self.calls() if line.startswith("ticket update ")]
+
+    def test_a_hand_ticket_on_another_owners_closed_ticket_is_left_alone(self):
+        self.layout("$inline", False)
+        self.write_hand_card("t", "T06", "second", "build")
+        sibling = self.repo / "docs/dev/previous.md"
+        sibling.write_text("---\nowner: first\n---\n")
+        board = board_row("T06", "Closed work", "docs/dev/previous.md", "Done")
+        done, added, update = self.mirror(board=board)
+        self.assertEqual((done.returncode, done.stdout, done.stderr, added, update), (0, "", "", None, None))
+
+    def test_b_cached_ticket_number_from_another_board_cannot_update_this_board(self):
+        self.layout("$inline", False)
+        with mock.patch.dict(os.environ, {"PASEO_WORKSPACE_ID": "one"}):
+            self.mirror()
+        self.log.write_text("")
+        self.set_stage("t", "build")
+        with mock.patch.dict(os.environ, {"PASEO_WORKSPACE_ID": "two"}):
+            _, added, update = self.mirror(board=board_row("T1", "Other work", "docs/dev/other.md", "Done"))
+        self.assertIsNone(added)
+        self.assertIsNone(update)
+        with mock.patch.dict(os.environ, {"PASEO_WORKSPACE_ID": "one"}):
+            self.mirror()
+        self.assertEqual(self.ticket_updates(), ["T1"])
+
+    def test_c_hand_ticket_follows_card_through_stages_and_archive(self):
+        self.layout(".spacedock-state", True)
+        directory = self.repo / "docs/dev/.spacedock-state"
+        flat_card = directory / "t.md"
+        card = directory / "t/index.md"
+        card.parent.mkdir()
+        flat_card.rename(card)
+        card.write_text(card.read_text().replace("status:", "ticket: T06\nstatus:"))
+        for stage, status, source in (
+            ("scope", "not_started", "docs/dev/t.md"),
+            ("build", "not_started", str(card)),
+            ("review", "not_started", "docs/dev/.spacedock-state/t/index.md"),
+            ("done", "done", "docs/dev/t/index.md"),
+        ):
+            self.log.write_text("")
+            if stage == "done":
+                archive = directory / "_archive"
+                archive.mkdir()
+                card.parent.rename(archive / "t")
+                card = archive / "t/index.md"
+            card.write_text("".join(f"status: {stage}\n" if line.startswith("status: ") else line
+                                    for line in card.read_text().splitlines(keepends=True)))
+            _, added, update = self.mirror(board=board_row("T06", "Manual ticket", source))
+            self.assertIsNone(added)
+            self.assertEqual(update.split()[2:7], ["T06", "--status", status, "--stage", stage])
+            self.assertEqual(update.split(" --source ")[1], str(card.relative_to(self.repo)))
+
+    def test_d_only_a_hand_ticket_can_follow_another_card_of_the_same_owner(self):
+        self.layout("$inline", False)
+        self.write_hand_card("t", "T5", "first")
+        self.write_hand_card("u", "T6", "second")
+        self.write_hand_card("v", "T7", "")
+        cached = self.repo / "docs/dev/w.md"
+        cached.write_text("---\nowner: first\nstatus: scope\n---\n")
+        (self.repo / "docs/review/_archive/previous").mkdir(parents=True)
+        (self.repo / "docs/review/README.md").write_text(PAGE.format(state="$inline").replace("[progress]", "[]"))
+        (self.repo / "docs/review/_archive/previous/index.md").write_text("---\nowner: first\n---\n")
+        board = "\n".join(board_row(ticket, "Manual ticket", "docs/review/previous.md (Card)")
+                          for ticket in ("T5", "T6", "T7", "T8"))
+        self.mirror(board=board, seeded={"docs/dev/w": "T8"})
+        self.assertEqual(self.ticket_updates(), ["T5"])
+
+    def test_e_title_must_name_the_whole_slug_and_source_must_name_the_exact_card(self):
+        self.layout("$inline", False)
+        (self.repo / "docs/dev/t.md").unlink()
+        self.write_hand_card("alpha", "T1", "first")
+        self.write_hand_card("beta", "T2", "first")
+        self.write_hand_card("gamma", "T3", "first")
+        self.write_hand_card("delta", "T4", "first")
+        self.write_hand_card("epsilon", "T5", "first")
+        board = "\n".join((
+            board_row("T1", "Unrelated manual ticket"),
+            board_row("T2", "Review (beta)", status="Working, build stage"),
+            board_row("T3", "Review pre-gamma-next", "docs/dev/gamma-long.md"),
+            board_row("T4", "Different workflow", "docs/review/delta/index.md"),
+            "  T5 invalid format epsilon",
+        ))
+        self.mirror(board=board)
+        self.assertEqual(self.ticket_updates(), ["T2"])
+        self.assertFalse(any(line.startswith("ticket add ") for line in self.calls()))
+
+    def test_f_refusal_is_quiet_until_a_card_changes_and_board_is_read_once(self):
+        self.layout("$inline", False)
+        self.write_hand_card("t", "T1", "first")
+        self.write_hand_card("u", "T2", "first")
+        board = "\n".join((board_row("T1", "Unrelated"), board_row("T2", "Also unrelated")))
+        self.mirror(board=board)
+        self.mirror(board=board)
+        self.assertEqual(self.calls(), ["show"])
+        self.set_stage("t", "build")
+        self.set_stage("u", "review")
+        self.mirror(board=board)
+        self.assertEqual(self.calls(), ["show", "show"])
+
+    def test_no_answer_retries_when_the_panel_returns(self):
+        self.layout("$inline", False)
+        self.write_hand_card("t", "T1", "first")
+        board = board_row("T1", "Manual ticket", "docs/dev/t.md")
+        with mock.patch.dict(os.environ, {"NO_ANSWER": "1"}):
+            self.mirror(board=board)
+        self.assertEqual(self.calls(), ["show"])
+        self.mirror(board=board)
+        self.assertEqual(self.ticket_updates(), ["T1"])
 
     def test_a_call_does_not_wait_for_another_that_is_mirroring(self):
         self.layout("$inline", False)
@@ -355,8 +504,19 @@ class Sync(unittest.TestCase):
         card = self.repo / "docs/dev/t.md"
         card.write_text(card.read_text().replace("status: scope", "status: done"))
         self.mirror(cwd=linked)
-        self.assertEqual(len(self.calls()), len(before) + 1)
+        self.assertEqual(len(self.calls()), len(before) + 2)
         self.assertIn("ticket update T1 --status done --stage done", self.calls()[-1])
+
+    def test_g_a_preexisting_snapshot_file_for_100_unchanged_cards_needs_no_board_call(self):
+        self.layout("$inline", False)
+        directory = self.repo / "docs/dev"
+        cards = {"docs/dev/t": dict(ticket="T1", status="not_started", stage="scope", owner="")}
+        for index in range(2, 101):
+            slug = f"card-{index}"
+            (directory / f"{slug}.md").write_text(CARD.format(title="Synthetic", estimate=30))
+            cards[f"docs/dev/{slug}"] = dict(ticket=f"T{index}", status="not_started", stage="scope", owner="")
+        self.mirror(seeded={"entity_dirs": {"docs/dev": str(directory)}, "cards": cards})
+        self.assertEqual(self.calls(), [])
 
     def benchmark(self):
         self.layout("$inline", False)
