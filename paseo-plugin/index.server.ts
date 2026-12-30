@@ -214,10 +214,7 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     mustRun();
     const path = join(homedir(), FIXED_STATE, '..', 'pane', 'answers.json');
     const deliver = sendAnswer(paseo, target => work.openQuestion(target));
-    keptAnswers ??= new Answers(path, (...args) => {
-      rests.answered(args[0]);
-      return deliver(...args);
-    });
+    keptAnswers ??= new Answers(path, deliver, Date.now, target => rests.answered(target));
     return keptAnswers;
   };
   server.handle(readAnswers, (_, context) => answers(context).read());

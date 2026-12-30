@@ -188,9 +188,9 @@ export function LaterNote({ question, rest }: { question: Question; rest?: Rest 
           {say('putAside', { time: time(rest.until) })}
         </Words>
       )}
-      {resting.lost === boxOf(question) && (
+      {resting.lost?.name === boxOf(question) && !(resting.lost.begin && rest) && (
         <Words as="note" tone="danger">
-          {say('notSent')}
+          {say(resting.lost.begin ? 'restFailed' : 'notSent')}
         </Words>
       )}
     </>

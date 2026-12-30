@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
-import { reachOf } from '../client/work/reach.ts';
+import { reachOf, standingOf } from '../client/work/reach.ts';
 import contribute from '../index.server.ts';
 import { DiscussionCommand } from '../server/discussion.ts';
 import { Membership } from '../server/membership.ts';
@@ -22,6 +22,8 @@ import {
 } from '../shared/answer.ts';
 import { followAsk, followLook } from '../shared/follow-up.ts';
 import { pictureRead } from '../shared/picture.ts';
+import * as reminders from '../shared/resting.ts';
+import * as model from '../client/work/model.ts';
 import { compiled } from './compiled.ts';
 import { setEnv } from './fleet-harness.ts';
 import { question, workOf, workspace } from './work-harness.ts';
@@ -55,7 +57,8 @@ async function pluginAt(t: TestContext, gate?: Promise<void>) {
     return { ok: false, why: 'not read' };
   });
   const handlers = new Map<unknown, (input: object, context: object) => Promise<unknown>>();
-  const cleanup = contribute({ handle: (rpc: unknown, run: never) => handlers.set(rpc, run) } as never);
+  const start = () => contribute({ handle: (rpc: unknown, run: never) => handlers.set(rpc, run) } as never);
+  const cleanup = start();
   let sent = 0;
   const refresh = async () => {
     await slow.gate;
@@ -77,7 +80,7 @@ async function pluginAt(t: TestContext, gate?: Promise<void>) {
     await new Promise(resolve => setImmediate(resolve));
     return sent;
   };
-  return { home, row, cleanup, call, give, follow, look, sentLater, slow };
+  return { home, row, cleanup, start, call, give, follow, look, sentLater, slow };
 }
 
 test('what he sent while the plugin was cleaned up is refused: nothing goes out and nothing is written', async t => {
@@ -193,7 +196,8 @@ type Pane = {
   pressedOf: (row: object) => object | undefined;
 };
 // The panel's own calls to the plugin, from one pane, with its state held here instead of by React.
-async function paneOn(call: (rpc: unknown, input: object) => Promise<unknown>) {
+type Call = (rpc: unknown, input: object) => Promise<unknown>;
+function hooksOn(call: Call) {
   const held: unknown[] = [];
   let next = 0;
   const slotFor = (first: unknown) => {
@@ -212,18 +216,32 @@ async function paneOn(call: (rpc: unknown, input: object) => Promise<unknown>) {
   const host: { data?: object; dataUpdatedAt?: number } = {};
   const setQueryData = (_: unknown, data: object | ((old?: object) => object)) =>
     Object.assign(host, { data: typeof data === 'function' ? data(host.data) : data, dataUpdatedAt: Date.now() });
-  const { AnsweringProvider } = (await compiled('answering.tsx', {
-    ...{
-      react,
-      'react/jsx-runtime': jsx,
-      './parts.tsx': { useAway: () => {}, useScreen: () => ({ work: { boards: { questions: [] } } }) },
-      '../../shared/answer.ts': answers,
+  const modules = {
+    react,
+    'react/jsx-runtime': jsx,
+    '../../shared/answer.ts': answers,
+    '@tanstack/react-query': {
+      useQueryClient: () => ({ setQueryData, cancelQueries: () => {} }),
+      useQuery: () => host,
     },
-    '@tanstack/react-query': { useQueryClient: () => ({ setQueryData }), useQuery: () => host },
     '@getpaseo/plugin/client': { useRpc: (rpc: unknown) => (input: object) => call(rpc, input) },
+  };
+  return {
+    modules,
+    begin: () => {
+      next = 0;
+    },
+  };
+}
+
+async function paneOn(call: Call) {
+  const { modules, begin } = hooksOn(call);
+  const { AnsweringProvider } = (await compiled('answering.tsx', {
+    ...modules,
+    './parts.tsx': { useAway: () => {}, useScreen: () => ({ work: { boards: { questions: [] } } }) },
   })) as { AnsweringProvider: (props: object) => { props: { value: Pane } } };
   return () => {
-    next = 0;
+    begin();
     return AnsweringProvider({ hostId: 'host', workspaceId: workspace }).props.value;
   };
 }
@@ -294,8 +312,8 @@ test('a picture the question no longer attaches is not read, also right after a 
   await assert.rejects(read());
 });
 
-test('a resting question accepts an answer, rests again on undo and loses its reminder only when sending', async t => {
-  const { restRead, restPut } = await import('../shared/resting.ts');
+test('a resting question accepts an answer, rests again on undo and loses its reminder when sending', async t => {
+  const { restRead, restPut } = reminders;
   const { call, cleanup, give, row, sentLater } = await pluginAt(t);
   t.after(cleanup);
   const until = Date.now() + 3600000;
@@ -311,4 +329,100 @@ test('a resting question accepts an answer, rests again on undo and loses its re
   await give('second');
   assert.equal(await sentLater(), 1);
   assert.deepEqual((await read()).rows, []);
+});
+
+for (const failure of ['restart during hold', 'lost press', 'write failure'] as const) {
+  test(`a failed answer ends its reminder and waits again after a ${failure}`, async t => {
+    const { call, cleanup, start, home, give, row, sentLater } = await pluginAt(t);
+    const target = { workspaceId: workspace, key: row.key, asked: row.asked };
+    const until = Date.now() + 3600000;
+    await call(reminders.restPut, { ...target, until });
+    t.mock.timers.tick(holdFor);
+    if (failure === 'restart during hold') {
+      await give('first');
+      t.mock.timers.tick(1000);
+      cleanup();
+      t.after(start());
+    } else {
+      t.after(cleanup);
+      if (failure === 'lost press') {
+        await call(lookForAnswer, { ...target, press: 'lost', answer: { choice: 'A' }, to: null });
+        await turns();
+      } else {
+        await give('first');
+        const block = join(home, '.local/state/delegated-engineering/pane/answers.json.new');
+        await mkdir(block);
+        t.mock.method(console, 'error', () => {});
+        assert.equal(await sentLater(), 0);
+        await rmdir(block);
+      }
+    }
+    const {
+      given: [given],
+    } = (await call(readAnswers, {})) as answers.Kept;
+    const reach = reachOf(row, given, true);
+    assert.equal(reach, 'failed');
+    const { rows, now } = (await call(reminders.restRead, {})) as reminders.AllRests;
+    const rest = rows[0] && reminders.restOf(rows[0], time => time - now);
+    assert.equal(standingOf(row, { given, reach, rest }), 'open');
+    assert.deepEqual(rows, []);
+    assert.equal(await sentLater(), 0);
+    await call(reminders.restPut, { ...target, until });
+  });
+}
+
+async function laterOn(call: Call) {
+  const { modules, begin } = hooksOn(call);
+  const { useResting } = (await compiled('resting.ts', {
+    ...modules,
+    '../../shared/resting.ts': reminders,
+    './answering.tsx': await compiled('answering.tsx', modules),
+  })) as typeof import('../client/work/resting.ts');
+  return () => {
+    begin();
+    return useResting('host', workspace);
+  };
+}
+
+test('a reminder from another page counts with its stored time but its undo belongs there', async t => {
+  const { call, row, cleanup } = await pluginAt(t);
+  t.after(cleanup);
+  const first = await laterOn(call);
+  const second = await laterOn(call);
+  const until = Date.now() + 3600000;
+  assert.equal(await first().put(row, until), true);
+  assert.equal(await second().put(row, until + 3600000), true);
+  assert.equal(second().of(row)?.until, until);
+  assert.ok(!second().lost);
+  assert.equal(first().here.length, 1);
+  assert.deepEqual(second().here, []);
+  t.mock.timers.setTime(until);
+  assert.equal(await second().put(row, until), false, 'an expired deadline cannot count as a new reminder');
+});
+
+test('a refused reminder without a future time of its own has a reminder failure sentence in both languages', async t => {
+  const { call, row, cleanup } = await pluginAt(t);
+  t.after(cleanup);
+  const page = await laterOn(call);
+  const other = { ...row, asked: '2026-01-02T00:00:00Z' };
+  const until = Date.now() + 3600000;
+  await page().put(row, until);
+  assert.equal(await page().put(other, until), false);
+  const { sayIn } = (await compiled('words.ts', {
+    '@getpaseo/plugin/client': { defineTranslations: () => ({}) },
+  })) as typeof import('../client/work/words.ts');
+  for (const chinese of [true, false]) {
+    const { LaterNote } = (await compiled('later.tsx', {
+      'react/jsx-runtime': jsx,
+      '../../shared/answer.ts': answers,
+      './model.ts': model,
+      './parts.tsx': { Words: 'Words', useScreen: () => ({ say: sayIn(chinese) }) },
+      './answering.tsx': { useAnswering: () => ({ resting: page() }) },
+    })) as { LaterNote: (props: object) => { props: { children: { props: { children: string } }[] } } };
+    const note = LaterNote({ question: other }).props.children[1];
+    assert.equal(
+      note.props.children,
+      chinese ? '沒能設好提醒，這題還在等你。' : 'Could not set the reminder. This question is still waiting for you.',
+    );
+  }
 });

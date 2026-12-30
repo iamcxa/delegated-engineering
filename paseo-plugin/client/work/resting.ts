@@ -41,19 +41,21 @@ export function useResting(hostId: string, workspaceId: string) {
     return () => clearTimeout(timer);
   }, [next, offset]);
   const [here, setHere] = useState<RestRow[]>([]);
-  const [lost, setLost] = useState('');
+  const [lost, setLost] = useState<{ name: string; begin: boolean }>();
   const change = async (row: RestRow, begin: boolean) => {
     const name = boxOf(row);
     const call = () => (begin ? put({ ...row, workspaceId }) : end(row));
-    const result = await timed(call).catch(() => ask().catch(() => undefined));
+    const reply = await timed(call).catch(() => undefined);
+    const result = reply ?? (await ask().catch(() => undefined));
     if (result) {
       await client.cancelQueries({ queryKey });
       client.setQueryData<Timed<AllRests>>(queryKey, old => (old && old.since > result.since ? old : result));
     }
     const found = result?.rows.find(other => boxOf(other) === name);
-    const ok = !!result && (begin ? found?.until === row.until : found?.until !== row.until);
-    setLost(ok ? '' : name);
-    if (ok && begin && found) setHere(before => [found, ...before.filter(other => boxOf(other) !== name)]);
+    // A second page may have put it off first. Show that time, but only offer the pill here for our own press.
+    const ok = !!result && (begin ? !!found && found.until > result.now : found?.until !== row.until);
+    setLost(ok ? undefined : { name, begin });
+    if (ok && begin && reply && found) setHere(before => [found, ...before.filter(other => boxOf(other) !== name)]);
     return ok;
   };
   return {

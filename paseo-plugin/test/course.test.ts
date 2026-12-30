@@ -143,3 +143,16 @@ test('a step that needs him has his sign on its row and on its page, whatever it
   StepView({ found: { step: needs, at: { id: 'shed', row, whole: true } } });
   assert.deepEqual(signs, ['needs', 'asking', 'needs']);
 });
+
+test('a step row shows the reminder clock only while the step is waiting', async () => {
+  const { StepRow } = (await compiled('purpose.tsx', {
+    'react/jsx-runtime': jsx,
+    './model.ts': model,
+    './needing.tsx': await needing(),
+    './waiting-list.tsx': { useAsked: () => ({ restIn: () => ({ until: 5000 }) }) },
+    './stands.tsx': { asBits: () => [], useStepStands: () => () => ({}), signOf: (state: string) => state },
+  })) as { StepRow: (props: object) => { props: { sign: string } } };
+  const states = ['working', 'stuck', 'done', 'waiting'] as const;
+  const signs = states.map(state => StepRow({ board: 'shed', step: stepOf(state) }).props.sign);
+  assert.deepEqual(signs, ['working', 'stuck', 'done', 'resting']);
+});
