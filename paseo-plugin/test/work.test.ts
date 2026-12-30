@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import {
   answerText,
@@ -19,10 +20,10 @@ import {
   whoOf,
 } from '../client/work/model.ts';
 import { madeIn } from '../client/work/view.ts';
-import { forScreen } from '../server/work.ts';
+import { forScreen, WorkCommand } from '../server/work.ts';
 import { askedRead } from '../shared/asked.ts';
 import { deliverable, workRead, type Outcome, type Piece, type Step } from '../shared/work.ts';
-import { endpoint, fleetTools } from './fleet-harness.ts';
+import { de, endpoint, fleetTools } from './fleet-harness.ts';
 import {
   agent,
   at,
@@ -56,6 +57,100 @@ test('the screen gets every step and the waiting question', async t => {
     work?.boards.questions.map(row => [row.id, row.waits]),
     [['Q1', true]],
   );
+});
+
+test('the boards are read anew only when a file or an agent changed, and now and then', async t => {
+  const start = { type: 'run.start', title: 'Paint the shed' };
+  const step = (id: string) => ({ type: 'ticket.add', id, title: id, status: 'done' });
+  const { home, root } = await projectWithBoard(t, [start, step('T1')]);
+  let runs = 0;
+  const work = new WorkCommand(async () => {
+    runs += 1;
+    return { de };
+  });
+  // A second after the board was written.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 1000 });
+  const read = async (seconds: number, agents = 'one') => {
+    t.mock.timers.setTime(Date.now() + seconds * 1000);
+    const before = runs;
+    const found = await work.read(root, agents);
+    assert.ok(found.ok);
+    const { at, boards } = found.data;
+    const ran = runs - before;
+    // The command has the real clock, so only what was kept says how old it is here.
+    return { ran, late: ran ? 0 : (Date.now() - Date.parse(at)) / 1000, steps: boards.purposes[0].steps.length };
+  };
+  assert.deepEqual(await read(0), { ran: 2, late: 0, steps: 1 }, 'the boards and the history');
+  assert.deepEqual(await read(20), { ran: 0, late: 0, steps: 1 }, 'nothing changed, and that is known now');
+  await writeBoard(home, root, [start, step('T1'), step('T2')]);
+  assert.deepEqual(await read(5), { ran: 0, late: 5, steps: 1 }, 'not twice in ten seconds');
+  assert.deepEqual(await read(20), { ran: 1, late: 0, steps: 2 });
+  await writeBoard(home, root, [start, step('T1')]);
+  work.lookAgain(root);
+  assert.deepEqual(await read(1), { ran: 1, late: 0, steps: 1 }, 'at once when something is expected');
+  assert.equal((await read(20, 'two')).ran, 1, 'another agent');
+  assert.equal((await read(20, 'two')).ran, 0);
+  assert.equal((await read(101, 'two')).ran, 1, 'after two minutes');
+  await work.fresh(root);
+  assert.equal((await read(20, 'two')).ran, 1, 'a read that did not know the agents');
+  assert.equal((await read(800, 'two')).ran, 2, 'both parts');
+});
+
+test('what may have been read too early, and who could not be read, is read again the next time', async t => {
+  const start = { type: 'run.start', title: 'Paint the shed' };
+  const { home, root } = await projectWithBoard(t, [start]);
+  let runs = 0;
+  // A disk may date a file some milliseconds before the clock says, so its time is set here.
+  let meanwhile = async () => {
+    const soon = new Date(Date.now() + 1000);
+    await utimes(await writeBoard(home, root, [start]), soon, soon);
+  };
+  const work = new WorkCommand(async () => {
+    runs += 1;
+    await meanwhile();
+    return { de };
+  });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  const ran = async () => {
+    const before = runs;
+    assert.ok((await work.read(root)).ok);
+    t.mock.timers.setTime(Date.now() + 20_000);
+    return runs - before;
+  };
+  assert.equal(await ran(), 2);
+  meanwhile = async () => {};
+  assert.deepEqual([await ran(), await ran()], [1, 0], 'a board that was written while it was read');
+  await writeFile(join(dirname(process.env.PASEO_CLI!), 'agents.json'), 'no list');
+  await writeBoard(home, root, [start, start]);
+  assert.deepEqual([await ran(), await ran()], [1, 1], 'Paseo did not say who is there');
+});
+
+test('while a file cannot be checked each look reads again, and what was read is kept once it can be', async t => {
+  const { root } = await projectWithBoard(t, [
+    { type: 'run.start', title: 'Paint the shed' },
+    { type: 'ticket.add', id: 'T1', title: 'Sand it', status: 'done' },
+  ]);
+  const map = join(root, 'docs/plan/.spacedock-state/blueprint/map.json');
+  await mkdir(dirname(map), { recursive: true });
+  await symlink(map, map);
+  let runs = 0;
+  const work = new WorkCommand(async () => {
+    runs += 1;
+    return { de };
+  });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 60_000 });
+  const ran = async (seconds: number) => {
+    t.mock.timers.setTime(Date.now() + seconds * 1000);
+    const before = runs;
+    const found = await work.read(root);
+    assert.equal(found.ok && found.data.boards.purposes.length, 1);
+    return runs - before;
+  };
+  assert.deepEqual([await ran(0), await ran(1)], [2, 2]);
+  await rm(map);
+  assert.deepEqual([await ran(1), await ran(1), await ran(20)], [2, 0, 0], 'as soon as it can be looked at');
+  await symlink(map, map);
+  assert.equal(await ran(20), 1, 'and when it no longer can');
 });
 
 test('of two folders with one name, each step, question and note opens in its own', async t => {

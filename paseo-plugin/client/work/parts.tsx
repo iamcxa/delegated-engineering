@@ -6,6 +6,7 @@ import type { Talk } from '../../shared/discussion.ts';
 import type { Deliverable, Piece, Question, Work } from '../../shared/work.ts';
 import { useHint, type Hint } from './hints.tsx';
 import type { Place } from './view.ts';
+import type { Stopped } from './stopped.ts';
 import type { Say } from './words.ts';
 
 // Whose answered questions a list holds, and what he searched for in it.
@@ -60,6 +61,8 @@ export type Screen = {
   work: Work;
   workspaceId: string;
   place: Place;
+  // The agents of this project that cannot go on until he goes to their conversation.
+  stopped?: Stopped[];
   // The open agent and those above it, the nearest first; `off`: he took the filter off.
   line: string[];
   off: boolean;
@@ -67,8 +70,9 @@ export type Screen = {
   open: (pop: Pop | null) => void;
   // The pop-ups make room for what comes to the front beside the pane, and wait. `row`: what he pressed for that.
   stepAside: (row?: string) => void;
-  // The page shows this one piece of work alone.
-  show: (work: string) => void;
+  // The page shows this one piece of work alone; or everybody's. Neither where no page is.
+  show?: (work: string) => void;
+  seeAll?: () => void;
 };
 const ScreenContext = createContext<Screen | null>(null);
 export const ScreenProvider = ScreenContext.Provider;

@@ -15,7 +15,7 @@ import { asItIs } from './whose.ts';
 // `left`: how long he can take it back when it first stands here. `grows`: a reply that took long made that shorter than
 // it is, and a quicker one may say so later.
 type Counts = { left: number; grows?: boolean };
-function useEnd({ left, grows }: Counts) {
+export function useEnd({ left, grows }: Counts) {
   const now = Date.now();
   const end = useRef(now + left);
   if (grows && now + left > end.current + 200) end.current = now + left;

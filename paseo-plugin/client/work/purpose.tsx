@@ -22,8 +22,8 @@ export function Why({ why }: { why: NonNullable<Purpose['why']> }) {
 
 export const stepAsPop = (board: string, { id }: Step) => ({ kind: 'step', board, id }) as const;
 export function StepRow({ board, step }: { board: string; step: Step }) {
-  const state = useShownState()(board, step);
-  const { isDropped, isTold, notedIn } = useAsked();
+  const { halted, isDropped, isTold, notedIn } = useAsked();
+  const state = useShownState(halted)(board, step);
   const settled = state === 'waiting' && (isTold(step) || isDropped(step) || !!notedIn([step]));
   return (
     <Row
