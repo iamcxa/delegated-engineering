@@ -36,16 +36,21 @@ function maySteer(agent: Agent) {
 }
 // A steer can replace a turn on other providers or drop a pending permission. Use the last refreshed snapshot.
 // `asker`: it is the one that asked, whoever he named. `stops`: its turn ends here, and it goes on from these words.
-export async function tell(agent: Agent, text: string, asker = false, stops = false, press?: string) {
-  try {
-    await agent.send(text, {
-      ...(press && { messageId: 'watch-' + press.replaceAll(' ', '-') }),
-      activeTurnBehavior: stops ? 'interrupt' : maySteer(agent) ? 'steer' : 'queue',
-    });
-  } catch (cause) {
-    throw new Unsure(asker, cause);
-  }
-}
+export const teller =
+  (author: (agent: Agent) => Agent) =>
+  async (agent: Agent, text: string, asker = false, stops = false, press?: string) => {
+    const from = author(agent);
+    try {
+      await from.send(text, {
+        ...(press && { messageId: 'watch-' + press.replaceAll(' ', '-') }),
+        activeTurnBehavior: stops ? 'interrupt' : maySteer(agent) ? 'steer' : 'queue',
+      });
+    } catch (cause) {
+      throw new Unsure(asker, cause);
+    }
+  };
+
+export const tell = teller(agent => agent);
 
 // Whether another answer may follow one that went out: when nobody is there to have got that one, as the screen says; or
 // when it named no option, since it may have been a question of his own.
@@ -74,7 +79,7 @@ export async function reached(paseo: Paseo, id: string | null, workspace?: strin
 
 export { hasLeft } from '../shared/work.ts';
 
-// Sends an answer to the agent that asked, through the plugin's own Paseo session. The one he chose instead (`to`) gets
+// Sends an answer to the agent that asked. The one he chose instead (`to`) gets
 // it only while the asker cannot be reached. `openQuestion` reads the board afresh: first to learn who asked, and again
 // as the last thing before it goes out, because the question may be answered or replaced while the agents are looked up.
 export const sendAnswer =
@@ -83,18 +88,18 @@ export const sendAnswer =
     openQuestion: (target: AnswerTarget, changing?: boolean) => Promise<Question | undefined>,
     de?: () => Promise<string>,
   ): Deliver =>
-  async (target, answer, had) => {
+  async (target, answer, had, send = tell) => {
     const question = await openQuestion(target, !!answer.from);
     if (!question) return 'closed';
     const asker = await reached(paseo, question.by, target.workspace);
     const agent = asker ?? (await reached(paseo, answer.to));
     if (!agent) return 'gone';
     if (answer.kind === 'ask' || (answer.from && asker)) {
-      return linkedAnswer(asker, question.by, target, answer, openQuestion, de);
+      return linkedAnswer(asker, question.by, target, answer, openQuestion, send, de);
     }
     const fresh = await openQuestion(target, !!answer.from);
     if (!fresh || conflict(fresh, answer)) return 'closed';
-    return deliverAnswer(agent, target, answer, !!asker, had);
+    return deliverAnswer(agent, target, answer, !!asker, had, send);
   };
 
 async function deliverAnswer(
@@ -103,12 +108,13 @@ async function deliverAnswer(
   answer: Answer,
   asker: boolean,
   had: boolean,
+  send: typeof tell,
 ): ReturnType<Deliver> {
   if (!asker) {
-    await tell(agent, handOverText(target, answer), false, false, answer.press);
+    await send(agent, handOverText(target, answer), false, false, answer.press);
     return 'sent';
   }
-  if (!had) await tell(agent, answerText(target.id, answer), true, false, answer.press);
+  if (!had) await send(agent, answerText(target.id, answer), true, false, answer.press);
   return 'asker';
 }
 
@@ -148,6 +154,7 @@ async function linkedAnswer(
   target: AnswerTarget,
   answer: Answer,
   openQuestion: Parameters<typeof sendAnswer>[1],
+  send: typeof tell,
   de?: () => Promise<string>,
 ): ReturnType<Deliver> {
   if (!agent || by !== target.agent) return 'gone';
@@ -166,6 +173,6 @@ async function linkedAnswer(
     true,
   );
   makeDrop(drop);
-  await tell(agent, text, true, false, answer.press);
+  await send(agent, text, true, false, answer.press);
   return 'asker';
 }

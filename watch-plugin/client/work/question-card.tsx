@@ -17,7 +17,7 @@ import { watch } from './stopped.ts';
 import { Ask, useSending, useCancelChange } from './waiting.tsx';
 import { Small } from './rows.tsx';
 import { useRound, useWaitBit } from './waiting-list.tsx';
-import { workersOf } from './whose.ts';
+import { isGone, ownerOf, workersOf } from './whose.ts';
 
 // The footer and composer are separate React trees. Only the composer reads the host.
 type Source = { screen: Screen; answering: ReturnType<typeof useAnswering>; rows: Question[] };
@@ -36,7 +36,7 @@ export function ForCard({ agentId }: { agentId: string }) {
   const screen = useScreen();
   const answering = useAnswering();
   const round = useRound();
-  const family = workersOf(screen.work, agentId, screen.stopped ?? []);
+  const family = workersOf(screen.work, ownerOf(screen.work, agentId).id, screen.stopped ?? []);
   const reach = useReach();
   const rows = [...round.waits, ...round.others].filter(
     q => q.by && family.has(q.by) && isListed(standingOf(q, reach(q))),
@@ -105,7 +105,7 @@ function Facts({ question }: { question: Question }) {
   const file = question.files[0];
   const name = file?.label ?? file?.path ?? file?.url ?? '';
   const text = textOf(question);
-  const worker = question.by !== conversation && calledOf(work, question.by, say);
+  const worker = !isGone(work, question) && question.by !== conversation && calledOf(work, question.by, say);
   return (
     <View style={{ marginLeft: phone ? 0 : 50, gap: 4 }}>
       {text && question.title && (
@@ -559,7 +559,7 @@ function useReceipt(agent: string, candidate?: Given) {
 function useLast(rows: Question[], agent: string) {
   const { work, stopped } = useScreen();
   const { of, pressedOf } = useAnswering();
-  const family = workersOf(work, agent, stopped ?? []);
+  const family = workersOf(work, ownerOf(work, agent).id, stopped ?? []);
   const questions = work.boards.questions.filter(q => q.by && family.has(q.by));
   const waiting = (q: Question) => pressedOf(q) ?? of(q);
   const held = [...rows, ...questions].find(q => ['held', 'sending'].includes(waiting(q)?.state ?? ''));

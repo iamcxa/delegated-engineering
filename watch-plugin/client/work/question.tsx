@@ -201,7 +201,7 @@ export function AskedView({
   const beside = useAmong(question, turn, among);
   const { given } = useReach()(question);
   const gone = given?.from && given.state === 'gone' ? given : undefined;
-  const shown = replacementOf(given) ?? question.answer;
+  const shown = gone ? question.answer : (replacementOf(given) ?? question.answer);
   const { answer, by, title, id } = question;
   // The records may hold an answer that this read did not bring.
   const never = !answer && work.boards.questions.includes(question);

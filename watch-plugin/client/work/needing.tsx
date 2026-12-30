@@ -112,7 +112,8 @@ export function useShownState(halted?: Map<Step, unknown>) {
 
 // What a piece of work needs of him, told by the first of its steps that says so; and what is sent when he presses.
 export function useNeedIn() {
-  const { chinese, work } = useScreen();
+  const { chinese, work, say } = useScreen();
+  const { mayTell, lostOf, of } = useNeeding();
   return ({ unit, steps }: Pick<Piece, 'unit' | 'steps'>) => {
     const step = steps.find(row => row.needs && !isOver(row.state));
     const need = step && needOf(unit.row.board, step);
@@ -120,6 +121,8 @@ export function useNeedIn() {
     const { agents, agents_read } = work.boards;
     return {
       ...{ need, step, what: step.needs?.what },
+      failure: mayTell(need) &&
+        (of(need)?.state === 'failed' || lostOf(need)) && { text: say('askMeLost'), tone: 'danger' as const },
       said: askMeText(step.id, unit.kind === 'purpose', chinese ? 'zh' : 'en'),
       // Nobody is there to ask him.
       away: !step.by || (agents_read && !isThere(agents[step.by], workspaceOf(need.key))),

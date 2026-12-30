@@ -1,27 +1,24 @@
-import type { PluginHandlerContext } from '@getpaseo/plugin/server';
+import type { Caller } from './senders.ts';
 type Projects = { root: string }[];
 
 // The pane only reads the selected workspace, even when a prefix matches more than one.
 export class Membership {
-  private paseo: PluginHandlerContext['paseo'];
-  private cache = new Map<string, { until: number; pending: Promise<Projects> }>();
-  constructor(paseo: PluginHandlerContext['paseo']) {
-    this.paseo = paseo;
-  }
-  projectRoots(id: string) {
+  private cache = new Map<string, { until: number; session?: string; pending: Promise<Projects> }>();
+  projectRoots(id: string, { paseo, origin }: Caller) {
+    const session = origin?.sessionId;
     const hit = this.cache.get(id);
-    if (hit && hit.until > Date.now()) return hit.pending;
-    const pending = this.lookup(id).catch(error => {
-      this.cache.delete(id);
+    if (hit && hit.session === session && hit.until > Date.now()) return hit.pending;
+    const pending = this.lookup(id, paseo).catch(error => {
+      if (this.cache.get(id)?.pending === pending) this.cache.delete(id);
       throw error;
     });
-    this.cache.set(id, { pending, until: Date.now() + 30000 });
+    this.cache.set(id, { pending, session, until: Date.now() + 30000 });
     return pending;
   }
-  private async lookup(id: string): Promise<Projects> {
+  private async lookup(id: string, paseo: Caller['paseo']): Promise<Projects> {
     let cursor: string | undefined;
     do {
-      const { entries, pageInfo } = await this.paseo.workspaces.list({
+      const { entries, pageInfo } = await paseo.workspaces.list({
         includeBackground: true,
         page: { cursor, limit: 200 },
         filter: { idPrefix: id },

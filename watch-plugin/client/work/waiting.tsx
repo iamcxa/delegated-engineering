@@ -332,7 +332,7 @@ export function Ask({
         {controls}
       </Section>
     );
-  const worker = calledOf(work, question.by, say);
+  const worker = !isGone(work, question) && calledOf(work, question.by, say);
   return (
     <>
       <Background question={question} />
@@ -538,7 +538,7 @@ function useQuestionTools(question: Question, read: ReturnType<ReturnType<typeof
     {
       list: standing === 'rests' ? null : list,
       menu: phone || !wide,
-      question: standing === 'open' || standing === 'rests' || standing === 'noted' ? question : undefined,
+      question: standing === 'open' || standing === 'rests' ? question : undefined,
       wake: standing === 'rests' && rest ? () => void resting.end(question, rest.until) : undefined,
     },
   );

@@ -22,4 +22,6 @@ Keep the ordered rows of the host's private pane file `answers.json`, version 1.
 
 Watch draws the optional chat footer from the pill's existing reads. Neither opening a question nor showing its talk sends a message. Hosts without the footer hook keep the question page.
 
+Watch checks the sender's permissions at the press and does not check again after the five seconds. If the sending window has no open subscription at delivery, Watch treats it as closed and the message arrives without the sender's name.
+
 Writers preserve unknown fields on rewrites. Before rolling back, let sends settle and copy the pane folder to a private backup. On its first write an older pane will strip `kind`, `from` and the ADR 0035 target fields from every row. It cannot distinguish an ask or show corrections. Restore it before resuming on this version if an older writer discarded fields. There is no migration of old answers.

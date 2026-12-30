@@ -89,7 +89,7 @@ function BoardRow({ piece, active, bet, news, missed }: PieceProps & { news: Bit
       lead={active ? <PieceNumber unit={unit} /> : undefined}
       tone={['his', 'lost', 'needs'].includes(state) ? 'his' : 'muted'}
       title={nameOf(unit.row)}
-      bits={[missed, news, ...asBits(stands), bet]}
+      bits={[inNeed?.failure, missed, news, ...asBits(stands), bet]}
       sign={signOf(state)}
       act={state === 'needs' && inNeed && !inNeed.away && mayTell(inNeed.need) && <AskMe row inNeed={inNeed} />}
       pop={pop}

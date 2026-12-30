@@ -1,3 +1,4 @@
+import { background, type Senders, type Sender } from './senders.ts';
 import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -46,12 +47,12 @@ type Fresh = (project: string) => Promise<Work>;
 
 export const sendWork =
   (paseo: Paseo, fresh: Fresh): Deliver<Target> =>
-  async (to, { said }) => {
+  async (to, { said }, _had, send = tell) => {
     const agent = await reached(paseo, to.agent, workspaceOf(to.where.board));
     if (!agent) return 'failed';
     if (!recipient(await fresh(to.project), to)) return 'failed';
     makeDrop(to.drop);
-    await tell(agent, `${said}\n\n${to.along}`);
+    await send(agent, `${said}\n\n${to.along}`);
     return 'sent';
   };
 
@@ -205,7 +206,7 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
         Date.parse(r.at) >= since,
     );
   }
-  async ask(work: Work, project: string, input: z.infer<typeof askWork.input>, de: string) {
+  async ask(work: Work, project: string, input: z.infer<typeof askWork.input>, de: string, send?: Sender) {
     const { agent, where, said, press, talk } = input;
     const saved = this.previews.get(press);
     if (!saved || saved.key !== previewKey(project, input, de) || saved.along !== input.along)
@@ -231,7 +232,7 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
       // No await between checking this stop and inserting the hold. A stale pane adopts the first receipt.
       if (this.alreadyAsked(aim.key, step)) return this.rounds(project);
     }
-    const { refused } = await this.give(aim, { said, choice }, () => true, { press });
+    const { refused } = await this.give(aim, { said, choice }, () => true, { press, send });
     return this.rounds(project, refused);
   }
   async undo(project: string, press: string) {
@@ -242,6 +243,7 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
 }
 
 type Tools = {
+  senders: Senders;
   project: (context: PluginHandlerContext, id: string) => Promise<string>;
   board: Fresh;
   fresh: Fresh;
@@ -264,8 +266,9 @@ export function registerWorkTalks(server: PluginServerContext, pane: string, num
   });
   server.handle(askWork, async (input, ctx) => {
     const project = await tools.project(ctx, input.workspaceId);
-    deliver ??= sendWork(ctx.paseo, tools.fresh);
-    return store.ask(await tools.board(project), project, input, await tools.de());
+    deliver ??= sendWork(background(server, ctx.paseo), tools.fresh);
+    const send = await tools.senders.forPress(ctx, input.agent);
+    return store.ask(await tools.board(project), project, input, await tools.de(), send);
   });
   server.handle(lookWork, async ({ workspaceId, press }, ctx) => {
     const project = await tools.project(ctx, workspaceId);
