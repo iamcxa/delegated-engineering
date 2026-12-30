@@ -16,11 +16,11 @@ from functools import partial
 from pathlib import Path
 
 STATE = Path(".local/state/paseo-progress")
-# How long a step under way may be without a word before it is stuck. No other place says so.
+# How long a step under way may be without a word before it is reported silent. No other place says so.
 SILENT = timedelta(hours=1)
 FINISHED = ("done", "skipped")
 # What an agent may be busy with, by the state of the step.
-UNDER_WAY = ("waiting", "stuck", "working", "announced")
+UNDER_WAY = ("waiting", "stuck", "working", "announced", "silent")
 CARD = re.compile(r"docs/(plan|dev|review)/\.spacedock-state/(?:_archive/)?(.+?)(?:/index)?\.md$")
 # A stage that says what is needed of him: what follows is that. One that names a question says that it is asked.
 NEEDS = re.compile(r"^(?:等你|要你[：:])[：:，,\s]*(.*)$", re.S)
@@ -174,7 +174,7 @@ class Run:
     def __init__(self, event):
         self.title, self.started, self.finished = event.get("title"), event["ts"], None
         self.tickets, self.stuck, self.activity, self.outputs, self.now, self.last = {}, {}, {}, {}, None, event["ts"]
-        self.words = {}  # ticket ID -> the last thing an agent said of it: when, and who
+        self.words = {}  # ticket ID -> the last thing an agent said of it: when, who and what
         self.signers = {}  # every agent that signed an event -> whether one of them was about a step
 
     def add_ticket(self, event, still_open):
@@ -309,7 +309,8 @@ class Told:
         # Only now: a line that was refused above is no sign of life.
         run.last = event["ts"]
         if about and event.get("by"):  # what nobody signs is an alarm, not a word about the work
-            run.words[about] = event["ts"], event["by"]
+            news = next((event.get(key) for key in ("note", "text", "detail", "stage", "title") if event.get(key)), None)
+            run.words[about] = event["ts"], event["by"], news
         if event.get("by"):
             run.signers[event["by"]] = run.signers.get(event["by"]) or bool(about)
 
@@ -383,8 +384,8 @@ class Board:
         return [q for q in self.questions.values() if q["run"] is self.run and q.get("ticket") == ticket["id"]]
 
     def word(self, ticket):
-        """The last thing an agent said of a step: when, and who."""
-        return self.run.words.get(ticket["id"]) or (ticket["updated"], None)
+        """The last thing an agent said of a step: when, who and what."""
+        return self.run.words.get(ticket["id"]) or (ticket["updated"], None, None)
 
     def over(self, ticket):
         """Whether a step is finished. A closed card ends its ticket, also when nobody closed the ticket."""
@@ -417,9 +418,9 @@ class Board:
         word, eta = self.word(ticket)[0], (ticket["report"] or {}).get("eta")
         if self.ahead(ticket):
             return "paused", word
-        if (self.key, ticket["id"]) in self.carried or self.now - when(word) <= SILENT:
+        if (self.key, ticket["id"]) in self.carried or self.now - when(word) < SILENT:
             return "working", ticket["started"]
-        return "announced" if eta and when(eta) > self.now else "stuck", word
+        return "announced" if eta and when(eta) > self.now else "silent", word
 
     def needs(self, ticket):
         """What a step needs of him while nobody asked him: what it is, and since when; else None. It begins when the stage is
@@ -440,6 +441,7 @@ class Board:
             **{key: ticket[key] for key in ("id", "title", "stage", "since", "started", "ended", "note", "estimate", "line")},
             # What an agent said of a step moves it too, as the judge of silence has it.
             "updated": max(ticket["updated"], self.word(ticket)[0], key=when),
+            "news": self.word(ticket)[2] if state == "silent" else None,
             "state": state, "state_since": since, "by": ticket["by"], "needs": self.needs(ticket),
             "waits_for": ahead["title"] if ahead else None, "waits_for_id": ahead["id"] if ahead else None,
             "waits_for_stuck": bool(ahead) and self.state(ahead)[0] == "stuck",

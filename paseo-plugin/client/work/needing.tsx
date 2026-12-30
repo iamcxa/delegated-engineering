@@ -100,7 +100,7 @@ export function NeedingProvider({
 
 // The state of a step as he meets it: one that needs him is his, whatever the board calls it, until he told its agent to
 // ask him. `halted`: the agents that cannot go on by themselves.
-export function useShownState(halted?: Map<string, unknown>) {
+export function useShownState(halted?: Map<Step, unknown>) {
   const { told } = useNeeding();
   return (board: string, step: Step) => {
     const need = needOf(board, step);

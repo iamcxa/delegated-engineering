@@ -1,7 +1,7 @@
 import type { Lone, Purpose, Step } from './work.ts';
 
 export const isOver = (state: Step['state']) => ['done', 'skipped', 'unfinished'].includes(state);
-export const urgency = ['waiting', 'stuck', 'working', 'announced', 'paused'];
+export const urgency = ['waiting', 'stuck', 'working', 'silent', 'announced', 'paused'];
 export const isActive = (step: { state: Step['state'] }) => urgency.includes(step.state);
 // Whether the work is at that step now.
 export const isAt = (step: Step) => !!step.needs || isActive(step);

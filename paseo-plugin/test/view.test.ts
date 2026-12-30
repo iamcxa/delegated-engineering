@@ -194,7 +194,12 @@ test('work stands as stuck once every agent at it has stopped, and not before; h
   const by = (id: string, name: string) => signed('working', name, { by: id });
   const state = (halted: string[], ...steps: Step[]) => {
     const work = workOf({ purposes: [purposeOf('shed', steps)] });
-    const asked = { asks: new Set(['shed#Q1']), halted: new Map(halted.map(id => [id, true])) };
+    const asked = {
+      asks: new Set(['shed#Q1']),
+      halted: new Map(
+        work.boards.purposes[0].steps.filter(step => halted.includes(step.by ?? '')).map(step => [step, true]),
+      ),
+    };
     const groups = groupedBy(work, piecesOf(work, { kind: 'all', missing: false }, asked));
     return [groups.open[0].state, groups.stuck.length, groups.moving.length];
   };

@@ -3,7 +3,7 @@ import { isAway, receiptOf } from '../../shared/work.ts';
 import { daysBetween, openUnits, type Unit } from './model.ts';
 
 type Placed = { unit: string; row: Purpose | Lone; board: string; step: Step };
-function placedSteps(work: Work): Placed[] {
+export function placedSteps(work: Work): Placed[] {
   const { purposes, tickets } = work.boards;
   return [
     ...purposes.flatMap(row => row.steps.map(step => ({ unit: row.id, row, board: row.board, step }))),
@@ -16,14 +16,18 @@ const piecesOf = (row: Purpose | Lone) => ('pieces' in row ? row.pieces : row.ro
 
 // The steps an agent's labels name. A ticket number begins again on each board and in each run, so it counts only on
 // a board the agent that made this one signs, and only when the ticket was there first.
-function labelled(steps: Placed[], agent: Maker): Placed[] {
+export function labelled(steps: Placed[], agent: Maker): Placed[] {
   const cards = workflows.map(workflow => `${workflow}/${agent.task}`);
   const named = agent.task
     ? steps.filter(({ row, step }) => cards.includes(step.card ?? '') || piecesOf(row).some(key => cards.includes(key)))
     : [];
   const { ticket, parent, created } = agent;
   if (!ticket || !parent || !created) return named;
-  const boards = new Set(steps.filter(({ step }) => step.by === parent).map(({ board }) => board));
+  const boards = new Set(
+    steps
+      .filter(({ step }) => step.by === parent || step.line.some(entry => entry.by === parent))
+      .map(({ board }) => board),
+  );
   const there = ({ line }: Step) => !!line[0] && Date.parse(line[0].at) <= Date.parse(created);
   const numbered = steps.filter(({ board, step }) => step.id === ticket && boards.has(board) && there(step));
   return numbered.length === 1 ? [...new Set([...named, ...numbered])] : named;
@@ -41,7 +45,7 @@ export type Own = {
   waiting: Question[];
 };
 
-const rank = ['waiting', 'stuck', 'working', 'announced', 'paused', 'todo', 'queued'];
+const rank = ['waiting', 'stuck', 'working', 'silent', 'announced', 'paused', 'todo', 'queued'];
 export function ownOf(work: Work, id: string, agent: Maker): Own | undefined {
   const steps = placedSteps(work);
   const signed = steps.filter(({ step }) => step.by === id);

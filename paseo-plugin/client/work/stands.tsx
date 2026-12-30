@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
+import { quietOf, reasonOf, whyOf } from './halts.ts';
 import { nameOfNeed, needOf } from '../../shared/need.ts';
 import type { Step } from '../../shared/work.ts';
 import { useAnswering, useNext } from './answering.tsx';
@@ -124,10 +125,14 @@ export function useStepStands() {
     // One that needs him stands as that, not as stuck.
     const stuckAhead = waits_for_stuck && !stepAt(work, board, step.waits_for_id)?.step.needs;
     const held: Bit[] = [behind(board, step), stuckAhead && loud(say('thatIsStuck'), 'danger')];
-    const stop = isHalted(step, halted) && halted.get(by ?? '');
-    const haltStands = ({ since, why }: Stopped): Stands => ({
-      ...{ state: loud(say(haltWord[why]), 'danger'), who, when: ago(since, work.at, say), more: [] },
-    });
+    const stop = halted?.get(step);
+    if (stop)
+      return {
+        state: loud(say('stuck'), 'danger'),
+        who: called(stop.id),
+        when: ago(stop.since, work.at, say),
+        more: [whyOf(stop, say)],
+      };
     const waiting = (): Stands => {
       const taken = next(step);
       if (isDropped(step)) return { state: say('youDropped'), who, more: [say('goesOn')] };
@@ -147,9 +152,17 @@ export function useStepStands() {
     });
     return {
       waiting: () => resting([step], who) ?? waiting(),
-      stuck: () =>
-        stop ? haltStands(stop) : { state: loud(say('stuck'), 'danger'), who, when: long, more: [...held, doing] },
-      working: () => (stop ? haltStands(stop) : { state: say('working'), who, more: [doing] }),
+      stuck: () => ({
+        state: loud(say('stuck'), 'danger'),
+        who,
+        when: long,
+        more: [...held, reasonOf(step, say), !by && say('program')],
+      }),
+      working: () => ({ state: say('working'), who, more: [doing] }),
+      silent: () => {
+        const [quiet, last] = quietOf(step, work.at, say);
+        return { state: quiet, who, more: [last] };
+      },
       announced: () => ({
         state: say('announced', { time: dayTime(eta ?? updated, work.at, say) }),
         who,
@@ -168,14 +181,14 @@ export function useStepStands() {
 // A piece of work stands as the step does that decides it, with what is stuck in it.
 export function usePieceStands() {
   const { say, work } = useScreen();
-  const { asks, halted, notedIn } = useAsked();
+  const { asks, halted, notedIn, agents = [] } = useAsked();
   const stepStands = useStepStands();
   const resting = useRestStands();
   const [idsOf, signers, doing, next] = [useIds(), useSigners(), useDoing(), useNext()];
   const lead: Partial<Record<State, Step['state'][]>> = {
-    ...{ stuck: ['stuck'], announced: ['announced'], paused: ['paused'], next: ['queued', 'todo'] },
+    ...{ stuck: ['stuck'], silent: ['silent'], announced: ['announced'], paused: ['paused'], next: ['queued', 'todo'] },
   };
-  return (piece: Piece): Stands => {
+  const standing = (piece: Piece): Stands => {
     const { state, steps, unit } = piece;
     const { board } = unit.row;
     const who = signers(unit);
@@ -214,6 +227,16 @@ export function usePieceStands() {
       rest: (): Stands => ({ state: say('todo'), who, more: [] }),
     }[state in { moving: 1, his: 1, lost: 1, noting: 1, told: 1, old: 1, done: 1 } ? (state as 'old') : 'rest']();
   };
+  return (piece: Piece): Stands => {
+    const result = standing(piece);
+    // Other steps can still be moving while one or more agents need the conversation.
+    for (const agent of agents) {
+      if (agent.unit?.id !== piece.unit.id) continue;
+      const why = whyOf(agent, say);
+      if (!result.more.includes(why)) result.more.push(why);
+    }
+    return result;
+  };
 }
 
 // The mark before a state: it turns while an agent works, a sign is stuck, the point is his to move, a clock waits for a
@@ -225,7 +248,7 @@ export function signOf(state: State | Step['state'], size = 12): ReactNode {
   };
   const mark = marks[state];
   if (mark) return <Pulse state={mark} size={size} />;
-  return (state === 'announced' || state === 'resting') && <Waits size={size} />;
+  return (state === 'announced' || state === 'silent' || state === 'resting') && <Waits size={size} />;
 }
 function Waits({ size }: { size: number }) {
   const { colors } = useScreen();

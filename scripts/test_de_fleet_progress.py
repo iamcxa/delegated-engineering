@@ -318,15 +318,15 @@ class FleetProgress(unittest.TestCase):
         rows = self.boards()
         return {s["id"]: (s["state"], s["state_since"]) for s in rows["tickets"] + [s for p in rows["purposes"] for s in p["steps"]]}
 
-    def test_a_step_under_way_is_stuck_after_an_hour_without_a_word_of_its_own(self):
+    def test_a_step_under_way_is_silent_after_an_hour_without_a_word_of_its_own(self):
         self.agents({"id": AGENT, "status": "idle"})
         self.board(event("run.start", 900, title="paint"), ticket("T01", 800, status="working"), ticket("T02", 800, status="working"),
                    ticket("T03", 800, status="working"), ticket("T04", 800, status="working"), ticket("T05", 800),
                    event("ticket.update", 61, id="T01", stage="second coat"), event("activity.add", 59, id="A1", text="sanded", ticket="T02"),
                    event("question.ask", 700, id="Q1", question="Which red?", ticket="T03"), event("question.answer", 20, id="Q1", words="dark"),
                    event("activity.add", 5, by=None, id="A2", text="alarm", ticket="T04"))
-        self.assertEqual(self.since(), {"T01": ("stuck", ago(61)), "T02": ("working", ago(800)), "T03": ("working", ago(800)),
-                                        "T04": ("stuck", ago(800)), "T05": ("todo", None)})
+        self.assertEqual(self.since(), {"T01": ("silent", ago(61)), "T02": ("working", ago(800)), "T03": ("working", ago(800)),
+                                        "T04": ("silent", ago(800)), "T05": ("todo", None)})
 
     def test_a_step_last_moved_no_earlier_than_it_fell_silent(self):
         self.agents({"id": AGENT, "status": "idle"})
@@ -336,6 +336,16 @@ class FleetProgress(unittest.TestCase):
         rows = self.boards()
         step, = [s for p in rows["purposes"] for s in p["steps"] if s["id"] == "T01"] + [s for s in rows["tickets"] if s["id"] == "T01"]
         self.assertEqual((step["state_since"], step["updated"]), (ago(420), ago(420)))
+
+    def test_silence_names_the_last_signed_event_and_reads_the_same_in_plain_text(self):
+        self.board(event("run.start", 400, title="paint"), ticket("T01", 350, status="working", stage="sand"),
+                   event("activity.add", 240, id="A1", ticket="T01", text="sanded"),
+                   event("activity.update", 180, id="A1", text="sanded the door"),
+                   event("activity.add", 5, by=None, id="A2", text="alarm", ticket="T01"))
+        step, = self.boards()["purposes"][0]["steps"]
+        self.assertEqual((step["state"], step["state_since"], step["news"]), ("silent", ago(180), "sanded the door"))
+        output = subprocess.check_output([sys.executable, DE, "fleet", "progress", "--root", self.root], text=True, env=self.env)
+        self.assertEqual(next(line.split()[0] for line in output.splitlines() if "T01" in line.split()), step["state"])
 
     def test_an_answer_to_an_earlier_run_moves_no_step_of_this_one(self):
         self.board(event("run.start", 900), ticket("T01", 890), event("question.ask", 880, id="Q1", question="Which red?", ticket="T01"),
@@ -350,7 +360,7 @@ class FleetProgress(unittest.TestCase):
                     {"id": WORKER, "status": "running", "createdAt": ago(100), "labels": {"paseo.parent-agent-id": HELPER, "ticket": "T01"}})
         self.board(event("run.start", 900, title="paint"), event("question.ask", 880, by=HELPER, id="Q1", question="Which red?"),
                    event("run.start", 200, title="paint"), ticket("T01", 190, status="working"), event("question.answer", 5, by=HELPER, id="Q1", words="dark"))
-        self.assertEqual(self.since(), {"T01": ("stuck", ago(190))})
+        self.assertEqual(self.since(), {"T01": ("silent", ago(190))})
         self.assertEqual([p["last"] for p in self.boards()["purposes"]], [ago(190)])
 
     def test_only_an_agent_that_has_the_step_keeps_it_running(self):
@@ -372,7 +382,7 @@ class FleetProgress(unittest.TestCase):
         # The worker of one step ran a command that wrote the stage of the other.
         self.agents({"id": AGENT, "status": "idle"}, made(200, label))
         self.board(event("run.start", 400, title="paint"), *steps, event("ticket.update", 90, by=WORKER, id="T02", stage="second coat"))
-        self.assertEqual({name: state for name, (state, _) in self.since().items()}, {"T01": "working", "T02": "stuck"})
+        self.assertEqual({name: state for name, (state, _) in self.since().items()}, {"T01": "working", "T02": "silent"})
 
     def test_an_agent_has_the_step_its_label_names_or_else_the_only_one_under_way_it_said_the_last_word_of(self):
         label = {"id": WORKER, "createdAt": ago(200), "labels": {"paseo.parent-agent-id": AGENT, "ticket": "T01"}}
@@ -401,7 +411,7 @@ class FleetProgress(unittest.TestCase):
                 (WORKER, {"paseo.parent-agent-id": AGENT, "ticket": "T01"}), (AGENT, {}), (AGENT, {"paseo.parent-agent-id": WORKER, "ticket": "T09"}))):
             self.agents({"id": who, "name": "painter", "status": "running", "createdAt": made, "labels": labels})
             read = self.read("--only", "boards")
-            self.assertEqual((self.states(read["boards"]["purposes"][0]), list(read["boards"]["agents"])), ({"T01": "stuck", "T02": "working"}, [who]))
+            self.assertEqual((self.states(read["boards"]["purposes"][0]), list(read["boards"]["agents"])), ({"T01": "silent", "T02": "working"}, [who]))
             self.assertEqual([who in line for line in read["failed"]], [True])
 
     def test_a_label_names_the_step_of_one_folder_and_not_of_another_with_the_same_name(self):
@@ -411,7 +421,7 @@ class FleetProgress(unittest.TestCase):
             self.board(event("run.start", 400, title=tree.parent.name), ticket("T01", 300, by=by, status="working"), folder=tree)
         self.agents({"id": WORKER, "status": "running", "createdAt": ago(200), "labels": {"paseo.parent-agent-id": AGENT, "ticket": "T01"}})
         self.assertEqual({p["folder"]: self.states(p) for p in self.boards()["purposes"]},
-                         {str(trees[0]): {"T01": "working"}, str(trees[1]): {"T01": "stuck"}})
+                         {str(trees[0]): {"T01": "working"}, str(trees[1]): {"T01": "silent"}})
 
     def test_a_board_has_one_name_by_its_whole_folder_and_a_person_reads_the_folder(self):
         trees = [self.home / side / "shed" for side in ("left", "right")]
@@ -442,8 +452,8 @@ class FleetProgress(unittest.TestCase):
             ("the ticker", [start(HELPER), step, event("ticker.set", 290, text="mixing paint")], "working"),
             ("a question for the whole board", [start(HELPER), step, event("question.ask", 290, id="Q1", question="Which red?")], "working"),
             ("an activity tied to nothing", [start(HELPER), step, event("activity.add", 290, id="A1", text="opened the shed")], "working"),
-            ("an earlier run alone", [event("run.start", 500, title="roof"), start(HELPER), step], "stuck"),
-            ("nothing", [start(HELPER), step], "stuck"),
+            ("an earlier run alone", [event("run.start", 500, title="roof"), start(HELPER), step], "silent"),
+            ("nothing", [start(HELPER), step], "silent"),
         ):
             with self.subTest(name):
                 self.board(*records)
@@ -467,8 +477,8 @@ class FleetProgress(unittest.TestCase):
         steps = [ticket("T01", 80, status="working"), ticket("T02", 80, status="working", waitsFor="T01"), ticket("T03", 5, status="working", waitsFor="T02")]
         self.agents({"id": AGENT, "status": "idle"}, {"id": WORKER, "status": "running", "createdAt": ago(4), "labels": {"paseo.parent-agent-id": AGENT, "ticket": "T02"}})
         self.board(event("run.start", 90, title="paint"), *steps)
-        self.assertEqual(self.since(), {"T01": ("stuck", ago(80)), "T02": ("paused", ago(80)), "T03": ("paused", ago(5))})
-        self.assertEqual([(s["waits_for_id"], s["waits_for_stuck"]) for s in self.boards()["purposes"][0]["steps"]], [(None, False), ("T01", True), ("T02", False)])
+        self.assertEqual(self.since(), {"T01": ("silent", ago(80)), "T02": ("paused", ago(80)), "T03": ("paused", ago(5))})
+        self.assertEqual([(s["waits_for_id"], s["waits_for_stuck"]) for s in self.boards()["purposes"][0]["steps"]], [(None, False), ("T01", False), ("T02", False)])
         for clears in (event("ticket.update", 1, id="T01", status="done"), event("ticket.update", 1, id="T02", waitsFor=None)):
             self.board(event("run.start", 90, title="paint"), *steps, clears)
             self.assertEqual(self.since()["T02"], ("working", ago(80)))
@@ -479,10 +489,10 @@ class FleetProgress(unittest.TestCase):
         self.agents({"id": AGENT, "status": "idle"})
         self.board(event("run.start", 90, title="roof"), ticket("T01", 80, "docs/dev/.spacedock-state/roof.md", status="working"),
                    ticket("T02", 80, status="working", waitsFor="T01"))
-        self.assertEqual(self.since(), {"T01": ("done", None), "T02": ("stuck", ago(80))})
+        self.assertEqual(self.since(), {"T01": ("done", None), "T02": ("silent", ago(80))})
 
     def test_a_silent_step_with_an_announced_time_ahead_is_neither_running_nor_stuck(self):
-        for minutes, state in ((-30, "announced"), (30, "stuck")):
+        for minutes, state in ((-30, "announced"), (30, "silent")):
             self.board(event("run.start", 900, title="paint"), ticket("T01", 800, status="working"), event("ticket.update", 300, id="T01", eta=ago(minutes)))
             self.assertEqual(self.since(), {"T01": (state, ago(300))})
 
@@ -491,7 +501,7 @@ class FleetProgress(unittest.TestCase):
         for eta in ("this evening", "2030-01-01T00:00:00"):
             self.board(event("run.start", 900, title="paint"), ticket("T01", 300, status="working"), event("ticket.update", 200, id="T01", eta=eta),
                        ticket("T02", 5, waitsFor="T01"))
-            self.assertEqual(self.since(), {"T01": ("stuck", ago(300)), "T02": ("queued", None)})
+            self.assertEqual(self.since(), {"T01": ("silent", ago(300)), "T02": ("queued", None)})
             self.assertEqual(len(self.read("--only", "boards")["failed"]), 1)
 
     def test_merged_work_a_person_can_meet_is_untried_until_he_tried_it(self):
@@ -599,7 +609,7 @@ class FleetProgress(unittest.TestCase):
         self.board(event("run.start", 900, title="paint"), ticket("T01", 800, status="working"), event("ticket.update", 5, id="T01", status=None))
         read = self.read("--only", "boards")
         purpose, = read["boards"]["purposes"]
-        self.assertEqual((len(read["failed"]), purpose["last"], self.since()), (1, ago(800), {"T01": ("stuck", ago(800))}))
+        self.assertEqual((len(read["failed"]), purpose["last"], self.since()), (1, ago(800), {"T01": ("silent", ago(800))}))
 
     def test_no_record_that_is_not_utf_8_is_shown_with_other_letters(self):
         self.board(event("run.start", 90), ticket("T01"), ticket("T02"))
@@ -623,7 +633,7 @@ class FleetProgress(unittest.TestCase):
     def test_an_event_of_an_unknown_type_moves_nothing(self):
         self.board(event("run.start", 90), ticket("T01", 80, status="working"), event("cat.fed", 1))
         purpose, = self.boards()["purposes"]
-        self.assertEqual((purpose["last"], purpose["steps"][0]["state"]), (ago(80), "stuck"))
+        self.assertEqual((purpose["last"], purpose["steps"][0]["state"]), (ago(80), "silent"))
 
     def test_a_damaged_map_is_named_and_the_questions_are_still_read(self):
         page = self.root / "docs/plan/.spacedock-state/blueprint/map.json"

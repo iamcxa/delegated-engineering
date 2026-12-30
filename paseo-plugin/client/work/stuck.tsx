@@ -4,35 +4,21 @@ import { Icon } from '@getpaseo/plugin/client/ui';
 import { IconSign } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
 import { Card } from './card.tsx';
-import { ago, asTitled, calledOf, nameOf, stepsIn } from './model.ts';
+import { ago, asTitled, calledOf, nameOf } from './model.ts';
 import { AskMe } from './need.tsx';
 import { useNeedIn, useNeeding } from './needing.tsx';
 import { Words, useScreen } from './parts.tsx';
 import { usePieces } from './pieces.ts';
 import { pieceAsPop } from './progress.tsx';
 import { AllLine, Row } from './rows.tsx';
-import { haltWord, useCalled, usePieceStands } from './stands.tsx';
+import { useCalled } from './stands.tsx';
 import { watch, type Stopped } from './stopped.ts';
-import { isHalted, type Piece, type Place } from './view.ts';
+import { blockedStep, moverOf, reasonOf, whyOf, wordsOf, type Halt } from './halts.ts';
+import type { Piece } from './view.ts';
 import { useRound } from './waiting-list.tsx';
 
-// Whether an agent that cannot go on belongs to what the panel shows. `open`: the agent whose conversation he has open.
-function isShown(place: Place, open?: string): (row: Stopped) => boolean {
-  if (place.kind === 'all') return () => true;
-  if (place.kind === 'mine') return ({ id }) => id === place.whose.id || id === open;
-  return ({ id }) => stepsIn(place.unit).some(step => step.by === id && isHalted(step, new Map([[id, true]])));
-}
-// Everything that cannot go on in what the panel shows, the agents before the work that its record calls stuck; and the
-// agents of others. None of it is a question, so none of it counts among them.
 export function useStuck() {
-  const { line, place, stopped = [] } = useScreen();
-  const { stuck } = usePieces();
-  const mine = isShown(place, line[0]);
-  return {
-    agents: stopped.filter(mine),
-    others: place.kind === 'mine' ? stopped.filter(row => !mine(row)) : [],
-    pieces: stuck.filter(({ state }) => state === 'stuck'),
-  };
+  return usePieces().blocks;
 }
 
 // An agent that cannot go on, as he knows it.
@@ -40,27 +26,42 @@ export function useStoppedName() {
   const { say, work } = useScreen();
   return ({ id, name }: Stopped) => calledOf(work, id, say) ?? (name ? asTitled(name, say) : say('unnamed'));
 }
-function Warning({ on }: { on?: boolean }) {
+function Reason({ icon, text }: { icon: 'Hand' | 'TriangleAlert' | 'MessageSquare' | 'CircleHelp'; text: string }) {
   const { colors } = useScreen();
   return (
-    <View aria-hidden style={{ width: 40, height: 21, justifyContent: 'center' }}>
-      <Icon name={on ? 'Check' : 'TriangleAlert'} size={14} color={on ? colors.foregroundMuted : colors.statusDanger} />
+    <View style={{ flexDirection: 'row', gap: 6, marginVertical: 2 }}>
+      <View aria-hidden style={{ height: 20, justifyContent: 'center' }}>
+        <Icon name={icon} size={14} color={colors.statusDanger} />
+      </View>
+      <Words as="note" style={{ flex: 1, minWidth: 0 }}>
+        {text}
+      </Words>
     </View>
   );
 }
-// The pane can neither give the permission nor mend the error: the way leads to its conversation. `on`: it went on by
-// itself.
-export function StoppedRow({ row, lead, on }: { row: Stopped; lead?: boolean; on?: boolean }) {
+
+export function StoppedRow({ row, lead, on }: { row: Halt; lead?: boolean; on?: boolean }) {
   const { say, work } = useScreen();
   const { openAgent } = useAnswering();
   const name = useStoppedName()(row);
   const go = !on && openAgent ? () => openAgent(row.id) : undefined;
+  const { unit } = row;
   return (
     <Row
       testID={`work-stopped-${row.id}`}
-      lead={<Warning on={on} />}
-      title={name}
-      bits={on ? [say('wentOn')] : [{ text: say(haltWord[row.why]), tone: 'danger' }, ago(row.since, work.at, say)]}
+      id={row.number}
+      title={unit ? nameOf(unit.row) : name}
+      quiet={on}
+      reason={!on && <Reason icon={row.why === 'permission' ? 'Hand' : 'TriangleAlert'} text={whyOf(row, say)} />}
+      bits={
+        on
+          ? [say('wentOn')]
+          : [
+              moverOf(row, say),
+              unit ? name : say('notPlaced'),
+              say('blockedFor', { time: ago(row.since, work.at, say) }),
+            ]
+      }
       act={
         go && <IconSign act="talk" look={lead ? 'lead' : 'end'} word={say('goTo', { name })} short={say('goToShort')} />
       }
@@ -68,20 +69,29 @@ export function StoppedRow({ row, lead, on }: { row: Stopped; lead?: boolean; on
     />
   );
 }
+
 function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
-  const { say } = useScreen();
-  const { state, when, who } = usePieceStands()(piece);
+  const { say, work } = useScreen();
   const { kind, row } = piece.unit;
-  const does = kind === 'lone' ? say('openPiece', { id: row.id }) : say('openWhole');
+  const step = blockedStep(piece);
+  const words = wordsOf(step);
+  const who = useCalled()(step.by);
+  const time = ago(step.state_since ?? step.updated, work.at, say);
+  const title = step.by ? nameOf(row) : step.title;
   return (
     <Row
       testID={`work-stuck-${piece.unit.id}`}
-      lead={<Warning />}
-      title={who ?? nameOf(row)}
-      bits={[state, when]}
-      under={[kind === 'purpose' && !!who && nameOf(row)]}
+      id={kind === 'lone' ? row.id : step.id}
+      title={title}
+      reason={!!step.by && <Reason icon={words ? 'MessageSquare' : 'CircleHelp'} text={reasonOf(step, say)} />}
+      bits={[step.by ? !words && say('noMoverKnown') : say('program'), who, say('blockedFor', { time })]}
       act={
-        <IconSign act="open" look={lead ? 'lead' : 'end'} word={say('openNamed', { name: nameOf(row) })} short={does} />
+        <IconSign
+          act="open"
+          look={lead ? 'lead' : 'end'}
+          word={say('openNamed', { name: title })}
+          short={say('openShort')}
+        />
       }
       pop={pieceAsPop(piece)}
     />
@@ -91,11 +101,10 @@ function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
 const lasts = 900;
 // Those that went on by themselves. Each stands there a moment longer and says so, and never leaves while the pointer is
 // where the rest would move.
-function useWent(over: RefObject<boolean>) {
+function useWent(over: RefObject<boolean>, agents: Halt[]) {
   const { stopped = [] } = useScreen();
-  const { agents } = useStuck();
-  const before = useRef<Stopped[]>([]);
-  const [went, setWent] = useState<Stopped[]>([]);
+  const before = useRef<Halt[]>([]);
+  const [went, setWent] = useState<Halt[]>([]);
   const all = stopped.map(({ id }) => id).join('\n');
   useLayoutEffect(() => {
     const still = new Set(all.split('\n'));
@@ -119,21 +128,31 @@ const few = 3;
 // What cannot go on, over the questions; it is there only while something is stuck.
 export function StuckCard() {
   const { say } = useScreen();
-  const { agents, pieces } = useStuck();
-  const went = useWent(useRound().over);
-  const [open, setOpen] = useState(false);
-  const count = agents.length + pieces.length;
+  const blocks = useStuck();
+  const { count } = blocks;
+  const went = useWent(useRound().over, blocks.agents);
   if (!count && !went.length) return null;
+  return (
+    <Card testID="work-halt">
+      <Words testID="work-head" bold style={{ fontSize: 18, lineHeight: 28, marginBottom: 4 }}>
+        {say('stuck')} {count}
+      </Words>
+      <StuckRows blocks={blocks} went={went} />
+    </Card>
+  );
+}
+
+export function StuckRows({ blocks, went = [] }: { blocks: ReturnType<typeof useStuck>; went?: Halt[] }) {
+  const { say } = useScreen();
+  const { agents, pieces } = blocks;
+  const [open, setOpen] = useState(false);
   const rows = [
     ...agents.map((row, at) => <StoppedRow key={row.id} row={row} lead={!at} />),
     ...pieces.map((piece, at) => <StuckPiece key={piece.unit.id} piece={piece} lead={!agents.length && !at} />),
   ];
   const left = rows.length - few;
   return (
-    <Card testID="work-halt">
-      <Words testID="work-head" bold style={{ fontSize: 18, lineHeight: 28, marginBottom: 4 }}>
-        {say('stuck')} {count}
-      </Words>
+    <>
       {open ? rows : rows.slice(0, few)}
       {left > 0 && (
         <AllLine
@@ -146,7 +165,7 @@ export function StuckCard() {
       {went.map(row => (
         <StoppedRow key={row.id} row={row} on />
       ))}
-    </Card>
+    </>
   );
 }
 

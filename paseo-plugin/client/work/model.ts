@@ -130,7 +130,7 @@ export function toldOnce(work: Work): Unit[] {
   );
 }
 export const openUnits = (work: Work) => toldOnce(work).filter(unit => !isOver(unit.state));
-const rank = ['waiting', 'stuck', 'working', 'announced', 'paused', 'todo', 'queued'];
+const rank = ['waiting', 'stuck', 'working', 'silent', 'announced', 'paused', 'todo', 'queued'];
 const byUrgency = (a: Unit, b: Unit) => rank.indexOf(a.state) - rank.indexOf(b.state);
 // The last thing known of a step that nobody is at, told as past.
 export const lastDoing = (what: string | undefined, say: Say) =>
@@ -139,7 +139,7 @@ export const lastOf = (unit: Unit) => (unit.kind === 'purpose' ? unit.row.last :
 export const recent = (work: Work, unit: Unit) => daysBetween(lastOf(unit), work.at) < 3;
 export const stepsIn = (unit: Unit): Step[] => (unit.kind === 'purpose' ? unit.row.steps : [unit.row]);
 const silent = (work: Work) => (step: Step) =>
-  !['working', 'announced', 'waiting'].includes(step.state) &&
+  !['working', 'silent', 'announced', 'waiting'].includes(step.state) &&
   [step.updated, step.state_since ?? step.updated].every(at => daysBetween(at, work.at) >= 3);
 // Stuck work that nobody touched for three days is told with the rest that was left, not as what is stuck now.
 export const leftAlone = (work: Work, unit: Unit, open: Step[]) => !recent(work, unit) && open.every(silent(work));

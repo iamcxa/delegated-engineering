@@ -82,6 +82,7 @@ async function rowsOf(
       ...{ Words: 'Words', Press: 'Press', Arrow: nothing, keyOf: nothing, useSight: nothing, softGround: nothing },
       useScreen: () => ({ colors: {}, say, work, place, wide: true }),
     },
+    './halts.ts': await import('../client/work/halts.ts'),
     './model.ts': model,
     './reach.ts': reaches,
     './view.ts': view,
@@ -898,4 +899,11 @@ test('clearing the letter beside the box keeps his own words, with nothing to se
     assert.equal(plain.label.trim(), words ? 'wordsOwn own' : 'wordsYours');
   }
   assert.ok(!box(row, model.inOwnWords, '').beside);
+});
+
+test('zero questions with two conversations to open explains what still needs attention', async () => {
+  const shown = await rowsOf([]);
+  shown.stuck.agents.push({ id: 'a' }, { id: 'b' });
+  shown.stuck.pieces.push({ id: 'other' });
+  assert.ok(shown.page().includes('hands 2'));
 });

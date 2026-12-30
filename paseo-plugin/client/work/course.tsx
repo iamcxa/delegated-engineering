@@ -45,7 +45,7 @@ function useLookOf(board: string) {
     if (state === 'halted') return 'stuck';
     if (state === 'waiting') return waiting(step);
     const looks: Partial<Record<Step['state'], Look>> = {
-      ...{ done: 'done', stuck: 'stuck', working: atWork, paused: 'rest', announced: 'rest' },
+      ...{ done: 'done', stuck: 'stuck', working: atWork, paused: 'rest', silent: 'rest', announced: 'rest' },
     };
     return looks[state] ?? 'none';
   };

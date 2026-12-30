@@ -25,6 +25,7 @@ export const step = z.object({
     'stuck',
     'working',
     'paused',
+    'silent',
     'announced',
     'queued',
     'todo',
@@ -32,6 +33,7 @@ export const step = z.object({
   ]),
   // Since when it is so; null for what has not begun.
   state_since: text,
+  news: text.optional(),
   // What it needs of him while nobody has asked him, in the words of its agent.
   needs: z.object({ what: text, since: time }).nullable().default(null),
   stage: text,

@@ -7,8 +7,7 @@ type Work = { id: string; number?: string; name: string };
 type Asked = { arrival?: string; key: string; id: string; title: string };
 // What the pill can undo is one particular answer or reminder. The number alone may have been reused.
 export type Waits = {
-  agents: { mine: Agent[]; others: Agent[] };
-  stuck: { mine: Work[]; others: Work[] };
+  blocks: { count: number; agent?: Agent; work?: Work };
   questions: { mine: Asked[]; others: Asked[] };
   takes?: { id: string; action: string };
   needs: (Work & { told?: boolean })[];
@@ -31,14 +30,6 @@ const opens = (say: Say, { number }: Work) => (number ? say('openPiece', { id: n
 const joined = (parts: (string | number)[][]) =>
   parts.filter(part => part.length).flatMap((part, at) => (at ? [' · ', ...part] : part));
 
-// The first thing in the order of the pane, which is where a press leads: what is stuck, the questions, both before
-// those of others.
-function leadOf({ agents, stuck, questions }: Waits) {
-  const own = stuck.mine.length + questions.mine.length > 0;
-  const agent = agents.mine[0] ?? (own ? undefined : agents.others[0]);
-  const work = agent ? undefined : (stuck.mine[0] ?? (questions.mine.length ? undefined : stuck.others[0]));
-  return { agent, work, question: questions.mine[0] ?? questions.others[0] };
-}
 function questionsIn(say: Say, { questions: { mine, others } }: Waits, led: boolean): (string | number)[] {
   const count = mine.length + others.length;
   if (!count) return [];
@@ -77,17 +68,23 @@ function lesser(say: Say, { needs }: Waits): Pill | undefined {
 
 // What the pill over the message box says; nothing where nothing waits. Its order is that of the pane.
 export function pillOf(say: Say, waits: Waits): Pill | undefined {
-  const { agents, stuck, questions, takes } = waits;
+  const {
+    blocks: { count: held, agent, work },
+    questions,
+    takes,
+  } = waits;
   if (takes) return takingBack(say, takes);
   const count = questions.mine.length + questions.others.length;
-  const held = [agents.mine, agents.others, stuck.mine, stuck.others].reduce((sum, rows) => sum + rows.length, 0);
   if (!count && !held) return lesser(say, waits);
-  const { agent, work, question } = leadOf(waits);
+  const question = questions.mine[0] ?? questions.others[0];
   const led = !!agent || !!work;
   const asked = questionsIn(say, waits, led);
-  const haltedAs = (name: (name: string) => string) =>
-    agent && held === 1 ? [`${name(agent.name)}${agent.halt}`] : held ? [say('pillStuck', { count: held })] : [];
-  const says = (name: (name: string) => string) => joined(led ? [haltedAs(name), asked] : [asked, haltedAs(name)]);
+  const says = (name: (name: string) => string) =>
+    joined([
+      held ? [say('pillStuck', { count: held })] : [],
+      agent && held === 1 ? [`${name(agent.name)}${agent.halt}`] : [],
+      asked,
+    ]);
   const told = (does: string, more: string, to: To): Pill => ({
     ...{ sign: led ? 'stuck' : 'count', count, says: says(cut), does, to },
     whole: say('pillSays', { says: says(name => name).join(''), does: more }),
