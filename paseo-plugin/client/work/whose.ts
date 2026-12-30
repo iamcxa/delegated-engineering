@@ -107,8 +107,9 @@ export function isUnread({ boards, failed }: Work, { question, failed: before }:
   if (failed.some(why => why.startsWith(`${folder}, ${workspace}, ${id}: `))) return true;
   if (found) return false;
   const read = board in runs || [...purposes, ...tickets, ...questions].some(row => row.board === board);
-  if (!read) return failed.length > 0;
-  return failed.some(why => why.startsWith(`Progress, ${folder}: `) && !before.includes(why));
+  const file = `Progress, ${folder}: `;
+  if (!read) return failed.some(why => why.startsWith(file) || why.startsWith(`${folder}, ${workspace}: `));
+  return failed.some(why => why.startsWith(file) && !before.includes(why));
 }
 
 const lastSeen = new WeakMap<Question, Seen>();
@@ -118,9 +119,10 @@ const lastSeen = new WeakMap<Question, Seen>();
 export function asItIs(work: Work, opened: Question): Question {
   const last = lastSeen.get(opened) ?? { question: opened, failed: [] };
   if (isUnread(work, last)) return last.question;
-  const { questions } = work.boards;
+  const { answered, questions } = work.boards;
   const now = questions.find(({ key, asked }) => key === opened.key && asked === opened.asked);
-  const question = now ?? { ...last.question, waits: false };
+  const answer = answered[opened.key] ?? last.question.answer;
+  const question = now ?? { ...last.question, answer, waits: false };
   lastSeen.set(opened, { question, failed: work.failed });
   return question;
 }

@@ -17,6 +17,6 @@ export function signersOf(row: Purpose | Lone) {
   const open = steps.filter(step => !isOver(step.state));
   const now = open.filter(isAt);
   const at = new Set((now.length ? now : ahead(open).slice(0, 1)).map(({ by }) => by));
-  const holds = 'steps' in row ? (at.size === 1 ? [...at][0] : null) : row.by;
+  const holds = at.size === 1 ? [...at][0] : null;
   return { holds: holds ?? undefined, signers };
 }

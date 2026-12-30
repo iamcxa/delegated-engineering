@@ -409,6 +409,7 @@ const nothing: Work = {
     seats: {},
     runs: {},
     closed: [],
+    answered: {},
   },
   names: {},
   failed: [],

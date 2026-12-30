@@ -215,19 +215,24 @@ class Run:
         ticket["updated"] = event["ts"]
 
 
+def answer_in(event):
+    return {"at": event["ts"], **{key: event.get(key) for key in ("choice", "words", "by")}}
+
+
 class Told:
     """What a board's events tell: its runs, oldest first, and all its questions by ID, each with the run it was asked in.
 
     `lost`: the questions of this run whose own line could not be used -> what is wrong with it. `closed`: those that were
-    answered or taken back while no line that asks them is there."""
+    answered or taken back while no line that asks them is there -> the answer, or None."""
 
     def __init__(self):
-        self.runs, self.questions, self.lost, self.closed = [], {}, {}, set()
+        self.runs, self.questions, self.lost, self.closed = [], {}, {}, {}
 
     def lose(self, asked, why):
         if self.runs and self.questions.get(asked, {}).get("run") is not self.runs[-1]:
+            self.questions.pop(asked, None)  # one of an earlier run, whose number this one has now
             self.lost[asked] = why
-            self.closed.discard(asked)
+            self.closed.pop(asked, None)
 
     def settle(self, event):
         """What an event says of the questions that are lost: it asks one anew or ends it, or a new run ends them all."""
@@ -236,10 +241,13 @@ class Told:
             self.lost.clear()
         elif kind in ("question.ask", "question.answer", "question.remove"):
             self.lost.pop(asked, None)
+            known = self.questions.get(asked)
             if kind == "question.ask":
-                self.closed.discard(asked)
-            elif kind == "question.remove" or asked not in self.questions:
-                self.closed.add(asked)
+                self.closed.pop(asked, None)
+            elif kind == "question.remove":
+                self.closed[asked] = known["answer"] if known else self.closed.get(asked)
+            elif not known:
+                self.closed[asked] = answer_in(event)
 
     def add(self, event):
         kind, questions = event["type"], self.questions
@@ -279,7 +287,7 @@ class Told:
             elif kind == "activity.update":
                 things[event["id"]] = {**known, "text": event.get("text"), "by": event.get("by")}
             elif kind == "question.answer":
-                known["answer"] = {"at": event["ts"], **{key: event.get(key) for key in ("choice", "words", "by")}}
+                known["answer"] = answer_in(event)
             else:
                 known.update({key: event[key] for key in ("question", "background", "recommend") if key in event})
                 known["files"] = [*(known.get("files") or []), *(event.get("files") or [])]
@@ -351,7 +359,7 @@ class Board:
         self.key = "%s:%s" % (board_file("", folder).parent.name, workspace)
         self.where = "%s, %s" % (folder, workspace)  # for a person to read
         # No question asked before this can wait any more.
-        self.since, self.closed = self.run.finished or self.run.started, ["%s#%s" % (self.key, asked) for asked in sorted(told.closed)]
+        self.since, self.closed = self.run.finished or self.run.started, {"%s#%s" % (self.key, asked): answer for asked, answer in sorted(told.closed.items())}
         tickets = [t for t in self.run.tickets.values()]
         self.shared = len({source_of(t, cards) for t in tickets if t["by"]} - {None}) > 1
         self.outputs, self.steps, self.carried = [], {}, set()
@@ -556,4 +564,5 @@ def read_boards(home, folders, cards, top_of, now, agents):
     carried = carried_by(found, agents, failed)
     each(((board.where, board) for board in found), tell, failed)
     return {"purposes": purposes, "tickets": tickets, "questions": questions, "failed": failed,
-            "runs": {board.key: board.since for board in found}, "closed": [key for board in found for key in board.closed]}
+            "runs": {board.key: board.since for board in found}, "closed": [key for board in found for key in board.closed],
+            "answered": {key: answer for board in found for key, answer in board.closed.items() if answer}}
