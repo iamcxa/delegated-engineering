@@ -38,6 +38,12 @@ export function homeOf(place: Place) {
       : place.kind === 'mine' && place.whose.units.length === 1 && place.whose.units[0];
   return unit && unit.kind === 'purpose' ? unit.row : undefined;
 }
+// The piece of work whose course the page shows: that one, or the only one there was, so that he sees it arrive.
+export function courseOf(work: Work, place: Place) {
+  const { units, over } = place.kind === 'mine' ? place.whose : { units: [], over: [] };
+  const last = !units.length && over.length === 1 && everyUnit(work).find(({ id }) => id === over[0]);
+  return homeOf(place) ?? (last && last.kind === 'purpose' ? last.row : undefined);
+}
 
 type Told = { name: string; note?: Word; args?: Record<string, string> };
 // Whose work the filter names, and the line under it when that is not simply the open agent's own.
@@ -181,12 +187,13 @@ export function inTurn(steps: Step[]) {
   ];
 }
 
-export type Row<Kept> = { row: Kept; board: string; of: string };
+// `past`: from a run of the board that is over. Each run counts from 1, so such a number needs its date.
+export type Row<Kept> = { row: Kept; board: string; of: string; past: boolean };
 type Made = { activity: Row<Activity>[]; outputs: Row<Deliverable>[] };
 // The activity and outputs of one piece of work, as its board holds them.
-const inPlace = ({ activity, outputs, board, id }: Purpose) => ({
-  activity: activity.map(row => ({ row, board, of: id })),
-  outputs: outputs.map(row => ({ row, board, of: id })),
+const inPlace = ({ activity, outputs, board, id, finished }: Purpose) => ({
+  activity: activity.map(row => ({ row, board, of: id, past: !!finished })),
+  outputs: outputs.map(row => ({ row, board, of: id, past: !!finished })),
 });
 // What was done and made in what the panel shows: on the one piece of work, by the open agent, or by everybody.
 export function madeIn(work: Work, place: Place): Made {
@@ -198,13 +205,13 @@ export function madeIn(work: Work, place: Place): Made {
   const all = place.kind === 'all';
   const from = <Kept>(pick: (row: Unit['row'] | Step) => Kept[]): Row<Kept>[] =>
     units.flatMap(unit => {
-      const { board } = unit.row;
+      const { board, finished } = unit.row;
       const rows = all
         ? pick(unit.row)
         : stepsIn(unit)
             .filter(step => mine.has(`${board}#${step.id}`))
-            .flatMap(pick);
-      return rows.map(row => ({ row, board, of: unit.id }));
+            .flatMap(step => pick(step).map(row => ({ ticket: step.id, ...row })));
+      return rows.map(row => ({ row, board, of: unit.id, past: !!finished }));
     });
   return { activity: from(row => row.activity), outputs: from(row => row.outputs) };
 }

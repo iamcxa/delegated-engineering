@@ -120,19 +120,105 @@ class FleetProgress(unittest.TestCase):
 
     def test_every_agent_names_its_work_and_the_agent_that_made_it(self):
         self.agents({"id": AGENT, "name": "one", "status": "idle"},
-                    {"id": WORKER, "name": "two", "status": "idle", "createdAt": "2026-01-02T03:00:00Z",
-                     "labels": {"task": "roof", "ticket": "T01", "paseo.parent-agent-id": AGENT}})
+                    {"id": WORKER, "name": "two", "status": "idle", "createdAt": "2026-01-02T03:00:00Z", "workspaceId": WS,
+                     "labels": {"seat": "helper", "task": "roof", "ticket": "T01", "paseo.parent-agent-id": AGENT}})
         self.board(event("run.start", 90, title="Paint the shed"), ticket("T01"))
-        nothing = {"created": None, "parent": None, "task": None, "ticket": None}
+        nothing = {"seat": None, "workspaceId": None, "created": None, "parent": None, "task": None, "ticket": None}
         self.assertEqual(self.boards()["agents"], {
             AGENT: {"name": "one", **nothing},
-            WORKER: {"name": "two", "created": "2026-01-02T03:00:00Z", "parent": AGENT, "task": "roof", "ticket": "T01"}})
+            WORKER: {"name": "two", "seat": "helper", "workspaceId": WS, "created": "2026-01-02T03:00:00Z", "parent": AGENT, "task": "roof", "ticket": "T01"}})
 
     def test_an_agent_that_cannot_be_used_is_named_and_the_boards_are_still_read(self):
         self.agents({"id": AGENT, "name": "one", "status": "idle"}, {"id": WORKER, "status": "running", "labels": {"paseo.parent-agent-id": [AGENT]}})
         self.board(event("run.start", 90, title="Paint the shed"), ticket("T01"))
         read = self.read("--only", "boards")
         self.assertEqual((list(read["boards"]["agents"]), len(read["boards"]["purposes"]), len(read["failed"])), ([AGENT], 1, 1))
+
+    def test_a_stage_that_needs_him_says_so_until_a_question_is_asked_or_the_stage_moves_on(self):
+        def needs(stage, *more, **ended):
+            self.board(event("run.start", 90, title="Paint the shed"), ticket("T01", 80), *(e for e in more if e["ts"] < ago(60)),
+                       event("ticket.update", 60, id="T01", stage=stage, **ended), *(e for e in more if e["ts"] >= ago(60)))
+            return self.boards()["purposes"][0]["steps"][0]["needs"]
+
+        def asks(minute, **more):
+            return event("question.ask", minute, id="Q1", title="Which red?", question="Which red?", **{"ticket": "T01", **more})
+
+        needed = {"what": "決定顏色", "since": ago(60)}
+        self.assertEqual([needs(stage) for stage in ("等你決定顏色", "要你：決定顏色", "等你：決定顏色")], [needed] * 3)
+        self.assertEqual(needs("等你"), {"what": None, "since": ago(60)})
+        for stage in ("第一層，等你決定顏色", "要你決定顏色", "等你回答 Q12", "等你回覆Q2的選項", "paint"):
+            self.assertIsNone(needs(stage), stage)
+        self.assertIsNone(needs("等你決定顏色", status="done"))
+        self.assertIsNone(needs("等你決定顏色", asks(30)), "asked since")
+        self.assertIsNone(needs("等你決定顏色", asks(70)), "asked before and still open")
+        answered = event("question.answer", 65, id="Q1", choice="A")
+        self.assertEqual(needs("等你決定顏色", asks(70), answered), needed, "that one was over already")
+        self.assertEqual(needs("等你決定顏色", asks(30, ticket="T02")), needed, "a question of another step")
+        self.assertIsNone(needs("等你決定顏色", event("ticket.update", 20, id="T01", stage="paint")))
+        self.assertEqual(needs("等你決定FAQ2的顏色"), {"what": "決定FAQ2的顏色", "since": ago(60)}, "a number inside another word")
+
+    def test_only_entering_a_stage_makes_a_need(self):
+        def needs(*later):
+            self.board(event("run.start", 90, title="Paint the shed"), ticket("T01", 80), event("ticket.update", 60, id="T01", stage="等你決定顏色"), *later)
+            return self.boards()["purposes"][0]["steps"][0]["needs"]
+
+        def update(minute, **more):
+            return event("ticket.update", minute, id="T01", **more)
+
+        asked = event("question.ask", 50, id="Q1", title="Which red?", question="Which red?", ticket="T01")
+        answered, blocked, done, again = event("question.answer", 40, id="Q1", choice="A"), update(30, status="blocked"), update(30, status="done"), update(20, status="working")
+        needed = {"what": "決定顏色", "since": ago(60)}
+        self.assertEqual(needs(blocked), needed, "as old as before")
+        self.assertIsNone(needs(asked, answered, blocked))
+        self.assertIsNone(needs(asked, answered, done, again))
+        self.assertIsNone(needs(done, again), "it ended with the step")
+        for later in ([done, update(20, status="working", stage="等你決定顏色")], [update(30, stage="paint"), update(20, stage="等你決定顏色")]):
+            self.assertEqual(needs(asked, answered, *later), {**needed, "since": ago(20)}, "entered again")
+        for over in ("done", "skipped"):
+            ended, edited = update(30, status=over), update(25, stage="等你：確認會議")
+            self.assertIsNone(needs(ended, edited), over)
+            self.assertIsNone(needs(ended, edited, again), f"{over}: written while it was over")
+            self.assertIsNone(needs(update(30, status=over, stage="等你：確認會議"), again), f"{over}: written as it ended")
+            self.assertIsNone(needs(ended, update(25, status="skipped", stage="等你：確認會議"), again), f"{over}: ended otherwise")
+            reopened = update(20, status="working", stage="等你：確認會議")
+            self.assertEqual(needs(ended, edited, reopened), {"what": "確認會議", "since": ago(20)}, f"{over}: given as it began again")
+            self.assertIsNone(needs(ended, reopened, update(15, status=over), update(10, status="working")), f"{over}: twice")
+
+    def test_a_question_he_answered_settles_a_need_also_when_it_is_removed(self):
+        def needs(*between):
+            self.board(event("run.start", 90, title="Paint the shed"), ticket("T01", 80, stage="等你決定顏色"),
+                       event("question.ask", 50, id="Q1", title="Which red?", question="Which red?", ticket="T01"), *between, event("question.remove", 20, id="Q1"))
+            read = self.boards()
+            self.assertEqual(read["questions"], [])
+            return read["purposes"][0]["steps"][0]["needs"]
+
+        self.assertIsNone(needs(event("question.answer", 40, id="Q1", choice="A")))
+        self.assertEqual(needs(), {"what": "決定顏色", "since": ago(80)}, "taken back before he answered")
+
+    def test_what_was_done_and_made_names_the_agent_that_signed_it(self):
+        self.board(event("run.start", 90, title="Paint the shed"), ticket("T01", 80), event("ticket.update", 70, by=WORKER, id="T01", stage="second coat"),
+                   event("activity.add", 60, by=WORKER, id="A1", text="sanded", ticket="T01"), event("deliverable.add", 50, by=None, id="D1", title="list", path="list.md", ticket="T01"))
+        purpose = self.boards()["purposes"][0]
+        step = purpose["steps"][0]
+        self.assertEqual([entry["by"] for entry in step["line"]], [AGENT, WORKER])
+        for row in (purpose, step):
+            self.assertEqual([row["activity"][0]["by"], row["outputs"][0]["by"]], [WORKER, None])
+
+    def test_an_activity_somebody_else_wrote_anew_names_the_one_whose_words_it_shows(self):
+        self.board(event("run.start", 90, title="Paint the shed"), ticket("T01", 80), event("activity.add", 60, id="A1", text="sanded", ticket="T01"),
+                   event("activity.update", 50, by=WORKER, id="A1", text="not sanded"))
+        shown = self.boards()["purposes"][0]["activity"][0]
+        self.assertEqual((shown["text"], shown["by"], shown["at"]), ("not sanded", WORKER, ago(60)))
+
+    def test_the_read_says_whether_it_has_every_open_agent(self):
+        self.board(event("run.start", 90, title="Paint the shed"), ticket("T01"))
+        self.agents({"id": AGENT, "name": "one", "status": "idle"})
+        self.assertTrue(self.boards()["agents_read"])
+        self.agents({"id": AGENT, "name": "one"}, {"id": WORKER, "labels": {"paseo.parent-agent-id": [AGENT]}})
+        self.assertFalse(self.boards()["agents_read"])
+        self.paseo.write_text("#!/bin/sh\nexit 1\n")
+        boards = self.boards()
+        self.assertEqual((boards["people"], boards["agents_read"], len(boards["purposes"])), ({}, False, 1))
 
     def test_a_shared_board_groups_steps_by_card_and_never_makes_steps_up(self):
         self.card("plan", "shed")
@@ -145,6 +231,9 @@ class FleetProgress(unittest.TestCase):
         purpose, = read["purposes"]
         self.assertEqual((purpose["card"], [s["id"] for s in purpose["steps"]], purpose["own_board"], purpose["now"]), ("plan/shed", ["T01", "T02"], False, None))
         self.assertEqual([(t["id"], t["root"], t["stage"]) for t in read["tickets"]], [("T03", "dev/fence", "step 2 of 6"), ("T05", None, None)])
+        self.assertEqual({t["finished"] for t in read["tickets"]}, {None})
+        self.board(event("run.start", 90, title="everything"), ticket("T01", source=at % "roof"), ticket("T02", source=at % "fence"), event("run.finish", 2))
+        self.assertEqual({t["finished"] for t in self.boards()["tickets"]}, {ago(2)})
 
     def test_a_purpose_names_the_piece_its_steps_belong_to_and_a_plan_leaves_that_to_each_step(self):
         self.card("plan", "shed")

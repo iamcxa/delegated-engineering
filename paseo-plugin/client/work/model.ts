@@ -73,10 +73,24 @@ export const stageName = (stage: string, chinese: boolean) => stages[stage]?.[ch
 export const stagesOf = (work: Work, card: string | null) =>
   [...work.outcomes.flatMap(row => row.pieces), ...work.loose].find(row => row.key === card)?.stages ?? [];
 
+const agentOf = ({ boards }: Work, by: string | null) => (by ? (boards.people[by] ?? boards.agents[by]) : undefined);
 export function whoOf(work: Work, by: string | null, owner?: string | null) {
-  const agent = by ? work.boards.people[by] : undefined;
+  const agent = agentOf(work, by);
   const seat = agent?.seat ?? owner ?? undefined;
   return (by && work.names[by]) || (seat && (work.names[seat] ?? seat)) || agent?.name || undefined;
+}
+
+// Whether an agent has no name but the title of its conversation, which may be the first words he wrote there.
+export const isTitled = (work: Work, by: string | null) => {
+  const agent = agentOf(work, by);
+  return !!by && !work.names[by] && !agent?.seat && !!agent?.name;
+};
+export const asTitled = (title: string, say: Say) =>
+  say('titled', { name: title.length > 16 ? `${title.slice(0, 16)}…` : title });
+// An agent as a line of words calls it.
+export function calledOf(work: Work, by: string | null, say: Say) {
+  const name = whoOf(work, by);
+  return name && isTitled(work, by) ? asTitled(name, say) : name;
 }
 
 export type Unit =
@@ -235,13 +249,17 @@ export function sayings(chosen: string, options: boolean): Record<'label' | 'hin
   if (chosen === inOwnWords) return { label: 'wordsOwn', hint: 'ownOnly' };
   return { label: 'wordsBeside', hint: 'wordsMay' };
 }
-// What a press on the button sends (`does`), or why it cannot (`off`); in short, for a phone; and what the chosen
-// option says goes out with it.
+// What a press on the button sends (`does`), or why it cannot (`off`); the same in short, as it stands on the button;
+// and what the chosen option says goes out with it.
 export type Sending = { off?: true; does: Word; short: Word; goes?: Word };
 export function sending(chosen: string, words: boolean, options: boolean): Sending {
-  if (!chosen) return { off: true, does: options ? 'cannotSend' : 'cannotSendEmpty', short: 'send' };
+  if (!chosen) {
+    return options
+      ? { off: true, does: 'cannotSend', short: 'sendNothing' }
+      : { off: true, does: 'cannotSendEmpty', short: 'sendNoWords' };
+  }
   if (chosen === inOwnWords) {
-    if (!words) return { off: true, does: 'cannotSendOwn', short: 'send', goes: 'goesNothing' };
+    if (!words) return { off: true, does: 'cannotSendOwn', short: 'sendNoWords', goes: 'goesNothing' };
     return { does: 'sendOwnDoes', short: 'sendOwn', goes: 'goesOwn' };
   }
   if (words) return { does: 'sendLetterBothDoes', short: 'sendLetterBoth', goes: 'goesBoth' };

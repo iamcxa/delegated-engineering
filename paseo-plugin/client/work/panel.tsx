@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useRpc, useTranslation, type PluginWorkspacePanelProps } from '@getpaseo/plugin/client';
@@ -14,14 +14,15 @@ import { WorkLists } from './lists.tsx';
 import { clock, nameOf, openUnits, sameDay, timeOf } from './model.ts';
 import { useOpenAgent } from './open-agent.ts';
 import { ScreenProvider, Tabs, Words, useScreen, type Screen } from './parts.tsx';
-import { PopUp } from './popups.tsx';
+import { Aside, PopUp } from './popups.tsx';
 import { ProgressCard } from './progress.tsx';
 import { PurposeCard } from './purpose.tsx';
 import { useStack } from './stack.tsx';
-import { Strips } from './strips.tsx';
+import { FootRows, useCounts } from './counts.tsx';
+import { Sight } from './sight.tsx';
 import { overAll } from './talking.ts';
 import { TalksPage, useTalker, useTalks } from './talks.tsx';
-import { homeOf, namedOf, placeOf, type Place } from './view.ts';
+import { courseOf, namedOf, placeOf, type Place } from './view.ts';
 import { RoundProvider, WaitingCard, useRound } from './waiting-list.tsx';
 import { isChinese, sayIn, words, type Word } from './words.ts';
 import { lineOf, whoseOf } from './whose.ts';
@@ -39,7 +40,7 @@ function atFirst(work: Work, workspaceId: string) {
 
 // What the panel is held to, with the way to everybody's.
 function Only({ label, clear, onClear }: { label: string; clear: string; onClear: () => void }) {
-  const { colors, phone, say } = useScreen();
+  const { colors, phone } = useScreen();
   const height = phone ? 44 : 32;
   return (
     <View
@@ -65,7 +66,7 @@ function Only({ label, clear, onClear }: { label: string; clear: string; onClear
         side="right"
         testID="work-clear"
         word={clear}
-        short={say('onlyClearShort')}
+        short={clear}
         onPress={onClear}
         style={{ borderRadius: height / 2 }}
       />
@@ -83,7 +84,6 @@ function All({ word, put, onPut }: { word: Word; put?: string; onPut: () => void
       </Words>
       {put && (
         <IconButton
-          shown
           act="only"
           look="small"
           testID="work-put"
@@ -171,7 +171,7 @@ function TalksFilter({ talks, setOff, close, behind }: Ways & { talks?: Talks })
 // filtered.
 function Page() {
   const { place, say, wide, work } = useScreen();
-  const home = homeOf(place);
+  const home = courseOf(work, place);
   const calm = !useRound().waits.length;
   const progress = home ? <PurposeCard purpose={home} first={calm} /> : <ProgressCard first={calm} />;
   return (
@@ -206,10 +206,13 @@ function Page() {
 
 // How far the work is, and what he talked over with the agents, under one filter. The tab he is on stays when he opens
 // another conversation, and the page behind it stays as he left it.
-function Pages({ visit, ...ways }: Ways & { visit: string }) {
+function Pages({ visit, alone, children, ...ways }: Ways & { visit: string; alone: boolean; children: ReactNode }) {
   const { line, off, old, say, wide } = useScreen();
   const [tab, setTab] = useState<'work' | 'talks'>('work');
   const talks = useTalks(20, tab === 'talks');
+  // Over a pop-up they stand in that.
+  const all = useCounts();
+  const counts = alone ? all : [];
   const side = wide ? 28 : 20;
   const tabs = [
     { key: 'work', label: say('tabWork') },
@@ -218,6 +221,7 @@ function Pages({ visit, ...ways }: Ways & { visit: string }) {
   return (
     <>
       <View style={{ paddingTop: 14, paddingHorizontal: side }}>
+        {children}
         {old && (
           <Words testID="work-old" as="note" tone="warning" style={{ marginBottom: 8 }}>
             {say('oldSince', { time: (sameDay(old, new Date().toISOString()) ? timeOf : clock)(old) })}
@@ -227,10 +231,16 @@ function Pages({ visit, ...ways }: Ways & { visit: string }) {
         <View style={{ height: 4 }} />
         <Tabs tabs={[...tabs]} chosen={tab} choose={setTab} edge={side} />
       </View>
-      <View key={visit} style={{ flex: 1, display: tab === 'work' ? 'flex' : 'none' }}>
-        <Page />
-      </View>
-      {tab === 'talks' && <TalksPage key={`${line[0]} ${off}`} talks={talks} />}
+      <Sight
+        names={counts.map(({ name }) => name)}
+        style={{ flex: 1 }}
+        foot={out => <FootRows counts={counts} out={out} style={{ paddingHorizontal: wide ? 16 : 12 }} />}
+      >
+        <View key={visit} style={{ flex: 1, display: tab === 'work' ? 'flex' : 'none' }}>
+          <Page />
+        </View>
+        {tab === 'talks' && <TalksPage key={`${line[0]} ${off}`} talks={talks} />}
+      </Sight>
     </>
   );
 }
@@ -288,6 +298,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
   const colors = theme.colors;
   const [width, setWidth] = useState(0);
   const asked = useRef<string[]>([]);
+  const over = useRef(false);
   const query = useQuery({
     queryKey: ['work', host.id, workspaceId],
     queryFn: async () => {
@@ -303,38 +314,62 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
   const old = useOld(work, query.dataUpdatedAt);
   const shown = usePlace(workspaceId, work);
   const { place, behind, off, line, count, show } = shown;
-  const { stack, open, turnTo, back, keep } = useStack(count);
+  const scrolled = useRef(0);
+  const stacked = useStack(count, scrolled);
+  const { stack, aside, open, turnTo, back, goOn, keep, stepAside, comeBack, putAway } = stacked;
   // The conversation may be the one already open, so nothing but this closes the pop-up over it.
   const goTo = (agentId: string) => {
-    open(null);
+    stepAside();
     navigation?.openAgent({ agentId, serverId: host.id });
   };
   asked.current = stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : []));
   const status = query.isError ? 'failed' : query.data ? 'noProject' : 'loading';
   const wide = width > 440;
-  const told = { old, colors, say, chinese, wide, phone: layout.compact, workspaceId, line, off, open, show };
+  const told = {
+    old,
+    colors,
+    say,
+    chinese,
+    wide,
+    phone: layout.compact,
+    workspaceId,
+    line,
+    off,
+    open,
+    show,
+    stepAside,
+  };
   const screen: Screen | undefined = work && place ? { ...told, work, place } : undefined;
   return (
     <View
       testID="work-panel"
       onLayout={event => setWidth(event.nativeEvent.layout.width)}
+      onPointerEnter={() => {
+        over.current = true;
+      }}
+      onPointerLeave={() => {
+        over.current = false;
+      }}
       style={{ flex: 1, backgroundColor: colors.surface0 }}
     >
       {screen && behind ? (
         <ScreenProvider value={screen}>
           <AnsweringProvider hostId={host.id} workspaceId={workspaceId} openAgent={navigation && goTo}>
             <FollowingProvider hostId={host.id} workspaceId={workspaceId}>
-              <RoundProvider still={stack.length > 0}>
+              <RoundProvider still={stack.length > 0} over={over}>
                 <FilesProvider>
                   <HintSurface style={{ flex: 1 }}>
-                    <Pages visit={shown.visit} setOff={shown.filter} close={shown.close} behind={behind} />
-                    {!stack.length && (
-                      <View style={{ paddingHorizontal: wide ? 16 : 12 }}>
-                        <Strips />
-                      </View>
-                    )}
+                    <Pages
+                      visit={shown.visit}
+                      setOff={shown.filter}
+                      close={shown.close}
+                      behind={behind}
+                      alone={!stack.length}
+                    >
+                      <Aside stack={aside} comeBack={comeBack} putAway={putAway} />
+                    </Pages>
                   </HintSurface>
-                  <PopUp stack={stack} turnTo={turnTo} back={back} keep={keep} />
+                  <PopUp stack={stack} turnTo={turnTo} back={back} goOn={goOn} keep={keep} scrolled={scrolled} />
                 </FilesProvider>
               </RoundProvider>
             </FollowingProvider>
@@ -359,7 +394,7 @@ const nothing: Work = {
   at: '1970-01-01T00:00:00Z',
   outcomes: [],
   loose: [],
-  boards: { purposes: [], tickets: [], questions: [], people: {}, agents: {}, seats: {} },
+  boards: { purposes: [], tickets: [], questions: [], people: {}, agents_read: false, agents: {}, seats: {} },
   names: {},
   failed: [],
 };

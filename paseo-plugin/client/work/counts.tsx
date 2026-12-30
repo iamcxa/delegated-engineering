@@ -1,0 +1,37 @@
+import { View, type ViewStyle } from 'react-native';
+import { AnswerRow, nameOfCount, useWays } from './counting.tsx';
+import { useFollowing } from './following.tsx';
+import { softGround, useScreen } from './parts.tsx';
+import { TalkCount, nameOfTalk } from './talk-count.tsx';
+
+// Everything he sent of which something is to be said now, each with its row.
+export function useCounts() {
+  const { held } = useFollowing();
+  return [
+    ...useWays().map(({ question }) => ({ name: nameOfCount(question), row: <AnswerRow question={question} /> })),
+    ...held.map(talk => ({ name: nameOfTalk(talk), row: <TalkCount talk={talk} /> })),
+  ];
+}
+export type Count = ReturnType<typeof useCounts>[number];
+
+// The same rows at the foot of a page, for those of which no row is in sight there.
+export function FootRows({ counts, out, style }: { counts: Count[]; out: string[]; style?: ViewStyle }) {
+  const { colors } = useScreen();
+  const shown = counts.filter(({ name }) => out.includes(name));
+  if (!shown.length) return null;
+  return (
+    <View testID="work-foot-rows" style={{ gap: 8, paddingBottom: 12, ...style }}>
+      {shown.map(({ name, row }) => (
+        <View
+          key={name}
+          style={{
+            ...{ borderRadius: 10, paddingHorizontal: 8, overflow: 'hidden', backgroundColor: colors.surface1 },
+            boxShadow: `inset 0 0 0 1px ${softGround(colors)}`,
+          }}
+        >
+          {row}
+        </View>
+      ))}
+    </View>
+  );
+}

@@ -201,7 +201,7 @@ export function hungOn(rows: Row[], data: Discussion) {
   const ids = new Set(data.entries?.map(entry => entry.id));
   const lost = new Map(talks.filter(of => !ids.has(of.key)).map(of => [of.key, of.target]));
   const from = [...lost.values()].map(({ key, agent, asked, said, answer }): Talk => {
-    const none = { sent: null, settled: null, about: null, before: null, error: null };
+    const none = { sent: null, settled: null, about: null, before: null, error: null, number: null };
     return { ...none, id: key, agent, asked, said, answer, state: answer ? 'answered' : 'chat', via: 'chat' };
   });
   return { taken: new Set(talks.flatMap(of => of.reply?.id ?? [])), from };

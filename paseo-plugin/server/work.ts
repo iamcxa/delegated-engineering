@@ -112,7 +112,7 @@ export function answerTo(
   const question = data.boards.questions.find(row => row.key === key && row.asked === asked);
   // The ID and the letter reach another agent as plain text, so they have to be what Progress makes them.
   if (!question || !/^Q\d+$/.test(question.id)) throw new Error('No such question on the boards');
-  if (to !== null && !hasReader(data.boards.people, question, to)) throw new Error('No such agent');
+  if (to !== null && !hasReader(data.boards.agents, question, to)) throw new Error('No such agent');
   const { id, title, folder, workspace } = question;
   const target = { key, id, title: title ?? question.question ?? id, folder, workspace, asked };
   if (!('choice' in answer)) return { question, target, answer: { said: answer.words, choice: null, words: null, to } };

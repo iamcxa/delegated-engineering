@@ -63,8 +63,10 @@ export function useIds() {
 export function useMover() {
   const { chinese, say, work } = useScreen();
   return ({ by, waits_for, stage }: Step) => {
-    const name = whoOf(work, by);
-    const who = name ? say('moverIs', { name }) : say(by ? 'moverGone' : 'noMover');
+    const name = whoOf(work, by) ?? (by && work.boards.agents[by] && say('unnamed'));
+    const who = name
+      ? say('moverIs', { name })
+      : say(!by ? 'noMover' : work.boards.agents_read ? 'moverGone' : 'agentsUnread');
     const said = stage && say('stageSaid', { stage: stageName(stage, chinese) });
     return [waits_for ? say('behind', { name: waits_for }) : who, said].filter(Boolean).join(' · ');
   };
@@ -138,7 +140,7 @@ export function PieceRow({ piece }: { piece: Piece }) {
       testID={`work-unit-${unit.id}`}
       title={nameOf(unit.row)}
       bits={bits}
-      mark={mark && <Pulse state={mark} />}
+      sign={mark && <Pulse state={mark} />}
       trail={unit.kind === 'purpose' && steps.length > 1 && <Ring steps={steps} state={state} />}
       pop={pieceAsPop(piece)}
     />
