@@ -177,7 +177,8 @@ function useDid({ place, step }: Of): Entry[] {
   const { say, work } = useScreen();
   const { of } = useTaking();
   const last = !step && place.kind === 'work' ? of(pieceThing(place.unit.id)) : undefined;
-  if (!last || last.state === 'held') return [];
+  // One that did not get through changed nothing.
+  if (!last || ['held', 'failed', 'closed'].includes(last.state)) return [];
   const word = say(last.act === 'away' ? 'youTookIt' : 'youPutBack');
   const row = () => <Row key="did" lead={<Dot />} title={word} bits={[dayTime(last.at, work.at, say)]} />;
   return [{ kind: 'move', at: last.at, row }];

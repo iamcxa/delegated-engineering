@@ -26,8 +26,9 @@ export const needsIn = ({ boards }: Work) => [
   ...boards.tickets.map(step => ({ board: step.board, step, whole: false })),
 ];
 
-// `gone`: nobody was there, or the step needed him no more. `unsure`: the line broke while it went out.
-const states = ['held', 'sending', 'sent', 'unsure', 'failed', 'gone'] as const;
+// `gone`: nobody was there, or the step needed him no more. `closed`: another agent had got the step. `unsure`: the line
+// broke while it went out.
+const states = ['held', 'sending', 'sent', 'unsure', 'failed', 'gone', 'closed'] as const;
 const told = need.extend({
   id: z.string(),
   said: z.string(),

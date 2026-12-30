@@ -1,21 +1,41 @@
 // see docs/adr/0031-the-de-panel-asks-to-be-asked-and-takes-things-away.md
 import { z } from 'zod';
 import { given, idIn } from '../shared/answer.ts';
-import { acts, isItsOwn, taken, toldOf, type AllTaken, type Last, type Taken, type Thing } from '../shared/away.ts';
+import {
+  acts,
+  note,
+  stopsFor,
+  taken,
+  toldOf,
+  type AllTaken,
+  type Last,
+  type Taken,
+  type Thing,
+} from '../shared/away.ts';
 import type { Talk } from '../shared/discussion.ts';
 import { workspaceOf } from '../shared/need.ts';
+import { isOver, signersOf } from '../shared/signers.ts';
 import type { Question, Work } from '../shared/work.ts';
-import { Kept, type Deliver } from './answers.ts';
+import { Kept } from './answers.ts';
 import { oneLine, reached, tell, type Paseo } from './send-answer.ts';
 
 const target = taken.extend({ asked: z.string() });
 type Target = z.infer<typeof target>;
-const row = given.extend({ said: acts, target });
+const row = given.extend({ said: acts, target, note });
 type Row = z.infer<typeof row>;
+
+type Told = Pick<Row, 'note'> & { state: 'sent' | 'gone' | 'closed' };
+type Tell = (target: Target, act: Pick<Row, 'said'>) => Promise<Told>;
 
 // What he took away and put back, each with what the list says of it. Nothing of it is deleted anywhere.
 export class TakenAway extends Kept<Target, Row> {
-  constructor(path: string, deliver: Deliver<Target>, now?: () => number) {
+  constructor(path: string, tellOf: Tell, now?: () => number) {
+    // `sent` is the row itself, and it is written right after this.
+    const deliver = async (target: Target, sent: object) => {
+      const { state, note } = await tellOf(target, sent as Row);
+      if (note) Object.assign(sent, { note });
+      return state;
+    };
     super(path, row, deliver, now);
   }
 
@@ -39,6 +59,7 @@ export class TakenAway extends Kept<Target, Row> {
         ({ target: { project: _, ...what }, ...of }): Last => ({
           ...{ ...what, id: idIn(this.boxOf(of), of), act: of.said, at: of.at, due: of.due },
           state: of.unsure ? 'unsure' : of.state,
+          note: of.note,
         }),
       ),
     };
@@ -77,9 +98,9 @@ export const aboutTalk = (talk: Talk, number: number | undefined): Omit<Taken, '
   ...{ title: talk.said, agent: talk.agent },
 });
 
-type Told = { target: Taken; act: 'away' | 'back'; begun?: string };
+type Text = { target: Taken; act: 'away' | 'back'; begun?: string };
 // `begun`: what he had begun to write to a question.
-export function awayText({ target: { kind, number, title }, act, begun }: Told) {
+export function awayText({ target: { kind, number, title }, act, begun }: Text) {
   const named = `${number ? `${number}, ` : ''}${JSON.stringify(oneLine(title))}`;
   if (kind === 'question' && act === 'away')
     return `The user took away your question ${named}: he does not answer it. Remove it from the board, decide yourself how to go on, and do not ask it again.`;
@@ -100,24 +121,49 @@ export type Sources = {
   // What he had begun to write to a question.
   begunOf: (question: Pick<Question, 'key' | 'asked'>) => Promise<string | undefined>;
 };
-// Tells the agent, after the seconds in which he can take it back. Nobody has to hear of a talk.
+// What the boards say as he acts on it. `end`: why nobody is to be told. `stops`: the agent is stopped in mid-turn.
+function seenIn(work: Work, what: Target, act: Row['said']) {
+  const found = (what.kind === 'question' ? aboutQuestion : aboutPiece)(work, what);
+  const now = { ...what, ...found };
+  const away = act === 'away';
+  let end: Told | undefined;
+  if (away && !found) end = { state: 'closed' };
+  if (!away && isAnswered(work, what)) end = { state: 'gone', note: 'answered' };
+  const stops = away && what.kind === 'piece' && !!now.agent && stopsFor(work, what.key, now.agent);
+  const note = away && isUnheld(work, what) ? ('unheld' as const) : undefined;
+  return { end, now, stops, note, workspace: workspaceIn(work, what) };
+}
+type Seen = ReturnType<typeof seenIn>;
+// Tells the agent, after the seconds in which he can take it back. Nobody has to hear of a talk. The boards are read once
+// more as the last thing before it goes out: while the agent was looked up, the work may have gone to another one.
 export const sendAway =
-  (paseo: Paseo, { fresh, begunOf }: Sources): Deliver<Target> =>
-  async (what, { said }) => {
-    const act = acts.parse(said);
-    if (what.kind === 'talk') return 'sent';
-    const work = await fresh(what.project);
-    const found = (what.kind === 'question' ? aboutQuestion : aboutPiece)(work, what);
-    if (act === 'away' && !found) return 'closed';
-    const now = { ...what, ...found };
-    // An agent works on a board from its workspace alone; one that is in another is not at this any more.
-    const workspace = workspaceIn(work, what);
-    const agent = workspace ? await reached(paseo, now.agent, workspace) : undefined;
-    if (!agent) return 'gone';
+  (paseo: Paseo, { fresh, begunOf }: Sources): Tell =>
+  async (what, { said: act }) => {
+    if (what.kind === 'talk') return { state: 'sent' };
+    const look = async () => seenIn(await fresh(what.project), what, act);
     const begun = what.kind === 'question' && act === 'back' ? await begunOf(what) : undefined;
-    await tell(agent, awayText({ target: now, act, begun }), false, act === 'away' && stopsFor(work, now));
-    return 'sent';
+    const go = async (first: Seen, more: number): Promise<Told> => {
+      if (first.end) return first.end;
+      const { now, workspace } = first;
+      // An agent works on a board from its workspace alone; one that is in another is not at this any more.
+      const agent = workspace ? await reached(paseo, now.agent, workspace) : undefined;
+      const last = await look();
+      const moved = !!last.end || last.now.agent !== now.agent || last.workspace !== workspace;
+      if (moved && more > 0) return go(last, more - 1);
+      if (moved || !agent) return { state: 'gone' };
+      await tell(agent, awayText({ target: last.now, act, begun }), false, last.stops);
+      return { state: 'sent', note: last.note };
+    };
+    return go(await look(), 3);
   };
 const workspaceIn = ({ boards }: Work, { kind, key }: Taken) =>
   (kind === 'piece' && boards.purposes.find(row => row.id === key)?.workspace) || workspaceOf(key);
-const stopsFor = (work: Work, { kind, key, agent }: Taken) => kind === 'piece' && !!agent && isItsOwn(work, key, agent);
+const isAnswered = ({ boards }: Work, { kind, key, asked }: Taken & Thing) => {
+  if (kind !== 'question') return false;
+  const found = boards.questions.find(row => row.key === key && row.asked === asked);
+  return !!(found ? found.answer : boards.answered[key]);
+};
+const isUnheld = ({ boards }: Work, { kind, key }: Taken) => {
+  const row = kind === 'piece' && boards.purposes.find(({ id }) => id === key);
+  return !!row && !signersOf(row).holds && row.steps.some(step => !isOver(step.state));
+};

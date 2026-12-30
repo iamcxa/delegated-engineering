@@ -6,6 +6,9 @@ import { calledOf, dayTime } from './model.ts';
 import { useNeeding, type InNeed } from './needing.tsx';
 import { Words, useScreen, type Pop } from './parts.tsx';
 import { Small } from './rows.tsx';
+import type { Word } from './words.ts';
+
+const whyNot: Partial<Record<Told['state'], Word>> = { gone: 'askMeGone', closed: 'askMeMoved' };
 
 // The button that has the agent ask him. It says on hover what goes out, word for word.
 export function AskMe({ inNeed: { need, said }, row }: { inNeed: InNeed; row?: boolean }) {
@@ -87,7 +90,7 @@ export function NeedPart({ inNeed }: { inNeed: InNeed }) {
       )}
       {told?.state === 'unsure' && <Words tone="danger">{say('unsure')}</Words>}
       {open && (lostOf(need) || told) && (
-        <Words tone="danger">{say(told?.state === 'gone' ? 'askMeGone' : 'askMeLost')}</Words>
+        <Words tone="danger">{say((told && whyNot[told.state]) ?? 'askMeLost')}</Words>
       )}
       {open && line(away ? say('askMeAway') : say('willSend', { said }))}
       {open && !away && (
