@@ -112,7 +112,7 @@ export default function contribute(client: PluginClientContext) {
     function group(title: string, items: Row[], waits: boolean) {
       const accent = waits ? waitInk : colors.statusDanger;
       return <View style={{
-        flex: 1, minWidth: 0, padding: 12, gap: 8, borderWidth: 1, borderRadius: 12,
+        flex: compact ? undefined : 1, minWidth: 0, padding: 12, gap: 8, borderWidth: 1, borderRadius: 12,
         borderColor: colors.border, backgroundColor: groupGround,
       }}>
         {waits && items.length > 0 && <WaitingBorder color={wait} />}
@@ -144,7 +144,8 @@ export default function contribute(client: PluginClientContext) {
             <View style={{ minWidth: 0, flex: 1 }}>
               <Text numberOfLines={1} style={[body, { fontWeight: '600' }]}>{row.workspace}</Text>
               <Text numberOfLines={compact ? 1 : 2} style={small}>
-                {[stateLabel[row.target.kind], row.title, row.project, row.machine, elapsed(row.since)].filter(Boolean).join(' · ')}
+                {[row.remote ? row.machine : null, stateLabel[row.target.kind], row.title, row.project,
+                  row.remote ? null : row.machine, elapsed(row.since)].filter(Boolean).join(' · ')}
               </Text>
             </View>
             <View style={{ alignItems: 'center', maxWidth: 128 }}>
