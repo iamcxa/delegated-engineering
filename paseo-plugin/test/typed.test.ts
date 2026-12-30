@@ -941,7 +941,7 @@ async function workPage() {
     layout,
     actions,
     sent,
-    ask: () => box.useWorkAsk(ticket),
+    ask: (preset?: string) => box.useWorkAsk(ticket, undefined, preset),
     focused: () => partsOf(box.useWorkBox(ticket, undefined, undefined, true).above),
     modules,
     workBox: box,
@@ -1192,6 +1192,29 @@ test('a row press prepares once and sends through the same work RPC with that pr
   await sending;
   assert.deepEqual(seen, [
     [talks.prepareWork, aim],
-    [talks.askWork, { ...aim, ...page.preview, said: 'Hot?' }],
+    [talks.askWork, { ...aim, ...page.preview, said: 'Hot?', preset: true }],
   ]);
+});
+
+test('a preset can retry exactly its own restored words after failure or undo', async () => {
+  const page = await workPage();
+  const said = page.row.said;
+  page.row.state = 'failed';
+  page.draft.value = said;
+  const retry = page.ask(said).send;
+  assert.ok(retry);
+  retry('Different');
+  assert.equal(page.sent.length, 0);
+  retry(said);
+  page.rows.length = 0;
+  page.ask(said).send?.(said);
+  assert.deepEqual(
+    page.sent.map(args => args[2]),
+    [said, said],
+  );
+  page.draft.value = said + ' ';
+  assert.equal(page.ask(said).send, undefined);
+  page.draft.value = 'Independent draft';
+  assert.equal(page.ask(said).send, undefined);
+  assert.equal(page.draft.value, 'Independent draft');
 });

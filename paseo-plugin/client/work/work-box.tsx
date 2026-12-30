@@ -109,13 +109,17 @@ function useRecipient(row: Lone | Purpose, step?: Step, fixed?: string) {
   };
 }
 
-export function useWorkAsk(row: Lone | Purpose, step?: Step) {
+export function useWorkAsk(row: Lone | Purpose, step?: Step, preset?: string) {
   const { tied } = useFollowing();
   const { aim, available, locked, box, failed, lost, last } = useRecipient(row, step);
   const lostStep =
     !step && 'steps' in row && row.steps.some(s => tied.lostOf(locationKey({ ...aim.where, step: s.id })));
-  const send =
-    tied.ready && available && !locked && !box.value ? (said: string) => tied.send(aim, undefined, said) : undefined;
+  const ready = tied.ready && available && !locked && (!box.value || box.value === preset);
+  const send = ready
+    ? (said: string) => {
+        if (preset === undefined || said === preset) tied.send(aim, undefined, said);
+      }
+    : undefined;
   return { last, failed: lost || lostStep || failed.length > 0, send };
 }
 

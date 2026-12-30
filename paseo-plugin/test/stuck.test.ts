@@ -640,3 +640,47 @@ test('the piece also offers the preset until the timeline owns its undo and repl
   rounds[0].state = 'sent';
   assert.deepEqual((await page()).buttons, []);
 });
+
+test('the real box lets the row retry its restored question without displacing a different draft', async () => {
+  const { compiled } = await import('./compiled.ts');
+  const ticket = loneOf('T8', 'stuck');
+  const work = workOf({
+    tickets: [ticket],
+    people: { [agent]: { name: 'Oven', seat: null } },
+    starts: { shared: at(0) },
+  });
+  const [piece] = piecesOf(work, all, { asks: new Set() });
+  const said = '工作 T8 卡在哪裡？要誰做什麼，才能繼續？';
+  const sent: string[] = [];
+  const draft = { value: said };
+  const tied = {
+    ready: true,
+    rows: [],
+    lostOf: () => true,
+    goingOf: () => false,
+    boxOf: () => draft,
+    send: (_aim: unknown, _preview: unknown, text: string) => sent.push(text),
+  };
+  const modules = {
+    'react/jsx-runtime': await import('react/jsx-runtime'),
+    react: { useState: () => [] },
+    './parts.tsx': { useScreen: () => ({ work, say: zh }) },
+    './words.ts': { sayIn },
+    './following.tsx': { useFollowing: () => ({ tied }) },
+    './acts.tsx': { IconButton: 'Button' },
+    './halts.ts': await import('../client/work/halts.ts'),
+    '../../shared/work-talks.ts': await import('../shared/work-talks.ts'),
+    '../../shared/need.ts': await import('../shared/need.ts'),
+    '../../shared/work.ts': await import('../shared/work.ts'),
+  };
+  const { usePieceAsk } = (await compiled('piece-ask.tsx', {
+    ...modules,
+    './work-box.tsx': await compiled('work-box.tsx', modules),
+  })) as typeof import('../client/work/piece-ask.tsx');
+  const retry = usePieceAsk(piece);
+  assert.ok(retry.act);
+  retry.act.props.onPress();
+  assert.deepEqual(sent, [said]);
+  draft.value = 'Keep these words';
+  assert.ok(!usePieceAsk(piece).act);
+});

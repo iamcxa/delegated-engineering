@@ -214,6 +214,9 @@ export class WorkTalks extends Kept<Target, z.infer<typeof row>> {
       drop: dropFor(press),
       tiedBy: 'captain' as const,
     };
+    // A different pane may have saved new words while the preset was being prepared.
+    const draft = this.file.drafts[aim.key]?.at(-1);
+    if (input.preset && draft && draft !== said) return this.rounds(project, true);
     const { refused } = await this.give(aim, { said }, () => true, { press });
     return this.rounds(project, refused);
   }

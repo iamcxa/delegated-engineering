@@ -12,13 +12,13 @@ import type { Piece } from './view.ts';
 import { sayIn, type Say } from './words.ts';
 import { useWorkAsk } from './work-box.tsx';
 
-const sentence = (say: Say, quiet: boolean, id: string) => say(quiet ? 'howFar' : 'whyStuck', { id });
+const sentence = (say: Say, quiet: boolean, step?: Step) => say(quiet ? 'howFar' : 'whyStuck', { id: step?.id ?? '' });
 
 // A follow-up in the same talk has its own answer. Find the original question in either language,
 // for this stop, signer and run only. The board alone decides whether the work is still stuck.
 function sentFor(rows: Round[], where: Location, step: Step, quiet: boolean) {
   const since = Date.parse(step.state_since ?? step.updated);
-  const matches = [true, false].map(zh => sentence(sayIn(zh), quiet, step.id));
+  const matches = [true, false].map(zh => sentence(sayIn(zh), quiet, step));
   return roundsHere(rows, where)
     .reverse()
     .find(
@@ -45,7 +45,8 @@ export function usePieceAsk(piece: Piece, lead = false) {
   const quiet = state === 'silent';
   const step = quiet ? steps.find(s => s.state === 'silent') : blockedStep(piece);
   const part = unit.kind === 'purpose' ? step : undefined;
-  const { failed, send } = useWorkAsk(row, part);
+  const said = sentence(say, quiet, step);
+  const { failed, send } = useWorkAsk(row, part, said);
   if (!step || (!quiet && byProgram(step))) return {};
   const pop = { kind: 'work', id: unit.id } as const;
   const look = lead ? 'lead' : 'end';
@@ -64,7 +65,6 @@ export function usePieceAsk(piece: Piece, lead = false) {
       ),
     };
   }
-  const said = sentence(say, quiet, step.id);
   const where = onWork(work, row, part);
   const sent = sentFor(tied.rows, where, step, quiet);
   if (sent?.state === 'held') {
@@ -97,7 +97,7 @@ export function usePieceAsk(piece: Piece, lead = false) {
       testID="work-ask-preset"
       word={say('askMeDoes', { said })}
       short={say(quiet ? 'askProgress' : 'askWhy')}
-      onPress={() => send(said)}
+      onPress={() => send?.(said)}
     />
   );
   return { status, act, said };
