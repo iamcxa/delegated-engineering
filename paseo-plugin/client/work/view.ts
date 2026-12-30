@@ -107,6 +107,7 @@ export type Asked = { asks: Set<string>; gone?: Set<string>; told?: Set<string>;
   rests?: Map<string, unknown>;
   // The agents that cannot go on.
   halted?: Map<Step, unknown>;
+  agents?: { unit?: Unit; step?: Step }[];
 };
 const none = new Set<string>();
 // Whether nobody can go on with a step before he goes to the conversation of its agent, whatever else holds it.
@@ -149,6 +150,12 @@ function standsStill(steps: Step[], { halted }: Asked) {
     steps.some(({ state }) => state === 'working') || (held.length > 0 && held.every(step => isHalted(step, halted)))
   );
 }
+const wholeStopped = (unit: Unit, { agents }: Asked) => agents?.some(row => row.unit?.id === unit.id && !row.step);
+function motionOf(unit: Unit, rest: Step[], asked: Asked) {
+  if (wholeStopped(unit, asked)) return 'halted';
+  if (isMoving(rest, asked)) return 'moving';
+  if (standsStill(rest, asked)) return 'halted';
+}
 function stateOf(work: Work, unit: Unit, asked: Asked): State {
   if (isOver(unit.state)) return 'done';
   const open = stepsIn(unit).filter(step => !isOver(step.state));
@@ -157,14 +164,14 @@ function stateOf(work: Work, unit: Unit, asked: Asked): State {
   const his = behindHim(open, everyKeyOf(asked));
   const rest = open.filter(step => !his(step));
   const has = (state: Step['state']) => rest.some(step => step.state === state);
-  if (isMoving(rest, asked)) return 'moving';
-  if (standsStill(rest, asked)) return 'halted';
+  const activity = motionOf(unit, rest, asked);
+  if (activity) return activity;
   if (has('stuck')) return leftAlone(work, unit, rest) ? 'old' : 'stuck';
   if (has('silent')) return 'silent';
   if (has('announced')) return 'announced';
   if (has('paused')) return leftAlone(work, unit, rest) ? 'old' : 'paused';
-  if (rest.length) return recent(work, unit) ? 'next' : 'old';
-  return byHim(open, asked);
+  if (!rest.length) return byHim(open, asked);
+  return recent(work, unit) ? 'next' : 'old';
 }
 
 // Every piece of work the panel shows, by what it does now, the newest move first. A step whose question stands in the

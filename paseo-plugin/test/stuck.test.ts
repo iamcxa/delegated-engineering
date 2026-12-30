@@ -29,7 +29,11 @@ test('a quiet piece waits with the last event, on the page and in progress', () 
 
 test('the ticket comes first, then a single signed piece under way, never a task or a guess', () => {
   const one = loneOf('T8', 'working', { by: 'b', card: 'dev/pie' });
-  const other = loneOf('T9', 'working', { by: agent, line: [{ at: at(0), by: agent, stage: 'mix', notes: [] }] });
+  const other = loneOf('T9', 'working', {
+    by: agent,
+    updated: at(1),
+    line: [{ at: at(0), by: agent, stage: 'mix', notes: [] }],
+  });
   const maker = { parent: agent, created: at(2), name: null, task: 'pie', ticket: 'T9' };
   const lookup = (ticket: string | null) => {
     const work = workOf({ tickets: [one, other], agents: { b: { ...maker, ticket } } });
@@ -290,4 +294,119 @@ test('a hidden piece does not reappear as a stopped agent of someone else', () =
   };
   const blocks = blocksOf(place, agents, []);
   assert.deepEqual([blocks.count, blocks.others.length], [0, 0]);
+});
+
+test('stuck marks supply their own reason and signer, even without a stage', async t => {
+  const { projectWithBoard } = await import('./work-harness.ts');
+  const { endpoint } = await import('./fleet-harness.ts');
+  const { workRead } = await import('../shared/work.ts');
+  const { root } = await projectWithBoard(t, [
+    { type: 'run.start', title: 'Paint' },
+    { type: 'ticket.add', id: 'T1', title: 'Door', stage: 'sand', status: 'working' },
+    { type: 'ticket.add', id: 'T2', title: 'Gate', status: 'working' },
+    { type: 'stuck.set', id: 'S1', ticket: 'T1', text: 'No brush' },
+    { type: 'stuck.set', id: 'S2', ticket: 'T2', by: undefined, text: 'No paint' },
+  ]);
+  const { work } = await endpoint([root])(workRead);
+  const steps = work?.boards.purposes[0].steps ?? [];
+  assert.deepEqual(
+    steps.map(step => reasonOf(step, zh)),
+    ['「No brush」', 'No paint'],
+  );
+  assert.deepEqual(
+    steps.map(step => reasonOf(step, en)),
+    ['“No brush”', 'No paint'],
+  );
+});
+
+test('a quiet step stays waiting without reviving an old block beside it', () => {
+  const old = { updated: at(-43200), state_since: at(-43200) };
+  const quiet = stepOf('silent', old);
+  const purposes = [
+    purposeOf('old', [stepOf('stuck', old), quiet], { last: old.updated }),
+    purposeOf('quiet', [quiet], { last: old.updated }),
+  ];
+  const pieces = piecesOf(workOf({ purposes }), all, { asks: new Set() });
+  assert.deepEqual(
+    pieces.map(p => p.state),
+    ['old', 'silent'],
+  );
+});
+
+const labelledAgent = { parent: agent, created: at(2), name: null, task: null, ticket: 'T1' };
+const line = [{ at: at(0), by: agent, stage: 'mix', notes: [] }];
+
+test('a failed attempt remains visible without claiming the replacement’s work', () => {
+  const tickets = [loneOf('T1', 'working', { line, by: 'new', updated: at(8) })];
+  const work = workOf({ tickets, agents: { first: labelledAgent } });
+  const { agents, halted } = stopsOf(work, [stop('first', 'error')]);
+  assert.equal(agents.length, 1);
+  assert.equal(agents[0].unit, undefined);
+  assert.equal(halted.size, 0);
+});
+
+test('a label for a finished step falls through to the one active signed step', () => {
+  const purposes = [
+    purposeOf('Bread', [stepOf('done', { id: 'T1', line, updated: at(3) }), stepOf('working', { id: 'T2', by: 'a' })]),
+  ];
+  const work = workOf({ purposes, agents: { a: labelledAgent } });
+  const { agents } = stopsOf(work, [stop('a')]);
+  assert.equal(agents[0].step?.id, 'T2');
+});
+
+const twoSteps = (other: string, state: 'working' | 'stuck') =>
+  workOf({
+    purposes: [
+      purposeOf('Bake', [
+        stepOf('working', { id: 'T1', by: 'a' }),
+        stepOf(state, { id: 'T2', by: other, note: 'No heat' }),
+      ]),
+    ],
+  });
+
+test('the progress heading counts one piece when another step is moving', async () => {
+  const { compiled } = await import('./compiled.ts');
+  const work = twoSteps('b', 'working');
+  const asked = stopsOf(work, [stop('a')]);
+  const groups = groupedBy(work, piecesOf(work, all, { ...asked, asks: new Set() }));
+  const blocks = blocksOf(all, asked.agents, groups.open);
+  const { ProgressPart } = (await compiled('progress.tsx', {
+    react: { useState: () => [] },
+    'react/jsx-runtime': await import('react/jsx-runtime'),
+    './parts.tsx': { useScreen: () => ({ work, place: all, say: zh }) },
+    './view.ts': { courseOf: () => undefined },
+    './pieces.ts': { usePieces: () => ({ ...groups, blocks }) },
+    './taking.tsx': { useTaking: () => ({}) },
+  })) as typeof import('../client/work/progress.tsx');
+  assert.equal(ProgressPart().props.count, 1);
+});
+
+test('a whole with no unique step is marked once without marking any step', () => {
+  const work = twoSteps('a', 'working');
+  const asked = stopsOf(work, [stop('a')]);
+  const pieces = piecesOf(work, all, { ...asked, asks: new Set() });
+  assert.deepEqual([asked.agents[0].unit?.id, asked.halted.size, pieces[0].state], ['Bake', 0, 'halted']);
+});
+
+test('a permission and a separate recorded block on the same work both stand', async () => {
+  const { read, blocks } = await rowFixture(twoSteps('b', 'stuck'), [stop('a')]);
+  assert.equal(blocks.count, 2);
+  assert.deepEqual(
+    read().map(row => row.reason?.props.text),
+    ['在等你允許它動手', '「No heat」'],
+  );
+});
+
+test('a signed activity after a stop also shows that a replacement took over', async t => {
+  const { projectWithBoard } = await import('./work-harness.ts');
+  const { endpoint } = await import('./fleet-harness.ts');
+  const { workRead } = await import('../shared/work.ts');
+  const { root } = await projectWithBoard(t, [
+    { type: 'run.start', title: 'Paint' },
+    { type: 'ticket.add', id: 'T1', title: 'Gate', status: 'working' },
+    { type: 'activity.add', id: 'A1', ticket: 'T1', by: agent.replaceAll('1', '2'), text: 'Second coat', ts: at(9) },
+  ]);
+  const { work } = await endpoint([root])(workRead);
+  assert.ok(work);
+  assert.equal(stopsOf(work, [stop(agent, 'error')]).agents[0].unit, undefined);
 });

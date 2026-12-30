@@ -154,7 +154,7 @@ export function useStepStands() {
       waiting: () => resting([step], who) ?? waiting(),
       stuck: () => ({
         state: loud(say('stuck'), 'danger'),
-        who: byProgram(step) ? undefined : who,
+        who: step.mark ? called(step.mark.by) : byProgram(step) ? undefined : who,
         when: long,
         more: [...held, reasonOf(step, say), byProgram(step) && say('program')],
       }),
@@ -188,16 +188,18 @@ export function usePieceStands() {
   const lead: Partial<Record<State, Step['state'][]>> = {
     ...{ stuck: ['stuck'], silent: ['silent'], announced: ['announced'], paused: ['paused'], next: ['queued', 'todo'] },
   };
+  const leadingStep = ({ state, steps }: Piece) =>
+    state === 'needs' || state === 'asking'
+      ? steps.find(row => row.needs && !isOver(row.state))
+      : steps.find(row => (state === 'halted' ? isHalted(row, halted) : lead[state]?.includes(row.state)));
   const standing = (piece: Piece): Stands => {
     const { state, steps, unit } = piece;
     const { board } = unit.row;
     const who = signers(unit);
     if (state === 'resting') return resting(steps, who) ?? { state: say('waiting'), who, more: [] };
     const there = signersOf(unit.row).signers.some(by => work.boards.agents[by]);
-    const step =
-      state === 'needs' || state === 'asking'
-        ? steps.find(row => row.needs && !isOver(row.state))
-        : steps.find(row => (state === 'halted' ? isHalted(row, halted) : lead[state]?.includes(row.state)));
+    const step = leadingStep(piece);
+    if (state === 'halted' && !step) return { state: { text: say('stuck'), tone: 'danger' }, who, more: [] };
     if (step) return stepStands(board, step);
     const { held, stuck } = movesOf(steps, asks);
     const asked = askedBy(steps, asks);
@@ -229,6 +231,8 @@ export function usePieceStands() {
   };
   return (piece: Piece): Stands => {
     const result = standing(piece);
+    const block = piece.state === 'halted' && piece.steps.find(step => step.state === 'stuck');
+    if (block) result.more.push(reasonOf(block, say));
     // Other steps can still be moving while one or more agents need the conversation.
     for (const agent of agents) {
       if (agent.unit?.id !== piece.unit.id) continue;

@@ -58,7 +58,7 @@ test('a step says its state, who has it, since when and what it waits for, alway
   const ladder = { ...more, waits_for: 'the ladder', waits_for_id: 'T09', waits_for_stuck: true };
   const cases: [Step, string[], ('told' | 'taking' | 'later')?][] = [
     [stepOf('working', more), ['working', 'painter', 'paint']],
-    [stepOf('stuck', more), ['stuck', 'painter', 'hours 2', 'reported first side done']],
+    [stepOf('stuck', more), ['stuck', 'hours 2', 'first side done', 'program']],
     [stepOf('waiting', asks), ['waitsForAnswer Q1', 'painter', 'hours 2']],
     [stepOf('waiting', asks), ['youAnswered', 'painter', 'goesOn'], 'told'],
     [stepOf('waiting', asks), ['taking', 'painter'], 'taking'],

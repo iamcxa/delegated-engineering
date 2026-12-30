@@ -139,7 +139,7 @@ export const lastOf = (unit: Unit) => (unit.kind === 'purpose' ? unit.row.last :
 export const recent = (work: Work, unit: Unit) => daysBetween(lastOf(unit), work.at) < 3;
 export const stepsIn = (unit: Unit): Step[] => (unit.kind === 'purpose' ? unit.row.steps : [unit.row]);
 const silent = (work: Work) => (step: Step) =>
-  !['working', 'silent', 'announced', 'waiting'].includes(step.state) &&
+  !['working', 'announced', 'waiting'].includes(step.state) &&
   [step.updated, step.state_since ?? step.updated].every(at => daysBetween(at, work.at) >= 3);
 // Stuck work that nobody touched for three days is told with the rest that was left, not as what is stuck now.
 export const leftAlone = (work: Work, unit: Unit, open: Step[]) => !recent(work, unit) && open.every(silent(work));
@@ -149,6 +149,7 @@ export function unitsOff(work: Work) {
     .filter(unit => !unit.row.outcome)
     .sort(byUrgency);
   const isLeft = (unit: Unit) =>
+    unit.state !== 'silent' &&
     leftAlone(
       work,
       unit,

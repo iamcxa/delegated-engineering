@@ -83,7 +83,7 @@ function StuckPiece({ piece, lead }: { piece: Piece; lead?: boolean }) {
   const step = blockedStep(piece);
   const words = wordsOf(step);
   const program = byProgram(step);
-  const who = useCalled()(program ? null : step.by);
+  const who = useCalled()(program ? null : (step.mark?.by ?? step.by));
   const time = ago(step.state_since ?? step.updated, work.at, say);
   const title = nameOf(row);
   const reason = reasonOf(step, say);

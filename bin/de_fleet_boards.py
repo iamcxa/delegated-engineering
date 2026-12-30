@@ -397,6 +397,9 @@ class Board:
         ahead = self.run.tickets.get(ticket["waits_for"] or "")
         return None if not ahead or self.over(ahead) else ahead
 
+    def marks(self, ticket):
+        return [item for item in self.run.stuck.values() if item.get("ticket") == ticket["id"]]
+
     def state(self, ticket):
         """(the state of a step, since when; None for what began at no time): the one judge of what runs and what is stuck.
 
@@ -410,7 +413,7 @@ class Board:
         asked = [question["ts"] for question in self.asked(ticket) if question["answer"] is None]
         if asked:
             return "waiting", min(asked, key=when)
-        marks = [item["ts"] for item in self.run.stuck.values() if item.get("ticket") == ticket["id"]] + [ticket["blocked"]] * bool(ticket["blocked"])
+        marks = [item["ts"] for item in self.marks(ticket)] + [ticket["blocked"]] * bool(ticket["blocked"])
         if marks:
             return "stuck", min(marks, key=when)
         if ticket["status"] != "working":
@@ -437,11 +440,15 @@ class Board:
         card = card_of(ticket, self.cards)
         ahead = self.ahead(ticket)
         report = ticket["report"] or {}
+        word, writer, news = self.word(ticket)
+        mark = max(self.marks(ticket), key=lambda item: when(item["ts"]), default=None)
         return {
+            "mark": {key: mark.get(key) for key in ("text", "by")} if mark else None,
             **{key: ticket[key] for key in ("id", "title", "stage", "since", "started", "ended", "note", "estimate", "line")},
             # What an agent said of a step moves it too, as the judge of silence has it.
-            "updated": max(ticket["updated"], self.word(ticket)[0], key=when),
-            "news": self.word(ticket)[2] if state == "silent" else None,
+            "updated": max(ticket["updated"], word, key=when),
+            "last_signed": {"at": word, "by": writer} if writer else None,
+            "news": news if state == "silent" else None,
             "state": state, "state_since": since, "by": ticket["by"], "needs": self.needs(ticket),
             "waits_for": ahead["title"] if ahead else None, "waits_for_id": ahead["id"] if ahead else None,
             "waits_for_stuck": bool(ahead) and self.state(ahead)[0] == "stuck",

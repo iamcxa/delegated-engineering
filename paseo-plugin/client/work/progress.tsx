@@ -179,7 +179,7 @@ export function ProgressPart() {
   const last = courseOf(work, place);
   const course = last && !isGone(pieceThing(last.id)) ? last : undefined;
   return (
-    <Section testID="work-progress" name={say('progress')} count={groups.open.length - groups.stuck.length + count}>
+    <Section testID="work-progress" name={say('progress')} count={groups.open.length}>
       <Bar groups={groups} chosen={chosen} choose={setPressed} />
       {stops.map(row => (
         <StoppedRow key={row.id} row={row} />
