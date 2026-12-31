@@ -6,6 +6,8 @@ Date: 2026-12-14
 
 Accepted
 
+The Fleet tab part is superseded by the retirement of the `activity` explorer panel. The read-only `de fleet status` decision and the shared watcher verdict remain in force. The workflow editor still reads the open section for stage marks.
+
 ## Context
 
 ADR 0006 read the fleet log through Spacedock's own query inside the Bridge panel and gave it no `de` verb. The stopped verdict then existed in two places that could disagree: the watcher's tick, and the panel's own copy of the rule. No command printed it, so the Main FO rebuilt it from `spacedock status`. The Captain's direction of 2026-12-14 puts the watcher inside `de`.

@@ -252,7 +252,8 @@ jobs:
         with:
           node-version: 24
       - run: python3 -m pip install pyyaml
-      - run: |
+      - name: Check the workflow editor, Watch and workflow-core
+        run: |
           npm ci --prefix paseo-plugin
           npm run check --prefix paseo-plugin
           npm ci --prefix watch-plugin

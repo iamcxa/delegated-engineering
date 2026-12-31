@@ -18,3 +18,16 @@ export const cardEvent = z.object({
 });
 
 export type CardEvent = z.infer<typeof cardEvent>;
+
+export const councilCard = z.object({
+  slug: z.string(),
+  title: z.string().optional(),
+  askedBy: z.string().optional(),
+  status: z.string().optional(),
+  removed: z.literal(true).optional(),
+  verdict: z.string().optional(),
+  choice: z.string().optional(),
+  appliedTo: z.string().optional(),
+  options: z.array(z.tuple([z.string(), z.string()])),
+  steps: z.array(cardEvent),
+});

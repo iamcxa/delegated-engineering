@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import { z } from 'zod';
 import contribute from '../index.server.ts';
-import { councilCard } from '../shared/council.ts';
+import { councilCard } from './timeline.ts';
 
 export const pluginFolder = fileURLToPath(new URL('..', import.meta.url));
 export const de = join(pluginFolder, '..', 'bin', 'de');
@@ -27,7 +27,7 @@ if said is None:
 print(json.dumps(said))
 `;
 
-// The daemon's plugin list, the agent list and gh are the three things outside the repository the Fleet tabs reach.
+// Stub the plugin list and the tools used by de fleet status --only open.
 export async function fleetTools(t: TestContext, agents: unknown[] = [], prs: Record<string, unknown> = {}) {
   const bin = await realpath(await mkdtemp(join(tmpdir(), 'fleet-tools-')));
   t.after(() => rm(bin, { recursive: true, force: true }));
@@ -130,12 +130,11 @@ export async function watcherState(t: TestContext, watched: string[], files: Rec
     })),
     ...files,
   };
-  await writeFile(join(state, '.watcher-preview'), 'synthetic\n');
   for (const [name, value] of Object.entries(all)) {
     await mkdir(dirname(join(state, name)), { recursive: true });
     await writeFile(join(state, name), JSON.stringify(value));
   }
-  setEnv(t, { WATCHER_PREVIEW_FIXTURES: state });
+  setEnv(t, { WATCHER_INSTALL_STATE: state, WATCHER_CONFIG_DIR: join(state, 'config') });
   return state;
 }
 

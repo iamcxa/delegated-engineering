@@ -12,7 +12,7 @@ People who use the side pane need to be able to install and update it independen
 
 ## Decision
 
-The side pane is **Watch** in every language. The Paseo plugin in `watch-plugin/` has ID `watch`. Its panel, header button, waiting pill and server watch for stopped agents belong together. Fleet and the workflow editor stay in `paseo-plugin/` under `watcher-activity`.
+The side pane is **Watch** in every language. The Paseo plugin in `watch-plugin/` has ID `watch`. Its panel, header button, waiting pill and server watch for stopped agents belong together. After retirement of the Fleet explorer panel, only the workflow editor remains in `paseo-plugin/` under `watcher-activity`.
 
 ## Consequences
 

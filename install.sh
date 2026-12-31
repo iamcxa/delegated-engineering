@@ -443,7 +443,7 @@ repo = sys.argv[1]
 if (len(old) != 1 or identity.get("kind", item.get("source")) != "git"
         or identity.get("pluginPath", "paseo-plugin") != "paseo-plugin"
         or remote.removesuffix(".git") not in ("https://github.com/" + repo, "git@github.com:" + repo, "ssh://git@github.com/" + repo)):
-    sys.exit("Left watcher-activity from another source in place. With Watch, do not use both.\n"
+    sys.exit("Left watcher-activity from another source in place. If it includes the old side pane, do not use both panes together.\n"
              "To switch, run paseo plugin remove watcher-activity and rerun the installer.")
 revision = item.get("commit") or install.get("currentRevision")
 if not isinstance(revision, str) or not re.fullmatch("[a-fA-F0-9]{40}", revision):
@@ -459,7 +459,10 @@ if watch:
 ' "$panel")
 has() { printf '%s\n' "$current" | grep -Eq "$1"; }
 remove_former_pane() {
-  if [ -n "$legacy" ]; then paseo plugin remove watcher-activity; fi
+  if [ -n "$legacy" ]; then
+    echo "Replacing watcher-activity with Watch. The workflow editor is available separately in paseo-plugin."
+    paseo plugin remove watcher-activity
+  fi
 }
 if has '^    "remote": "https://github\.com/iamcxa/delegated-engineering(\.git)?",?$' && has '^    "source": "git",?$'; then
   remove_former_pane

@@ -5,9 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { cardEventLabel } from '../client/council-rows.ts';
-import type { CardEvent } from '../shared/timeline.ts';
-import { demoDay, seedLearningDemo, seedWorkflowDemo } from '../preview/council-fixture.ts';
+import type { CardEvent } from './timeline.ts';
+import { demoDay, seedLearningDemo, seedWorkflowDemo } from './council-fixture.ts';
 
 async function fixture(t: TestContext, merge = false) {
   const root = await mkdtemp(join(tmpdir(), 'demo-workflows-'));
@@ -103,7 +102,7 @@ test('dated workflow frontmatter with aliases contributes types and return marks
   );
 });
 
-test('learning history adds one digest event and labels closing verdicts once', async t => {
+test('learning history adds one digest event and records closing verdicts once', async t => {
   const { root, read } = await fixture(t);
   const { ref, time } = await seedLearningDemo(root);
   const { events, unreadable } = await read();
@@ -116,19 +115,6 @@ test('learning history adds one digest event and labels closing verdicts once', 
       ['closed', 'kept', 'PASSED', ref, time],
       ['closed', 'reverted', 'REJECTED', ref, time],
     ],
-  );
-  assert.deepEqual(
-    learn.map(e => cardEventLabel(e, key => key)),
-    ['passRan', 'cardLearned', 'cardNotLearned'],
-  );
-  const closed = learn[1]!;
-  assert.equal(
-    cardEventLabel({ ...closed, workflow: 'dev' }, key => key),
-    'cardClosed',
-  );
-  assert.equal(
-    cardEventLabel({ ...closed, verdict: undefined }, key => key),
-    'cardClosed',
   );
 });
 

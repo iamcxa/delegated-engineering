@@ -32,7 +32,7 @@ CARD_TEXT = {"slug", "title", "askedBy", "status", "verdict", "choice", "applied
 CARD_FLAGS = {"removed", "hasWaiting", "archived"}
 PR_RE = re.compile(r"(?:#|pr-merge:)?([0-9]+)")
 STEP_AND_FILE_TIMES = {"time", "fileUpdated", "treeUpdated"}
-# The form the plugin's cardEvent schema (paseo-plugin/shared/timeline.ts, z.iso.datetime({offset: true})) accepts:
+# Timeline timestamps accepted by de fleet status:
 # seconds required, optional fraction, then Z or a +/-HH:MM offset with hours 00-23 and minutes 00-59.
 INSTANT_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\.[0-9]+)?"
                         r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])")

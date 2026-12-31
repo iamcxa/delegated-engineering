@@ -37,7 +37,7 @@ Nothing else is sent: no reminder, no summary, nothing on a timer of its own. Wh
 
 **What the panel may say.** It says an answer was received only when the board holds the same words, or the option he chose, noted by the agent it was sent to after it went out; any other record there is shown as what is on record, beside what he sent. A reply is shown only when that agent noted the same words after his went out and no other message or entry fits as well; otherwise the panel says that no reply is seen. Words are the same when they are equal but for spaces and line ends. What was going out when the host stopped or the line broke gets neither, because nobody knows that it arrived. While the board has a question open, words he sent without an option leave it among the questions that wait for him; the number on the pill leaves it out while they are on their way and while the agent is at work, for up to ten minutes. For up to ten minutes after sending, the panel checks the running turn when no permission is pending. A turn that began at or before the send shows only that the agent is at work, even after a permission clears. The panel infers that the agent is reading the message only if the turn began after the send and no more than eight seconds later. Paseo does not say what a turn is about.
 
-This departs from ADR 0010 for the DE panel in these points alone. The Fleet panel keeps to it, and so does everything the DE panel shows of the work.
+This departs from ADR 0010 for the DE panel in these points alone. The rule still applies to everything the DE panel shows of the work.
 
 ## Consequences
 
