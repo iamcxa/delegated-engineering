@@ -8,7 +8,7 @@ import { IconSign, waitAction } from './acts.tsx';
 import { useAnswering, useReach } from './answering.tsx';
 import { Arrives, useNew } from './calling.tsx';
 import { WaitingGroup, WaitingItem } from './waiting-section.tsx';
-import { waitingOrder } from './waiting-order.ts';
+import { waitingItems } from './waiting-order.ts';
 import { usePieces } from './pieces.ts';
 import type { Piece } from './view.ts';
 import { AnswerRow, useWays } from './counting.tsx';
@@ -126,7 +126,9 @@ export function RoundProvider({
   const wrote = new Set(
     rows.filter(row => !reach(row).given?.kind && isBack(row, reach(row).given)).map(row => row.key),
   );
-  const now = roundOf(work, rows, sent, shown, wrote);
+  // Rank both groups before separating this conversation from the others.
+  const { open } = usePieces({ kind: 'all', missing: false }, unread);
+  const now = roundOf(work, rows, sent, shown, open, wrote);
   const counted = useClosing(reach, resting);
   const busy = still || counted.size > 0 || putting.length > 0;
   const round = placed(now, busy ? kept.current : undefined, counted, row => asItIs(work, row));
@@ -139,12 +141,12 @@ export function RoundProvider({
 // arrive, or that he takes back, makes it his again. `noted`: he pressed, and the host has not said that it has the
 // answer, or he wrote back without an option and the agent is at it; so they neither wait for him nor are answered, and
 // the word says how that stands.
-export function useAsked() {
+export function useAsked(unread?: Question[]) {
   const { stopped = [], work } = useScreen();
   const reachOf = useReach();
-  const { unread = [] } = useContext(RoundContext) ?? {};
+  const round = useContext(RoundContext);
   const isTaken = useIsTaken();
-  const all = [...work.boards.questions.filter(row => row.waits), ...unread];
+  const all = [...work.boards.questions.filter(row => row.waits), ...(unread ?? round?.unread ?? [])];
   const waits = all.filter(row => !isTaken(row));
   const noted = new Map<string, Noted>();
   const told = new Set<string>();
@@ -184,7 +186,7 @@ export function useAsked() {
     gone,
     // A resting question can still be answered from the piece or step it belongs to.
     rowsOf: (steps: Of[], wait?: { question?: string; asked?: string } | null) =>
-      waits.filter(
+      onPage(waits, round).filter(
         ({ key, asked }) =>
           (asks.has(key) || rests.has(key)) &&
           ((wait?.question === key && (!wait.asked || wait.asked === asked)) ||
@@ -203,6 +205,15 @@ export function useAsked() {
     notedIn: (steps: Of[]) => (steps.some(step => has(step, asks)) ? undefined : notedOf(steps, noted)),
   };
 }
+
+// A piece can also show questions outside the round, including ones set aside for later.
+function onPage(waits: Question[], round: Round | null) {
+  if (!round) return waits;
+  const left = new Set(waits);
+  const ranked = [...round.waits, ...round.others].filter(row => left.delete(row));
+  return [...ranked, ...left];
+}
+
 type Of = Pick<Step, 'questions'>;
 function notedOf(steps: Of[], noted: Map<string, Noted>) {
   const found = steps.flatMap(({ questions }) => questions.flatMap(key => noted.get(key) ?? []));
@@ -489,7 +500,7 @@ export function useQueue() {
       })
       .map(q => q.key),
   );
-  const { items, targets, links } = waitingOrder(waits, agents, open, sent);
+  const { items, targets, links } = waitingItems(waits, agents, open, sent);
   const bright = useBright(links, sent, counted);
   const lead = items.find(item => 'stop' in item || standingOf(item.question, reach(item.question)) === 'open');
   return { items, lead, targets, sent, bright, count: useWaitingCount(waits) + agents.length, agents };

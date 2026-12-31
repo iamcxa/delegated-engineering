@@ -85,7 +85,7 @@ test('with one agent in view a question stands with who asked it, and with one p
   const mine = questions.filter(belongsTo(place));
   const others = questions.filter(row => !belongsTo(place)(row));
   assert.deepEqual(
-    [inOrder(work, mine).map(row => row.id), others.map(row => row.id)],
+    [inOrder(work, mine, []).map(row => row.id), others.map(row => row.id)],
     [['Q2'], ['Q1', 'Q3', 'Q4', 'Q5']],
   );
   const asks = new Set(questions.map(row => row.key));

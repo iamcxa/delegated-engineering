@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { compiled, paneHooks } from './compiled.ts';
+import { inOrder } from '../client/work/whose.ts';
 import { piecesOf } from '../client/work/view.ts';
 import { stopsOf } from '../client/work/halts.ts';
 import { at, question, workOf, stepOf, purposeOf, loneOf } from './work-harness.ts';
@@ -24,8 +25,8 @@ const pieces = piecesOf(
 );
 
 test('only whole pieces that are stopped move their questions and agents ahead of older rows', async () => {
-  const { waitingOrder } = await waiting();
-  const { items, targets } = waitingOrder([early, late, free], agents, pieces);
+  const { waitingItems } = await waiting();
+  const { items, targets } = waitingItems(inOrder(work, [early, late, free], pieces), agents, pieces);
   assert.deepEqual(
     items.map(item => item.key),
     ['a', late.key, free.key, early.key, 'b'],
@@ -37,7 +38,7 @@ test('only whole pieces that are stopped move their questions and agents ahead o
 });
 
 test('a registered wait names the question and its occurrence, even on a piece with no steps', async () => {
-  const { waitingOrder } = await waiting();
+  const { waitingItems } = await waiting();
   const row = { id: 'T7', title: 'Bake', order: 1, legacy: false, place: 'waiting' as const, at: at(5), owner: 'a' };
   const base = pieces[0];
   const only = (asked: string) => ({
@@ -45,8 +46,9 @@ test('a registered wait names the question and its occurrence, even on a piece w
     steps: [],
     unit: { ...base.unit, id: row.id, record: { ...row, wait: { question: early.key, asked } } },
   });
-  assert.equal(waitingOrder([free, early], [], [only(at(0))]).targets.size, 0);
-  const queue = waitingOrder([free, early], [], [only(early.asked)]);
+  assert.equal(waitingItems([free, early], [], [only(at(0))]).targets.size, 0);
+  const stopped = [only(early.asked)];
+  const queue = waitingItems(inOrder(work, [free, early], stopped), [], stopped);
   assert.equal(queue.targets.get(row.id), early);
   assert.equal(queue.items[0].key, early.key);
 });
@@ -93,10 +95,11 @@ test('the header follows the bottom of the section and a jump uses the measured 
 });
 
 test('a sent answer gives the next still-open question the piece, and the last receipt gives it back', async () => {
-  const { waitingOrder } = await waiting();
+  const { waitingItems } = await waiting();
   const piece = pieces.find(p => p.unit.id === 'shared#T5')!;
   const both = { ...piece, steps: [{ ...piece.steps[0], questions: [early.key, late.key] }] };
-  const order = (sent: Set<string>) => waitingOrder([late, early], [], [both], sent).targets.get(both.unit.id);
+  const order = (sent: Set<string>) =>
+    waitingItems(inOrder(work, [late, early], [both]), [], [both], sent).targets.get(both.unit.id);
   assert.equal(order(new Set()), early);
   assert.equal(order(new Set([early.key])), late);
   assert.equal(order(new Set([early.key, late.key])), undefined);
@@ -124,15 +127,11 @@ test('a later unstarted step keeps the wait through delivery and the receipt lig
   });
   let state = 'held';
   const counted = new Set([early.key]);
-  const waits = [free, early];
+  const open = piecesOf(data, { kind: 'all', missing: false }, { asks: new Set(), told: new Set([early.key]) });
+  const waits = inOrder(data, [free, early], open);
   const { useQueue } = compiled('waiting-list.tsx', {
     react: { ...hooks.react, useEffect: (fn: () => void) => fn(), useContext: () => ({ waits, counted }) },
-    './pieces.ts': {
-      usePieces: () => ({
-        blocks: { agents: [] },
-        open: piecesOf(data, { kind: 'all', missing: false }, { asks: new Set(), told: new Set([early.key]) }),
-      }),
-    },
+    './pieces.ts': { usePieces: () => ({ blocks: { agents: [] }, open }) },
     './waiting-order.ts': await waiting(),
     './reach.ts': await import('../client/work/reach.ts'),
     './answering.tsx': {
@@ -148,7 +147,7 @@ test('a later unstarted step keeps the wait through delivery and the receipt lig
   state = 'sent';
   assert.equal(draw().items[0].piece?.unit.id, 'garden');
   counted.clear();
-  waits.pop();
+  waits.shift();
   draw();
   assert.deepEqual([...draw().bright], ['garden']);
   t.mock.timers.tick(1200);

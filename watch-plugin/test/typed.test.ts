@@ -755,6 +755,7 @@ test('the next question is the first that still waits by the newest read, in the
         useGoOnTo: () => (pop: { question: Question } | null) => pop && opened.push(pop),
       },
       './counting.tsx': { useWays: () => [] },
+      './pieces.ts': { usePieces: () => ({ open: [] }) },
       '../../shared/away.ts': away,
       './away.tsx': noAway,
       './taking.tsx': { useIsTaken: () => () => false },

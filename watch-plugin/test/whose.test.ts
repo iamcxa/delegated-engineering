@@ -102,7 +102,7 @@ test('the waiting question that holds most steps up stands first, then the oldes
   ];
   const people = { [agent]: { name: null, seat: null } };
   const work = workOf({ purposes: [quiet], people, questions: rows }, { at: at(day * 3 + 60) });
-  assert.deepEqual(ids(inOrder(work, rows)), [
+  assert.deepEqual(ids(inOrder(work, rows, [])), [
     'holds-two',
     'holds',
     'unsaid',
@@ -123,7 +123,7 @@ test('going through the questions of a group meets each once, passes those he an
   const people = { [agent]: { name: null, seat: null } };
   const work = workOf({ people, questions: rows }, { at: at(day * 2) });
   const keyOf = (id: string) => rows.find(row => row.id === id)?.key ?? '';
-  const round = roundOf(work, rows, new Set([keyOf('d')]), row => row.id !== 'c');
+  const round = roundOf(work, rows, new Set([keyOf('d')]), row => row.id !== 'c', []);
   assert.deepEqual(
     [round.waits, round.others, round.sent].map(ids),
     [['a', 'b', 'f', 'e'], ['c'], ['d']],

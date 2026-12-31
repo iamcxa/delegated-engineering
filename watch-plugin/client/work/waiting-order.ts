@@ -7,7 +7,7 @@ type Item = { key: string; since: string; piece?: Piece } & ({ stop: Halt } | { 
 
 // A step can wait while the rest of its piece carries on. An explicit wait in the register
 // identifies the question even on a piece with no steps.
-function matches(piece: Piece, q: Question) {
+export function stopsPiece(piece: Piece, q: Question) {
   const record = piece.unit.record;
   if (record?.place === 'waiting') {
     const wait = record.wait;
@@ -20,15 +20,11 @@ function matches(piece: Piece, q: Question) {
   );
 }
 
-export function waitingOrder(questions: Question[], agents: Halt[], pieces: Piece[], sent = new Set<string>()) {
+export function waitingItems(questions: Question[], agents: Halt[], pieces: Piece[], sent = new Set<string>()) {
   const items: Item[] = [];
   const links = new Map<string, string[]>();
-  for (const stop of agents) {
-    const piece = pieces.find(p => p.unit.id === stop.unit?.id && p.state === 'halted');
-    items.push({ key: stop.id, stop, since: stop.since, piece });
-  }
   for (const question of questions) {
-    const stopped = pieces.filter(p => matches(p, question));
+    const stopped = pieces.filter(p => stopsPiece(p, question));
     if (stopped.length)
       links.set(
         question.key,
@@ -36,7 +32,16 @@ export function waitingOrder(questions: Question[], agents: Halt[], pieces: Piec
       );
     items.push({ key: question.key, question, since: question.asked, piece: stopped[0] });
   }
-  items.sort((a, b) => Number(!!b.piece) - Number(!!a.piece) || Date.parse(a.since) - Date.parse(b.since));
+  // Insert agent stops without moving questions out of their round, including during undo.
+  for (const stop of agents) {
+    const piece = pieces.find(p => p.unit.id === stop.unit?.id && p.state === 'halted');
+    const at = items.findIndex(item => {
+      if (!!piece !== !!item.piece) return !!piece;
+      const age = Date.parse(item.since) - Date.parse(stop.since);
+      return age > 0 || (age === 0 && 'question' in item);
+    });
+    items.splice(at < 0 ? items.length : at, 0, { key: stop.id, stop, since: stop.since, piece });
+  }
   return { items, targets: targetsOf(items, links, sent), links };
 }
 

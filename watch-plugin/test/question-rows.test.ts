@@ -149,8 +149,8 @@ async function rowsOf(
       RestCount: () => 'counting down',
     },
     './pieces.ts': {
-      usePieces: () => ({
-        open: view.piecesOf(work, everywhere, { asks: new Set(questions.map(q => q.key)) }),
+      usePieces: (where: Place = everywhere) => ({
+        open: view.piecesOf(work, where, { asks: new Set(questions.map(q => q.key)) }),
         blocks: stuck,
       }),
     },
@@ -250,6 +250,19 @@ async function rowsOf(
     asked: () => (waiting as { useAsked: typeof import('../client/work/waiting-list.tsx').useAsked }).useAsked(),
     states: (asked: view.Asked) => view.piecesOf(work, everywhere, asked).map(({ state }) => state),
     round: () => round,
+    card: () => {
+      const { ForCard, Footer } = compiled('question-card.tsx', {
+        ...shared,
+        react: {
+          ...shared.react,
+          useLayoutEffect: (effect: () => void) => effect(),
+          useSyncExternalStore: (_: unknown, get: () => unknown) => get(),
+        },
+        './waiting-list.tsx': waiting,
+      }) as typeof import('../client/work/question-card.tsx');
+      ForCard({ agentId: agent });
+      return Footer({ agentId: agent })!.props.children.props.children.props.rows as Question[];
+    },
     // What the bar of a question's pop-up says.
     head: (question: Question) =>
       (bar as { useNames: () => (pop: object) => { head: string } }).useNames()({ kind: 'question', question }).head,
@@ -568,6 +581,35 @@ test('the pane and pill count the open conversation and its workers and group th
       open === 'missing' ? [] : mine ? ['helper', 'oven'] : ['far', 'helper', 'oven'],
     );
   }
+});
+
+test('the pane, pill, conversation card and question turns put a stopped piece before the most steps freed', async () => {
+  const { pillOf } = await import('../client/work/pill-says.ts');
+  const old = question({ asked: at(1) });
+  const many = question({ id: 'Q2', key: 'project:w#Q2', asked: at(2), holds: [{ id: 'T1', title: 'Water' }] });
+  const stop = question({ board: 'garden', id: 'Q3', key: 'garden#Q3', asked: at(3) });
+  const questions = [old, many, stop];
+  const step = stepOf('waiting', { questions: [old.key, many.key] });
+  const purposes = [
+    purposeOf('garden', [stepOf('waiting', { questions: [stop.key] })]),
+    purposeOf('project:w', [step, stepOf('working', { id: 'T2' })]),
+  ];
+  const shown = await rowsOf(questions, everywhere, { reach: 'open' }, { purposes });
+  const pane = idsIn(shown.page());
+  const mine = shown.round().waits.map(q => ({ ...q, title: q.title ?? '' }));
+  const pill = pillOf(sayIn(true), { blocks: { stops: 0, pieces: 0 }, needs: [], questions: { mine, others: [] } });
+  const order = [stop.id, many.id, old.id];
+  assert.deepEqual(shown.asked().rowsOf([step]), [many, old]);
+  assert.deepEqual(
+    { pane, pill: pill?.to.id, card: shown.card().map(q => q.id), turns: shown.beside(many), next: shown.after(stop) },
+    { pane: order, pill: stop.key, card: order, turns: order, next: many.id },
+  );
+  const outside = await rowsOf(questions, { kind: 'all', missing: true }, { reach: 'open' }, { purposes });
+  outside.page();
+  assert.deepEqual(
+    outside.round().others.map(q => q.id),
+    order,
+  );
 });
 
 test('an agent without a known piece follows older questions', async () => {
@@ -1111,13 +1153,15 @@ test('an explicit ask stays on its row, is never told and calls again on its own
 });
 test('two explicit buttons share the text but only the answer sends the picked letter', async () => {
   let picked = '';
+  let width = 580;
+  let chinese = true;
   const sent: unknown[] = [];
   const { useSending } = (await compiled('waiting.tsx', {
     'react/jsx-runtime': jsx,
     'react-native': { View: 'View' },
     './acts.tsx': { IconButton: 'Button' },
     './model.ts': model,
-    './parts.tsx': { useScreen: () => ({ say: sayIn(true) }) },
+    './parts.tsx': { useScreen: () => ({ say: sayIn(chinese), width, phone: width === 390 }) },
     './answering.tsx': {
       useAnswering: () => ({
         draftOf: () => 'Which lasts?',
@@ -1126,7 +1170,9 @@ test('two explicit buttons share the text but only the answer sends the picked l
       }),
     },
   })) as typeof import('../client/work/waiting.tsx');
-  type Button = { props: { look: string; style: { height: number }; onPress: () => void; short: string } };
+  type Button = {
+    props: { look: string; style: { height: number }; onPress: () => void; short: string; word: string };
+  };
   const choices = () => {
     const { buttons, enter } = useSending(row, false);
     assert.equal(enter, undefined);
@@ -1142,6 +1188,14 @@ test('two explicit buttons share the text but only the answer sends the picked l
     plain.map(b => b.props.short),
     ['先問它', '當作回答送出'],
   );
+  width = 390;
+  assert.equal(choices()[1].props.short, '送出回答');
+  assert.equal(choices()[1].props.word, '當作回答送出');
+  chinese = false;
+  assert.equal(choices()[1].props.short, 'Send answer');
+  width = 580;
+  assert.equal(choices()[1].props.short, 'Send as answer');
+  chinese = true;
   picked = 'A';
   const both = choices();
   assert.equal(both[1].props.short, '送出 A 和補充');

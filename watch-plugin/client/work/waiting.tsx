@@ -398,7 +398,7 @@ function sizes(phone: boolean, selected: boolean) {
 }
 
 export function useSending(question: Question, shut: boolean, after?: () => void, prior?: Prior) {
-  const { say, phone, open, popped } = useScreen();
+  const { say, phone, open, popped, width } = useScreen();
   const { draftOf, pickOf, give } = useAnswering();
   const words = draftOf(question);
   const chosen = choiceOf(pickOf(question), words);
@@ -413,21 +413,24 @@ export function useSending(question: Question, shut: boolean, after?: () => void
   const send = () => {
     give(question, { choice, words, change: prior?.at }, undefined, after, showMissing);
   };
-  const action = (() => {
+  const plain = both && !choice;
+  const action = (brief = false) => {
     if (prior && !off) return say(choice ? 'instead' : 'replaceWords', { letter: chosen });
-    if (both && !choice) return say('asAnswer');
-  })();
+    if (plain) {
+      const narrow = width === undefined ? phone : width <= 390;
+      return say(brief && narrow ? 'asAnswerShort' : 'asAnswer');
+    }
+  };
   const disabled = shut || !!off || (!!prior && !!choice && choice === prior.choice);
   const size = sizes(phone, !!choice);
-  const plain = both && !choice;
   const button = (
     <IconButton
       act="send"
       look={plain ? 'end' : 'main'}
       style={size.send}
       testID="work-send"
-      word={action ?? say(shut ? 'cannotSendYet' : does, { letter: chosen, label })}
-      short={action ?? say(short, { letter: chosen })}
+      word={action() ?? say(shut ? 'cannotSendYet' : does, { letter: chosen, label })}
+      short={action(true) ?? say(short, { letter: chosen })}
       off={disabled}
       onPress={send}
     />

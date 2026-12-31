@@ -2,6 +2,8 @@ import type { Stopped } from '../../shared/stops.ts';
 import type { Lone, Maker, Purpose, Question, Step, Work } from '../../shared/work.ts';
 import { isAway, receiptOf } from '../../shared/work.ts';
 import { boundaries } from './register.ts';
+import { stopsPiece } from './waiting-order.ts';
+import type { Piece } from './view.ts';
 import { everyUnit, daysBetween, openUnits, type Unit } from './model.ts';
 
 type Placed = { unit: string; row: Purpose | Lone; board: string; step: Step };
@@ -199,21 +201,25 @@ export const isGone = ({ boards, failed }: Work, question: Question) =>
   isAway(boards, question) && (!failed.length || boards.questions.some(({ key }) => key === question.key));
 
 const idleDays = 2;
-// The open questions as he should meet them: the one that frees most steps first, then the oldest. Those that nothing
+// Questions stopping a piece come first. Within each group, the one that frees most steps, then the oldest. Those that nothing
 // presses about stand behind them: nothing waits for them and nothing about them moved for two days, and last the ones
 // whose asker is gone. `wrote`: those he wrote back on, which press however old they are. The order is all that this
 // says: none of them counts less.
-export function inOrder(work: Work, rows: Question[], wrote = new Set<string>()): Question[] {
+export function inOrder(work: Work, rows: Question[], pieces: Piece[], wrote = new Set<string>()): Question[] {
   const steps = placedSteps(work);
   const facts = rows.map(row => {
     const step = steps.find(placed => placed.step.questions.includes(row.key))?.step;
     const moved = step && Date.parse(step.updated) > Date.parse(row.asked) ? step.updated : row.asked;
     const idle = !row.big && row.holds?.length === 0 && daysBetween(moved, work.at) >= idleDays;
     const late = wrote.has(row.key) ? 0 : isGone(work, row) ? 2 : Number(idle);
-    return { row, holds: row.holds?.length ?? 0, late };
+    const stops = Number(pieces.some(piece => stopsPiece(piece, row)));
+    return { row, stops, holds: row.holds?.length ?? 0, late };
   });
   return facts
-    .sort((a, b) => a.late - b.late || b.holds - a.holds || Date.parse(a.row.asked) - Date.parse(b.row.asked))
+    .sort(
+      (a, b) =>
+        b.stops - a.stops || a.late - b.late || b.holds - a.holds || Date.parse(a.row.asked) - Date.parse(b.row.asked),
+    )
     .map(({ row }) => row);
 }
 
@@ -226,11 +232,13 @@ export function roundOf(
   rows: Question[],
   sent: Set<string>,
   shown: (row: Question) => boolean,
+  pieces: Piece[],
   wrote?: Set<string>,
 ): Round {
   const open = inOrder(
     work,
     rows.filter(({ key }) => !sent.has(key)),
+    pieces,
     wrote,
   );
   return {
