@@ -4,13 +4,14 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Optional
 
 from de_flow import NAME, PageError, Refuse, SHOW_SCHEMA, cannot_read, read_workflows, root_folder, with_tells
 
 USAGE = "usage: de flow view <workflow> [root] [--out <file>] [--no-open]"
 
 
-def page(plugin_root, shown, workflow):
+def page(plugin_root: Path, shown: object, workflow: str) -> str:
     folder = Path(plugin_root, "workflow-core", "dist")
     try:
         script = (folder / "viewer.js").read_text(encoding="utf-8")
@@ -24,14 +25,15 @@ def page(plugin_root, shown, workflow):
             f"<script>\n{script.replace('</script', '<' + chr(92) + '/script')}\n</script></body></html>\n")
 
 
-def flow_view(plugin_root, args):
+def flow_view(plugin_root: Path, args: list[str]) -> int:
     if args in (["--help"], ["-h"]):
         print(USAGE)
         print("From a project containing docs/<workflow>/README.md, run de flow view dev.")
         print("The command opens a local HTML page in your browser. Select a step to inspect its return destination.")
         print("Use --no-open --out dev.html to save a page for another browser.")
         return 0
-    out, opening, rest, i = None, True, [], 0
+    out: Optional[str] = None
+    opening, rest, i = True, [], 0
     while i < len(args):
         if args[i] == "--no-open":
             opening = False

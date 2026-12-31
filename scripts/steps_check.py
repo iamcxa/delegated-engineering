@@ -15,6 +15,14 @@ exits 0. Exits 2 with one line on stderr when a file that is needed cannot be re
 import re
 import sys
 from pathlib import Path
+from typing import Literal, Optional, cast
+
+StepField = Literal["Asked", "Ran", "Observed", "Only he can"]
+Step = tuple[int, dict[StepField, str]]
+ASKED: Literal["Asked"] = "Asked"
+RAN: Literal["Ran"] = "Ran"
+OBSERVED: Literal["Observed"] = "Observed"
+ONLY: Literal["Only he can"] = "Only he can"
 
 STEP = re.compile(r"^###\s+Step\s+(\d+)\b")
 FIELD = re.compile(r"^(Asked|Ran|Observed|Only he can):[ \t]*(.*)$")
@@ -24,11 +32,11 @@ LINK_STOP = set("<>\"'`]")
 SEPARATOR = re.compile(r"\s*(?:—|–|--)\s*|\s+-\s+")
 
 
-def squash(text):
+def squash(text: str) -> str:
     return " ".join(text.split())
 
 
-def links(text):
+def links(text: str) -> list[str]:
     """The links of the text: each runs to whitespace, a closing quote, bracket or backtick, or an unmatched `)`."""
     found = []
     for start in LINK_START.finditer(text):
@@ -46,10 +54,10 @@ def links(text):
     return found
 
 
-def asked_items(message):
+def asked_items(message: str) -> list[str]:
     """The fenced command lines and the links of the message, in order, without repeats."""
     items = []
-    fence = None
+    fence: Optional[str] = None
     for line in message.splitlines():
         stripped = line.strip()
         opening = FENCE.match(stripped)
@@ -59,51 +67,51 @@ def asked_items(message):
             elif stripped:
                 items.append(squash(line))
         elif opening:
-            fence = opening.group(1)
+            fence = cast(str, opening.group(1))
     items += links(message)
     return list(dict.fromkeys(items))
 
 
-def steps(record):
+def steps(record: str) -> list[Step]:
     """`[(number, {field: text})]` for each step block; only `Asked:` and `Only he can:` continue on later lines."""
-    found = []
-    field = None
+    found: list[Step] = []
+    field: Optional[StepField] = None
     for line in record.splitlines():
         head = STEP.match(line)
         if head:
-            found.append((int(head.group(1)), {}))
+            found.append((int(cast(str, head.group(1))), {}))
             field = None
             continue
         if not found:
             continue
         match = FIELD.match(line)
         if match:
-            field = match.group(1)
-            found[-1][1][field] = match.group(2)
-        elif field in ("Asked", "Only he can"):
+            field = cast(StepField, match.group(1))
+            found[-1][1][field] = cast(str, match.group(2))
+        elif field in (ASKED, ONLY):
             found[-1][1][field] += "\n" + line
     return found
 
 
-def reason_after_separator(text):
+def reason_after_separator(text: str) -> Optional[str]:
     parts = SEPARATOR.split(text, maxsplit=1)
     return parts[1] if len(parts) == 2 else None
 
 
-def ran_and_observed(fields):
-    ran = squash(fields.get("Ran", ""))
-    return bool(ran) and not re.match(r"none\b", ran, re.I) and bool(squash(fields.get("Observed", "")))
+def ran_and_observed(fields: dict[StepField, str]) -> bool:
+    ran = squash(fields.get(RAN, ""))
+    return bool(ran) and not re.match(r"none\b", ran, re.I) and bool(squash(fields.get(OBSERVED, "")))
 
 
-def problems(items, found, message):
+def problems(items: list[str], found: list[Step], message: str) -> tuple[list[str], int, int]:
     out = []
     left = 0
     seen = set()
-    covered_lines = set()
-    covered_links = set()
+    covered_lines: set[str] = set()
+    covered_links: set[str] = set()
     flat = squash(message)
     for n, fields in found:
-        asked = fields.get("Asked", "")
+        asked = fields.get(ASKED, "")
         covered_lines.update(squash(line) for line in asked.splitlines() if line.strip())
         covered_links.update(links(asked))
         if n in seen:
@@ -114,7 +122,7 @@ def problems(items, found, message):
             out.append(f"step {n}: Asked: is empty")
         elif squash(asked) not in flat:
             out.append(f"step {n}: Asked text is not in the message")
-        only = fields.get("Only he can")
+        only = fields.get(ONLY)
         if only is not None:
             reason = reason_after_separator(squash(only))
             if reason is None:
@@ -135,14 +143,14 @@ class Unreadable(Exception):
     pass
 
 
-def read(path):
+def read(path: str) -> str:
     try:
         return Path(path).read_text(encoding="utf-8")
     except (OSError, ValueError) as err:
         raise Unreadable(f"cannot read {path}: {getattr(err, 'strerror', None) or err}") from err
 
 
-def main(argv):
+def main(argv: list[str]) -> int:
     if len(argv) != 4 or argv[2] != "--text-file":
         print("usage: steps_check.py <record> --text-file <message>", file=sys.stderr)
         return 2

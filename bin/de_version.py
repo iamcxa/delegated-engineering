@@ -2,9 +2,20 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from typing import Literal, Optional, TypedDict
+
+CodexEntry = TypedDict("CodexEntry", {"pluginId": str, "version": str, "enabled": bool})
+CodexRegistry = TypedDict("CodexRegistry", {"installed": list[CodexEntry]})
+InstallVersion = TypedDict("InstallVersion", {"version": str})
+class ClaudeEntry(InstallVersion, total=False):
+    projectPath: Optional[str]
+    scope: Optional[str]
+
+ClaudeRegistry = TypedDict("ClaudeRegistry", {"plugins": dict[str, list[ClaudeEntry]]}, total=False)
+SCOPE: Literal["scope"] = "scope"
 
 
-def codex_installed_version(plugin_root, name):
+def codex_installed_version(plugin_root: Path, name: str) -> tuple[bool, Optional[str]]:
     codex_home = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).resolve()
     cache = codex_home / "plugins" / "cache"
     try:
@@ -22,7 +33,7 @@ def codex_installed_version(plugin_root, name):
     if result.returncode:
         raise ValueError("cannot read Codex plugin list: " + result.stderr.strip())
     try:
-        registry = json.loads(result.stdout)
+        registry: CodexRegistry = json.loads(result.stdout)
     except json.JSONDecodeError as error:
         raise ValueError("Codex plugin list returned invalid JSON") from error
     plugin_id = f"{name}@{relative.parts[0]}"
@@ -30,7 +41,7 @@ def codex_installed_version(plugin_root, name):
                        if entry["pluginId"] == plugin_id and entry["enabled"]), None)
 
 
-def installed_version(plugin_root, name, project):
+def installed_version(plugin_root: Path, name: str, project: Path) -> Optional[str]:
     is_codex, version = codex_installed_version(plugin_root, name)
     if is_codex:
         return version
@@ -43,17 +54,17 @@ def installed_version(plugin_root, name, project):
         record = (plugins / "installed_plugins.json").read_text(encoding="utf-8")
     except OSError:
         return None
-    registry = json.loads(record)
+    registry: ClaudeRegistry = json.loads(record)
     entries = registry.get("plugins", {}).get(f"{name}@{marketplace.name}", [])
     for entry in entries:
         path = entry.get("projectPath")
         if path and Path(path).resolve() == project:
             return entry["version"]
-    return next((entry["version"] for entry in entries if entry.get("scope") == "user"), None)
+    return next((entry["version"] for entry in entries if entry.get(SCOPE) == "user"), None)
 
 
-def check_version(plugin_root, _args):
-    manifest = json.loads((plugin_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+def check_version(plugin_root: Path, _args: list[str]) -> int:
+    manifest: dict[str, str] = json.loads((plugin_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
     running = manifest["version"]
     project = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd()).resolve()
     installed = installed_version(plugin_root, manifest["name"], project)

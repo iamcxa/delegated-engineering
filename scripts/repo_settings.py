@@ -19,6 +19,9 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Iterator, Optional, TypedDict, cast
+
+Recommendation = TypedDict("Recommendation", {"key": str, "recommended": bool, "reason": str})
 
 LIST = Path(__file__).resolve().parents[1] / "workflows" / "dev" / "repo-settings.json"
 RECORD = Path("docs/dev/_settings/github.md")
@@ -27,11 +30,12 @@ REMOTE = re.compile(
     r"(?P<owner>[^/\s]+)/(?P<repo>[^/\s]+?)(?:\.git)?/?$")
 
 
-def load_record():
-    seen, declined = {}, set()
+def load_record() -> tuple[dict[str, str], set[str]]:
+    seen: dict[str, str] = {}
+    declined: set[str] = set()
     if not RECORD.exists():
         return seen, declined
-    section = None
+    section: Optional[str] = None
     for line in RECORD.read_text().splitlines():
         if line.startswith("## "):
             section = line[3:].strip()
@@ -43,7 +47,7 @@ def load_record():
     return seen, declined
 
 
-def write_record(seen, declined):
+def write_record(seen: dict[str, str], declined: set[str]) -> None:
     RECORD.parent.mkdir(parents=True, exist_ok=True)
     text = f"# GitHub settings\n\nChanged: {datetime.date.today()}\n\n## Seen\n"
     text += "".join(f"- {k}: {v}\n" for k, v in sorted(seen.items()))
@@ -51,16 +55,16 @@ def write_record(seen, declined):
     RECORD.write_text(text)
 
 
-def fetch():
+def fetch() -> Optional[dict[str, object]]:
     """The repository's settings as a dict, or None when they could not be read."""
     try:
         remote = subprocess.run(["git", "remote", "get-url", "origin"], capture_output=True, text=True)
         match = REMOTE.match(remote.stdout.strip()) if remote.returncode == 0 else None
-        if not match or (match["h1"] or match["h2"]).lower() != "github.com":
+        if not match or (cast(str, match["h1"] or match["h2"])).lower() != "github.com":
             return None
         name = f"{match['owner']}/{match['repo']}"
         done = subprocess.run(["gh", "api", f"repos/{name}"], capture_output=True, text=True)
-        data = json.loads(done.stdout) if done.returncode == 0 else None
+        data: object = json.loads(done.stdout) if done.returncode == 0 else None
         if not isinstance(data, dict) or str(data.get("full_name", "")).lower() != name.lower():
             return None
         return data
@@ -68,20 +72,20 @@ def fetch():
         return None
 
 
-def shown(value):
+def shown(value: object) -> str:
     return json.dumps(value)
 
 
 @contextlib.contextmanager
-def locked():
+def locked() -> Iterator[None]:
     RECORD.parent.mkdir(parents=True, exist_ok=True)
     with open(RECORD.parent / ".github.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
 
-def main(argv):
-    items = json.loads(LIST.read_text())["items"]
+def main(argv: list[str]) -> int:
+    items: list[Recommendation] = json.loads(LIST.read_text())["items"]
     if argv[1:2] == ["decline"] and len(argv) == 3 and argv[2] in {i["key"] for i in items}:
         with locked():
             seen, declined = load_record()
