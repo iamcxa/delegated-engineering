@@ -130,6 +130,7 @@ A new headless session closes after ten idle minutes. Set a positive `--idle` va
 On macOS, managed sessions use Chrome for Testing downloaded by agent-browser under `~/.agent-browser/browsers`. Run `agent-browser install` if the download is missing. For commands that open a browser, remove any `--executable-path`, `AGENT_BROWSER_EXECUTABLE_PATH`, or config `executablePath`, even if it names the downloaded copy. `close` and `install` work without the download. Use `de browser doctor --quick` for diagnostics without a browser launch.
 
 On Linux, DE records a managed daemon's browser children even if they clear their environment. When the daemon dies during a call, DE also stops its orphaned processes. The caller's background jobs and their descendants keep running. A command that starts a helper without a managed session, such as `dashboard start`, leaves that helper running.
+Linux cleanup needs `/proc/<pid>/task/<pid>/children` to find adopted processes.
 
 The ordinary ways of driving another browser are refused. These include `connect`, `batch`, `--cdp`, `--provider`, `-p`, `--profile`, `--auto-connect`, their environment variables, and configuration files that request an attachment. Deliberate workarounds can still reach a running browser. The `mcp` and `chat` commands can run further commands. A running browser can also be reached through `--restore <word> connect`, a `--config` file named after `--`, or a page request to its debug port, which can close one of its tabs. DE's cleanup ends only processes it started.
 

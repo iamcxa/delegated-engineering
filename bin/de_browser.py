@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes as c
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import errno
 import fcntl
@@ -20,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 
 
 # See docs/adr/0040-test-browser-idle-close.md.
@@ -31,6 +32,7 @@ SESSION_GUARD = "DE_BROWSER_SESSION_GUARD"
 SOCKET_DIR = "AGENT_BROWSER_SOCKET_DIR"
 IDLE_TIMEOUT = "AGENT_BROWSER_IDLE_TIMEOUT_MS"
 SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
+SIGNAL_CHECK_INTERVAL = 0.025
 U32 = c.c_uint32
 
 
@@ -686,16 +688,72 @@ def exit_status(code: int) -> int:
     return 128 - code if code < 0 else code
 
 
+class LinuxSignals:
+    def __init__(self, reader: int) -> None:
+        self.reader = reader
+        self.first: Optional[int] = None
+        self.poller = select.poll()
+        self.poller.register(reader, select.POLLIN)
+
+    def receive(self, timeout: float = 0) -> Optional[int]:
+        if self.first is None and self.poller.poll(round(timeout * 1000)):
+            # The wakeup fd records delivery before Python dispatches handlers.
+            delivered = os.read(self.reader, 4096)
+            self.first = next((sig for sig in delivered if sig in SIGNALS), None)
+        return self.first
+
+
+@contextmanager
+def linux_signals() -> Iterator[LinuxSignals]:
+    reader, writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+    previous = signal.set_wakeup_fd(writer, warn_on_full_buffer=False)
+    try:
+        for sig in SIGNALS:
+            signal.signal(sig, lambda _signum, _frame: None)
+        yield LinuxSignals(reader)
+    finally:
+        # These short-lived CLI processes still ignore late duplicate signals
+        # between closing the pipe and exiting.
+        signal.set_wakeup_fd(previous)
+        os.close(writer)
+        os.close(reader)
+
+
+def wait_linux_child(child: subprocess.Popen[Any], delivery: LinuxSignals,
+                     cleanup: Optional[Callable[[], None]]) -> int:
+    # A handler records the signal without raising inside another handler or
+    # inside cleanup. Bounded waits check that record even if a syscall retries.
+    try:
+        while (signum := delivery.receive()) is None:
+            if (code := child.poll()) is not None:
+                signum = delivery.receive()
+                if signum is None:
+                    return exit_status(code)
+                break
+            delivery.receive(SIGNAL_CHECK_INTERVAL)
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        return 128 + signum
+    finally:
+        if cleanup is not None:
+            cleanup()
+
+
 def wait_child(child: subprocess.Popen[Any], cleanup: Optional[Callable[[], None]] = None,
                before_stop: Optional[Callable[[], None]] = None,
-               pending: Optional[list[int]] = None) -> int:
+               delivery: Optional[LinuxSignals] = None) -> int:
+    if delivery is not None:
+        return wait_linux_child(child, delivery, cleanup)
     previous: dict[signal.Signals, Any] = {}
     sent = None
     try:
         for sig in SIGNALS:
             previous[sig] = signal.signal(sig, interrupted)
-        if pending:
-            raise Interrupted(pending[0])
         return exit_status(child.wait())
     except Interrupted as error:
         for sig in SIGNALS:
@@ -746,11 +804,13 @@ def adopt_orphans() -> None:
     process_control(36, 1, "adopt browser processes")
 
 
-def remember_signal(pending: list[int]) -> Callable[[int, Any], None]:
-    def remember(signum: int, _frame: Any) -> None:
-        pending.append(signum)
-
-    return remember
+def wait_linux_worker(worker: int, delivery: LinuxSignals) -> int:
+    # Keep the PID reserved until the last possible forwarded signal.
+    while os.waitid(os.P_PID, worker, os.WEXITED | os.WNOWAIT | os.WNOHANG) is None:
+        if (signum := delivery.receive(SIGNAL_CHECK_INTERVAL)) is not None:
+            os.kill(worker, signum)
+            break
+    return exit_status(os.waitstatus_to_exitcode(os.waitpid(worker, 0)[1]))
 
 
 def linux_worker(args: list[str]) -> int:
@@ -758,39 +818,24 @@ def linux_worker(args: list[str]) -> int:
     # only the worker adopts or signals descendants of the command it starts.
     supervisor = os.getpid()
     mask = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
-    previous: dict[signal.Signals, Any] = {}
     try:
         worker = os.fork()
-        if worker == 0:
-            pending: list[int] = []
-            defer = remember_signal(pending)
-            for sig in SIGNALS:
-                previous[sig] = signal.signal(sig, defer)
-            # PR_SET_PDEATHSIG. A managed call finishes cleanup if its outer
-            # process dies. A killed run leaves its managed guards on duty.
-            on_death = signal.SIGKILL if args[:1] == ["run"] else signal.SIGTERM
-            process_control(1, on_death, "watch the browser wrapper")
-            if os.getppid() != supervisor:
-                return 128 + on_death
+        with linux_signals() as delivery:
+            if worker == 0:
+                # PR_SET_PDEATHSIG. A managed call finishes cleanup if its outer
+                # process dies. A killed run leaves its managed guards on duty.
+                on_death = signal.SIGKILL if args[:1] == ["run"] else signal.SIGTERM
+                process_control(1, on_death, "watch the browser wrapper")
+                if os.getppid() != supervisor:
+                    return 128 + on_death
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-            return browser_command(args, pending, supervisor)
-
-        def forward(signum: int, _frame: Any) -> None:
+            if worker:
+                return wait_linux_worker(worker, delivery)
             try:
-                os.kill(worker, signum)
-            except ProcessLookupError:
-                pass
-
-        for sig in SIGNALS:
-            previous[sig] = signal.signal(sig, forward)
-        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-        # Keep the PID reserved until signal forwarding has been blocked.
-        os.waitid(os.P_PID, worker, os.WEXITED | os.WNOWAIT)
-        signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
-        return exit_status(os.waitstatus_to_exitcode(os.waitpid(worker, 0)[1]))
+                return browser_command(args, delivery, supervisor)
+            except Interrupted as error:
+                return 128 + error.signum
     finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
         signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
 
@@ -861,19 +906,20 @@ def stop_adopted(process: Processes, child: subprocess.Popen[Any], *,
         time.sleep(0.025)
 
 
-def run_wrapped(args: list[str], pending: Optional[list[int]] = None) -> int:
+def run_wrapped(args: list[str], delivery: Optional[LinuxSignals] = None) -> int:
     if args[:1] != ["--"] or len(args) < 2:
         raise ValueError("usage: de browser run -- <command> [args ...]")
     process = Processes()
     started = process_start(process)
     if sys.platform == "linux":
+        if delivery is None:
+            with linux_signals() as current:
+                return run_wrapped(args, current)
         adopt_orphans()
     token = secrets.token_hex(16)
     folder = Path(tempfile.mkdtemp(prefix="run-", dir=runtime_directory()))
     env = {**os.environ, MARK: token, RUN_MARK: token, SOCKET_DIR: str(folder)}
     children: list[Identity] = []
-    if pending is None:
-        pending = []
 
     def cleanup() -> None:
         if sys.platform == "linux":
@@ -894,21 +940,12 @@ def run_wrapped(args: list[str], pending: Optional[list[int]] = None) -> int:
         except OSError:
             notice("cannot read the wrapped command's descendants before stopping it")
 
-    # The command can start descendants before Popen returns. Defer signals
-    # during launch so cleanup can still run once we have the Popen handle.
-    defer = remember_signal(pending)
-    previous = {sig: signal.signal(sig, defer) for sig in SIGNALS} if sys.platform == "linux" else {}
     try:
-        try:
-            child = subprocess.Popen(args[1:], env=env)
-        except OSError:
-            shutil.rmtree(folder)
-            raise
-        return wait_child(child, cleanup, capture_children if sys.platform == "darwin" else None,
-                          pending)
-    finally:
-        for sig, handler in previous.items():
-            signal.signal(sig, handler)
+        child = subprocess.Popen(args[1:], env=env)
+    except OSError:
+        shutil.rmtree(folder)
+        raise
+    return wait_child(child, cleanup, capture_children if sys.platform == "darwin" else None, delivery)
 
 
 def session_record(folder: Path, process: Processes, requested: Optional[bool],
@@ -1019,7 +1056,21 @@ def cleanup_direct_orphans(folder: Path, process: Processes, record: Record,
         notice("cannot tell whether all adopted browser processes ended; left them alone")
 
 
-def direct(args: list[str], minutes: float, pending: Optional[list[int]] = None,
+def lock_session(fd: int, delivery: Optional[LinuxSignals]) -> None:
+    if delivery is None:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return
+    while delivery.receive() is None:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            delivery.receive(SIGNAL_CHECK_INTERVAL)
+    if (signum := delivery.receive()) is not None:
+        raise Interrupted(signum)
+
+
+def direct(args: list[str], minutes: float, delivery: Optional[LinuxSignals] = None,
            supervisor: Optional[int] = None) -> int:
     tool = shutil.which("agent-browser")
     if not tool:
@@ -1050,7 +1101,7 @@ def direct(args: list[str], minutes: float, pending: Optional[list[int]] = None,
     folder = runtime_directory() / key
     private_directory(folder)
     with (folder / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        lock_session(lock.fileno(), delivery)
         record = session_record(folder, process, headed, minutes, notes, downloaded=chrome is not None)
         start_guard(folder, record, process)
         notes.append(f"Headless browser closes after {record.idle_ms / 60_000:g} idle minutes."
@@ -1079,7 +1130,7 @@ def direct(args: list[str], minutes: float, pending: Optional[list[int]] = None,
         record.client = (child.pid, started) if started is not None else None
         write_record(folder, record)
 
-        result_code = wait_child(child, cleanup, pending=pending)
+        result_code = wait_child(child, cleanup, delivery=delivery)
         record.client = None
         # Give the browser's own shutdown a chance to remove its sockets and profile.
         record.deadline = time.monotonic() + record.idle_ms / 1000 + 0.5
@@ -1093,12 +1144,12 @@ def direct(args: list[str], minutes: float, pending: Optional[list[int]] = None,
         return result_code
 
 
-def browser_command(args: list[str], pending: Optional[list[int]] = None,
+def browser_command(args: list[str], delivery: Optional[LinuxSignals] = None,
                     supervisor: Optional[int] = None) -> int:
-    if pending:
-        return 128 + pending[0]
+    if delivery is not None and (signum := delivery.receive()) is not None:
+        return 128 + signum
     if args[:1] == ["run"]:
-        return run_wrapped(args[1:], pending)
+        return run_wrapped(args[1:], delivery)
     minutes = float(IDLE_MINUTES)
     if args[:1] == ["--idle"]:
         if len(args) < 3:
@@ -1107,7 +1158,7 @@ def browser_command(args: list[str], pending: Optional[list[int]] = None,
         if not math.isfinite(minutes) or not 0 < minutes <= (2**32 - 1) / 60_000:
             raise ValueError("idle minutes must be positive and fit in milliseconds")
         args = args[2:]
-    return direct(args, minutes, pending, supervisor)
+    return direct(args, minutes, delivery, supervisor)
 
 
 def command(_plugin_root: Path, args: list[str]) -> int:
