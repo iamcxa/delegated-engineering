@@ -1,6 +1,6 @@
 import { listService } from './list-service.mjs'
 
-// Usage: HOME=<temp dir> node checks/card-door-touch.mjs NEW_RUN_DIR
+// Usage: HOME=<temp dir> PRODUCT_MAP_CHROMIUM=<test Chromium> node checks/card-door-touch.mjs NEW_RUN_DIR
 // On a touch screen a tap on each link a card carries does what it says. Every link is tried; one that fails exits 1.
 const [runDir] = process.argv.slice(2)
 if (!runDir) throw new Error('Usage: node checks/card-door-touch.mjs NEW_RUN_DIR')

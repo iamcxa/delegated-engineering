@@ -86,7 +86,7 @@ export async function listService(runDir, model = listFixture()) {
     const server = launch('api', ['--import', 'tsx', 'server/canvas-server.ts'])
     const vite = launch('web', ['node_modules/vite/bin/vite.js', 'dev', '--host', '127.0.0.1', '--strictPort'])
     await Promise.all([ready(`${api}/doc?room=${room}`, server), ready(origin, vite)])
-    browser = await chromium.launch({ channel: 'chrome', args: ['--disable-background-networking'] })
+    browser = await chromium.launch({ executablePath: process.env.PRODUCT_MAP_CHROMIUM || undefined, args: ['--disable-background-networking'] })
     return browser
   }
   const stop = async () => {
