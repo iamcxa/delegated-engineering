@@ -1,6 +1,7 @@
 """`de temp`: every case runs on a stand-in root under a temporary folder, with the test's clock."""
 import contextlib
 from datetime import datetime, timezone
+import errno
 import fcntl
 import hashlib
 import importlib
@@ -340,6 +341,22 @@ class Sweep(Stand):
         self.assertTrue((folder / "a" / "b" / "c" / "file").exists())
         self.assertTrue(self.record(folder).exists() and self.record(gone).exists())
         log.rmdir()
+        write = os.write
+
+        def cut_short(descriptor, data):
+            return write(descriptor, data[:5] if data.startswith(b'{"at"') else data)
+
+        def full(descriptor, data):
+            if data.startswith(b'{"at"'):
+                raise OSError(errno.ENOSPC, "full")
+            return write(descriptor, data)
+
+        for name, failing in (("short", cut_short), ("full", full)):
+            with self.subTest(write=name), mock.patch.object(os, "write", failing):
+                self.assertEqual({row.code for row in de_temp.sweep(settings._replace(scan=[]))}, {"cannot-remove"})
+                self.assertTrue((folder / "a" / "b" / "c" / "file").exists())
+                self.assertTrue(self.record(folder).exists() and self.record(gone).exists())
+                self.assertEqual(log.read_bytes(), b"")
         unlink = os.unlink
 
         def interrupted(path, *, dir_fd=None):
@@ -561,6 +578,10 @@ class Owners(Stand):
                 self.edit(folder, temp=dict(own, **{field: value}))
                 rows = de_temp.sweep(self.settings(time.time() + 30 * DAY))
                 self.assertEqual([row.code for row in rows], ["unreadable-record"])
+        self.edit(folder, temp=dict(own, PASEO_AGENT_ID=["wrong"], PASEO_HOME=str(self.base / "other")))
+        rows = de_temp.sweep(self.settings(time.time() + 30 * DAY))
+        self.assertEqual([row.code for row in rows], ["unreadable-record"])
+        self.assertEqual(self.asked(), [])
         self.assertTrue(folder.is_dir())
 
 

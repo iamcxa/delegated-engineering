@@ -321,8 +321,6 @@ def judge(record: Dict[str, object], name: str, settings: Settings, paseo: Paseo
     agents: Dict[str, Optional[float]] = {}
     if agent and settings.now - newest > DAY:
         agents = paseo.agents(home)
-        # A change made while Paseo was answering counts.
-        newest = max(newest_change(path, lstat), used)
     idle = settings.now - newest
     age = f"last change {max(idle, 0) / 3600:.0f}h ago"
     if idle <= DAY:
