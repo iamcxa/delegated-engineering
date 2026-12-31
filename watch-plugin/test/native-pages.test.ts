@@ -406,7 +406,11 @@ for (const width of [310, 390, 580]) {
     const q = question({ ...picture, ticket: 'plant', board, key: board + '#Q1', holds: [] });
     screen.work.boards.questions = [q];
     screen.work.boards.purposes = [
-      purposeOf(board, [stepOf('waiting', { id: 'plant', questions: [q.key] })], { piece_id: 'T4' }),
+      purposeOf(
+        board,
+        [stepOf('done'), stepOf('waiting', { id: 'plant', title: 'Water', questions: [q.key] }), stepOf('todo')],
+        { piece_id: 'T4' },
+      ),
     ];
     const opened: Pop[] = [];
     const jumps: string[] = [];
@@ -435,7 +439,16 @@ for (const width of [310, 390, 580]) {
     provide('parts', 'ScreenProvider', { ...panel, waiting });
     mount(WaitingSection({ queue }));
     assert.ok(queue.items[0].piece);
-    mount(PieceRow({ piece: queue.items[0].piece, active: true }));
+    for (const active of [true, false]) {
+      seen.delete('WrappedBits');
+      mount(PieceRow({ piece: queue.items[0].piece, active }));
+      const parts = labels.get('work-unit-garden')!.filter(text => text.trim() !== '·');
+      const index = parts.indexOf(panel.say('stoppedFor', { id: q.id }));
+      assert.equal(parts[index - 1], `${panel.say('stepNumber', { n: 2, all: 3 })} Water`);
+      assert.ok(seen.has('WrappedBits'));
+      presses.get('work-unit-garden')?.();
+      assert.equal(jumps.pop(), q.key);
+    }
     for (const run of effects) run()?.();
     assert.ok(seen.has('work-waiting'));
     assert.ok(words.includes('Which red?') && words.includes(chinese ? '回答' : 'Answer'));
@@ -445,8 +458,7 @@ for (const width of [310, 390, 580]) {
     assert.equal(seen.has('work-handle'), false);
     assert.ok(!seen.has('work-block-plant'));
     assert.ok(seen.has('Drawn') && !seen.has('Moving') && !seen.has('work-blocks'));
-    presses.get('work-unit-garden')?.();
-    assert.deepEqual(jumps, [q.key]);
+    assert.deepEqual(jumps, []);
     assert.deepEqual(opened, []);
     presses.get('work-question-Q1')?.();
     assert.deepEqual(opened, [{ kind: 'question', question: q, fromWaiting: true }]);
@@ -608,4 +620,21 @@ test('permission details and errors on progress, including a piece without steps
     assert.ok(words.includes(say('notSplit')));
     assert.equal(words.filter(w => w === say(why === 'error' ? 'haltError' : 'runCommand')).length, 1);
   }
+});
+
+test('a narrow timeline wraps details and note times with their own separators', t => {
+  const { Row, Small } = load('./rows.tsx') as typeof import('../client/work/rows.tsx');
+  const screen = screenFor({ kind: 'work', id: board });
+  setup({ ...screen, width: 310, timeline: true }, false);
+  t.after(() => {
+    for (const cleanup of release.splice(0).reverse()) cleanup();
+  });
+  seen.clear();
+  words.length = 0;
+  mount(Row({ title: 'Pots', bits: ['Water', 'Plant'], under: ['Ready · 10:00'] }));
+  assert.ok(seen.has('WrappedBits'));
+  assert.ok(words.includes('Ready') && words.includes('10:00'));
+  seen.clear();
+  mount(Small({ bits: ['Garden', 'Spade'] }));
+  assert.ok(seen.has('WrappedBits'));
 });

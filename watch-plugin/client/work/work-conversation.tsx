@@ -46,7 +46,7 @@ function PieceAnswer({ text }: { text: string }) {
 }
 
 function Answer({ row, full }: { row: Round; full: boolean }) {
-  const { say, work, popped } = useScreen();
+  const { say, work, popped, timeline } = useScreen();
   const { mark, fresh } = useFollowing().tied;
   const view = useRef<View>(null);
   const unread = popped && fresh(row);
@@ -72,9 +72,13 @@ function Answer({ row, full }: { row: Round; full: boolean }) {
   const name = calledOf(work, row.agent, say) ?? say('holder');
   return (
     <View ref={view} testID="work-linked-answer">
-      <Words as="small" tone="muted">
-        {name} · {clock(row.reply.at)}
-      </Words>
+      {timeline ? (
+        <Small bits={[name, clock(row.reply.at)]} />
+      ) : (
+        <Words as="small" tone="muted">
+          {name} · {clock(row.reply.at)}
+        </Words>
+      )}
       <View style={{ marginTop: 4 }}>
         {full ? (
           <Words tone="soft" style={{ lineHeight }}>

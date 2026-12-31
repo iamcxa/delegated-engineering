@@ -24,7 +24,7 @@ const partsOf = (bits: Bit[], plain: Tone) =>
 // Each line starts one separator outside the visible area.
 const separator = 14;
 export function WrappedBits({ bits }: { bits: Bit[] }) {
-  const parts = partsOf(bits, 'muted');
+  const parts = partsOf(bits, 'muted').flatMap(part => part.text.split(' · ').map(text => ({ ...part, text })));
   if (!parts.length) return null;
   const counts = new Map<string, number>();
   function key(text: string) {
@@ -80,7 +80,8 @@ export function Small({
   tone?: Tone;
   as?: 'small' | 'note' | 'body';
 }) {
-  const { wide } = useScreen();
+  const { wide, timeline } = useScreen();
+  if (timeline) return <WrappedBits bits={bits} />;
   const said = partsOf(bits, plain);
   if (!said.length) return null;
   return (
@@ -391,20 +392,20 @@ function Lines({
       <View style={{ flexDirection: 'row', gap: 6, paddingRight: timeline && !extend ? 20 : 0 }}>
         {sign && <View style={{ height: 18, justifyContent: 'center' }}>{sign}</View>}
         <View style={{ flex: 1, minWidth: 0 }}>
-          {card ? (
-            <WrappedBits bits={bits.flatMap<Bit>(bit => (typeof bit === 'string' ? bit.split(' · ') : bit))} />
-          ) : (
-            <Small bits={bits} wrap={full} lines={full ? undefined : 2} />
-          )}
+          {card ? <WrappedBits bits={bits} /> : <Small bits={bits} wrap={full} lines={full ? undefined : 2} />}
         </View>
       </View>
       {under.map(
         text =>
           text && (
             <View key={text} style={timeline && extend ? { marginRight: -68 } : undefined}>
-              <Words as="small" tone={timeline ? 'soft' : 'muted'} lines={lines}>
-                {text}
-              </Words>
+              {timeline && text.includes(' · ') ? (
+                <WrappedBits bits={[{ text, tone: 'soft' }]} />
+              ) : (
+                <Words as="small" tone={timeline ? 'soft' : 'muted'} lines={lines}>
+                  {text}
+                </Words>
+              )}
             </View>
           ),
       )}

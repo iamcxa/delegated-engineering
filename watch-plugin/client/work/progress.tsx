@@ -34,7 +34,7 @@ import { useLive } from './live.ts';
 import { askedBy, byAgent, goalOf, movesOf, progressOrder, type Line, type Piece } from './view.ts';
 import { useAsked } from './waiting-list.tsx';
 import { useIds } from './stands.tsx';
-import { Empty, Row, Small, WrappedBits, type Bit } from './rows.tsx';
+import { Empty, Row, WrappedBits, type Bit } from './rows.tsx';
 import { asBits, signOf, usePieceStands } from './stands.tsx';
 import { StuckPiece } from './stuck.tsx';
 
@@ -99,10 +99,14 @@ function StoppedFor({
 }) {
   const { say } = useScreen();
   const { unit, steps } = piece;
-  const bits: Bit[] = [{ text: say('stoppedFor', { id: question.id }), tone: 'his' }, ...extra];
+  const step = steps.find(row => row.questions.includes(question.key));
+  const label = step && unit.kind === 'purpose' && stepLine(steps, step, say);
+  const bits: Bit[] = [
+    label && { text: label, short: true, tone: 'muted' },
+    { text: say('stoppedFor', { id: question.id }), tone: 'his' },
+    ...extra,
+  ];
   if (bar) {
-    const step = steps.find(row => row.questions.includes(question.key));
-    const label = step && unit.kind === 'purpose' && stepLine(steps, step, say);
     return (
       <Row
         card
@@ -110,7 +114,7 @@ function StoppedFor({
         testID={`work-unit-${unit.id}`}
         title={nameOf(unit.row)}
         onPress={go}
-        bits={[label && { text: label, short: true, tone: 'muted' }, ...bits]}
+        bits={bits}
       >
         {bar}
       </Row>
@@ -132,7 +136,7 @@ function WaitingLink({ piece: { unit, steps }, bits, go }: { piece: Piece; bits:
         <PieceNumber unit={unit} />
         <View style={{ flex: 1 }}>
           <Words bold>{nameOf(unit.row)}</Words>
-          <Small wrap bits={bits} />
+          <WrappedBits bits={bits} />
         </View>
       </View>
       {!!way.rows.length && (
