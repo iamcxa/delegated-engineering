@@ -65,7 +65,7 @@ export type Screen = {
   practices?: PracticeBook;
   // Since when what stands here could not be read again.
   old?: string;
-  colors: PluginTheme['colors'];
+  colors: PluginTheme['colors'] & { surface4?: string };
   say: Say;
   chinese: boolean;
   wide: boolean;

@@ -188,12 +188,21 @@ function EntryMark({ kind, current }: { kind: Kind; current: boolean }) {
   );
 }
 function LatestBox() {
+  const { colors } = useScreen();
   const style = useCardStyle();
   return (
     <View
       testID="work-latest"
       pointerEvents="none"
-      style={{ ...style, position: 'absolute', left: -6, right: -8, top: 0, bottom: 0 }}
+      style={{
+        ...style,
+        borderColor: colors.surface4 ?? style.borderColor,
+        position: 'absolute',
+        left: -6,
+        right: -8,
+        top: 0,
+        bottom: 0,
+      }}
     />
   );
 }

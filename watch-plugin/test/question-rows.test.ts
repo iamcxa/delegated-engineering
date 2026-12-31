@@ -1354,3 +1354,24 @@ test('a slow delivery cannot give a sent receipt while the host is sending it', 
   t.mock.timers.tick(1200);
   assert.deepEqual(shown.page(), []);
 });
+
+for (const times of [[3], [9], [0, 3]]) {
+  test(`a held queue keeps stops at minutes ${times.join(' and ')} ahead of an arrival until release`, async () => {
+    const ask = (minute: number, id: string) => question({ asked: at(minute), id, key: `yard#${id}` });
+    const pair = [ask(1, 'Q1'), ask(5, 'Q2')];
+    const next = { ...ask(7, 'Q3'), holds: [{ id: 'T4', title: 'Sow' }] };
+    for (const pointer of [false, true]) {
+      const pane = await rowsOf(pair);
+      const stops = times.map(t => ({ id: `wait-${t}`, since: at(t) }));
+      pane.stuck.agents.push(...stops);
+      const order = (hold: boolean) =>
+        pane.page(hold && !pointer, { current: hold && pointer }).filter(s => /^(Q\d+$|stopped )/.test(s));
+      const first = order(false);
+      assert.equal(first.length, 2 + times.length);
+      assert.deepEqual(order(true), first);
+      pane.become({ questions: [...pair, next] }, () => ({ reach: 'open' }));
+      for (let refresh = 0; refresh < 2; refresh++) assert.deepEqual(order(true), [...first, next.id]);
+      assert.deepEqual(order(false), [next.id, ...first]);
+    }
+  });
+}

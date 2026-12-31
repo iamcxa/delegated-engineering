@@ -1,5 +1,5 @@
 import { ActionBox, LaterBox } from './later.tsx';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Platform, Pressable, View, type ViewStyle } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { skippedLines } from './notices.ts';
@@ -11,7 +11,7 @@ import { Counting, NumberedLine } from './counting.tsx';
 import { PopView, useGoOnTo } from './frame.tsx';
 import { calledOf, clock, dayTime } from './model.ts';
 import { Press, Words, useScreen, type Pop, type Said } from './parts.tsx';
-import { Empty, Row, Small } from './rows.tsx';
+import { Empty, Numeral, Row, Small } from './rows.tsx';
 import { Section } from './section.tsx';
 import { useTaking } from './taking.tsx';
 import type { Word } from './words.ts';
@@ -242,7 +242,7 @@ function AwaitedRow({ last }: { last: Last }) {
   return (
     <Row
       testID="work-awaited-row"
-      id={named}
+      lead={<Numeral id={named} broad />}
       title={last.title}
       bits={[
         gone ? { text: say('askAgainGone'), tone: 'danger' } : unsure || say('askAgain'),
@@ -265,7 +265,7 @@ function AwayRow({ last }: { last: Last }) {
   return (
     <Row
       testID="work-away-row"
-      id={named}
+      lead={<Numeral id={named} broad />}
       title={last.title}
       bits={[
         (lostOf(last) || last.state === 'failed') && { text: say('askMeLost'), tone: 'danger' },
@@ -323,7 +323,13 @@ export function AwayView() {
   );
 }
 
-function Menu({ children, style, dismiss }: { children: ReactNode; style?: ViewStyle; dismiss?: () => void }) {
+type WithTrigger = { trigger?: RefObject<View | null> };
+function Menu({
+  children,
+  style,
+  dismiss,
+  trigger,
+}: WithTrigger & { children: ReactNode; style?: ViewStyle; dismiss?: () => void }) {
   const { colors } = useScreen();
   const menu = useRef<View>(null);
   useEffect(() => {
@@ -335,7 +341,8 @@ function Menu({ children, style, dismiss }: { children: ReactNode; style?: ViewS
       dismiss();
     };
     const outside = (e: MouseEvent) => {
-      if (!e.composedPath().includes(menu.current as unknown as EventTarget)) dismiss();
+      const path: unknown[] = e.composedPath();
+      if (!path.includes(menu.current) && !path.includes(trigger?.current)) dismiss();
     };
     window.addEventListener('keydown', key, true);
     window.addEventListener('click', outside, true);
@@ -343,7 +350,7 @@ function Menu({ children, style, dismiss }: { children: ReactNode; style?: ViewS
       window.removeEventListener('keydown', key, true);
       window.removeEventListener('click', outside, true);
     };
-  }, [dismiss]);
+  }, [dismiss, trigger]);
   return (
     <View
       ref={menu}
@@ -352,7 +359,7 @@ function Menu({ children, style, dismiss }: { children: ReactNode; style?: ViewS
       style={{
         ...{ position: 'absolute', top: '100%', right: 0, marginTop: 4, borderRadius: 9 },
         ...{ backgroundColor: colors.surface2, boxShadow: '0 4px 14px rgba(0,0,0,0.35)' },
-        borderColor: colors.border,
+        borderColor: colors.surface4 ?? colors.border,
         borderWidth: 1,
         ...style,
       }}
@@ -368,7 +375,8 @@ export function OverlayMenu({
   close,
   children,
   style,
-}: {
+  trigger,
+}: WithTrigger & {
   top: number;
   right: number;
   close: () => void;
@@ -383,18 +391,23 @@ export function OverlayMenu({
         onPress={close}
         style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, zIndex: 3 }}
       />
-      <Menu dismiss={close} style={{ top, right, width: 216, zIndex: 4, padding: 4, ...style }}>
+      <Menu trigger={trigger} dismiss={close} style={{ top, right, width: 216, zIndex: 4, padding: 4, ...style }}>
         {children}
       </Menu>
     </>
   );
 }
 
-export function HeaderMenu({ top, right, close }: { top: number; right: number; close: () => void }) {
+export function HeaderMenu({
+  top,
+  right,
+  close,
+  trigger,
+}: WithTrigger & { top: number; right: number; close: () => void }) {
   const { open, say, practices, work, colors, phone } = useScreen();
   const count = useTaking().away.length + useAwaited().length + (practices?.removed.length ?? 0);
   return (
-    <OverlayMenu top={top} right={right} close={close}>
+    <OverlayMenu trigger={trigger} top={top} right={right} close={close}>
       {count > 0 && (
         <>
           <Press
@@ -422,7 +435,14 @@ export function HeaderMenu({ top, right, close }: { top: number; right: number; 
               {count}
             </Words>
           </Press>
-          <View style={{ height: 1, backgroundColor: colors.border, marginHorizontal: 6, marginVertical: 4 }} />
+          <View
+            style={{
+              height: 1,
+              backgroundColor: colors.surface4 ?? colors.border,
+              marginHorizontal: 6,
+              marginVertical: 4,
+            }}
+          />
         </>
       )}
       <View style={{ paddingHorizontal: 10, paddingVertical: 6, gap: 4 }}>

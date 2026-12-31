@@ -46,6 +46,19 @@ class Bets(unittest.TestCase):
     def show(self, *args, **options):
         return json.loads(self.de("show", "--json", *args, **options).stdout)
 
+    def test_overview_omits_a_bet_when_either_name_is_blank(self):
+        sys.path.insert(0, str(DE.parent))
+        self.addCleanup(sys.path.pop, 0)
+        from de_bet import overview
+        from unittest.mock import patch
+        cells = {"day": dict(type="outcome", text="New fruit"), "fruit": self.bet,
+                 "night": dict(type="outcome", text=" \n"), "basket": dict(type="bet", text="Fill baskets"),
+                 "empty": dict(type="bet", text="    ")}
+        with patch.dict(os.environ, self.env):
+            found = overview("orchard", cells, {"fruit": "day", "basket": "night", "empty": "day"}, {})
+        self.assertEqual([b["id"] for b in found["bets"]], ["fruit"])
+        self.assertFalse(found["failed"])
+
     def test_refusals_leave_no_file(self):
         for card, agent in (("fruit", ""), ("absent", "oak"), ("path", "oak"), ("fruit", "/tmp/sample")):
             self.de("work", card, agent=agent, code=1)

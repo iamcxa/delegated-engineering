@@ -1043,3 +1043,13 @@ test('a flat ticket keeps its stage, state and date without the no-steps line or
   assert.match(words.join('|'), /Mix paint.*8 min.*Since/);
   assert.ok(!words.includes(screen.say('notSplit')));
 });
+
+test('removed work labels have room for the word and four digits on one line', () => {
+  const { Numeral } = load('./rows.tsx') as typeof import('../client/work/rows.tsx');
+  setup(screenFor({ kind: 'away' }), false);
+  for (const id of ['工作 T9999', 'Work T9999', 'Discussion']) {
+    mount(Numeral({ id, broad: true }));
+    assert.equal(lines.get(id), 1);
+    assert.equal((painted.get(id)?.style as { width: number } | undefined)?.width, 84);
+  }
+});

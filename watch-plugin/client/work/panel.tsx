@@ -126,7 +126,12 @@ function Explanation() {
   ) : null;
 }
 function Header({ setOff, children, count }: { count: number; setOff: (v: boolean) => void; children: ReactNode }) {
-  const { wide, colors, practices, say, open, phone, waiting } = useScreen();
+  const { wide, colors, practices, say, open, phone, waiting, chinese, width = 390 } = useScreen();
+  const trigger = useRef<View>(null);
+  const shortcut = !!count && !!waiting?.hidden;
+  const compact = shortcut && !chinese && width < 360;
+  const size = phone ? 44 : 32;
+  const showFresh = !compact && (wide || phone);
   const [more, set] = useState(false);
   const fresh = practices?.fresh.length;
   const [bottom, setBottom] = useState(0);
@@ -139,12 +144,12 @@ function Header({ setOff, children, count }: { count: number; setOff: (v: boolea
           <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start' }}>
             <Filter setOff={setOff} />
           </View>
-          {!!count && waiting?.hidden && (
+          {shortcut && (
             <Press
               testID="work-waiting-head"
               onPress={() => waiting.go()}
               hover={colors.surface2}
-              style={{ minHeight: phone ? 44 : 32, justifyContent: 'center', paddingHorizontal: 4 }}
+              style={{ minHeight: size, justifyContent: 'center', paddingHorizontal: 4 }}
             >
               <Words bold tone="his">
                 {say('waitingHead', { count })}
@@ -154,39 +159,46 @@ function Header({ setOff, children, count }: { count: number; setOff: (v: boolea
           {practices && (
             <Press
               testID="work-practices"
+              label={say('tabPractices')}
               onPress={() => open({ kind: 'practices' })}
               hover={colors.surface2}
               style={{
                 flexDirection: 'row',
                 gap: 5,
+                ...(compact && { minWidth: size, justifyContent: 'center' }),
                 alignItems: 'center',
                 paddingHorizontal: 6,
-                minHeight: phone ? 44 : 32,
+                minHeight: size,
               }}
             >
               <Icon name="Bookmark" size={16} color={colors.foreground} />
-              <Words as="note" tone="soft">
-                {say('tabPractices')}
-              </Words>
+              {!compact && (
+                <Words as="note" tone="soft">
+                  {say('tabPractices')}
+                </Words>
+              )}
               {!!fresh && (
                 <Words as="small" tone="success">
-                  {wide || phone ? say('newPractices', { count: fresh }) : fresh}
+                  {showFresh ? say('newPractices', { count: fresh }) : fresh}
                 </Words>
               )}
             </Press>
           )}
-          <IconButton
-            act="more"
-            look="small"
-            testID="work-more-menu"
-            style={more ? { backgroundColor: colors.surface2 } : undefined}
-            word={say('moreActs')}
-            short={say('moreActs')}
-            onPress={() => set(!more)}
-          />
+          <View ref={trigger}>
+            <IconButton
+              alone={compact}
+              act="more"
+              look="small"
+              testID="work-more-menu"
+              style={more ? { backgroundColor: colors.surface2 } : undefined}
+              word={say('moreActs')}
+              short={say('moreActs')}
+              onPress={() => set(!more)}
+            />
+          </View>
         </View>
       </View>
-      {more && <HeaderMenu top={bottom} right={side} close={() => set(false)} />}
+      {more && <HeaderMenu trigger={trigger} top={bottom} right={side} close={() => set(false)} />}
     </>
   );
 }
@@ -331,7 +343,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
   const say = sayIn(chinese);
   const colors = theme.colors;
   const [width, setWidth] = useState(0);
-  const over = useRef(false);
+  const [over, setOver] = useState({ current: false });
   const { query, work, old, ask } = useWork(host.id, workspaceId);
   const changes = usePieceChanges(host.id, workspaceId);
   const practices = usePracticeBook(host.id, workspaceId, !!work);
@@ -354,7 +366,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
   const told = {
     old: old ?? (query.isError ? work?.at : undefined),
     historyFailed: query.data?.historyFailed,
-    colors,
+    colors: { surface4: isDark(colors.surface0) ? '#454545' : '#d4d4d8', ...colors },
     say,
     chinese,
     wide,
@@ -379,10 +391,10 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
       testID="work-panel"
       onLayout={event => setWidth(event.nativeEvent.layout.width)}
       onPointerEnter={() => {
-        over.current = true;
+        setOver({ current: true });
       }}
       onPointerLeave={() => {
-        over.current = false;
+        setOver({ current: false });
       }}
       style={{ flex: 1, backgroundColor: colors.surface0 }}
     >

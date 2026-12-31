@@ -102,8 +102,10 @@ def overview(project, cells, parent, rank):
     for key in sorted(cells, key=lambda k: rank.get(k, ())):
         outcome = parent.get(key)
         if cells[key]["type"] == "bet" and cells.get(outcome, {}).get("type") == "outcome":
-            bets.append(dict(id=key, title=cells[key]["text"].strip().splitlines()[0],
-                             outcome=outcome, goal=cells[outcome]["text"].strip().splitlines()[0]))
+            title = cells[key]["text"].strip().splitlines()
+            goal = cells[outcome]["text"].strip().splitlines()
+            if title and goal:
+                bets.append(dict(id=key, title=title[0], outcome=outcome, goal=goal[0]))
     return dict(links={who: card for who, card in links.items() if card}, bets=bets, failed=bool(errors))
 
 

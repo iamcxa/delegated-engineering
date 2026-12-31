@@ -37,6 +37,7 @@ export function waitingItems(
   pieces: Piece[],
   sent = new Set<string>(),
   late?: Map<string, number>,
+  previous?: string[],
 ) {
   const items: Item[] = [];
   const links = new Map<string, string[]>();
@@ -62,6 +63,10 @@ export function waitingItems(
     let at = items.length;
     while (at && compareWait(row, items[at - 1]) < 0) at--;
     items.splice(at, 0, row);
+  }
+  if (previous?.length) {
+    const rank = new Map(previous.map((key, i) => [key, i]));
+    items.sort((a, b) => (rank.get(a.key) ?? previous.length) - (rank.get(b.key) ?? previous.length));
   }
   return { items, targets: targetsOf(items, links, sent), links };
 }

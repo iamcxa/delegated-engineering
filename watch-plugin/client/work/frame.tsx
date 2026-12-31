@@ -203,7 +203,8 @@ type Beside = { before?: Pop; after?: Pop };
 // The way to the one before and after it, and at the right the one thing to do here.
 type Foot = { unit?: Word; beside?: Beside; act?: ReactNode; spread?: boolean };
 function FootBar({ unit, beside, act, spread }: Foot) {
-  const { phone } = useScreen();
+  const { phone, chinese, wide } = useScreen();
+  const separate = spread && !wide && !chinese && unit === 'unitQuestion' && beside;
   return (
     <View style={{ ...line, justifyContent: 'space-between', gap: phone ? 0 : 6 }}>
       <View style={{ ...line, flexGrow: spread ? 0 : 1, gap: phone ? 0 : 4, marginLeft: phone ? -5 : -8 }}>
@@ -214,7 +215,18 @@ function FootBar({ unit, beside, act, spread }: Foot) {
           </>
         )}
       </View>
-      {act && <View style={{ ...line, marginLeft: 'auto', maxWidth: '100%', ...(spread && { flex: 1 }) }}>{act}</View>}
+      {act && (
+        <View
+          style={{
+            ...line,
+            marginLeft: 'auto',
+            maxWidth: '100%',
+            ...(separate ? { width: '100%', justifyContent: 'flex-end' } : spread && { flex: 1 }),
+          }}
+        >
+          {act}
+        </View>
+      )}
     </View>
   );
 }

@@ -139,6 +139,7 @@ async function conversationPanel(chinese: boolean) {
   };
   type Held = { screen: object; openAgent: (id: string) => void };
   const { WorkPanel } = (await compiled('panel.tsx', {
+    './parts.tsx': { isDark: () => false },
     './piece-controls.tsx': { usePieceChanges: () => undefined },
     ...shared,
     react: { useRef: (current: unknown) => ({ current }), useState: (x: unknown) => [x, () => {}] },

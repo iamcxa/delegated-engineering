@@ -162,7 +162,7 @@ async function timelineOf(
 const mine = (id: string) =>
   ({ kind: 'mine', whose: { id, steps: [], units: [], over: [] } }) as unknown as Of['place'];
 
-function panel() {
+function panel(platform = 'ios', effect?: (run: () => unknown) => void) {
   const work = workOf();
   const data = { work, pending: 'work' as string | undefined, historyFailed: undefined as string | null | undefined };
   const hooks = paneHooks();
@@ -170,7 +170,7 @@ function panel() {
   const screen = {
     place: { kind: 'all' },
     say: sayIn(false),
-    colors: { surface2: 'grey' },
+    colors: { surface2: 'grey', surface4: 'edge' },
     phone: false,
     open: () => {},
   };
@@ -182,10 +182,16 @@ function panel() {
     return props.children;
   };
   const shared = {
-    react: hooks.react,
+    react: { ...hooks.react, ...(effect && { useEffect: effect }) },
     'react/jsx-runtime': jsx,
-    'react-native': { View: save, Pressable: save, Platform: { OS: 'ios' }, ScrollView: () => 'scroll' },
-    './parts.tsx': { useScreen: () => ({ ...screen, ...data }), Words: 'Words', Press: save, ScreenProvider: 'Screen' },
+    'react-native': { View: save, Pressable: save, Platform: { OS: platform }, ScrollView: () => 'scroll' },
+    './parts.tsx': {
+      isDark: () => false,
+      useScreen: () => ({ ...screen, ...data }),
+      Words: 'Words',
+      Press: save,
+      ScreenProvider: 'Screen',
+    },
     './acts.tsx': { IconButton: save, icons: {} },
     './model.ts': model,
     './notices.ts': notices,
@@ -253,6 +259,7 @@ test('More overlays the header and keeps skipped lines under the last read, even
     assert.equal(buttons.has('work-away'), false);
     assert.equal(style.get('work-header-menu')?.position, 'absolute');
     assert.equal(style.get('work-header-menu')?.width, 216);
+    assert.equal(style.get('work-header-menu')?.borderColor, 'edge');
     assert.equal(style.get('work-more-menu')?.backgroundColor, 'grey');
     buttons.get('work-menu-outside')!();
     assert.deepEqual(render(), base);
@@ -470,7 +477,7 @@ test('a failed refresh stops live marks immediately and recovery restores them',
     },
     './model.ts': model,
     './open-agent.ts': { useOpenAgent: () => ({}) },
-    './parts.tsx': { ScreenProvider: 'Screen' },
+    './parts.tsx': { isDark: () => false, ScreenProvider: 'Screen' },
     './practice-book.ts': { usePracticeBook: () => undefined },
     './held.tsx': { Held: 'Held' },
     './stopped.ts': { useStopped: () => [], watch: { stand: () => 'as listed' } },
@@ -773,7 +780,8 @@ test('a covering activity displays both first notes and the estimate, without re
 
 test('the latest visible entry follows time across held rows, filters and older pages, independently of the live mark', () => {
   const hooks = paneHooks();
-  const screen = { say: sayIn(false), work: workOf(), popped: true, colors: {} };
+  const screen = { say: sayIn(false), work: workOf(), popped: true, colors: { surface4: 'edge' } };
+  const boxes: Record<string, unknown>[] = [];
   const entry = (kind: Entry['kind'], minute: number, held = false): Entry => ({
     kind,
     at: at(minute),
@@ -794,7 +802,13 @@ test('the latest visible entry follows time across held rows, filters and older 
   const shared = {
     react: hooks.react,
     'react/jsx-runtime': jsx,
-    'react-native': { View: 'View', Pressable: 'Pressable' },
+    'react-native': {
+      View: ({ testID, style, children }: { testID?: string; style: Record<string, unknown>; children: unknown }) => {
+        if (testID === 'work-latest') boxes.push(style);
+        return children;
+      },
+      Pressable: 'Pressable',
+    },
     './model.ts': model,
     './parts.tsx': { useScreen: () => screen, Words: 'Words', ScreenProvider: 'Provider', Press: nothing },
   };
@@ -818,6 +832,7 @@ test('the latest visible entry follows time across held rows, filters and older 
       .join('|')
       .match(/(\d)\|Latest/)?.[1];
   assert.equal(latest(), '6');
+  assert.equal(boxes[0].borderColor, 'edge');
   assert.ok(draw().join('|').includes('running|4'));
   count = 20;
   assert.equal(latest(), '6');
@@ -825,4 +840,50 @@ test('the latest visible entry follows time across held rows, filters and older 
   assert.equal(latest(), '5');
   kind = 'talk';
   assert.ok(!draw().join('').includes('Latest'));
+});
+
+test('the menu listens only on web and consumes Escape before it can close the pane', t => {
+  const handlers = new Map<string, (event: object) => void>();
+  const was = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  t.after(() => {
+    if (was) Object.defineProperty(globalThis, 'window', was);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      addEventListener: (key: string, fn: (event: object) => void) => handlers.set(key, fn),
+      removeEventListener: (key: string) => handlers.delete(key),
+    },
+  });
+  let cleanup: unknown;
+  const open = (os: string) => {
+    const { render, buttons } = panel(os, fn => {
+      cleanup = fn();
+    });
+    const base = render();
+    buttons.get('work-more-menu')!();
+    assert.notDeepEqual(render(), base);
+    return { render, base };
+  };
+  for (const os of ['ios', 'android']) {
+    open(os);
+    assert.equal(handlers.size, 0);
+  }
+  const { render, base } = open('web');
+  const events: string[] = [];
+  const press = (key: string) =>
+    handlers.get('keydown')!({
+      key,
+      preventDefault: () => events.push('prevented'),
+      stopImmediatePropagation: () => events.push('stopped'),
+    });
+  press('Tab');
+  assert.deepEqual(events, []);
+  press('Escape');
+  assert.deepEqual(events, ['prevented', 'stopped']);
+  assert.deepEqual(render(), base);
+  assert.ok(typeof cleanup === 'function');
+  cleanup();
+  assert.equal(handlers.size, 0);
 });

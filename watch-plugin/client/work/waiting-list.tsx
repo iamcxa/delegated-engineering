@@ -31,6 +31,7 @@ import type { Say, Word } from './words.ts';
 // last read, and it cannot be read now.
 type Later = { question: Question; rest: Rest };
 type Held = Round & {
+  busy: boolean;
   late: Map<string, number>;
   resting: Later[];
   putting: Later[];
@@ -131,10 +132,10 @@ export function RoundProvider({
   const { open } = usePieces({ kind: 'all', missing: false }, unread);
   const now = roundOf(work, rows, sent, shown, open, wrote);
   const counted = useClosing(reach, resting);
-  const busy = still || counted.size > 0 || putting.length > 0;
+  const busy = still || over.current || counted.size > 0 || putting.length > 0;
   const round = placed(now, busy ? kept.current : undefined, counted, row => asItIs(work, row));
-  kept.current = busy ? round : undefined;
-  const held = { ...round, late: now.late, resting, putting, counted, over, unread };
+  kept.current = round;
+  const held = { ...round, busy, late: now.late, resting, putting, counted, over, unread };
   return <RoundContext.Provider value={held}>{children}</RoundContext.Provider>;
 }
 
@@ -487,7 +488,8 @@ function useBright(links: Map<string, string[]>, sent: Set<string>, counted: Set
 }
 
 export function useQueue() {
-  const { waits, counted, late } = useRound();
+  const { waits, counted, late, busy } = useRound();
+  const previous = useRef<string[]>([]);
   const {
     open,
     blocks: { agents },
@@ -501,7 +503,8 @@ export function useQueue() {
       })
       .map(q => q.key),
   );
-  const { items, targets, links } = waitingItems(waits, agents, open, sent, late);
+  const { items, targets, links } = waitingItems(waits, agents, open, sent, late, busy ? previous.current : undefined);
+  previous.current = items.map(item => item.key);
   const bright = useBright(links, sent, counted);
   const lead = items.find(item => 'stop' in item || standingOf(item.question, reach(item.question)) === 'open');
   return { items, lead, targets, sent, bright, count: useWaitingCount(waits) + agents.length, agents };

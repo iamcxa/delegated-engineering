@@ -107,11 +107,13 @@ export function Numeral({
   tone = 'muted',
   waiting,
   center,
+  broad,
 }: {
   id: string;
   tone?: Tone;
   waiting?: boolean;
   center?: boolean;
+  broad?: boolean;
 }) {
   const number = /^[A-Z]\d{1,4}$/.test(id);
   return (
@@ -119,9 +121,10 @@ export function Numeral({
       as="note"
       bold
       tone={tone}
-      lines={number ? 'clip' : undefined}
+      lines={number || broad ? 'clip' : undefined}
       style={{
         ...column,
+        ...(broad && { width: 84 }),
         ...(center && { alignSelf: 'center' }),
         ...(waiting && { fontSize: 14 }),
         lineHeight: 21,
@@ -198,7 +201,7 @@ function rowStyles(
   return [
     rowStyle,
     timeline && timelineStyle(wide, action),
-    latestInset !== undefined && { paddingRight: action ? latestInset + 8 : 8 },
+    latestInset !== undefined && { minHeight: 53, paddingRight: action ? latestInset + 8 : 8 },
     full && waitingStyle(wide),
     card && { paddingRight: wide ? 12 : 8, paddingBottom: 10, borderRadius: 8 },
     lit,
