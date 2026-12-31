@@ -370,6 +370,53 @@ class PaseoDatabase(unittest.TestCase):
                 self.assertNotEqual(result.stderr, missing.stderr)
                 self.assertFalse(self.score_file.exists())
 
+    def wal_database(self):
+        database = sqlite3.connect(self.database)
+        self.addCleanup(database.close)
+        database.execute('PRAGMA journal_mode=WAL')
+        database.execute('PRAGMA wal_autocheckpoint=0')
+        record = {'provider': 'claude', 'persistence': {'sessionId': 'session'}}
+        with database:
+            database.execute('CREATE TABLE agents (id TEXT PRIMARY KEY, record_json TEXT NOT NULL)')
+            database.execute('INSERT INTO agents VALUES (?, ?)', ('sample-agent-record', json.dumps(record)))
+        return database
+
+    def closed_wal_database(self):
+        database = self.wal_database()
+        database.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
+        database.close()
+        for suffix in ('-wal', '-shm'):
+            self.database.with_name(self.database.name + suffix).unlink(missing_ok=True)
+
+    def test_closed_wal_database_with_nothing_beside_it_is_scored(self):
+        self.closed_wal_database()
+        link = self.home / 'link.db'
+        link.symlink_to(self.database)
+        before = self.database.read_bytes()
+        for root in (None, link):
+            with self.subTest(root=root):
+                result = self.score('sample', root)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.database.read_bytes(), before)
+
+    def test_rows_still_only_in_the_wal_are_seen_through_a_link(self):
+        self.wal_database()
+        link = self.home / 'link.db'
+        link.symlink_to(self.database)
+        for root in (None, link):
+            with self.subTest(root=root):
+                result = self.score('sample', root)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_scoring_leaves_nothing_beside_a_closed_wal_database(self):
+        self.closed_wal_database()
+        folder = self.database.parent
+        names = sorted(os.listdir(folder))
+        before = self.database.read_bytes()
+        self.score('sample')
+        self.assertEqual(sorted(os.listdir(folder)), names)
+        self.assertEqual(self.database.read_bytes(), before)
+
 
 if __name__ == '__main__':
     unittest.main()

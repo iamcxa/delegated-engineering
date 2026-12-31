@@ -211,7 +211,11 @@ def blocked_wall(sessions: Sequence[tuple[dt.datetime, dt.datetime, list[Interva
 
 
 def database_agent(root: Path, agent: str) -> tuple[str, str]:
-    uri = root.absolute().as_uri() + '?mode=ro'
+    root = root.resolve()
+    uri = root.as_uri() + '?mode=ro'
+    # A closed WAL database can be read without creating SQLite sidecars.
+    if not root.with_name(root.name + '-wal').exists():
+        uri += '&immutable=1'
     try:
         with closing(sqlite3.connect(uri, uri=True, timeout=0)) as db:
             matches: list[tuple[str, str]] = db.execute(
