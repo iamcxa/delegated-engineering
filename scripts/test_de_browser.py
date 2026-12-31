@@ -28,10 +28,10 @@ import subprocess
 import sys
 import time
 
-def spawn(*args):
+def spawn(*args, env=None):
     return subprocess.Popen([sys.executable, __file__, *args], start_new_session=True,
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
+                            stderr=subprocess.DEVNULL, env=env)
 
 if sys.argv[1:] == ["--version"]:
     print("agent-browser " + os.getenv("TEST_BROWSER_VERSION", "0.45.1"))
@@ -40,7 +40,14 @@ if "install" in sys.argv[1:] and not {"plugin", "plugins"}.intersection(sys.argv
     print(json.dumps({"installed": True}))
     sys.exit(0)
 if sys.argv[1] == "browser":
+    if len(sys.argv) > 2:
+        Path(sys.argv[2]).write_text(str(os.getpid()))
     time.sleep(60)
+    sys.exit(0)
+if sys.argv[1:] == ["dashboard", "start"]:
+    helper = spawn("browser", os.environ["TEST_UNMARKED_PID_FILE"], env={})
+    while not Path(os.environ["TEST_UNMARKED_PID_FILE"]).exists():
+        time.sleep(.02)
     sys.exit(0)
 def option(flag):
     return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else None
@@ -57,8 +64,14 @@ pid_file, socket = root / f"{session}.pid", root / f"{session}.sock"
 activity = root / "activity"
 if sys.argv[1] == "daemon":
     override = os.environ.get("TEST_BROWSER_EXECUTABLE")
-    browser = subprocess.Popen([override], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               start_new_session=True) if override else spawn("browser")
+    report = os.environ.get("TEST_UNMARKED_PID_FILE")
+    if override:
+        browser = subprocess.Popen([override], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   start_new_session=True)
+    elif report:
+        browser = spawn("browser", report, env={})
+    else:
+        browser = spawn("browser")
     pid_file.write_text(str(os.getpid()))
     socket.touch()
     limit = int(os.environ.get("AGENT_BROWSER_IDLE_TIMEOUT_MS", "3600000")) / 1000
@@ -101,8 +114,12 @@ import sys
 import time
 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
                          start_new_session=True, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL)
+                         stderr=subprocess.DEVNULL, env={} if len(sys.argv) > 3 else None)
 Path(sys.argv[1]).write_text(str(child.pid))
+if len(sys.argv) > 3:
+    Path(sys.argv[1] + ".script").write_text(str(os.getpid()))
+    while not Path(sys.argv[1] + ".release").exists():
+        time.sleep(.02)
 if sys.argv[2] == "block":
     time.sleep(60)
 elif sys.argv[2] == "long":
@@ -459,6 +476,95 @@ class BrowserTests(unittest.TestCase):
                     self.assertIsNone(self.process.start(int(file.read_text())))
                 finally:
                     self.stop_child(runner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_wrapped_command_cleans_unmarked_orphans_on_every_exit(self):
+        outsider = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                    start_new_session=True, env={})
+        self.addCleanup(self.stop_child, outsider)
+        for name, mode, sig, code in (
+                ("normal", "normal", None, 0), ("failure", "failure", None, 17),
+                ("script", "normal", signal.SIGKILL, 137),
+                ("term", "normal", signal.SIGTERM, 143),
+                ("int", "normal", signal.SIGINT, 130)):
+            with self.subTest(ending=name):
+                report = self.root / name
+                runner = self.start("run", "--", sys.executable, "-c", WRAPPED,
+                                    str(report), mode, "empty-env")
+                try:
+                    browser = self.reported_browser(report)
+                    script = self.reported_browser(report.with_suffix(".script"))
+                    if sig is None:
+                        report.with_suffix(".release").touch()
+                    elif sig == signal.SIGKILL:
+                        self.signal_identity(script, sig)
+                    else:
+                        self.signal_identity((runner.pid, self.process.start(runner.pid)), sig)
+                    out, err = runner.communicate(timeout=12)
+                    self.assertEqual(runner.returncode, code, (out, err))
+                    self.assertFalse(de_browser.status(self.process, browser))
+                    self.assertIsNone(outsider.poll())
+                finally:
+                    self.stop_child(runner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_killed_daemon_cleans_unmarked_browser_during_or_after_open(self):
+        for operation in ("open", "busy"):
+            with self.subTest(operation=operation):
+                report = self.root / operation
+                previous = set(self.paths())
+                self.env.update(TEST_UNMARKED_PID_FILE=str(report), CODEX_THREAD_ID=operation)
+                owner = self.start("--idle", "1", operation)
+                try:
+                    browser = self.reported_browser(report)
+                    folder = self.wait_until(lambda: next(
+                        (path.parent for path in self.paths() if path not in previous
+                         and (path.parent / "s/default.sock").exists()), None))
+                    daemon_pid = int((folder / "s/default.pid").read_text())
+                    daemon = (daemon_pid, self.process.start(daemon_pid))
+                    if operation == "open":
+                        _, err = owner.communicate(timeout=8)
+                        self.assertEqual(owner.returncode, 0, err)
+                    self.signal_identity(daemon, signal.SIGKILL)
+                    (folder / "s/release").touch()
+                    owner.communicate(timeout=8)
+                    self.wait_until(lambda: read_record(folder).closed)
+                    self.assertFalse(de_browser.status(self.process, browser))
+                    self.env.pop("TEST_UNMARKED_PID_FILE")
+                    self.open_session(caller=operation, minutes="1")
+                finally:
+                    self.stop_child(owner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_direct_dashboard_keeps_its_helper_without_a_session_daemon(self):
+        report = self.root / "dashboard"
+        result = self.run_de("dashboard", "start", TEST_UNMARKED_PID_FILE=str(report))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        browser = self.reported_browser(report)
+        self.assertTrue(de_browser.status(self.process, browser))
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_wrapped_managed_session_cleans_unmarked_browser_and_closes_record(self):
+        report = self.root / "managed-browser"
+        release = self.root / "release"
+        script = (
+            "from pathlib import Path\n"
+            "import subprocess, sys, time\n"
+            "subprocess.run([sys.executable, sys.argv[1], 'browser', '--idle', '1', 'open'], check=True)\n"
+            "while not Path(sys.argv[2]).exists(): time.sleep(.02)\n"
+        )
+        self.env["TEST_UNMARKED_PID_FILE"] = str(report)
+        runner = self.start("run", "--", sys.executable, "-c", script, str(BIN / "de"), str(release))
+        try:
+            browser = self.reported_browser(report)
+            release.touch()
+            _, err = runner.communicate(timeout=12)
+            self.assertEqual(runner.returncode, 0, err)
+            self.assertFalse(de_browser.status(self.process, browser))
+            folder, = (path.parent for path in self.paths())
+            self.wait_until(lambda: read_record(folder).closed)
+        finally:
+            self.stop_child(runner)
 
     def test_managed_browser_in_a_killed_run_still_has_its_idle_limit(self):
         opened = self.root / "opened"
