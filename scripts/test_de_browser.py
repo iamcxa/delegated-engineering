@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -190,6 +191,31 @@ report = Path(sys.argv[1])
 report.touch()
 while not report.with_suffix(".release").exists():
     time.sleep(.02)
+"""
+
+SIGNAL_DRIVER = r"""
+import fcntl
+import os
+from pathlib import Path
+import signal
+import sys
+import de_browser
+
+mode, ready, *args = sys.argv[1:]
+if mode == "lock":
+    flock = fcntl.flock
+    def announce_lock(fd, operation):
+        Path(ready).write_text(str(os.getpid()))
+        return flock(fd, operation)
+    fcntl.flock = announce_lock
+elif mode == "double":
+    set_handler = signal.signal
+    def repeat_during_cleanup(sig, handler):
+        if sig == signal.SIGHUP and handler == signal.SIG_IGN:
+            os.kill(os.getpid(), signal.SIGTERM)
+        return set_handler(sig, handler)
+    signal.signal = repeat_during_cleanup
+sys.exit(de_browser.command(Path.cwd(), args))
 """
 
 
@@ -723,6 +749,124 @@ class BrowserTests(unittest.TestCase):
             self.assertFalse(de_browser.status(self.process, browser))
             folder, = (path.parent for path in self.paths())
             self.wait_until(lambda: read_record(folder).closed)
+        finally:
+            self.stop_child(runner)
+
+    def start_signal_case(self, *args, driver=None, prefix=()):
+        command = [sys.executable, str(BIN / "de"), "browser", *args]
+        env = self.env
+        if driver is not None:
+            command = [sys.executable, "-B", "-c", SIGNAL_DRIVER, *driver, *args]
+            env = {**self.env, "PYTHONPATH": str(BIN)}
+        return subprocess.Popen([*prefix, *command], env=env, text=True, start_new_session=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def send_test_signals(self, runner, worker, target, sig, count):
+        self.assertEqual(os.getpgid(worker), runner.pid)
+        pid = {"caller": runner.pid, "worker": worker, "group": -runner.pid}[target]
+        os.kill(pid, sig)
+        if count == 2:
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+
+    def assert_signal_status(self, runner, sig, *, timeout=8):
+        _, err = runner.communicate(timeout=timeout)
+        self.assertEqual(runner.returncode, 128 + sig, err)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux worker signals")
+    def test_terminating_the_process_group_of_a_run_exits_with_the_signal_status(self):
+        report = self.root / "group"
+        runner = self.start_signal_case("run", "--", sys.executable, "-c", WRAPPED,
+                                        str(report), "block", "empty-env", driver=("double", ""))
+        try:
+            child = self.reported_browser(report)
+            script = self.reported_browser(report.with_suffix(".script"))
+            self.assertEqual(os.getpgid(script[0]), runner.pid)
+            os.killpg(runner.pid, signal.SIGTERM)
+            self.assert_signal_status(runner, signal.SIGTERM)
+            self.assertFalse(de_browser.status(self.process, child))
+        finally:
+            self.stop_child(runner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux worker signals")
+    def test_a_call_waiting_for_the_session_can_be_terminated(self):
+        owner = self.start("--idle", "1", "busy")
+        try:
+            release = self.wait_until(lambda: next(
+                (path.parent / "s/release" for path in self.paths()
+                 if (path.parent / "s/default.sock").exists()), None))
+            for sig, target, count in self.signal_cases():
+                waiting = self.root / "waiting"
+                waiting.unlink(missing_ok=True)
+                caller = self.start_signal_case("--idle", "1", "open", driver=("lock", str(waiting)))
+                try:
+                    worker, _ = self.reported_browser(waiting)
+                    self.send_test_signals(caller, worker, target, sig, count)
+                    self.assert_signal_status(caller, sig, timeout=2)
+                    self.assertIsNone(owner.poll())
+                except subprocess.TimeoutExpired:
+                    release.touch()
+                    raise
+                finally:
+                    self.stop_child(caller)
+        finally:
+            if self.paths():
+                (self.paths()[0].parent / "s/release").touch()
+            self.stop_child(owner)
+
+    def signal_cases(self):
+        for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            for target in ("caller", "worker", "group"):
+                for count in (1, 2):
+                    yield sig, target, count
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux worker signals")
+    def test_signals_stop_wrapped_and_direct_clients(self):
+        for mode in ("run", "direct"):
+            for index, (sig, target, count) in enumerate(self.signal_cases()):
+                with self.subTest(mode=mode, sig=sig, target=target, count=count):
+                    self.check_client_signal(mode, index, sig, target, count)
+
+    def check_client_signal(self, mode, index, sig, target, count):
+        if mode == "run":
+            report = self.root / f"wrapped-{index}"
+            runner = self.start_signal_case("run", "--", sys.executable, "-c", WRAPPED,
+                                            str(report), "block", "empty-env")
+        else:
+            runner = self.start_signal_case("--idle", "1", "busy")
+        try:
+            if mode == "run":
+                pid, _ = self.reported_browser(report.with_suffix(".script"))
+                child = self.reported_browser(report)
+            else:
+                pid, started = self.wait_until(lambda: self.paths() and self.records()[0]["client"])
+                child = (pid, started)
+            self.assertEqual(os.getpgid(pid), runner.pid)
+            worker = self.process.info(pid)[1]
+            self.send_test_signals(runner, worker, target, sig, count)
+            self.assert_signal_status(runner, sig)
+            self.assertFalse(de_browser.status(self.process, child))
+        finally:
+            self.stop_child(runner)
+
+    @unittest.skipUnless(sys.platform == "linux", "GNU timeout signal delivery")
+    def test_gnu_timeout_signals_the_caller_and_process_group(self):
+        timeout = shutil.which("timeout")
+        if timeout is None:
+            self.skipTest("GNU timeout is unavailable")
+        report = self.root / "timeout"
+        runner = self.start_signal_case("run", "--", sys.executable, "-c", WRAPPED,
+                                        str(report), "block", "empty-env",
+                                        prefix=(timeout, "--preserve-status", "0"))
+        try:
+            child = self.reported_browser(report)
+            script = self.reported_browser(report.with_suffix(".script"))
+            self.assertEqual(os.getpgid(script[0]), runner.pid)
+            runner.terminate()
+            self.assert_signal_status(runner, signal.SIGTERM)
+            self.assertFalse(de_browser.status(self.process, child))
         finally:
             self.stop_child(runner)
 
