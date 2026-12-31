@@ -859,7 +859,7 @@ class Aside(Stand):
                 def interleave(source, target):
                     if target == aside:
                         folder.rename(self.outside / f"ours{index}")
-                        folder.write_text("first save")
+                        folder.write_text("first-save")
                     elif target == folder:
                         theirs.append(self.take(target, kind))
 
@@ -868,7 +868,7 @@ class Aside(Stand):
                 self.assertEqual(codes[-1:], ["another-folder"])
                 self.assertIn(str(aside), details[-1])
                 self.assertEqual([os.lstat(folder).st_ino], theirs)
-                self.assertEqual(aside.read_text(), "first save")
+                self.assertEqual(aside.read_text(), "first-save")
                 self.assertTrue(self.record(folder).exists())
                 self.assertEqual(self.logged(), [])
                 self.record(folder).unlink()
