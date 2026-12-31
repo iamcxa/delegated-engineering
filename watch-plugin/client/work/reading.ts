@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
-import { workRead, type Work } from '../../shared/work.ts';
+import { joined, workRead, type Work } from '../../shared/work.ts';
 import { watch } from './stopped.ts';
 
 const every = 20_000;
@@ -11,7 +11,7 @@ export const holdsWork = ({ boards, register }: Work) =>
   boards.purposes.length + boards.tickets.length + boards.questions.length > 0;
 
 // The questions that stand open in the pane or over the conversation, by whoever shows them: one read serves both.
-const wanted = new Map<object, { workspaceId: string; open: string[] }>();
+const wanted = new Map<object, { hostId: string; workspaceId: string; open: string[] }>();
 // The records of the project of a workspace. `rests`: over a conversation, where a project without any is asked about
 // only now and then.
 export function useWork(hostId: string, workspaceId: string, rests = false) {
@@ -21,24 +21,33 @@ export function useWork(hostId: string, workspaceId: string, rests = false) {
   const query = useQuery({
     networkMode: 'always',
     queryKey: ['work', hostId, workspaceId],
-    queryFn: async () => {
-      const open = [...wanted.values()].flatMap(row => (row.workspaceId === workspaceId ? row.open : []));
-      const found = await read({ workspaceId, open, agents: watch.stand() });
-      // A failure and no answer: so the last good one stays.
-      if (found.why !== null) throw new Error(found.why);
-      return found;
+    queryFn: async ({ client, queryKey, signal }) => {
+      const open = [...wanted.values()].flatMap(row =>
+        row.hostId === hostId && row.workspaceId === workspaceId ? row.open : [],
+      );
+      const input = { workspaceId, open, agents: watch.stand() };
+      const previous = client.getQueryData<Awaited<ReturnType<typeof read>>>(queryKey);
+      const first = await read(previous?.work && !previous.pending ? input : { ...input, phase: 'open' });
+      if (first.why !== null) throw new Error(first.why);
+      const { pending, work } = first;
+      if (!pending || !work || signal.aborted) return first;
+      client.setQueryData(queryKey, first);
+      const next = await read({ ...input, phase: pending });
+      if (next.why !== null) throw new Error(next.why);
+      if (!next.work || pending === 'refresh') return next;
+      return { ...next, work: pending === 'boards' ? joined(next.work, work) : joined(work, next.work) };
     },
     retry: false,
     staleTime: rests ? every / 2 : 0,
     refetchInterval: ({ state: { data } }) =>
       rests && data && !(data.work && holdsWork(data.work)) ? 6 * every : every,
   });
-  const work = query.data?.work ?? undefined;
+  const work = query.data?.pending === 'boards' ? undefined : (query.data?.work ?? undefined);
   return {
     query,
     work,
     old: useOld(query.isError ? work : undefined, query.dataUpdatedAt),
-    ask: (open: string[]) => void wanted.set(mine, { workspaceId, open }),
+    ask: (open: string[]) => void wanted.set(mine, { hostId, workspaceId, open }),
   };
 }
 

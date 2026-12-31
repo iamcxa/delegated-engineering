@@ -207,7 +207,7 @@ function Pages({
   retry: () => void;
 }) {
   const screen = useScreen();
-  const { place, say, wide, incomplete } = screen;
+  const { place, say, wide, incomplete, pending } = screen;
   const queue = useQueue();
   const waiting = { ...useWaitScroll(), targets: queue.targets, bright: queue.bright };
   const all = useCounts();
@@ -220,6 +220,11 @@ function Pages({
       <View style={{ flex: 1 }}>
         <Refusal />
         <Notice retry={retry} talks={talks} />
+        {pending && !screen.old && (
+          <Words as="small" tone="muted" style={{ paddingHorizontal: 20, paddingTop: 4 }}>
+            {pending === 'work' ? say('readingHistory') : say('refreshing', { time: clock(screen.work.at) })}
+          </Words>
+        )}
         <Header setOff={setOff} count={queue.count}>
           {children}
         </Header>
@@ -261,7 +266,7 @@ function Pages({
               <>
                 <ProgressPart />
                 <TimelinePart place={place} />
-                {place.kind === 'all' && <MapLine />}
+                {place.kind === 'all' && pending !== 'work' && <MapLine />}
               </>
             )}
           </ScrollView>
@@ -291,6 +296,24 @@ function usePlace(
   return { agent, place, line, off, filter, count: turn.current.count };
 }
 
+function BeforeBoards({ query }: Pick<ReturnType<typeof useWork>, 'query'>) {
+  const { say } = useScreen();
+  const history = query.data?.pending === 'boards' ? query.data.work : undefined;
+  const status = query.isError ? 'failed' : history ? 'readingBoards' : query.data ? 'noProject' : 'loading';
+  return (
+    <View style={{ padding: 24, alignItems: 'flex-start' }}>
+      <Words tone="soft">{say(status)}</Words>
+      {history &&
+        [...history.outcomes, ...history.loose].slice(0, 3).map(row => (
+          <Words key={'id' in row ? row.id : row.key} lines={1} tone="muted">
+            {row.name || row.title}
+          </Words>
+        ))}
+      {query.isError && <Retry retry={() => void query.refetch()} />}
+    </View>
+  );
+}
+
 export function WorkPanel({ theme, layout, workspaceId, host, navigation }: PluginWorkspacePanelProps) {
   const { locale } = useTranslation(words);
   const chinese = isChinese(locale);
@@ -314,7 +337,8 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
     shown.agent.reveal?.();
   };
   ask(stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : [])));
-  const status = query.isError ? 'failed' : query.data ? 'noProject' : 'loading';
+  const cached = query.isFetching && !query.isFetchedAfterMount;
+  const pending = query.data?.pending ?? (cached ? 'refresh' : undefined);
   const wide = width > 440;
   const told = {
     old: old ?? (query.isError ? work?.at : undefined),
@@ -336,7 +360,8 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
     practices,
     stepAside,
   };
-  const screen: Screen | undefined = work && place ? { ...told, work, place } : undefined;
+  const screen: Screen | undefined =
+    work && place ? { ...told, work, place, pending: pending === 'boards' ? undefined : pending } : undefined;
   return (
     <View
       testID="work-panel"
@@ -371,10 +396,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
         </Held>
       ) : (
         <ScreenProvider value={{ ...told, work: nothing, place: { kind: 'all', missing: false } }}>
-          <View style={{ padding: 24, alignItems: 'flex-start' }}>
-            <Words tone="soft">{say(status)}</Words>
-            {query.isError && <Retry retry={() => void query.refetch()} />}
-          </View>
+          <BeforeBoards query={query} />
         </ScreenProvider>
       )}
     </View>

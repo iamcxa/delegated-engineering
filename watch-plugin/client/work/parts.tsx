@@ -76,6 +76,7 @@ export type Screen = {
   };
   timeline?: boolean;
   incomplete?: boolean;
+  pending?: 'work' | 'refresh';
   // Paseo's narrow layout: nothing hovers there, and a pop-up is a sheet.
   phone: boolean;
   // The conversation already visible beside the Explorer, independent of the work filter.

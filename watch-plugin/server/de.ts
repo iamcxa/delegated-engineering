@@ -1,11 +1,17 @@
-import { execFile } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 type Ran = { exit: number; stdout: string; stderr: string };
 
-export function run(file: string, args: string[], cwd?: string, env?: NodeJS.ProcessEnv, input?: string) {
+export function run(
+  file: string,
+  args: string[],
+  cwd?: string,
+  env?: NodeJS.ProcessEnv,
+  input?: string | ((child: ChildProcess) => void),
+) {
   return new Promise<Ran>((resolve, reject) => {
     const child = execFile(
       file,
@@ -20,7 +26,8 @@ export function run(file: string, args: string[], cwd?: string, env?: NodeJS.Pro
     child.stdin?.on('error', (error: NodeJS.ErrnoException) => {
       if (error.code !== 'EPIPE') reject(error);
     });
-    child.stdin?.end(input);
+    if (typeof input === 'function') input(child);
+    else child.stdin?.end(input);
   });
 }
 
