@@ -36,6 +36,7 @@ import {
   question,
   stepOf,
   workOf,
+  workspace,
   writeBoard,
 } from './work-harness.ts';
 
@@ -172,7 +173,7 @@ test('two polls and a fresh read wait for the running boards command', async t =
 test('a fresh read after a move waits for the earlier command and starts its own', async t => {
   const { work, root, release, counts } = slowBoards(t);
   const first = work.boards(root);
-  await work.move(root, { act: 'first', owner: agent, id: 'P1' });
+  await work.move(root, { act: 'first', owner: agent, id: 'P1', workspaceId: workspace });
   const next = work.fresh(root);
   assert.equal(work.fresh(root), next);
   await new Promise(resolve => setTimeout(resolve, 80));
@@ -195,7 +196,7 @@ test('a poll in the fresh read delay cannot start a competing command', async t 
 test('moving a piece invalidates the boards without losing a running command', async t => {
   const { work, root, release, counts } = slowBoards(t);
   const first = work.boards(root);
-  await work.move(root, { act: 'first', owner: agent, id: 'P1' });
+  await work.move(root, { act: 'first', owner: agent, id: 'P1', workspaceId: workspace });
   const second = work.boards(root);
   release();
   await Promise.all([first, second]);
