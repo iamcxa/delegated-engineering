@@ -17,11 +17,33 @@ const row = z.object({
   ]),
 });
 
+export const workspaceStates = ['waiting', 'stuck', 'running', 'parked'] as const;
+const workspace = row.pick({ serverId: true, workspaceId: true, workspace: true, machine: true, remote: true }).extend({
+  projectId: z.string().nullable(),
+  project: z.string().nullable(),
+  repository: z.string().nullable(),
+  repositoryUnread: z.boolean(),
+  state: z.enum(workspaceStates),
+  stateIncomplete: z.boolean(),
+});
+
 export const inventory = defineRpc({
   name: 'fleet.inventory',
   permissions: 'workspace.read',
   input: z.object({}),
-  output: z.object({ rows: z.array(row), unread: z.array(z.string()) }),
+  output: z.object({ rows: z.array(row), workspaces: z.array(workspace), unread: z.array(z.string()) }),
 });
 
 export type Row = z.infer<typeof row>;
+export type Workspace = z.infer<typeof workspace>;
+
+const project = z.object({
+  serverId: z.string(), projectId: z.string(), name: z.string(), git: z.boolean(),
+});
+export const projects = defineRpc({
+  name: 'fleet.projects',
+  permissions: 'workspace.read',
+  input: z.object({}),
+  output: z.object({ projects: z.array(project), unread: z.array(z.string()) }),
+});
+export type Project = z.infer<typeof project>;

@@ -3,7 +3,9 @@ import { useQuery } from '@tanstack/react-query';
 import { AccessibilityInfo, Animated, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useRpc, type PluginClientContext, type PluginScreenProps, type PluginSidebarItemProps } from '@getpaseo/plugin/client';
 import { SidebarRow } from '@getpaseo/plugin/client/ui';
-import { inventory, type Row } from './shared/inventory.ts';
+import { inventory, projects, type Row } from './shared/inventory.ts';
+import { githubReadTime, groupProducts, Products, useProductReads } from './client/products.tsx';
+import type { Presentation } from './client/presentation.tsx';
 
 function Entry({ openScreen }: PluginSidebarItemProps) {
   return <SidebarRow icon="ListChecks" label="Fleet" onPress={() => openScreen({ screenId: 'fleet' })} />;
@@ -59,6 +61,7 @@ function elapsed(since: string | null) {
 export default function contribute(client: PluginClientContext) {
   function Screen({ theme, host, navigation, layout }: PluginScreenProps) {
     const readInventory = useRpc(inventory);
+    const readProjects = useRpc(projects);
     const { width } = useWindowDimensions();
     const compact = layout.compact || width < 600;
     const { data, isFetching, isError, refetch } = useQuery({
@@ -67,6 +70,15 @@ export default function contribute(client: PluginClientContext) {
       refetchInterval: 30_000,
       retry: false,
     });
+    const projectQuery = useQuery({
+      queryKey: ['fleet', 'projects', host.id],
+      queryFn: () => readProjects({}),
+      refetchInterval: 120_000,
+      retry: false,
+    });
+    const productsList = groupProducts(isError ? [] : data?.workspaces ?? [],
+      projectQuery.isError ? [] : projectQuery.data?.projects ?? []);
+    const productReads = useProductReads(host.id, productsList);
     const [failed, setFailed] = useState<string | null>(null);
     const colors = theme.colors;
     const light = theme.appearance === 'light';
@@ -87,6 +99,12 @@ export default function contribute(client: PluginClientContext) {
     };
     const small = { color: mutedOn(cardGround), fontSize: 12, lineHeight: 18 } as const;
     const heading = { color: colors.foreground, fontSize: 18, lineHeight: 28, fontWeight: '600' } as const;
+    const ui: Presentation = {
+      text: body, small: { ...small, color: mutedOn(groupGround) }, heading, border: colors.border,
+      group: { gap: 8, minWidth: 0, padding: 12, borderWidth: 1, borderColor: colors.border,
+        borderRadius: 12, backgroundColor: groupGround },
+      status: { waiting: waitInk, stuck: colors.statusDanger, running: light ? '#47474e' : '#d0d0ce', parked: mutedOn(groupGround) },
+    };
     const unread = isError ? ['Fleet 資料'] : (data?.unread ?? []);
     const rows = isError ? [] : (data?.rows ?? []);
     const waiting = rows.filter(row => row.target.kind !== 'stuck');
@@ -193,8 +211,15 @@ export default function contribute(client: PluginClientContext) {
         {group('等你', waiting, true)}
         {group('卡住', stuck, false)}
       </View>
+      <Products items={productsList} reads={productReads} ui={ui} wide={!compact && width >= 1200}
+        pending={!data && !isError || projectQuery.isPending}
+        unread={unread.length > 0 || projectQuery.isError || Boolean(projectQuery.data?.unread.length)}
+        onOpen={navigation && (ws => navigation.openWorkspace({ workspaceId: ws.workspaceId, serverId: ws.serverId }))} />
       <Text style={[small, { color: mutedOn(canvas) }]}>
         其他機器的「等你」只包含權限請求。{unread.length ? ' 未讀取：' + unread.join('、') : ''}
+        {projectQuery.isError ? ' 專案清單未讀取。' : projectQuery.data?.unread.length
+          ? ' 專案清單未讀取：' + projectQuery.data.unread.join('、') : ''}
+        {githubReadTime(productReads) ? ' · ' + githubReadTime(productReads) : ''}
       </Text>
     </ScrollView>;
   }
