@@ -45,8 +45,8 @@ if sys.argv[1] == "browser":
     time.sleep(60)
     sys.exit(0)
 if sys.argv[1:] == ["dashboard", "start"]:
-    helper = spawn("browser", os.environ["TEST_UNMARKED_PID_FILE"], env={})
-    while not Path(os.environ["TEST_UNMARKED_PID_FILE"]).exists():
+    spawn("browser", os.environ["TEST_HELPER_PID_FILE"])
+    while not Path(os.environ["TEST_HELPER_PID_FILE"]).exists():
         time.sleep(.02)
     sys.exit(0)
 def option(flag):
@@ -400,19 +400,26 @@ class BrowserTests(unittest.TestCase):
         self.wait_until(lambda: self.daemon_gone(record))
 
     def test_killed_direct_owner_still_cleans(self):
+        report = self.root / "owner-browser"
+        linux = sys.platform == "linux"
+        if linux:
+            self.env["TEST_UNMARKED_PID_FILE"] = str(report)
         owner = self.start("--idle", ".01", "busy")
         try:
             client = self.wait_until(lambda: self.paths() and self.records()[0]["client"])
             record_path, = self.paths()
             record, = self.records()
             self.wait_until((record_path.parent / "s/default.sock").exists)
-            self.wait_until(lambda: len(self.process.find(record["token"])[0]) >= 3)
+            self.wait_until(lambda: len(self.process.find(record["token"])[0]) >= (2 if linux else 3))
+            browser = self.reported_browser(report) if linux else None
             key = (owner.pid, self.process.start(owner.pid))
             self.signal_identity(key, signal.SIGKILL)
             self.assertEqual(owner.wait(timeout=4), -signal.SIGKILL)
             record, = self.records()
             self.assertEqual(record["client"], client)
             self.wait_until(lambda: self.daemon_gone(record))
+            if browser is not None:
+                self.assertFalse(de_browser.status(self.process, browser))
         finally:
             self.stop_child(owner)
 
@@ -538,9 +545,11 @@ class BrowserTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
     def test_direct_dashboard_keeps_its_helper_without_a_session_daemon(self):
         report = self.root / "dashboard"
-        result = self.run_de("dashboard", "start", TEST_UNMARKED_PID_FILE=str(report))
+        result = self.run_de("dashboard", "start", TEST_HELPER_PID_FILE=str(report))
         self.assertEqual(result.returncode, 0, result.stderr)
         browser = self.reported_browser(report)
+        folder, = (path.parent for path in self.paths())
+        self.wait_until(lambda: read_record(folder).closed)
         self.assertTrue(de_browser.status(self.process, browser))
 
     @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")

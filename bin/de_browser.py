@@ -27,6 +27,7 @@ from typing import Any, Callable, Optional
 IDLE_MINUTES = 10
 MARK = "DE_BROWSER_OWNER"
 RUN_MARK = "DE_BROWSER_RUN_OWNER"
+SESSION_GUARD = "DE_BROWSER_SESSION_GUARD"
 SOCKET_DIR = "AGENT_BROWSER_SOCKET_DIR"
 IDLE_TIMEOUT = "AGENT_BROWSER_IDLE_TIMEOUT_MS"
 SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)
@@ -511,10 +512,13 @@ def child_environment(folder: Path, token: str, idle_ms: int) -> dict[str, str]:
     return {**os.environ, MARK: token, SOCKET_DIR: str(folder), IDLE_TIMEOUT: str(idle_ms)}
 
 
-def read_daemon(folder: Path, process: Processes, record: Record) -> Optional[Identity]:
+def daemon_pid_files(folder: Path, record: Record) -> list[Path]:
     socket = folder / record.socket
-    paths = [*socket.glob("*.pid"), *socket.glob("namespaces/*/run/*.pid")]
-    for path in paths:
+    return [*socket.glob("*.pid"), *socket.glob("namespaces/*/run/*.pid")]
+
+
+def read_daemon(folder: Path, process: Processes, record: Record) -> Optional[Identity]:
+    for path in daemon_pid_files(folder, record):
         try:
             pid = int(path.read_text().strip())
         except FileNotFoundError:
@@ -585,12 +589,10 @@ def record_browser(process: Processes, record: Record) -> None:
     daemon = record.daemon
     if daemon is None or not status(process, daemon):
         return
-    if sys.platform != "darwin" and status(process, record.browser):
-        return
     children = []
     marked = None
-    # read_daemon verified the daemon's mark. On macOS a child can hide its
-    # environment, so save its identity while that same daemon is its parent.
+    # read_daemon verified the daemon's mark. Save children that dropped it
+    # while the same daemon is still their parent.
     for pid in process.pids():
         try:
             info = process.info(pid)
@@ -598,9 +600,7 @@ def record_browser(process: Processes, record: Record) -> None:
                 candidate = (pid, info[0])
                 if process.matches(candidate, record.token):
                     marked = candidate
-                    if sys.platform != "darwin":
-                        break
-                elif sys.platform == "darwin" and process.info(pid) == info:
+                elif process.info(pid) == info:
                     children.append(candidate)
         except (FileNotFoundError, ProcessLookupError):
             continue
@@ -611,12 +611,11 @@ def record_browser(process: Processes, record: Record) -> None:
 
 
 def finish_session(folder: Path, record: Record, process: Processes) -> None:
-    if sys.platform == "darwin":
-        try:
-            record.daemon = record.daemon or read_daemon(folder, process, record)
-            record_browser(process, record)
-        except OSError:
-            pass  # Cleanup can still use the previously recorded identities and the mark.
+    try:
+        record.daemon = record.daemon or read_daemon(folder, process, record)
+        record_browser(process, record)
+    except OSError:
+        pass  # Cleanup can still use the previously recorded identities and the mark.
     children = stop_children(process, record.unmarked_children)
     unreadable = set()
     if record.browser is not None and record.browser not in record.unmarked_children:
@@ -688,10 +687,15 @@ def exit_status(code: int) -> int:
 
 
 def wait_child(child: subprocess.Popen[Any], cleanup: Optional[Callable[[], None]] = None,
-               before_stop: Optional[Callable[[], None]] = None) -> int:
-    previous = {sig: signal.signal(sig, interrupted) for sig in SIGNALS}
+               before_stop: Optional[Callable[[], None]] = None,
+               pending: Optional[list[int]] = None) -> int:
+    previous: dict[signal.Signals, Any] = {}
     sent = None
     try:
+        for sig in SIGNALS:
+            previous[sig] = signal.signal(sig, interrupted)
+        if pending:
+            raise Interrupted(pending[0])
         return exit_status(child.wait())
     except Interrupted as error:
         for sig in SIGNALS:
@@ -730,29 +734,84 @@ def process_start(process: Processes) -> int:
     return started
 
 
+def adopt_orphans() -> None:
+    # PR_SET_CHILD_SUBREAPER: detached grandchildren come back to this wrapper.
+    one, zero = c.c_ulong(1), c.c_ulong(0)
+    if c.CDLL(None, use_errno=True).prctl(36, one, zero, zero, zero) == -1:
+        error = c.get_errno()
+        raise OSError(error, f"cannot adopt browser processes: {os.strerror(error)}")
+
+
+def stop_adopted(process: Processes, child: subprocess.Popen[Any], *,
+                 guard: Optional[Identity] = None, skip_guards: bool = False) -> bool:
+    """Stop adopted children, repeating as their own children are reparented."""
+    term_deadline = time.monotonic() + 2
+    kill_deadline = term_deadline + 2
+    sent: set[Identity] = set()
+    uncertain = False
+    empty = False
+    owner = os.getpid()
+    while True:
+        if child.returncode is not None:
+            # Popen has already collected the command's status.
+            try:
+                while os.waitpid(-1, os.WNOHANG)[0]:
+                    pass
+            except ChildProcessError:
+                pass
+        now = time.monotonic()
+        sig = signal.SIGTERM if now < term_deadline else signal.SIGKILL
+        live = False
+        for pid in process.pids():
+            try:
+                info = process.info(pid)
+                if info is None or info[1] != owner:
+                    continue
+                key = (pid, info[0])
+                if key == guard or (skip_guards and process.marked(pid, "1", SESSION_GUARD)):
+                    continue
+                if process.info(pid) != info:
+                    continue
+                live = True
+                if sig == signal.SIGKILL or key not in sent:
+                    os.kill(pid, sig)
+                    sent.add(key)
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            except OSError:
+                uncertain = True
+        if (empty and not live) or now >= kill_deadline:
+            return uncertain or live
+        # A child can be reparented while /proc is being scanned.
+        empty = not live
+        time.sleep(0.025)
+
+
 def run_wrapped(args: list[str]) -> int:
     if args[:1] != ["--"] or len(args) < 2:
         raise ValueError("usage: de browser run -- <command> [args ...]")
     process = Processes()
     started = process_start(process)
+    if sys.platform == "linux":
+        adopt_orphans()
     token = secrets.token_hex(16)
     folder = Path(tempfile.mkdtemp(prefix="run-", dir=runtime_directory()))
     env = {**os.environ, MARK: token, RUN_MARK: token, SOCKET_DIR: str(folder)}
     children: list[Identity] = []
+    pending: list[int] = []
+
+    def defer(signum: int, _frame: Any) -> None:
+        pending.append(signum)
 
     def cleanup() -> None:
         survivors = stop_children(process, children) if children else []
+        adopted = sys.platform == "linux" and stop_adopted(process, child, skip_guards=True)
         remaining, unknown = stop_marked(process, token, started, RUN_MARK)
-        if remaining or unknown or survivors:
+        if remaining or unknown or survivors or adopted:
             notice(f"cannot tell whether all wrapped browser processes ended in {folder}; left them alone")
-        if not remaining and not unknown and not survivors:
+        else:
             shutil.rmtree(folder)
 
-    try:
-        child = subprocess.Popen(args[1:], env=env)
-    except OSError:
-        shutil.rmtree(folder)
-        raise
     def capture_children() -> None:
         try:
             if child.poll() is None and (child_start := process.start(child.pid)) is not None:
@@ -760,7 +819,20 @@ def run_wrapped(args: list[str]) -> int:
         except OSError:
             notice("cannot read the wrapped command's descendants before stopping it")
 
-    return wait_child(child, cleanup, capture_children if sys.platform == "darwin" else None)
+    # The command can start descendants before Popen returns. Defer signals
+    # during launch so cleanup can still run once we have the Popen handle.
+    previous = {sig: signal.signal(sig, defer) for sig in SIGNALS} if sys.platform == "linux" else {}
+    try:
+        try:
+            child = subprocess.Popen(args[1:], env=env)
+        except OSError:
+            shutil.rmtree(folder)
+            raise
+        return wait_child(child, cleanup, capture_children if sys.platform == "darwin" else None,
+                          pending)
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 def session_record(folder: Path, process: Processes, requested: Optional[bool],
@@ -795,10 +867,13 @@ def session_record(folder: Path, process: Processes, requested: Optional[bool],
 def start_guard(folder: Path, record: Record, process: Processes) -> None:
     if status(process, record.guard):
         return
+    env = {key: value for key, value in os.environ.items() if key not in (MARK, RUN_MARK)}
+    if sys.platform == "linux":
+        env[SESSION_GUARD] = "1"
     guard = subprocess.Popen(
         [sys.executable, str(Path(__file__).resolve()), str(folder), record.token],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        env={key: value for key, value in os.environ.items() if key not in (MARK, RUN_MARK)},
+        env=env,
         start_new_session=True,
     )
     started = process.start(guard.pid)
@@ -873,6 +948,8 @@ def direct(args: list[str], minutes: float) -> int:
         chrome, closing = mac_browser_launch(args, custom_browser)
     session, namespace, headed = browser_settings(args, downloaded=chrome is not None, closing=closing)
     process = Processes()
+    if sys.platform == "linux":
+        adopt_orphans()
     owner = os.environ.get(RUN_MARK) or caller()
     key = hashlib.sha256(json.dumps((owner, namespace, session)).encode()).hexdigest()[:16]
     folder = runtime_directory() / key
@@ -898,7 +975,23 @@ def direct(args: list[str], minutes: float) -> int:
         started = process.start(child.pid)
         record.client = (child.pid, started) if started is not None else None
         write_record(folder, record)
-        result_code = wait_child(child)
+
+        def cleanup() -> None:
+            # A local command can launch its own helper without opening a
+            # managed session. Leave it alone when there is no daemon evidence.
+            try:
+                if record.daemon is None and not daemon_pid_files(folder, record):
+                    record.closed = True
+                    return
+                if read_daemon(folder, process, record) or status(process, record.daemon):
+                    return
+                uncertain = stop_adopted(process, child, guard=record.guard)
+            except OSError:
+                uncertain = True
+            if uncertain:
+                notice("cannot tell whether all adopted browser processes ended; left them alone")
+
+        result_code = wait_child(child, cleanup if sys.platform == "linux" else None)
         record.client = None
         # Give the browser's own shutdown a chance to remove its sockets and profile.
         record.deadline = time.monotonic() + record.idle_ms / 1000 + 0.5
