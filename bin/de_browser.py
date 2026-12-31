@@ -923,6 +923,23 @@ def mac_close_options(args: list[str], env: dict[str, str], folder: Path,
     return close, clean_env
 
 
+def cleanup_direct_orphans(folder: Path, process: Processes, record: Record,
+                           child: subprocess.Popen[Any]) -> None:
+    # A local command can launch its own helper without opening a managed
+    # session. Leave it alone when there is no daemon evidence.
+    try:
+        if record.daemon is None and not daemon_pid_files(folder, record):
+            record.closed = True
+            return
+        if read_daemon(folder, process, record) or status(process, record.daemon):
+            return
+        uncertain = stop_adopted(process, child, guard=record.guard)
+    except OSError:
+        uncertain = True
+    if uncertain:
+        notice("cannot tell whether all adopted browser processes ended; left them alone")
+
+
 def direct(args: list[str], minutes: float) -> int:
     tool = shutil.which("agent-browser")
     if not tool:
@@ -948,8 +965,6 @@ def direct(args: list[str], minutes: float) -> int:
         chrome, closing = mac_browser_launch(args, custom_browser)
     session, namespace, headed = browser_settings(args, downloaded=chrome is not None, closing=closing)
     process = Processes()
-    if sys.platform == "linux":
-        adopt_orphans()
     owner = os.environ.get(RUN_MARK) or caller()
     key = hashlib.sha256(json.dumps((owner, namespace, session)).encode()).hexdigest()[:16]
     folder = runtime_directory() / key
@@ -964,6 +979,11 @@ def direct(args: list[str], minutes: float) -> int:
         env = child_environment(folder / record.socket, record.token, record.idle_ms)
         env["TMPDIR"] = str(folder / record.socket)
         env["AGENT_BROWSER_HEADED"] = "1" if record.idle_ms == 0 else "0"
+
+        def cleanup_adopted() -> None:
+            cleanup_direct_orphans(folder, process, record, child)
+
+        cleanup: Optional[Callable[[], None]] = None
         if closing:
             args, env = mac_close_options(args, env, folder, session, namespace)
         elif sys.platform == "darwin":
@@ -971,27 +991,15 @@ def direct(args: list[str], minutes: float) -> int:
             # Local commands get a non-executable path even if parsing differs.
             env["AGENT_BROWSER_EXECUTABLE_PATH"] = str(chrome) if chrome else os.devnull
             env["AGENT_BROWSER_ENGINE"] = "chrome"
+        else:
+            adopt_orphans()
+            cleanup = cleanup_adopted
         child = subprocess.Popen([tool, *args], env=env)
         started = process.start(child.pid)
         record.client = (child.pid, started) if started is not None else None
         write_record(folder, record)
 
-        def cleanup() -> None:
-            # A local command can launch its own helper without opening a
-            # managed session. Leave it alone when there is no daemon evidence.
-            try:
-                if record.daemon is None and not daemon_pid_files(folder, record):
-                    record.closed = True
-                    return
-                if read_daemon(folder, process, record) or status(process, record.daemon):
-                    return
-                uncertain = stop_adopted(process, child, guard=record.guard)
-            except OSError:
-                uncertain = True
-            if uncertain:
-                notice("cannot tell whether all adopted browser processes ended; left them alone")
-
-        result_code = wait_child(child, cleanup if sys.platform == "linux" else None)
+        result_code = wait_child(child, cleanup)
         record.client = None
         # Give the browser's own shutdown a chance to remove its sockets and profile.
         record.deadline = time.monotonic() + record.idle_ms / 1000 + 0.5
