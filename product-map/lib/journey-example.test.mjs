@@ -10,7 +10,7 @@ import { lintJourney } from './lint.mjs'
 import { buildReleaseContract } from './release-contract.mjs'
 
 const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const JOURNEY = join(PKG_ROOT, 'skills/kc-journey-map/references/journey.example.yaml')
+const JOURNEY = join(PKG_ROOT, 'examples/journey.example.yaml')
 
 test("the packaged fictional journey passes every lint", () => {
 	const model = loadModel(JOURNEY)
@@ -40,7 +40,7 @@ test('a release contract generates for every packaged release', () => {
 
 test('the packaged native snapshot matches the source across all projections', () => {
 	const model = loadModel(JOURNEY)
-	const snapshot = JSON.parse(readFileSync(join(PKG_ROOT, 'skills/kc-journey-map/references/example/book-pickup.tldr'), 'utf8'))
+	const snapshot = JSON.parse(readFileSync(join(PKG_ROOT, 'examples/book-pickup.tldr'), 'utf8'))
 	assert.ok(snapshot.schema, 'the snapshot must retain the native tldraw schema')
 	const expected = buildAllPages(model, null, ['story-map', 'journey-board', 'function-map'])
 	const pages = (records) => records.filter((r) => r.typeName === 'page').map(({ id, name }) => ({ id, name })).sort((a, b) => a.id.localeCompare(b.id))

@@ -2,8 +2,7 @@
 
 The local Pilot fork adds [Blueprint (藍圖)](PRODUCT-MAP.md) with one card record and multiple board placements.
 
-Draw a user journey from what a codebase actually does, or check an existing journey board
-against it. Every story carries a status — `gap`, `unverified` or `exists` — and an `exists`
+Render a journey YAML file on an editable canvas, or check its story evidence against a codebase. Every story carries a status — `gap`, `unverified` or `exists` — and an `exists`
 story carries an evidence symbol that must still grep in the repository, so a board cannot
 claim something is built without pointing at the thing that builds it.
 
@@ -13,16 +12,10 @@ diffs and reviews.
 
 ## Install
 
-```bash
-/plugin install kc-journey-map@kc-claude-plugins
-```
-
-The canvas is a local Node service, not a hosted one, so its dependencies have to be
-installed once. The skill does this from its own plugin root when installation or startup
-is needed — you only run it by hand to use the CLI below directly:
+From this repository's root, install the local canvas and command dependencies:
 
 ```bash
-cd ~/.claude/plugins/cache/kc-claude-plugins/kc-journey-map/<version>
+cd product-map
 npm ci
 npm run doctor
 ```
@@ -44,32 +37,24 @@ thing to go fix. `npm run canvas` runs it as a preflight and refuses to start if
 | Thing | Unlocks | Without it |
 |---|---|---|
 | `agent-browser` on PATH | PNG export (`lib/journey-export.mjs`) and `.tldr` export (`lib/journey-tldr.mjs export`) | The live board and the YAML still work; there is no dependency-free image path |
-| `spacedock` on PATH | Reading local task progress into release ratios (`kc-journey-progress`) | Authored `status`/`evidence` are untouched; drawing never required Spacedock |
-| Figma MCP + a target file URL | Rendering to FigJam instead of the local canvas | The skill says so in one line and carries on with the canvas |
-
-If the canvas will not run at all, the skill reports that and delivers the journey YAML with
-its Markdown explanation rather than hand-drawing a board no file backs.
+| `spacedock` on PATH | Reading local task progress into release ratios (`journey-progress.mjs`) | Authored `status`/`evidence` are untouched; drawing never required Spacedock |
 
 ## Quick start
 
-Ask in plain language — the skill is trigger-driven, not command-driven:
+From `product-map/`, run `npm run canvas`. In another terminal in the same directory,
+render the [book-pickup example](examples/journey.example.yaml):
 
-```
-draw a journey map for this repo
-check this journey board against the code
-plan this release
+```bash
+node lib/journey-render.mjs examples/journey.example.yaml book-pickup
 ```
 
-What you get back: a live board link at `http://<host>:3737/?room=<slug>`, a journey file at
-`docs/journey/<slug>.yaml` in your repository, and the lint output quoted rather than merely
-claimed to have run.
+Open `http://localhost:3737/?room=book-pickup`. For your own journey, pass its YAML
+path to `journey-render.mjs` and check the file with `journey-lint.mjs`.
 
 ## How a journey gets made
 
 ```mermaid
 flowchart TD
-    A["intent<br/>(map mode)"] --> C
-    B["the code<br/>(draw / check mode)"] --> C
     C["docs/journey/&lt;slug&gt;.yaml<br/>in your repository"]
     C --> D["journey-lint.mjs<br/>status + evidence checks"]
     D -->|findings| C
@@ -79,7 +64,7 @@ flowchart TD
     G --> C
     F --> H["journey-contract.mjs<br/>release contract document"]
     F --> I["journey-export.mjs → PNG<br/>journey-tldr.mjs → .tldr"]
-    J["spacedock tasks"] --> K["journey-progress.mjs<br/>(kc-journey-progress)"]
+    J["spacedock tasks"] --> K["journey-progress.mjs --draw"]
     K --> E
 ```
 
@@ -92,21 +77,10 @@ deleted to make a re-render clean.
 
 | Mode | Use when | Output |
 |---|---|---|
-| **map** | Nothing is built yet, or the question is what to build | A story map with releases, drawn from a conversation |
-| **plan-release** | Planning or resuming an existing board, or preparing a selected release for development | A reviewed Development Brief, or a draft naming the missing decision |
-| **draw** | No journey exists yet and you want one from the code | The board, derived from entry points |
-| **check** | A journey already exists — board, screenshot, or a list of cards | The mismatch table first, then the corrected board |
-| **sequence companion** | Actors, handoffs or branches need explaining alongside a journey | An editable Mermaid sequence page rendered from a repository `.mmd` |
-| **accept-release** | Every story of a release has its development tasks done | The release's walk list for an end-to-end operated walk, then proposed map edits from the walk's report; never written |
-| **add-story** | A capability was named and deferred in conversation, and the journey already exists | One appended `gap` story under its step, no evidence, no `release` |
-
-Map mode asserts intent, so it cites nothing and badges nothing. Draw and check mode are
-evidence modes: no cell from memory, and a recalled fact from a previous session is a
-hypothesis to re-read.
-
-In check mode the mismatches are the deliverable. The skill quotes your card, states the code
-fact, and names the verdict — `matches`, `superseded`, `missing` or `not built` — instead of
-quietly redrawing your board into the right answer.
+| **draw** (`journey-render.mjs`) | You have a journey YAML file | A canvas rendered from that file |
+| **check** (`journey-lint.mjs`) | You have a journey YAML file and its codebase | Status and evidence findings |
+| **accept-release** (`journey-walk.mjs`, `journey-accept.mjs`) | Every story of a release has its development tasks done | The release's walk list for an end-to-end operated walk, then proposed map edits from the walk's report |
+| **add-story** (`journey-add-story.mjs`) | A capability was deferred and the journey already exists | One appended `gap` story under its step, with no evidence or `release` |
 
 ## Projections
 
@@ -128,7 +102,7 @@ file.
 
 ## Commands
 
-Run from the plugin directory. Paths are relative to your repository.
+Run from `product-map/`. Pass absolute paths for files outside this directory, or adjust the relative paths below.
 
 ```bash
 node lib/journey-render.mjs    docs/journey/<slug>.yaml [roomId] [--pages story-map,journey-board,function-map]
@@ -139,7 +113,7 @@ node lib/journey-read.mjs      docs/journey/<slug>.yaml <roomId> [--write] [--ou
 node lib/journey-export.mjs    <roomId> <out.png> [pageId]
 node lib/journey-tldr.mjs      export <roomId> <out.tldr>
 node lib/journey-tldr.mjs      import <in.tldr> <roomId>
-node lib/journey-progress.mjs  docs/journey/<slug>.yaml --workflow-dir <dir> [--draw <room> --pages …]
+node lib/journey-progress.mjs  docs/journey/<slug>.yaml --workflow-dir <dir> [--report <slug> | --draw <room> [--pages …]]
 node lib/journey-fold.mjs      docs/journey/<slug>.yaml --footprints <task folder>/footprints.jsonl --out <draft.yaml>
 node lib/journey-reconcile.mjs docs/journey/<slug>.yaml --workflow-dir <dir>
 node lib/journey-review.mjs    path docs/journey/<slug>.yaml <releaseId>
@@ -163,9 +137,9 @@ file, and changes only the folded questions' own lines (`answer`, `status: answe
 missing as `no-story` or `no-question`. Approving the draft as a docs-only pull request is the
 Captain's. `journey-reconcile.mjs` prints `unfolded` and `stale-open`, which must be 0 at release
 review, and `unsourced` and `pending`, which are information. A ruling made while a release is
-prepared, before any task exists, is written into the question by `review-release` as `answer:` and
-`source: {kind: release, ...}` in that docs pull request, with no footprint and no fold
-(`skills/kc-journey-map/references/release-review.md`).
+prepared, before any task exists, goes directly into the question as `answer:` and
+`source: {kind: release, ...}` in the docs pull request. `journey-review.mjs path` prints the
+release-review path, and `journey-review.mjs check` checks the record against the map.
 
 **Where the contract's history lives.** Two record shapes are versioned, each by its producer:
 `journey-footprint` by kc-dev-flow-2 and `journey-map-question` (the question fields, including
@@ -218,20 +192,28 @@ creating a competing copy.
 Room databases (`.rooms/*.db`) are local runtime data and stay out of git. `server/host/node.ts`
 reads `JOURNEY_ROOMS_DIR`, defaulting to `./.rooms` relative to the service working directory.
 
-For the opt-in private Node/Cloudflare pilot, see [private host setup and recovery](docs/private-host.md).
-The legacy loopback defaults remain unchanged; hosted acceptance, provider costs and formal licensing are not established by the local runner.
+Hosted acceptance, provider costs and formal licensing are not established by the local runner.
 
 ## Skills
 
 | Skill | Does |
 |---|---|
-| `kc-journey-map` | Map, plan-release, draw, check, and the optional sequence companion. The entrypoint for everything above |
 | `blueprint` | Reads and changes a Blueprint map file, starts and stops its canvas, and carries the canvas to and from git, through `cli/blueprint.mjs` |
-| `kc-journey-progress` | Refreshes release story progress once from local Spacedock tasks and optionally draws that observation. Its derived display leaves authored status and evidence intact |
 
-`kc-journey-progress` needs each opted-in task to carry scalar `journey`,
-`journey-release` and `journey-story` matching explicit ids in the journey file, with one
-member task carrying the complete `journey-required-tasks` declaration. `lib/progress.mjs`
+`journey-progress.mjs` refreshes release story progress from local Spacedock tasks. It
+prints JSON by default. `--draw <room>` draws the observation while preserving authored
+status and evidence. `--report <task slug>` prints a short archive report.
+
+Each opted-in task needs scalar `journey`, `journey-release` and `journey-story` matching
+explicit ids in the journey file. One member task carries `journey-mapping-complete: true`
+and `journey-required-tasks`, a quoted string containing a JSON array of the full required
+task IDs, including its own:
+
+```yaml
+journey-required-tasks: '["task-identity", "another-task-identity"]'
+```
+
+Use slugs for tasks without stored IDs in an `id-style: slug` workflow. `lib/progress.mjs`
 reports anything partial, conflicting or drifted as unverified rather than as progress. A task
 that names this journey but a release and story the map does not hold is listed under `orphans`,
 and the command exits 1. Known limit: a closed task that names a story since removed
@@ -239,31 +221,17 @@ from the map stays an orphan, so the command keeps exiting 1 until that task's f
 
 ## References
 
-Packaged with the skill, under `skills/kc-journey-map/references/`:
-
-| File | Covers |
-|---|---|
-| `cell-contract.md` | What each evidence lane may assert, and the three status meanings. Read before filling any cell |
-| `canvas.md` | Canvas startup, projection selection, native editing, export and safe readback |
-| `map-from-conversation.md` | Map mode and plan-release mode |
-| `release-slicing.md` | Proposing release boundaries and preparing a development handoff |
-| `release-review.md` | `review-release`: walking a changed release as one journey before its tasks are split |
-| `accept-release.md` | `accept-release`: the walk list for a built release, and the map proposals a walk's report yields |
-| `sequence.md` | The optional Mermaid sequence companion |
-| `journey.example.yaml` + `example/` | A worked fictional book-pickup fixture |
+- [Accept a release by walking it](docs/accept-release.md)
+- [Book-pickup YAML](examples/journey.example.yaml) and [matching tldraw snapshot](examples/book-pickup.tldr)
 
 A development handoff that fails the recorded slice checks is refused by
 `lib/journey-handoff.mjs`; drawing a broad map stays allowed.
-
-This plugin's own ongoing product plan lives in the marketplace repository at
-`docs/journey/kc-journey-map/`, alongside its evidence README and a native snapshot.
-Installed-plugin examples do not depend on it.
 
 ## Where this fails
 
 If a journey crosses repositories — a client in one, a server in another — each side must be
 cited separately, naming which repo was read. A board that mixes two repositories' facts
-without saying so is the most expensive mistake this skill can make, because every cell still
+without saying so is the most expensive mistake in a journey map, because every cell still
 looks right.
 
 ## Tests

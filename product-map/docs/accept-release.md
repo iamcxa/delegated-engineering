@@ -2,9 +2,9 @@
 
 Read this for `accept-release`. A caller (for example a workflow's first officer) uses this mode
 once every story of a release has its development tasks done: `journey-progress.mjs` prints
-`acceptance: pending delivery acceptance` for it, and `cell-contract.md` says that label is not
-delivery acceptance. Someone has to operate the release as one journey, from the person's first
-situation, and see whether each story can be reached and used. This mode gives that walker the
+`acceptance: pending delivery acceptance` for it. That label means development is done and the
+release still needs a delivery walk. Someone has to operate the release as one journey, from the
+person's first situation, and see whether each story can be reached and used. This mode gives that walker the
 list and takes the result back to the map. It writes no map and no code, and it does not walk.
 
 **Order: walk list -> a walk, done by the caller -> proposals back -> the Captain accepts.**
@@ -131,21 +131,15 @@ that names a story not on the release, or whose story `result` is not one of `wo
 |---|---|
 | `works` | nothing: acceptance is not a status, and `exists` needs an evidence symbol |
 | `broken`, story `exists` | `unverified` |
-| `missing-entry-point`, story `exists` or `unverified` | `gap`: a handler with no route is `gap` (`cell-contract.md`) |
+| `missing-entry-point`, story `exists` or `unverified` | `gap`: a handler with no route is `gap` |
 | `not-reachable` | no status change; the story ids and the report's `not_tested` entries are proposed as the text of the status card's `unproven` line, printed beside the current line |
 
 A proposal is not a map edit. Present it as a reviewable change to the journey file in a docs pull
-request, as `release-review.md` step 1 does, and the Captain accepts it. A clean walk leaves no mark
+request, and the Captain accepts it. A clean walk leaves no mark
 on the map: the acceptance lives in the caller's own gate record.
 
-## Which mode when
-
-- `interrogate` (`interrogation.md`, "On stories that already exist") has a stranger read the code for
-  gaps between story and build. Nobody operates the product. Use it before a release goes to
-  development, or to find gaps in built stories.
-- `accept-release` is for a release whose stories are all built: the walk operates it end to end.
-- A walk finding that crosses two or more tasks, or names a story with no task, goes to
-  `review-release` (`release-review.md`); that mode starts with an interrogation (step 0), which needs `codex`.
+A finding that crosses two or more tasks, or names a story with no task, calls for a review of the
+whole release, starting with a code review for gaps between the stories and what was built.
 
 ## Limits
 
