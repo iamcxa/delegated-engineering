@@ -2,6 +2,7 @@
 import contextlib
 import fcntl
 import hashlib
+import importlib
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
-import de_temp  # noqa: E402
+de_temp = importlib.import_module("de_temp")
 
 HOUR = 3600
 
