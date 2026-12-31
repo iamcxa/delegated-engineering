@@ -296,7 +296,13 @@ export function joined(boards: Work, history: Work): Work {
 export const workRead = defineRpc({
   name: 'work.read',
   input: workRequest,
-  output: z.object({ work: work.nullable(), why: z.string().nullable(), pending: pending.optional() }),
+  output: z.object({
+    work: work.nullable(),
+    why: z.string().nullable(),
+    pending: pending.optional(),
+    // On a history failure, the last successful read, or null if there hasn't been one.
+    historyFailed: time.nullish(),
+  }),
 });
 
 // The answer that the record holds for a question while no line asks it. A board may give its number to another one, so

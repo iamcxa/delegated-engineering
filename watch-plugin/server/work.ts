@@ -16,7 +16,7 @@ export async function movePiece(de: string, root: string, { act, id, owner }: Pi
 type Tool = () => Promise<{ de: string } | { why: string }>;
 type Part = 'boards' | 'work';
 type Read = { ok: true; data: Work } | { ok: false; why: string };
-type ScreenRead = Read & { pending?: Part | 'refresh' };
+type ScreenRead = Read & { pending?: Part | 'refresh'; historyFailed?: string | null };
 // Read anew no sooner than `keep` after the last time. Then only when something it was read from changed, or after
 // `most`, because time passes too and the command does not name all that it looks at.
 const keep: Record<Part, number> = { boards: 10_000, work: 120_000 };
@@ -45,6 +45,7 @@ export class WorkCommand {
   private running = new Map<string, Promise<Read>>();
   private next = new Map<string, Promise<Read>>();
   private lastQuestions = new Map<string, Question[]>();
+  private lastHistory = new Map<string, string>();
 
   private service?: Paseo['agents'];
   private settled = new Map<string, Work>();
@@ -63,10 +64,10 @@ export class WorkCommand {
     };
     const boards = timed('boards');
     const history = timed('work');
-    const full = Promise.all([boards, history]).then(([left, right]): Read => {
+    const full = Promise.all([boards, history]).then(([left, right]): ScreenRead => {
       console.info(`Watch read boards=${left.ms}ms work=${right.ms}ms`);
       if (!left.read.ok) return left.read;
-      if (!right.read.ok) return right.read;
+      if (!right.read.ok) return { ...left.read, historyFailed: this.lastHistory.get(root) ?? null };
       const data = joined(left.read.data, right.read.data);
       if (
         left.current() &&
@@ -94,10 +95,11 @@ export class WorkCommand {
     return { ...other.read, pending: first.pending === 'boards' ? 'work' : 'boards' };
   }
 
-  read(root: string, agents?: string, phase?: 'open' | 'refresh' | Part): Promise<ScreenRead> {
+  async read(root: string, agents?: string, phase?: 'open' | 'refresh' | Part): Promise<ScreenRead> {
     if (phase === 'open') return this.open(root, agents);
-    if (phase === 'boards' || phase === 'work') return this.part(root, phase, agents, true);
-    return this.start(root, agents).full;
+    if (!phase || phase === 'refresh') return this.start(root, agents).full;
+    const read = await this.part(root, phase, agents, true);
+    return phase === 'work' && !read.ok ? { ...read, historyFailed: this.lastHistory.get(root) ?? null } : read;
   }
 
   boards(root: string) {
@@ -162,6 +164,7 @@ export class WorkCommand {
     if (found && found.until > now) return found.read;
     if (found && found.last > now && found.agents === (agents ?? found.agents) && found.same?.()) {
       found.until = now + keep[part];
+      if (part === 'work') this.lastHistory.set(root, new Date(now).toISOString());
       found.read = found.read.then(read =>
         read.ok ? { ...read, data: { ...read.data, at: new Date(now).toISOString() } } : read,
       );
@@ -189,6 +192,7 @@ export class WorkCommand {
       this.running.delete(key);
       if (!read.ok || !keeps || (part === 'boards' && !read.data.boards.agents_read)) this.settled.delete(root);
       if (part === 'boards' && read.ok) this.lastQuestions.set(root, read.data.boards.questions);
+      if (part === 'work' && read.ok && !read.data.failed.length) this.lastHistory.set(root, read.data.at);
       entry.until = read.ok && keeps ? Math.min(entry.until, Date.now() + keep[part]) : 0;
     });
     return entry.read;

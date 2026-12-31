@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { test, type TestContext } from 'node:test';
+import { clock } from '../client/work/model.ts';
+import { noticeOf } from '../client/work/notices.ts';
+import { pillOf } from '../client/work/pill-says.ts';
+import { sayIn } from '../client/work/words.ts';
 import { WorkCommand } from '../server/work.ts';
 import { workRead } from '../shared/work.ts';
 import { de, fleetTools, endpoint } from './fleet-harness.ts';
@@ -179,6 +183,80 @@ async function observe(t: TestContext, read: (input: { phase: string }) => Promi
     },
   }) as typeof import('../client/work/reading.ts');
   return (pill = false) => render('here', 'beds', pill);
+}
+
+for (const check of ['questions', 'missing history', 'last good history']) {
+  test(`repeated history failures and recovery: ${check}`, async t => {
+    const { root } = await projectWithBoard(t, []);
+    const rpc = endpoint([root]);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse(at(1)) });
+    let fail = check !== 'last good history';
+    const rose = question();
+    const tree = question({ key: 'garden#Q2', id: 'Q2', title: 'Which tree?' });
+    const answered = { ...rose, waits: false, answer: { at: at(3), by: agent, choice: 'A', words: null } };
+    let rows = [rose];
+    let boards = 0;
+    t.mock.method(WorkCommand.prototype, 'command' as never, async (_: string, part: string) => {
+      if (part === 'work') {
+        if (fail) throw Error('unavailable');
+        return { ok: true, data: workOf({}, { at: at(0) }) };
+      }
+      boards++;
+      return { ok: true, data: workOf({ questions: rows }, { at: new Date().toISOString() }) };
+    });
+    const phases: string[] = [];
+    const show = await observe(t, async ({ phase }) => {
+      phases.push(phase);
+      return rpc(workRead, { phase, workspaceId: 'ws0' });
+    });
+    const message = (chinese = true) =>
+      noticeOf(show().work!, sayIn(chinese), !!show().old, show().query.data?.historyFailed);
+    await show().query.refetch({ cancelRefetch: false });
+    if (check === 'missing history') {
+      assert.equal(message(), '讀不到目標和工作歷程');
+      const partial = workOf({ agents_read: false });
+      assert.equal(noticeOf(partial, sayIn(true), false, null), `${sayIn(true)('agentsUnread')}\n讀不到目標和工作歷程`);
+    }
+    const stamp = fail ? null : at(0);
+    fail = true;
+    t.mock.timers.tick(120_000);
+    for (rows of [[rose, tree], [answered, tree], [answered], [answered, tree]]) {
+      t.mock.timers.tick(20_000);
+      const calls = phases.length;
+      const reads = boards;
+      await show().query.refetch();
+      const mine = show(true).work?.boards.questions;
+      assert.ok(mine);
+      if (check === 'questions') {
+        const waiting = rows.filter(q => q.waits);
+        assert.deepEqual(
+          show().work?.boards.questions.map(q => q.key),
+          waiting.map(q => q.key),
+        );
+        const pill = pillOf(sayIn(true), {
+          blocks: { stops: 0, pieces: 0 },
+          needs: [],
+          questions: { mine: mine.map(q => ({ ...q, title: q.title ?? q.id })), others: [] },
+        });
+        assert.equal(pill?.count ?? 0, waiting.length);
+      }
+      assert.equal(show().query.data?.historyFailed, stamp);
+      for (const chinese of [true, false]) {
+        const say = sayIn(chinese);
+        assert.equal(message(chinese), stamp ? say('historyLastRead', { time: clock(stamp) }) : say('historyUnread'));
+      }
+      assert.equal(show().old, undefined);
+      assert.equal(show().query.isError, false);
+      assert.equal(phases.length - calls, 1);
+      assert.equal(boards - reads, 1);
+    }
+    fail = false;
+    t.mock.timers.tick(20_000);
+    await show().query.refetch();
+    assert.equal(message(), undefined);
+    assert.equal(phases.filter(phase => phase === 'open').length, 1);
+    assert.equal(show().query.data?.pending, undefined);
+  });
 }
 
 for (const scenario of ['pill', 'timestamp', 'failures'] as const) {
