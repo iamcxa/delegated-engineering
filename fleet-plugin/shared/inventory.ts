@@ -53,6 +53,14 @@ export type Row = z.infer<typeof row>;
 export type Workspace = z.infer<typeof workspace>;
 export type AnswerSummary = NonNullable<z.infer<typeof inventory.output>['answers']>;
 
+export function longestWaitFirst(rows: Row[]) {
+  const time = (row: Row) => {
+    const timestamp = Date.parse(row.since ?? '');
+    return Number.isFinite(timestamp) ? timestamp : Infinity;
+  };
+  return [...rows].sort((a, b) => time(a) - time(b));
+}
+
 const project = z.object({
   serverId: z.string(), projectId: z.string(), name: z.string(), git: z.boolean(),
 });

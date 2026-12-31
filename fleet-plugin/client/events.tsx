@@ -23,7 +23,7 @@ function EventList({ events, ui, now }: { events: FleetEvent[]; ui: Presentation
       const previous = index ? dayKey(new Date(groups[index - 1][0].at)) : null;
       const next = index + 1 < Math.min(visible, groups.length) ? dayKey(new Date(groups[index + 1][0].at)) : null;
       const folded = group.length > 1;
-      const title = folded ? `${current.project ?? '產品'}合併 ${group.length} 個 PR` : current.title;
+      const title = folded ? `${current.project ?? '產品'} 合併 ${group.length} 個 PR` : current.title;
       const ref = folded ? group.length + ' 個' : current.ref;
       const detail = folded ? readTime(group.at(-1)!.at) + '–' + readTime(current.at)
         : [current.project, current.workspace, current.machine, eventLabels[current.kind], current.unread ? '未讀' : null]

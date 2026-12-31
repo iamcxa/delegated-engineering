@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server';
 import contribute, { readMachine } from '../index.server.ts';
-import { inventory, machines } from '../shared/inventory.ts';
+import { inventory, longestWaitFirst, machines, type Row } from '../shared/inventory.ts';
 
 const at = '2025-01-01T00:00:00Z';
 const parent = { id: 'parent', workspaceId: 'sample', status: 'idle', updatedAt: at, title: null };
@@ -24,6 +24,15 @@ function api(first: unknown, later?: unknown, status = 'done') {
       : { entries: [{ agent: first }], pageInfo: { hasMore: Boolean(later), nextCursor: later ? 'next' : null } } },
   } as unknown as PluginHandlerContext['paseo'];
 }
+
+test('the oldest known wait comes first, with unknown ages last', () => {
+  const question = (workspaceId: string, since: string | null): Row => ({
+    ...machine, workspaceId, workspace: workspaceId, project: null, title: null, since, target: { kind: 'progress' },
+  });
+  const rows = [question('missing', null), question('newer', '2025-01-02T00:00:00Z'),
+    question('older', at), question('invalid', 'invalid')];
+  assert.deepEqual(longestWaitFirst(rows).map(row => row.workspaceId), ['older', 'newer', 'missing', 'invalid']);
+});
 
 test('a worker with a live parent on the next page waits thirteen minutes, even in an idle workspace', async () => {
   const host = api(worker, parent);

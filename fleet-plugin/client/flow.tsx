@@ -69,7 +69,7 @@ export function Flow({ ui, reads, stacked, pending, incomplete, empty, answers, 
     { title: '做', content: <>
       {stat('個 PR 開著', open.length ? sum(open.map(item => item.total)) : null, opened)}
       <Text style={ui.small}>草稿 {show(open.length ? sum(open.map(item => item.draft)) : null)} · 超過 7 天 {show(open.length ? sum(open.map(item => item.older)) : null)}
-        {' · 工作流程失敗 '}{show(failed)} 次／7 天</Text>
+        {' · CI 失敗 '}{show(failed)} 次／7 天</Text>
       <Text style={ui.small}>長條是每天新開的 PR，今天 {show(opened?.at(-1))} · 審查退回：{noRecord}</Text>
       <Text style={ui.small}>{answers
         ? `Progress 回答中位 ${waitTime(answers.median)} · 第 90 百分位 ${waitTime(answers.p90)}（這台機器，${answers.total} 題）`

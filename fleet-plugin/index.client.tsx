@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Animated, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps } from '@getpaseo/plugin/client';
 import { SidebarRow } from '@getpaseo/plugin/client/ui';
-import type { Row } from './shared/inventory.ts';
+import { longestWaitFirst, type Row } from './shared/inventory.ts';
 import { githubReadTime, groupProducts, Products, useProductReads } from './client/products.tsx';
 import type { Presentation } from './client/presentation.tsx';
 import { Flow } from './client/flow.tsx';
@@ -98,7 +98,7 @@ export default function contribute(client: PluginClientContext) {
     const { unread, projectsUnread } = scan;
     const countsPartial = scan.pending || unread.length > 0;
     const rows = scan.data.flatMap(result => result.rows);
-    const waiting = rows.filter(row => row.target.kind !== 'stuck');
+    const waiting = longestWaitFirst(rows.filter(row => row.target.kind !== 'stuck'));
     const stuck = rows.filter(row => row.target.kind === 'stuck');
     const productsPending = scan.pending || scan.projectsPending;
     const productsIncomplete = countsPartial || projectsUnread.length > 0;
@@ -173,8 +173,8 @@ export default function contribute(client: PluginClientContext) {
             })}>
             <Text style={[body, { color: accent, width: compact ? 12 : 48 }]}>{waits ? '●' : '▲'}</Text>
             <View style={{ minWidth: 0, flex: 1 }}>
-              <Text numberOfLines={1} style={[body, { fontWeight: '600' }]}>{headline}</Text>
-              <Text numberOfLines={compact ? 1 : 2} style={small}>
+              <Text numberOfLines={compact ? undefined : 1} style={[body, { fontWeight: '600' }]}>{headline}</Text>
+              <Text numberOfLines={compact ? undefined : 2} style={small}>
                 {[row.remote ? row.machine : null, stateLabel[row.target.kind], waits ? null : row.title, row.project,
                   questionTitle !== null ? row.workspace : null, row.remote ? null : row.machine,
                   elapsed(row.since)].filter(Boolean).join(' · ')}
