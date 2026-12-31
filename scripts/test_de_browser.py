@@ -36,6 +36,9 @@ def spawn(*args):
 if sys.argv[1:] == ["--version"]:
     print("agent-browser " + os.getenv("TEST_BROWSER_VERSION", "0.45.1"))
     sys.exit(0)
+if "install" in sys.argv[1:] and not {"plugin", "plugins"}.intersection(sys.argv[1:]):
+    print(json.dumps({"installed": True}))
+    sys.exit(0)
 if sys.argv[1] == "browser":
     time.sleep(60)
     sys.exit(0)
@@ -83,7 +86,8 @@ else:
             activity.touch()
             time.sleep(.02)
 print(json.dumps({"pid": int(pid_file.read_text()), "args": sys.argv[1:],
-                  "headed": os.getenv("AGENT_BROWSER_HEADED"), "idle": os.getenv("AGENT_BROWSER_IDLE_TIMEOUT_MS")}
+                  "headed": os.getenv("AGENT_BROWSER_HEADED"), "idle": os.getenv("AGENT_BROWSER_IDLE_TIMEOUT_MS"),
+                  "executable": os.getenv("AGENT_BROWSER_EXECUTABLE_PATH")}
                  if pid_file.exists() else {"closed": True}))
 if sys.argv[-1] == "failure":
     sys.exit(17)
@@ -132,6 +136,12 @@ class BrowserTests(unittest.TestCase):
         self.root = Path(scratch.name)
         self.home = self.root / "home"
         self.home.mkdir()
+        if sys.platform == "darwin":
+            self.downloaded = (self.home / ".agent-browser/browsers/chrome-100/chrome-mac-arm64"
+                               / "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")
+            self.downloaded.parent.mkdir(parents=True)
+            self.downloaded.write_text("#!/bin/sh\nexit 1\n")
+            self.downloaded.chmod(0o700)
         tool = self.root / "agent-browser"
         tool.write_text(f"#!{sys.executable}\n" + STAND_IN)
         tool.chmod(0o700)
@@ -260,6 +270,77 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.wait_until(lambda: not de_browser.status(self.process, key))
         self.assertTrue(de_browser.status(self.process, outside))
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS downloaded browser policy")
+    def test_mac_direct_browser_requires_the_downloaded_executable(self):
+        custom = str(self.root / "other-browser")
+        config = self.root / "custom.json"
+        config.write_text(json.dumps({"executablePath": custom}))
+        overrides = [
+            (["--executable-path", custom], {}),
+            (["--executable-path", str(self.downloaded)], {}),
+            (["--executable-path=" + custom], {}),
+            ([], {"AGENT_BROWSER_EXECUTABLE_PATH": custom}),
+            (["--config", str(config)], {}),
+            ([], {"AGENT_BROWSER_CONFIG": str(config)}),
+            (["--engine", "lightpanda"], {}),
+        ]
+        for args, env in overrides:
+            with self.subTest(args=args, env=env):
+                result = self.run_de("open", "about:blank", *args, **env)
+                self.assertEqual(result.returncode, 1)
+                self.assertFalse(self.paths())
+
+        result = self.run_de("open", "about:blank")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["executable"], str(self.downloaded.resolve()))
+        self.downloaded.unlink()
+        for args, env in overrides:
+            with self.subTest(close=args, env=env):
+                self.assertEqual(self.run_de("close", *args, **env).returncode, 0)
+                result = self.run_de("install", *args, **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(json.loads(result.stdout)["installed"])
+        self.assertEqual(self.run_de("open", "about:blank").returncode, 1)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS process lineage cleanup")
+    def test_mac_stopping_a_stuck_script_ends_its_descendants(self):
+        browser = self.restricted_browser()
+        report = self.root / "browser.pid"
+        spare = self.root / "sleep.pid"
+        script = (
+            "from pathlib import Path\n"
+            "import signal, subprocess, sys, time\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "child = subprocess.Popen([sys.executable, '-c', "
+            "'import subprocess, sys, time; subprocess.Popen([sys.argv[1]]); time.sleep(60)', sys.argv[1]])\n"
+            "sleeper = subprocess.Popen(['/bin/sleep', '60'])\n"
+            "Path(sys.argv[2]).write_text(str(sleeper.pid))\n"
+            "time.sleep(60)\n"
+        )
+        runner = subprocess.Popen([sys.executable, str(BIN / "de"), "browser", "run", "--",
+                                  sys.executable, "-c", script, str(browser), str(spare)],
+                                 env={**self.env, "TEST_BROWSER_PID_FILE": str(report)},
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(self.stop_child, runner)
+        keys = [self.reported_browser(report), self.reported_browser(spare)]
+        self.signal_identity((runner.pid, self.process.start(runner.pid)), signal.SIGTERM)
+        self.assertEqual(runner.wait(10), 143)
+        for key in keys:
+            self.wait_until(lambda: not de_browser.status(self.process, key))
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS external signal notice")
+    def test_mac_wrapped_script_killed_externally_reports_on_stderr(self):
+        ready = self.root / "script.pid"
+        script = ("import os, sys, time; from pathlib import Path; "
+                  "Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(60)")
+        runner = self.start("run", "--", sys.executable, "-c", script, str(ready))
+        self.addCleanup(self.stop_child, runner)
+        self.signal_identity(self.reported_browser(ready), signal.SIGKILL)
+        out, err = runner.communicate(timeout=8)
+        self.assertEqual(runner.returncode, 137)
+        self.assertFalse(out)
+        self.assertTrue(err)
 
     def test_idle_lost_socket_and_pid_and_stdout(self):
         result = self.open_session(TEST_BROWSER_VERSION="0.32.0")
@@ -466,7 +547,7 @@ class BrowserTests(unittest.TestCase):
 
     def test_headless_values_keep_the_limit(self):
         config = self.home / ".agent-browser/config.json"
-        config.parent.mkdir()
+        config.parent.mkdir(exist_ok=True)
         for index, (contents, env, flags) in enumerate((
                 ('{"headed": null}', {}, ()),
                 ('{}', {"AGENT_BROWSER_HEADED": "no"}, ()),

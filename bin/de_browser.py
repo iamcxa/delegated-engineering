@@ -229,6 +229,7 @@ class Record:
     uncertain: bool = False
     socket: str = "s"
     unmarked_children: list[Identity] = field(default_factory=list)
+    downloaded_only: bool = False
 
 
 def identity(value: Any) -> Optional[Identity]:
@@ -260,15 +261,22 @@ def read_record(folder: Path) -> Optional[Record]:
     children = data.get("unmarked_children", [])
     if not isinstance(children, list) or any(child is None for child in children):
         raise ValueError("bad browser child identities")
+    downloaded_only = data.get("downloaded_only", False)
+    if type(downloaded_only) is not bool:
+        raise ValueError("bad downloaded browser setting")
     return Record(token, data["idle_ms"], data["deadline"], data["created"], identity(data["daemon"]),
                   identity(data["browser"]), identity(data["client"]), identity(data["guard"]),
                   data["closed"], data["uncertain"], socket,
-                  [child for value in children if (child := identity(value)) is not None])
+                  [child for value in children if (child := identity(value)) is not None],
+                  downloaded_only)
 
 
 def write_record(folder: Path, record: Record) -> None:
     temporary = folder / "record.tmp"
-    temporary.write_text(json.dumps({"version": 1, "kind": "browser", **vars(record)}) + "\n")
+    data = {"version": 1, "kind": "browser", **vars(record)}
+    if not record.downloaded_only:
+        data.pop("downloaded_only")
+    temporary.write_text(json.dumps(data) + "\n")
     temporary.replace(folder / "record.json")
 
 
@@ -321,6 +329,11 @@ BOOL_FLAGS = frozenset("""--json --headed --webgpu --smooth-scrolling --no-webmc
     --use-system-ca --annotate --content-boundaries --observe --confirm-interactive
     --no-auto-dialog --relaunch -v --verbose -q --quiet --offline --quick --fix""".split())
 BLOCKED_FLAGS = frozenset(("--cdp", "--provider", "-p", "--profile"))
+MAC_CLOSE_COMMANDS = frozenset(("close", "quit", "exit"))
+MAC_LOCAL_COMMANDS = frozenset(("install", "upgrade", "profiles", "skills", "plugin",
+                                "plugins", "session", "dashboard", "help"))
+MAC_BROWSER_OPTIONS = frozenset(("--executable-path", "--engine"))
+MAC_INFO_OPTIONS = frozenset(("--help", "-h", "--version", "-V"))
 # The optional restore name cannot consume a command.
 COMMANDS = frozenset("""
     open goto navigate read click dblclick type fill press keydown keyup keyboard hover
@@ -366,7 +379,8 @@ def bool_option(args: list[str], tail: Any, name: str, separator: str,
         raise ValueError("use a locally launched browser without an existing profile or connection")
 
 
-def cli_options(args: list[str]) -> tuple[Optional[str], dict[str, str], list[str]]:
+def cli_options(args: list[str], operands: Optional[list[str]] = None
+                ) -> tuple[Optional[str], dict[str, str], list[str]]:
     command = None
     plugin_subcommand = None
     flags = {}
@@ -400,10 +414,42 @@ def cli_options(args: list[str]) -> tuple[Optional[str], dict[str, str], list[st
             plugin_subcommand = arg
         elif command is None:
             raise ValueError("unrecognised browser option")
+        elif operands is not None:
+            operands.append(arg)
     return command, flags, configs
 
 
-def browser_settings(args: list[str]) -> tuple[str, str, Optional[bool]]:
+def mac_browser_args(args: list[str]) -> tuple[list[str], bool]:
+    # These flags outrank the environment in agent-browser. Remove them before
+    # forwarding, including when the two versions disagree on an argument's role.
+    forwarded = []
+    custom_browser = False
+    tail = iter(range(len(args)))
+    for index in tail:
+        name, separator, value = args[index].partition("=")
+        if name in MAC_BROWSER_OPTIONS:
+            if not separator and index + 1 < len(args) and not args[index + 1].startswith("-"):
+                value = args[next(tail)]
+            custom_browser |= name == "--executable-path" or value != "chrome"
+        else:
+            forwarded.append(args[index])
+    return forwarded, custom_browser
+
+
+def downloaded_chrome() -> Path:
+    # Match find_installed_chrome in agent-browser 0.32.0 and 0.45.1.
+    cache = Path.home().resolve() / ".agent-browser/browsers"
+    app = Path("Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")
+    for entry in sorted(cache.glob("chrome-*"), reverse=True):
+        for layout in (Path(), Path("chrome-mac-arm64"), Path("chrome-mac-x64")):
+            chrome = (entry / layout / app).resolve()
+            if chrome.is_relative_to(cache) and chrome.is_file() and os.access(chrome, os.X_OK):
+                return chrome
+    raise ValueError("download Chrome for Testing with `agent-browser install`")
+
+
+def browser_settings(args: list[str], *, downloaded: bool = False,
+                     closing: bool = False) -> tuple[str, str, Optional[bool]]:
     command, flags, configs = cli_options(args)
     if "--idle-timeout" in flags:
         raise ValueError("set the managed idle limit with de browser --idle")
@@ -416,23 +462,26 @@ def browser_settings(args: list[str]) -> tuple[str, str, Optional[bool]]:
             config = json.loads(path.read_text())
             if not isinstance(config, dict):
                 raise ValueError("invalid browser configuration")
-            if "--user-data-dir" in str(config.get("args", "")):
+            if downloaded and (config.get("executablePath") is not None
+                               or config.get("engine") not in (None, "chrome")):
+                raise ValueError("remove custom browser settings and use agent-browser's downloaded Chrome")
+            if not closing and "--user-data-dir" in str(config.get("args", "")):
                 raise ValueError("use a temporary browser profile")
-            if (any(config.get(key) for key in ("cdp", "provider", "profile"))
-                    or not is_off(config.get("autoConnect"))):
+            if not closing and (any(config.get(key) for key in ("cdp", "provider", "profile"))
+                                or not is_off(config.get("autoConnect"))):
                 raise ValueError("use a locally launched browser without an existing profile or connection")
             settings.update(config)
         except FileNotFoundError:
             if explicit:
                 raise
-    if (BLOCKED_FLAGS.intersection(flags) or flags.get("--auto-connect", "false") != "false"
+    if not closing and (BLOCKED_FLAGS.intersection(flags) or flags.get("--auto-connect", "false") != "false"
             or not is_off(os.environ.get("AGENT_BROWSER_AUTO_CONNECT"))
             or not is_off(settings.get("autoConnect")) or command in ("connect", "batch")
             or any(os.environ.get(f"AGENT_BROWSER_{key}") for key in
                    ("CDP", "PROVIDER", "PROFILE"))
             or any(settings.get(key) for key in ("cdp", "provider", "profile"))):
         raise ValueError("use a locally launched browser without an existing profile or connection")
-    if "--user-data-dir" in os.environ.get("AGENT_BROWSER_ARGS", ""):
+    if not closing and "--user-data-dir" in os.environ.get("AGENT_BROWSER_ARGS", ""):
         raise ValueError("use a temporary browser profile")
     session = (flags.get("--session") or os.environ.get("AGENT_BROWSER_SESSION")
                or settings.get("session") or "default")
@@ -442,6 +491,8 @@ def browser_settings(args: list[str]) -> tuple[str, str, Optional[bool]]:
         if not isinstance(name, str) or (name and not re.fullmatch(r"[A-Za-z0-9_-]+", name)):
             raise ValueError("invalid browser session or namespace")
     headed = flags.get("--headed", os.environ.get("AGENT_BROWSER_HEADED"))
+    if closing:
+        return session, namespace, None
     if headed is None and "headed" in settings:
         headed = "true" if settings["headed"] is True else "false"
     return session, namespace, enabled(headed) if headed is not None else None
@@ -478,6 +529,27 @@ def read_daemon(folder: Path, process: Processes, record: Record) -> Optional[Id
 
 def status(process: Processes, key: Optional[Identity]) -> bool:
     return key is not None and process.start(key[0]) == key[1]
+
+
+def descendants(process: Processes, root: Identity) -> list[Identity]:
+    if not status(process, root):
+        return []
+    by_parent: dict[int, list[Identity]] = {}
+    for pid in process.pids():
+        try:
+            info = process.info(pid)
+        except OSError:
+            continue
+        if info is not None:
+            by_parent.setdefault(info[1], []).append((pid, info[0]))
+    children: list[Identity] = []
+    pending = [root]
+    for parent in pending:
+        if status(process, parent):
+            branch = by_parent.pop(parent[0], [])
+            children.extend(branch)
+            pending.extend(branch)
+    return children if status(process, root) else []
 
 
 def stop_children(process: Processes, children: list[Identity]) -> list[Identity]:
@@ -615,25 +687,36 @@ def exit_status(code: int) -> int:
     return 128 - code if code < 0 else code
 
 
-def wait_child(child: subprocess.Popen[Any], cleanup: Optional[Callable[[], None]] = None) -> int:
+def wait_child(child: subprocess.Popen[Any], cleanup: Optional[Callable[[], None]] = None,
+               before_stop: Optional[Callable[[], None]] = None) -> int:
     previous = {sig: signal.signal(sig, interrupted) for sig in SIGNALS}
+    sent = None
     try:
         return exit_status(child.wait())
     except Interrupted as error:
         for sig in SIGNALS:
             signal.signal(sig, signal.SIG_IGN)
-        child.terminate()
-        try:
-            child.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait()
+        if before_stop is not None:
+            before_stop()
+        if child.poll() is None:
+            child.terminate()
+            sent = signal.SIGTERM
+            try:
+                child.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                sent = signal.SIGKILL
+                child.wait()
         return 128 + error.signum
     finally:
         try:
             if cleanup is not None:
                 for sig in SIGNALS:
                     signal.signal(sig, signal.SIG_IGN)
+                if before_stop is not None and child.returncode is not None and (
+                        child.returncode < 0 and -child.returncode != sent):
+                    notice("the wrapped command was killed by a signal from outside de. "
+                           "A browser it opened may still be running.")
                 cleanup()
         finally:
             for sig, handler in previous.items():
@@ -655,12 +738,14 @@ def run_wrapped(args: list[str]) -> int:
     token = secrets.token_hex(16)
     folder = Path(tempfile.mkdtemp(prefix="run-", dir=runtime_directory()))
     env = {**os.environ, MARK: token, RUN_MARK: token, SOCKET_DIR: str(folder)}
+    children: list[Identity] = []
 
     def cleanup() -> None:
+        survivors = stop_children(process, children) if children else []
         remaining, unknown = stop_marked(process, token, started, RUN_MARK)
-        if remaining or unknown:
+        if remaining or unknown or survivors:
             notice(f"cannot tell whether all wrapped browser processes ended in {folder}; left them alone")
-        if not remaining and not unknown:
+        if not remaining and not unknown and not survivors:
             shutil.rmtree(folder)
 
     try:
@@ -668,11 +753,18 @@ def run_wrapped(args: list[str]) -> int:
     except OSError:
         shutil.rmtree(folder)
         raise
-    return wait_child(child, cleanup)
+    def capture_children() -> None:
+        try:
+            if child.poll() is None and (child_start := process.start(child.pid)) is not None:
+                children.extend(descendants(process, (child.pid, child_start)))
+        except OSError:
+            notice("cannot read the wrapped command's descendants before stopping it")
+
+    return wait_child(child, cleanup, capture_children if sys.platform == "darwin" else None)
 
 
 def session_record(folder: Path, process: Processes, requested: Optional[bool],
-                   minutes: float, notes: list[str]) -> Record:
+                   minutes: float, notes: list[str], *, downloaded: bool = False) -> Record:
     record = read_record(folder)
     if record is not None:
         ambiguous = record.uncertain
@@ -681,7 +773,8 @@ def session_record(folder: Path, process: Processes, requested: Optional[bool],
             finish_session(folder, record, process)
         if record.uncertain and not record.closed:
             raise ValueError(f"cannot tell which processes remained in {folder}; left them alone")
-        if not record.closed and requested is not None and requested != (record.idle_ms == 0):
+        changed_mode = requested is not None and requested != (record.idle_ms == 0)
+        if not record.closed and (changed_mode or (downloaded and not record.downloaded_only)):
             finish_session(folder, record, process)
             if not record.closed:
                 raise ValueError(f"cannot tell whether the previous browser ended in {folder}")
@@ -694,7 +787,7 @@ def session_record(folder: Path, process: Processes, requested: Optional[bool],
     socket = f"s{secrets.token_hex(3)}" if (folder / "s").exists() else "s"
     private_directory(folder / socket)
     record = Record(secrets.token_hex(16), idle_ms, time.monotonic() + idle_ms / 1000,
-                    process_start(process), socket=socket)
+                    process_start(process), socket=socket, downloaded_only=downloaded)
     write_record(folder, record)
     return record
 
@@ -715,6 +808,46 @@ def start_guard(folder: Path, record: Record, process: Processes) -> None:
     write_record(folder, record)
 
 
+def mac_browser_launch(args: list[str], custom: bool) -> tuple[Optional[Path], bool]:
+    operands: list[str] = []
+    command, flags, _ = cli_options(args, operands)
+    if command in MAC_CLOSE_COMMANDS:
+        return None, True
+    if command in MAC_LOCAL_COMMANDS:
+        return None, False
+    if command == "state" and operands and operands[0] in ("list", "show", "clear", "clean", "rename"):
+        return None, False
+    if command == "doctor":
+        if not enabled(flags.get("--quick", "false")):
+            raise ValueError("use `de browser doctor --quick` for diagnostics without launching a browser")
+        return None, False
+    chrome = downloaded_chrome()
+    if (custom or os.environ.get("AGENT_BROWSER_EXECUTABLE_PATH")
+            or os.environ.get("AGENT_BROWSER_ENGINE") not in (None, "chrome")):
+        raise ValueError("remove custom browser settings and use agent-browser's downloaded Chrome")
+    return chrome, False
+
+
+def mac_close_options(args: list[str], env: dict[str, str], folder: Path,
+                      session: str, namespace: str) -> tuple[list[str], dict[str, str]]:
+    # 0.32.0 can send a launch before close if it sees launch settings.
+    # Reuse the chosen session but give the close CLI no launch settings.
+    config = folder / "close-config.json"
+    config.write_text("{}")
+    clean_env = {key: value for key, value in env.items() if not key.startswith("AGENT_BROWSER_")
+                 or key in (SOCKET_DIR, IDLE_TIMEOUT)}
+    clean_env["AGENT_BROWSER_CONFIG"] = str(config)
+    close = ["--session", session, "close"]
+    if "--all" in args:
+        close.append("--all")
+    if namespace:
+        close[:0] = ["--namespace", namespace]
+    _, flags, _ = cli_options(args)
+    if enabled(flags.get("--json", env.get("AGENT_BROWSER_JSON", "false"))):
+        close.insert(0, "--json")
+    return close, clean_env
+
+
 def direct(args: list[str], minutes: float) -> int:
     tool = shutil.which("agent-browser")
     if not tool:
@@ -729,7 +862,16 @@ def direct(args: list[str], minutes: float) -> int:
         if notes:
             notice(" ".join(notes))
         return exit_status(subprocess.call([tool, *args]))
-    session, namespace, headed = browser_settings(args)
+    chrome = None
+    closing = False
+    if sys.platform == "darwin":
+        args, custom_browser = mac_browser_args(args)
+        if not args or (len(args) == 1 and args[0] in MAC_INFO_OPTIONS):
+            return exit_status(subprocess.call([tool, *args]))
+        if len(args) == 2 and args[0] in COMMANDS and args[1] in MAC_INFO_OPTIONS:
+            return exit_status(subprocess.call([tool, *args]))
+        chrome, closing = mac_browser_launch(args, custom_browser)
+    session, namespace, headed = browser_settings(args, downloaded=chrome is not None, closing=closing)
     process = Processes()
     owner = os.environ.get(RUN_MARK) or caller()
     key = hashlib.sha256(json.dumps((owner, namespace, session)).encode()).hexdigest()[:16]
@@ -737,7 +879,7 @@ def direct(args: list[str], minutes: float) -> int:
     private_directory(folder)
     with (folder / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        record = session_record(folder, process, headed, minutes, notes)
+        record = session_record(folder, process, headed, minutes, notes, downloaded=chrome is not None)
         start_guard(folder, record, process)
         notes.append(f"Headless browser closes after {record.idle_ms / 60_000:g} idle minutes."
                      if record.idle_ms else "Windowed browser has no idle limit.")
@@ -745,6 +887,13 @@ def direct(args: list[str], minutes: float) -> int:
         env = child_environment(folder / record.socket, record.token, record.idle_ms)
         env["TMPDIR"] = str(folder / record.socket)
         env["AGENT_BROWSER_HEADED"] = "1" if record.idle_ms == 0 else "0"
+        if closing:
+            args, env = mac_close_options(args, env, folder, session, namespace)
+        elif sys.platform == "darwin":
+            # An explicit executable suppresses agent-browser's system fallback.
+            # Local commands get a non-executable path even if parsing differs.
+            env["AGENT_BROWSER_EXECUTABLE_PATH"] = str(chrome) if chrome else os.devnull
+            env["AGENT_BROWSER_ENGINE"] = "chrome"
         child = subprocess.Popen([tool, *args], env=env)
         started = process.start(child.pid)
         record.client = (child.pid, started) if started is not None else None
