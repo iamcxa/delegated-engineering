@@ -10,7 +10,7 @@ import { parse, stringify } from 'yaml'
 
 const review = fileURLToPath(new URL('./journey-review.mjs', import.meta.url))
 const handoff = fileURLToPath(new URL('./journey-handoff.mjs', import.meta.url))
-const EXAMPLE = fileURLToPath(new URL('../skills/kc-journey-map/references/journey.example.yaml', import.meta.url))
+const EXAMPLE = fileURLToPath(new URL('../examples/journey.example.yaml', import.meta.url))
 const hash = (value) => createHash('sha256').update(value).digest('hex')
 const node = (...args) => spawnSync(process.execPath, args, { encoding: 'utf8' })
 

@@ -420,7 +420,7 @@ test('the render never removes the last page in the room', () => {
 })
 
 const PKG_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const EXAMPLE = join(PKG_ROOT, 'skills/kc-journey-map/references/journey.example.yaml')
+const EXAMPLE = join(PKG_ROOT, 'examples/journey.example.yaml')
 
 const stubRoom = async (run) => {
 	const store = new Map()

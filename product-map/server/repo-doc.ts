@@ -7,8 +7,7 @@ import { candidateRefSplits, isSafeGitToken } from '../lib/repo-doc.mjs'
 
 const run = promisify(execFile)
 
-// owner/repo -> local checkout path, from the JOURNEY_DOC_REPOS env map the
-// canvas startup step sets (see references/canvas.md).
+// JOURNEY_DOC_REPOS maps owner/repo to an absolute checkout path.
 function repoMap(): Record<string, string> {
 	return Object.fromEntries(
 		(process.env.JOURNEY_DOC_REPOS ?? '')

@@ -29,8 +29,8 @@
     ],
     "websiteURL": "https://github.com/iamcxa/kc-claude-plugins/tree/main/kc-journey-map",
     "defaultPrompt": [
-      "Draw a journey map for this feature with kc-journey-map",
-      "Check this journey board against the code"
+      "Open a Blueprint map",
+      "Break a product goal into pieces on a Blueprint map"
     ],
     "brandColor": "#0EA5E9"
   }
