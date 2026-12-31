@@ -381,6 +381,15 @@ class CodeChecks(unittest.TestCase):
         self.write("c.py", sample)
         self.check(1, base, self.commit())
 
+    def test_test_copy_cannot_hide_a_program_pair(self):
+        self.write(".code-checks.json", settings("jscpd"))
+        self.write("a.py", copy_sample())
+        base = self.commit()
+        self.write("test_a.py", copy_sample())
+        self.check(0, base, self.commit())
+        self.write("b.py", copy_sample())
+        self.check(1, base, self.commit())
+
     def test_edits_to_existing_copies_pass(self):
         self.write(".code-checks.json", settings("jscpd"))
         sample = copy_sample()
@@ -841,6 +850,23 @@ class CodeChecks(unittest.TestCase):
                 scores = [int(n) for n in re.findall(r"noExcessiveCognitiveComplexity .*? -> (\d+)", result.stdout)]
                 self.assertEqual(scores, [17])
 
+    def test_old_biome_applies_the_base_grit_plugin_after_an_edit(self):
+        config = json.loads(settings("biome"))
+        config["tools"]["biome"] = "2.3.11"
+        self.write(".code-checks.json", json.dumps(config))
+        self.write("biome.json", '{"plugins": ["./rules/logger.grit"]}')
+        pattern = ('`console.log($value)` as $call where {\n'
+                   '  register_diagnostic(span=$call, message="Use the project logger", severity="error")\n'
+                   '}\n')
+        self.write("rules/logger.grit", pattern)
+        self.write("entry.ts", "export const value = 1;\n")
+        base = self.commit()
+        self.write("entry.ts", "export const value = 2;\n")
+        self.check(0, base, self.commit())
+        self.write("rules/logger.grit", pattern.replace("console.log", "console.warn"))
+        self.write("entry.ts", 'console.log("demo");\n')
+        self.check(1, base, self.commit())
+
     def test_show_expands_matrix_and_nested_package_scripts(self):
         self.write("entry.ts", "export const small = 1;\n")
         self.write("package.json", '{"scripts":{"typecheck":"tsc --noEmit"}}')
@@ -959,6 +985,23 @@ class CodeChecks(unittest.TestCase):
         self.commit()
         checks = ci_checks(self.show_rows())
         self.assertEqual(set(checks), {("Python", "faults"), ("Python", "format"), ("Python", "types")})
+
+    def test_install_uses_the_unique_locked_biome_version(self):
+        self.write("entry.ts", "export const value = 1;\n")
+        package = "@biomejs/biome"
+        for lock, content in (
+            ("package-lock.json", json.dumps({"packages": {f"node_modules/{package}": {"version": "2.3.11"}}})),
+            ("pnpm-lock.yaml", f"packages:\n  '{package}@2.3.11':\n    resolution: {{}}\n"),
+            ("yarn.lock", f'"{package}@^2.3.0":\n  version "2.3.11"\n'),
+            ("bun.lock", f'{{"packages": {{"{package}": ["{package}@2.3.11", "", {{}}, "hash"],}},}}'),
+        ):
+            with self.subTest(lock=lock):
+                self.write(lock, content)
+                result = self.de("code", "install")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads((self.repo / ".code-checks.json").read_text())["tools"]["biome"], "2.3.11")
+                (self.repo / ".code-checks.json").unlink()
+                (self.repo / lock).unlink()
 
     def test_install_uses_lockfile_manager_for_missing_type_check(self):
         self.write("entry.ts", "export const small = 1;\n")
