@@ -173,14 +173,14 @@ export default function contribute(client: PluginClientContext) {
             })}>
             <Text style={[body, { color: accent, width: compact ? 12 : 48 }]}>{waits ? '●' : '▲'}</Text>
             <View style={{ minWidth: 0, flex: 1 }}>
-              <Text numberOfLines={compact ? undefined : 1} style={[body, { fontWeight: '600' }]}>{headline}</Text>
+              <Text style={[body, { fontWeight: '600' }]}>{headline}</Text>
               <Text numberOfLines={compact ? undefined : 2} style={small}>
                 {[row.remote ? row.machine : null, stateLabel[row.target.kind], waits ? null : row.title, row.project,
                   questionTitle !== null ? row.workspace : null, row.remote ? null : row.machine,
                   elapsed(row.since)].filter(Boolean).join(' · ')}
               </Text>
             </View>
-            <View style={{ alignItems: 'center', maxWidth: 128 }}>
+            <View style={{ alignItems: 'center', flexShrink: 0, maxWidth: 128 }}>
               <Text style={[body, {
                 paddingHorizontal: 12, lineHeight: compact ? 44 : 32, borderRadius: 8,
                 backgroundColor: filled ? wait : unverified ? 'transparent' : softAction,
