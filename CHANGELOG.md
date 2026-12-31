@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.19.0](https://github.com/iamcxa/delegated-engineering/compare/v0.18.0...v0.19.0) (2026-12-30)
+
+
+### Features
+
+* **code:** block newly introduced code faults ([#428](https://github.com/iamcxa/delegated-engineering/issues/428)) ([6c3bbe6](https://github.com/iamcxa/delegated-engineering/commit/6c3bbe605a0079ceb7584793812a1de3225cc534))
+* **code:** refuse new unused Python program code ([#441](https://github.com/iamcxa/delegated-engineering/issues/441)) ([9702078](https://github.com/iamcxa/delegated-engineering/commit/97020781c0cc7e69235b768ee466167f0f03bbd3))
+* **design:** make the drawing skill replaceable ([#447](https://github.com/iamcxa/delegated-engineering/issues/447)) ([d18137a](https://github.com/iamcxa/delegated-engineering/commit/d18137ae31c02555fe1093b72bba1d0cdc1cb3db))
+* **paseo-plugin:** he has an agent ask him, takes things away and puts them back ([#436](https://github.com/iamcxa/delegated-engineering/issues/436)) ([c3f461a](https://github.com/iamcxa/delegated-engineering/commit/c3f461a349bc2b5d4183c93d75c19fb7dc38977c))
+* **paseo-plugin:** the first page of Bridge says what waits, where the work stands and what happened ([#434](https://github.com/iamcxa/delegated-engineering/issues/434)) ([d533267](https://github.com/iamcxa/delegated-engineering/commit/d53326746c90650aaf46ff21aa2ac537226f2841))
+* **paseo-plugin:** what waits for him stands over the message box, and an agent that cannot go on says so ([#437](https://github.com/iamcxa/delegated-engineering/issues/437)) ([a91cab3](https://github.com/iamcxa/delegated-engineering/commit/a91cab3a147785654990633e8fb7cd14ddb9a7e4))
+* **product-map:** a question from the board and its answer are kept, and Bridge shows them ([#435](https://github.com/iamcxa/delegated-engineering/issues/435)) ([1ae6e20](https://github.com/iamcxa/delegated-engineering/commit/1ae6e20a841d2cb039818579166793906930c9e2))
+* **product-map:** the answer to a question from the board shows on the board ([#438](https://github.com/iamcxa/delegated-engineering/issues/438)) ([882b81a](https://github.com/iamcxa/delegated-engineering/commit/882b81a3f1b7efc04c490801a03ad252fc8c4d0e))
+* **release:** add release principles ([#444](https://github.com/iamcxa/delegated-engineering/issues/444)) ([140fff2](https://github.com/iamcxa/delegated-engineering/commit/140fff291e3725ab5d316a0d486287108a7e88cc))
+
+
+### Bug Fixes
+
+* **product-map:** a tap on a card's link does what it says ([#442](https://github.com/iamcxa/delegated-engineering/issues/442)) ([ecde636](https://github.com/iamcxa/delegated-engineering/commit/ecde636c0a0f4791640a38c2acad22181b756957))
+* **progress:** a card changes only the ticket that is about it ([#452](https://github.com/iamcxa/delegated-engineering/issues/452)) ([163b369](https://github.com/iamcxa/delegated-engineering/commit/163b369b4c43e49f69a3937799cc1f4fc571b44f))
+
 ## [0.18.0](https://github.com/iamcxa/delegated-engineering/compare/v0.17.0...v0.18.0) (2026-12-30)
 
 
