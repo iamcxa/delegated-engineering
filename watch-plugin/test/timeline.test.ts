@@ -1,4 +1,4 @@
-import { sayIn } from '../client/work/words.ts';
+import * as words from '../client/work/words.ts';
 import { onlineManager, QueryClient, QueryObserver, type QueryObserverOptions } from '@tanstack/react-query';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -6,6 +6,7 @@ import * as jsx from 'react/jsx-runtime';
 import type { Entry, Of } from '../client/work/entries.tsx';
 import * as workTalks from '../shared/work-talks.ts';
 import * as model from '../client/work/model.ts';
+import * as notices from '../client/work/notices.ts';
 import type { asBits as AsBits, Stands } from '../client/work/stands.tsx';
 import * as view from '../client/work/view.ts';
 import { textOf } from '../shared/asked.ts';
@@ -14,6 +15,7 @@ import type { Question, Step } from '../shared/work.ts';
 import { compiled, paneHooks, textReader } from './compiled.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf } from './work-harness.ts';
 
+const { sayIn } = words;
 const nothing = () => undefined;
 const say = (word: string, args: Record<string, unknown> = {}) => [word, ...Object.values(args)].join(' ');
 const unnamed = '6'.repeat(8);
@@ -160,14 +162,80 @@ async function timelineOf(
 const mine = (id: string) =>
   ({ kind: 'mine', whose: { id, steps: [], units: [], over: [] } }) as unknown as Of['place'];
 
+test('reading stays below the scroll area and a failed read stays above the header', () => {
+  const work = workOf();
+  const data = { work, pending: 'work' as string | undefined, historyFailed: undefined as string | null | undefined };
+  const hooks = paneHooks();
+  let sheet = false;
+  const screen = { place: { kind: 'all' }, say: sayIn(false), colors: {} };
+  const { WorkPanel } = compiled('panel.tsx', {
+    react: hooks.react,
+    'react/jsx-runtime': jsx,
+    'react-native': { View: 'View', ScrollView: () => 'scroll' },
+    '@getpaseo/plugin/client': { useTranslation: () => ({ locale: 'en' }) },
+    './words.ts': words,
+    './model.ts': model,
+    './notices.ts': notices,
+    './parts.tsx': { useScreen: () => ({ ...screen, ...data }), Words: 'Words', ScreenProvider: 'Screen' },
+    './open-agent.ts': { useOpenAgent: () => ({}) },
+    './reading.ts': {
+      useWork: () => ({ work: data.pending === 'boards' ? undefined : work, query: { data }, ask: nothing }),
+      useFilterOff: () => [false],
+    },
+    './piece-controls.tsx': { usePieceChanges: nothing },
+    './practice-book.ts': { usePracticeBook: nothing },
+    './stopped.ts': { useStopped: nothing },
+    './stack.tsx': { useStack: () => ({ stack: sheet ? [{ pop: { kind: 'map' } }] : [] }) },
+    './view.ts': { placeOf: () => screen.place },
+    './waiting-list.tsx': { useQueue: () => ({ count: 1 }) },
+    './waiting-scroll.ts': { useWaitScroll: nothing },
+    './counts.tsx': { useCounts: () => [] },
+    './talks.tsx': { useTalks: nothing },
+    './sight.tsx': { Sight: ({ children }: { children: unknown }) => [children, 'end of sight'] },
+  }) as { WorkPanel: (props: object) => unknown };
+  const render = () => {
+    hooks.begin();
+    return textReader()(WorkPanel({ host: {}, theme: { colors: {} }, layout: {} })).filter(s => s.trim());
+  };
+  const { say } = screen;
+  const page = [say('seeAll'), 'scroll', 'end of sight'];
+  assert.deepEqual(render(), [...page, say('readingHistory')]);
+  data.pending = 'refresh';
+  assert.deepEqual(render(), [...page, say('refreshing', { time: model.clock(work.at) })]);
+  sheet = true;
+  assert.deepEqual(render(), page);
+  sheet = false;
+  data.pending = undefined;
+  data.historyFailed = null;
+  assert.deepEqual(render(), [say('historyUnread'), ...page]);
+  data.pending = 'boards';
+  work.outcomes.push({
+    id: 'garden',
+    title: 'Flowers',
+    state: 'moving',
+    name: null,
+    why: null,
+    moved: null,
+    pieces: [],
+    bets: [],
+  });
+  assert.deepEqual(render(), [say('loading'), say('goalPrefix', { goal: 'Flowers' })]);
+});
+
 test('an empty timeline reports no records only after work history finishes loading', () => {
   const hooks = paneHooks();
-  const screen = { say: sayIn(false), work: workOf({}), pending: 'work' as string | undefined };
+  const screen = {
+    say: sayIn(false),
+    work: workOf({}),
+    pending: 'work' as string | undefined,
+    historyFailed: undefined as string | null | undefined,
+  };
   const counts = { question: 0, output: 0, talk: 0, move: 0 };
   const { TimelinePart } = compiled('timeline.tsx', {
     react: hooks.react,
     'react/jsx-runtime': jsx,
     './parts.tsx': { useScreen: () => screen, ScreenProvider: 'Provider' },
+    './notices.ts': notices,
     './entries.tsx': { useEntries: () => ({ entries: [], counts }) },
     './section.tsx': { Section: 'Section' },
     './rows.tsx': { Empty: 'Empty' },
@@ -185,6 +253,11 @@ test('an empty timeline reports no records only after work history finishes load
     assert.deepEqual(render(), [screen.say('reading')]);
     screen.pending = undefined;
     assert.deepEqual(render(), [screen.say('lineNone')]);
+    for (const failed of [null, at(0)]) {
+      screen.historyFailed = failed;
+      assert.deepEqual(render(), [chinese ? '讀不到' : 'Cannot read']);
+    }
+    screen.historyFailed = undefined;
   }
 });
 

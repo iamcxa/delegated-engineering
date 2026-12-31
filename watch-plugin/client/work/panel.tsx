@@ -215,16 +215,16 @@ function Pages({
   const missing = place.kind === 'all' && place.missing;
   const talks = useTalks(20, !missing);
   const name = say('onlyClear');
+  const reading =
+    alone &&
+    pending &&
+    !screen.old &&
+    (pending === 'work' ? say('readingHistory') : say('refreshing', { time: clock(screen.work.at) }));
   return (
     <ScreenProvider value={{ ...screen, waiting }}>
       <View style={{ flex: 1 }}>
         <Refusal />
         <Notice retry={retry} talks={talks} />
-        {pending && !screen.old && (
-          <Words as="small" tone="muted" style={{ paddingHorizontal: 20, paddingTop: 4 }}>
-            {pending === 'work' ? say('readingHistory') : say('refreshing', { time: clock(screen.work.at) })}
-          </Words>
-        )}
         <Header setOff={setOff} count={queue.count}>
           {children}
         </Header>
@@ -271,6 +271,10 @@ function Pages({
             )}
           </ScrollView>
         </Sight>
+        {/* Keep one line even at rest so the scroll range stays put at the bottom. */}
+        <Words testID="work-reading" as="small" tone="muted" lines={1} style={{ paddingHorizontal: 20, paddingTop: 4 }}>
+          {reading || '\u00a0'}
+        </Words>
       </View>
     </ScreenProvider>
   );
@@ -306,7 +310,7 @@ function BeforeBoards({ query }: Pick<ReturnType<typeof useWork>, 'query'>) {
       {history &&
         [...history.outcomes, ...history.loose].slice(0, 3).map(row => (
           <Words key={'id' in row ? row.id : row.key} lines={1} tone="muted">
-            {row.name || row.title}
+            {'id' in row ? say('goalPrefix', { goal: row.name || row.title }) : row.name || row.title}
           </Words>
         ))}
       {query.isError && <Retry retry={() => void query.refetch()} />}

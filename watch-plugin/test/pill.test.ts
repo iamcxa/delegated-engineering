@@ -261,6 +261,42 @@ const nodes = (node: unknown): Node[] => {
   return props ? [node as Node, ...nodes(props.children)] : [];
 };
 
+test('the pill passes history availability to its work and step pages', () => {
+  type Loaded = {
+    type: (props: object) => { props: { screen: import('../client/work/parts.tsx').Screen } };
+    props: object;
+  };
+  const query = { data: {} };
+  const { pillFor } = compiled('pill.tsx', {
+    react: { useRef: nothing },
+    'react/jsx-runtime': jsx,
+    '@getpaseo/plugin/client': { useAgent: nothing, useTranslation: () => ({}) },
+    './reading.ts': {
+      holdsWork: () => true,
+      useFilterOff: () => [false],
+      useWork: () => ({ work: workOf(), ask: nothing, query }),
+    },
+    './stack.tsx': { useStack: () => ({ stack: [] }) },
+    './stopped.ts': { useStopped: () => [] },
+    './view.ts': { placeOf: () => ({ kind: 'all', missing: false }) },
+    './whose.ts': { lineOf: () => [], whoseOf: nothing },
+    './words.ts': { isChinese: () => false, sayIn },
+  }) as { pillFor: (client: object) => (props: object) => Loaded };
+  const pill = pillFor({});
+  for (const [pending, failed] of [
+    ['work', undefined],
+    ['boards', undefined],
+    [undefined, null],
+    ['refresh', at(0)],
+  ]) {
+    query.data = { pending, historyFailed: failed };
+    const { type, props } = pill({ host: {}, theme: {}, layout: {} });
+    const { screen } = type(props).props;
+    assert.equal(screen.pending, pending === 'boards' ? undefined : pending);
+    assert.equal(screen.historyFailed, failed);
+  }
+});
+
 test('the pill takes back the answer it counts down, not an older one to a question of the same number', async () => {
   const given = (minute: number, due: number) => ({ key: 'shed#Q1', asked: at(minute), at: at(minute), due });
   const [older, newer] = [given(1, 1000), given(9, 4000)];
@@ -312,7 +348,7 @@ test('the pill takes back the answer it counts down, not an older one to a quest
       holdsWork: () => true,
       useFilterOff: () => [false],
       useFocusedPiece: nothing,
-      useWork: () => ({ work: workOf(), ask: nothing }),
+      useWork: () => ({ work: workOf(), ask: nothing, query: {} }),
     },
     './stack.tsx': { useStack: () => ({ stack: [] }) },
     './stopped.ts': { useStopped: () => [] },
@@ -382,7 +418,7 @@ test('the pill counts stops with its own questions and offers Allow only in the 
 test('an agent alone can call for permission even on a project with no tickets', async () => {
   const { pillFor } = (await compiled('pill.tsx', {
     'react/jsx-runtime': jsx,
-    './reading.ts': { useWork: () => ({ work: workOf() }), holdsWork: () => false },
+    './reading.ts': { useWork: () => ({ work: workOf(), query: {} }), holdsWork: () => false },
     './stopped.ts': { useStopped: () => [{ id: 'b' }] },
   })) as typeof import('../client/work/pill.tsx');
   const pill = pillFor({} as Parameters<typeof pillFor>[0]);

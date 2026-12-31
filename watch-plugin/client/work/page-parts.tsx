@@ -7,6 +7,7 @@ import { Words, useScreen } from './parts.tsx';
 import { Fact, Small, type Bit } from './rows.tsx';
 import { Section } from './section.tsx';
 import { servedBy } from './served.ts';
+import { historyStatus } from './notices.ts';
 import { useSigners, type Stands } from './stands.tsx';
 import { Why } from './purpose.tsx';
 import { Mild, Way, Who } from './who.tsx';
@@ -136,7 +137,8 @@ export function WhyPart({
   step?: Step;
   row: Parameters<typeof servedBy>[1] & { why: Parameters<typeof Why>[0]['why'] | null };
 }) {
-  const { open, say, work, colors } = useScreen();
+  const screen = useScreen();
+  const { open, say, work, colors } = screen;
   const { outcome, bet } = servedBy(work, row, step?.card);
   const flow = useFlow();
   const stages = step && flow(step);
@@ -153,7 +155,7 @@ export function WhyPart({
           nameOf(bet)
         ) : (
           <Words as="note" tone="muted">
-            {say('noBetYet')}
+            {say(historyStatus(screen) ?? 'noBetYet')}
           </Words>
         )}
       </Fact>

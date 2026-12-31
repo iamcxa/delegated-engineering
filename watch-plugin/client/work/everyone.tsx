@@ -1,5 +1,6 @@
 import { View } from 'react-native';
 import { PopView } from './frame.tsx';
+import { historyStatus } from './notices.ts';
 import { SeeMap } from './map.tsx';
 import {
   byState,
@@ -93,7 +94,10 @@ function Legend() {
 }
 
 export function MapView() {
-  const { say, work } = useScreen();
+  const screen = useScreen();
+  const { say, work } = screen;
+  const status = historyStatus(screen);
+  if (status) return <PopView title={say(status)} />;
   const { outcomes } = work;
   const groups = byState(outcomes).filter(({ rows }) => rows.length);
   const off = countOf(loose(work));
@@ -143,8 +147,11 @@ export function MapView() {
 
 // The work that stands under no outcome: what a board tells of it, then the cards no board tells.
 export function OffView() {
-  const { say, work } = useScreen();
+  const screen = useScreen();
+  const { say, work } = screen;
   const state = usePieceState();
+  const status = historyStatus(screen);
+  if (status) return <PopView title={say(status)} />;
   const off = loose(work);
   const units = (rows: Unit[]) =>
     rows.map(unit => (

@@ -1,6 +1,12 @@
 import type { Work } from '../../shared/work.ts';
 import { clock, timeOf } from './model.ts';
+import type { Screen } from './parts.tsx';
 import type { Say } from './words.ts';
+
+export function historyStatus({ pending, historyFailed }: Screen) {
+  if (historyFailed !== undefined) return 'cannotRead';
+  if (pending === 'work') return 'reading';
+}
 
 function boardNotice(work: Work, say: Say, old: boolean) {
   if (old) return say('oldSince', { time: timeOf(work.at) });

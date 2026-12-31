@@ -281,6 +281,7 @@ function goingTo(client: PluginClientContext, from: string, phone: boolean) {
 const still = { current: false };
 function Loaded({
   client,
+  history,
   stopped,
   work,
   old,
@@ -289,6 +290,7 @@ function Loaded({
 }: Props & {
   stopped: ReturnType<typeof useStopped>;
   client: PluginClientContext;
+  history: Pick<Screen, 'pending' | 'historyFailed'>;
   work: Work;
   old?: string;
   ask: (open: string[]) => void;
@@ -303,6 +305,7 @@ function Loaded({
   ask(stack.flatMap(({ pop }) => (pop.kind === 'question' ? [pop.question.key] : [])));
   const place = placeOf(whoseOf(work, agentId, live, stopped), off);
   const screen: Screen = {
+    ...history,
     ...{ work, place, stopped, old, open, stepAside, chinese, workspaceId, off },
     conversation: agentId,
     ...{ colors: theme.colors, say: sayIn(chinese), wide: true, phone: layout.compact },
@@ -327,10 +330,12 @@ function Loaded({
 export function pillFor(client: PluginClientContext) {
   // biome-ignore lint/correctness/noComponentHookFactories: made once, when the plugin starts
   return function Pill(props: Props) {
-    const { work, old, ask } = useWork(props.host.id, props.workspaceId, true);
+    const { work, old, ask, query } = useWork(props.host.id, props.workspaceId, true);
     const stopped = useStopped(props.workspaceId);
     if (!work || (!holdsWork(work) && !stopped.length)) return null;
-    return <Loaded stopped={stopped} {...props} client={client} work={work} old={old} ask={ask} />;
+    const pending = query.data?.pending;
+    const history = { pending: pending === 'boards' ? undefined : pending, historyFailed: query.data?.historyFailed };
+    return <Loaded stopped={stopped} {...props} client={client} work={work} old={old} ask={ask} history={history} />;
   };
 }
 

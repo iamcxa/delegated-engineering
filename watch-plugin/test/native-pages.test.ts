@@ -673,6 +673,37 @@ for (const width of [310, 390, 580]) {
   });
 }
 
+test('bet and map details distinguish a missing bet from pending and unreadable history', t => {
+  const { WhyPart } = load('./page-parts.tsx') as typeof import('../client/work/page-parts.tsx');
+  const { MapView, OffView } = load('./everyone.tsx') as typeof import('../client/work/everyone.tsx');
+  const screen = screenFor({ kind: 'work', id: board });
+  screen.work.outcomes = [];
+  t.after(() => {
+    for (const cleanup of release.splice(0).reverse()) cleanup();
+  });
+  for (const chinese of [true, false]) {
+    const say = sayIn(chinese);
+    const cases = [
+      [{ pending: 'work' }, say('reading')],
+      [{ historyFailed: null }, say('cannotRead')],
+      [{}, undefined],
+    ] as const;
+    for (const [state, status] of cases) {
+      setup({ ...screen, say, ...state }, false);
+      words.length = 0;
+      mount(WhyPart({ row: piece }));
+      assert.equal(words.includes(say('noBetYet')), !status);
+      if (!status) continue;
+      assert.ok(words.includes(status));
+      for (const view of [MapView, OffView]) {
+        words.length = 0;
+        mount(view());
+        assert.ok(words.includes(status));
+      }
+    }
+  }
+});
+
 test('permission details and errors on progress, including a piece without steps', t => {
   const { ProgressPart } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
   const screen = screenFor({ kind: 'work', id: board });
