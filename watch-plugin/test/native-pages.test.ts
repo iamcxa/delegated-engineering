@@ -295,6 +295,31 @@ function mount(node: unknown): void {
     );
 }
 
+test('four-digit question and ticket numbers keep one line and one title edge', () => {
+  const { Numeral } = load('./rows.tsx') as typeof import('../client/work/rows.tsx');
+  const screen = screenFor({ kind: 'work', id: board });
+  const widths = new Set<number>();
+  for (const width of [310, 390, 580, 1440]) {
+    for (const timeline of [true, false]) {
+      setup({ ...screen, width, wide: width > 440, timeline }, false);
+      for (const id of ['Q9', 'Q123', 'Q9999', 'T9999']) {
+        mount(Numeral({ id, waiting: !timeline }));
+        const style = painted.get(id)?.style as { width: number; flexShrink: number };
+        assert.equal(lines.get(id), 1, id);
+        assert.equal(output.get('Words')?.props.ellipsizeMode, 'clip');
+        assert.equal(style.flexShrink, 0);
+        widths.add(style.width);
+      }
+    }
+  }
+  mount(Numeral({ id: 'Work T9999' }));
+  const label = painted.get('Work T9999');
+  assert.ok(label);
+  widths.add((label.style as { width: number }).width);
+  assert.equal(widths.size, 1);
+  assert.ok([...widths][0] >= 50);
+});
+
 function checkSteps(pop: Pop, width: number) {
   const opened: Pop[] = [];
   const screen = screenFor(pop);

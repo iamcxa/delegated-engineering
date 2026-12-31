@@ -10,7 +10,7 @@ import { his, Words, useScreen } from './parts.tsx';
 import { usePieceAsk, usePresetHold } from './piece-ask.tsx';
 import { usePieces } from './pieces.ts';
 import { pieceAsPop, PieceNumber } from './progress.tsx';
-import { Row } from './rows.tsx';
+import { Row, numberWidth } from './rows.tsx';
 import { useCalled } from './stands.tsx';
 import { watch, type Stopped } from './stopped.ts';
 import { parentLines, blockedStep, byProgram, reasonOf, whyOf, wordsOf, type Halt } from './halts.ts';
@@ -105,7 +105,7 @@ export function StoppedRow({ row, lead, on, stopped }: { row: Halt; lead?: boole
       tone="his"
       lead={
         id ? undefined : (
-          <View style={{ width: 40, height: 21, justifyContent: 'center' }}>
+          <View style={{ width: numberWidth, height: 21, justifyContent: 'center' }}>
             <Icon name={permission ? 'Hand' : 'TriangleAlert'} size={16} color={his?.fill} />
           </View>
         )

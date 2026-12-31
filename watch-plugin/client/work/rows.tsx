@@ -100,28 +100,29 @@ export function Small({
 }
 
 // The number a thing is known by, in one column wherever such things stand. Something without one leaves its room.
-const column = { width: 50, flexShrink: 0, alignSelf: 'flex-start' } as const;
-// `broad`: a word stands before it.
+export const numberWidth = 52;
+const column = { width: numberWidth, flexShrink: 0, alignSelf: 'flex-start' } as const;
 export function Numeral({
   id,
   tone = 'muted',
-  broad,
   waiting,
+  center,
 }: {
   id: string;
   tone?: Tone;
-  broad?: boolean;
   waiting?: boolean;
+  center?: boolean;
 }) {
-  const { wide, timeline } = useScreen();
+  const number = /^[A-Z]\d{1,4}$/.test(id);
   return (
     <Words
       as="note"
       bold
       tone={tone}
+      lines={number ? 'clip' : undefined}
       style={{
         ...column,
-        width: broad ? 66 : waiting ? (wide ? 48 : 40) : timeline ? 28 : column.width,
+        ...(center && { alignSelf: 'center' }),
         ...(waiting && { fontSize: 14 }),
         lineHeight: 21,
         fontVariant: ['tabular-nums'],
@@ -212,7 +213,6 @@ export function Row({
   lineEnd,
   id,
   tone,
-  broad,
   waiting,
   quiet,
   title,
@@ -237,7 +237,6 @@ export function Row({
   lineEnd?: 'below' | 'beside';
   // The colour of the number.
   tone?: Tone;
-  broad?: boolean;
   waiting?: boolean;
   quiet?: boolean;
   title: string;
@@ -276,7 +275,7 @@ export function Row({
   const action = Boolean(does || beside);
   const body = (
     <>
-      {lead ?? (id !== undefined && <Numeral waiting={full} id={id} tone={tone} broad={broad} />)}
+      {lead ?? (id !== undefined && <Numeral waiting={full} id={id} tone={tone} />)}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Title card={card} act={act} quiet={quiet} lines={titleLines(full, popped)} title={title} />
         {reason}

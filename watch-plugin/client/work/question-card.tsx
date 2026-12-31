@@ -15,7 +15,7 @@ import { ChangeButton, QuestionTalk } from './question-talk.tsx';
 import { isListed, isHis, standingOf } from './reach.ts';
 import { watch } from './stopped.ts';
 import { Ask, CopyGiven, useSending, useCancelChange, useRefusedChange, useSuperseded } from './waiting.tsx';
-import { Small } from './rows.tsx';
+import { Numeral, Small, numberWidth } from './rows.tsx';
 import { useRound, useWaitBit } from './waiting-list.tsx';
 import { isGone, ownerOf, workersOf } from './whose.ts';
 
@@ -75,9 +75,7 @@ function Heading({ question, fold }: { question: Question; fold?: () => void }) 
   const mine = fold && isHis(standingOf(question, read));
   const head = (
     <>
-      <Words tone={mine ? 'his' : 'muted'} style={{ width: 50 }} as="note" bold>
-        {question.id}
-      </Words>
+      <Numeral id={question.id} tone={mine ? 'his' : 'muted'} />
       <Words as="title" style={{ flex: 1 }} lines={3} bold>
         {question.title ?? question.question}
       </Words>
@@ -107,7 +105,7 @@ function Facts({ question }: { question: Question }) {
   const text = textOf(question);
   const worker = !isGone(work, question) && question.by !== conversation && calledOf(work, question.by, say);
   return (
-    <View style={{ marginLeft: phone ? 0 : 50, gap: 4 }}>
+    <View style={{ marginLeft: phone ? 0 : numberWidth, gap: 4 }}>
       {text && question.title && (
         <Words as="note" tone="soft" lines={3}>
           {text}
@@ -333,9 +331,7 @@ function Folded({
       testID={`watch-row-${question.id}`}
       onPress={show}
     >
-      <Words style={{ width: 50 }} tone={mine ? 'his' : 'muted'} as="note" bold>
-        {question.id}
-      </Words>
+      <Numeral id={question.id} tone={mine ? 'his' : 'muted'} center />
       <View
         style={{
           flex: 1,
@@ -423,9 +419,7 @@ function Pending({ question, given, undo }: { question: Question; given: Given; 
           </View>
         ) : (
           <View style={{ flex: 1, flexDirection: 'row', marginRight: 8 }}>
-            <Words as="note" tone="muted" style={{ width: 50 }} bold>
-              {question.id}
-            </Words>
+            <Numeral id={question.id} />
             <View style={{ flex: 1 }}>
               <Words bold lines={1} tone="soft">
                 {question.title ?? question.question}
@@ -486,9 +480,7 @@ function Quiet({
           open({ kind: 'question', question });
         }}
       >
-        <Words as="note" tone="muted" style={{ width: 50 }} bold>
-          {question.id}
-        </Words>
+        <Numeral id={question.id} />
         <View style={{ flex: 1 }}>
           <Words bold lines={1} tone="soft">
             {question.title ?? question.question}

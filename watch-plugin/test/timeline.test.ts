@@ -157,7 +157,7 @@ async function timelineOf(
     const drawn = type(props) as { type?: unknown; props?: object };
     return typeof drawn === 'string' ? drawn : typeof drawn?.type === 'function' ? drawn.type(drawn.props) : 'own move';
   };
-  return { counts, unread, rows: entries.map(rowOf) };
+  return { counts, unread, rows: entries.map(rowOf), times: entries.map(entry => entry.at) };
 }
 const mine = (id: string) =>
   ({ kind: 'mine', whose: { id, steps: [], units: [], over: [] } }) as unknown as Of['place'];
@@ -328,8 +328,8 @@ test('on the page of a step stands what belongs to it alone, and nothing there s
   assert.deepEqual(rows, ['output D1', 'question Q1', 'noted A1', 'own move', 'own move']);
   const lone = workOf({ tickets: [loneOf('T07', 'working', { line, title: 'gate' })], people });
   const page = { kind: 'work', unit: model.everyUnit(lone)[0] } as const;
-  assert.deepEqual((await timelineOf(lone, { place: page }, { popped: true })).rows, ['move workAdded', 'own move']);
-  assert.deepEqual((await timelineOf(lone, { place: page })).rows[1], 'move workChanged first side done');
+  assert.deepEqual((await timelineOf(lone, { place: page }, { popped: true })).rows, ['own move', 'move workAdded']);
+  assert.deepEqual((await timelineOf(lone, { place: page })).rows[0], 'move workChanged first side done');
 });
 
 test('what no record holds yet and what belongs to one step is searched like the rest', async () => {
@@ -581,6 +581,46 @@ test('a note and duration belong only to a move of that step at that instant', (
     { ...item, row: { ...item.row, at: at(-29) } },
   ])
     assert.equal(view.moveFor(moves, other), undefined);
+});
+
+test('a lone addition and its notes keep the first time through later stages', async () => {
+  const notes = [
+    { at: at(1), text: 'Red' },
+    { at: at(3), text: 'Blue' },
+  ];
+  const stages = ['prepare', 'paint', 'dry'].map((stage, i) => ({
+    stage,
+    at: at(i + 1),
+    by: agent,
+    notes: i ? [] : notes,
+  }));
+  const work = workOf({ tickets: [loneOf('T1', 'working', { since: at(3), line: stages })] });
+  const unit = model.everyUnit(work)[0];
+  for (const place of [
+    { kind: 'all', missing: false },
+    { kind: 'work', unit },
+  ] as const) {
+    const { times, rows } = await timelineOf(work, { place }, { popped: place.kind === 'work' });
+    assert.deepEqual(times, [at(3), at(2), at(1)]);
+    assert.equal(rows.at(-1), `move workAdded Red Blue · ${model.clock(at(3))}`);
+  }
+});
+
+test('a purpose starts at its run and a piece without a board starts at its register addition', async () => {
+  const work = workOf(
+    { purposes: [purposeOf('gate', [stepOf('working')], { started: at(2) })] },
+    {
+      register: {
+        failed: [],
+        cut: false,
+        pieces: [{ id: 'P1', title: 'Paint', owner: agent, order: 1, legacy: false, place: 'doing', at: at(8) }],
+        events: [{ kind: 'add', id: 'P1', at: at(1), by: agent, v: 1 }],
+      },
+    },
+  );
+  const { times, rows } = await timelineOf(work, { place: { kind: 'all', missing: false } });
+  assert.deepEqual(rows, ['move workAdded', 'move workAdded']);
+  assert.deepEqual(times, [at(2), at(1)]);
 });
 
 test('first notes survive on a step and under a lone addition', async () => {

@@ -35,7 +35,7 @@ import { useLive } from './live.ts';
 import { askedBy, byAgent, goalOf, movesOf, progressOrder, type Line, type Piece } from './view.ts';
 import { useAsked } from './waiting-list.tsx';
 import { useIds } from './stands.tsx';
-import { Empty, Row, WrappedBits, type Bit } from './rows.tsx';
+import { Empty, Numeral, Row, WrappedBits, numberWidth, type Bit } from './rows.tsx';
 import { asBits, signOf, usePieceStands } from './stands.tsx';
 import { StuckPiece } from './stuck.tsx';
 
@@ -258,10 +258,8 @@ function Started({ unit }: { unit: Piece['unit'] }) {
 export function PieceNumber({ unit }: { unit: Piece['unit'] }) {
   const { say } = useScreen();
   return (
-    <View style={{ width: 50 }}>
-      <Words as="note" tone="muted" bold>
-        {pieceNumber(unit.row, unit.record) ?? say('whole')}
-      </Words>
+    <View style={{ width: numberWidth }}>
+      <Numeral id={pieceNumber(unit.row, unit.record) ?? say('whole')} />
       <Started unit={unit} />
     </View>
   );

@@ -247,7 +247,6 @@ function AwaitedRow({ last }: { last: Last }) {
     <Row
       testID="work-awaited-row"
       id={named}
-      broad
       title={last.title}
       bits={[
         gone ? { text: say('askAgainGone'), tone: 'danger' } : unsure || say('askAgain'),
@@ -271,7 +270,6 @@ function AwayRow({ last }: { last: Last }) {
     <Row
       testID="work-away-row"
       id={named}
-      broad
       title={last.title}
       bits={[
         (lostOf(last) || last.state === 'failed') && { text: say('askMeLost'), tone: 'danger' },

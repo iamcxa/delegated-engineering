@@ -152,7 +152,7 @@ export function Words({
   as?: keyof typeof type;
   tone?: Tone;
   bold?: boolean;
-  lines?: number;
+  lines?: number | 'clip';
   style?: StyleProp<TextStyle>;
   children: ReactNode;
   testID?: string;
@@ -172,7 +172,8 @@ export function Words({
   return (
     <Text
       testID={testID}
-      numberOfLines={lines}
+      numberOfLines={lines === 'clip' ? 1 : lines}
+      ellipsizeMode={lines === 'clip' ? 'clip' : undefined}
       style={[type[as], { color }, tone === 'soft' && { opacity: 0.82 }, bold && { fontWeight: '600' }, style]}
     >
       {children}

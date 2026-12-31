@@ -13,7 +13,7 @@ import { ActivityRow, OutputRow } from './lists.tsx';
 import { clock, dayTime, nameOf, everyUnit, calledOf, pieceTitle, stageName, stepAt } from './model.ts';
 import { Words, useScreen } from './parts.tsx';
 import { AskedRow, useSaidOf } from './question.tsx';
-import { Dot, Row, Small, rowStyle } from './rows.tsx';
+import { Dot, Row, Small, numberWidth, rowStyle } from './rows.tsx';
 import { useCalled, useNumbered } from './stands.tsx';
 import { pieceThing } from '../../shared/away.ts';
 import { useTaking } from './taking.tsx';
@@ -86,7 +86,7 @@ function MoveRow({ move, own }: { move: Move; own: boolean }) {
   }
   return (
     <View testID="work-move" style={[rowStyle, { paddingRight: 80 }]}>
-      <View style={{ width: 28 }} />
+      <View style={{ width: numberWidth }} />
       <View style={{ flex: 1, minWidth: 0 }}>
         <Words bold>{came}</Words>
         <Small bits={[by !== step.by && called(by), ...time]} lines={2} />
@@ -260,7 +260,7 @@ function addition(
 ): Entry | undefined {
   const { row, id } = unit;
   const add = events.find(e => e.kind === 'add');
-  const at = unit.kind === 'purpose' ? unit.row.started : unit.row.since;
+  const at = unit.kind === 'purpose' ? unit.row.started : (unit.row.line[0]?.at ?? unit.row.since);
   const by = add?.by ?? (unit.kind === 'purpose' ? unit.row.by : unit.row.line[0]?.by);
   const who = by && calledOf(work, by, say);
   const source = by === 'person' ? say('youAdded') : who && say('addedBy', { name: who });

@@ -8,7 +8,7 @@ import { useAsked } from './waiting-list.tsx';
 import { watch } from './stopped.ts';
 import { placedSteps, labelled, inConversation } from './whose.ts';
 import { ChatButton } from './who.tsx';
-import { Row } from './rows.tsx';
+import { Row, numberWidth } from './rows.tsx';
 import { calledOf } from './model.ts';
 import type { Work } from '../../shared/work.ts';
 
@@ -21,7 +21,7 @@ function unmatched(work: Work, workers: Set<string>, owner: string) {
   });
 }
 export function Unregistered() {
-  const { work, say, place, incomplete, old, colors, wide } = useScreen();
+  const { work, say, place, incomplete, old, colors } = useScreen();
   const mine = place.kind === 'mine' ? place.whose : undefined;
   const { quiet, agents } = useAsked();
   const pending = quiet.filter(row => !row.unit && (mine ? inConversation(mine, row.id) : place.kind === 'all'));
@@ -51,7 +51,7 @@ export function Unregistered() {
               card
               title={name}
               lead={
-                <View aria-hidden style={{ width: wide ? 48 : 40, paddingTop: 7 }}>
+                <View aria-hidden style={{ width: numberWidth, paddingTop: 7 }}>
                   <View
                     style={{
                       width: 8,
