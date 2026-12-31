@@ -156,7 +156,7 @@ export function readReport(model, workflowDir, slug) {
 		`in progress: ${list(open, (s) => `${s.story} ${s.members.done}/${s.members.tasks}`, limit)}`,
 		...(noStory.length ? [`release tasks with no story: ${noStoryDone} of ${noStory.length} done`] : []),
 		...(orphans ? [`not on the map: ${orphans} tasks name a story this map does not hold`] : []),
-		'canvas: not redrawn; run node lib/journey-progress.mjs --draw',
+		"canvas: not redrawn; from the plugin's product-map folder run node lib/journey-progress.mjs <journey.yaml> --workflow-dir <dir> --draw <room>",
 	]
 	let limit = 5
 	while (limit > 0 && lines(limit).join('\n').split(/\s+/).length > 160) limit--

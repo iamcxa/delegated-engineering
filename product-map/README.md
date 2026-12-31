@@ -2,8 +2,7 @@
 
 The local Pilot fork adds [Blueprint (藍圖)](PRODUCT-MAP.md) with one card record and multiple board placements.
 
-Draw a user journey from what a codebase actually does, or check an existing journey board
-against it. Every story carries a status — `gap`, `unverified` or `exists` — and an `exists`
+Render a journey YAML file on an editable canvas, or check its story evidence against a codebase. Every story carries a status — `gap`, `unverified` or `exists` — and an `exists`
 story carries an evidence symbol that must still grep in the repository, so a board cannot
 claim something is built without pointing at the thing that builds it.
 
@@ -140,7 +139,7 @@ Captain's. `journey-reconcile.mjs` prints `unfolded` and `stale-open`, which mus
 review, and `unsourced` and `pending`, which are information. A ruling made while a release is
 prepared, before any task exists, goes directly into the question as `answer:` and
 `source: {kind: release, ...}` in the docs pull request. `journey-review.mjs path` prints the
-dated release-review path, and `journey-review.mjs check` checks the record against the map.
+release-review path, and `journey-review.mjs check` checks the record against the map.
 
 **Where the contract's history lives.** Two record shapes are versioned, each by its producer:
 `journey-footprint` by kc-dev-flow-2 and `journey-map-question` (the question fields, including
@@ -207,7 +206,13 @@ status and evidence. `--report <task slug>` prints a short archive report.
 
 Each opted-in task needs scalar `journey`, `journey-release` and `journey-story` matching
 explicit ids in the journey file. One member task carries `journey-mapping-complete: true`
-and `journey-required-tasks`, a JSON array of the full required task IDs, including its own.
+and `journey-required-tasks`, a quoted string containing a JSON array of the full required
+task IDs, including its own:
+
+```yaml
+journey-required-tasks: '["task-identity", "another-task-identity"]'
+```
+
 Use slugs for tasks without stored IDs in an `id-style: slug` workflow. `lib/progress.mjs`
 reports anything partial, conflicting or drifted as unverified rather than as progress. A task
 that names this journey but a release and story the map does not hold is listed under `orphans`,
