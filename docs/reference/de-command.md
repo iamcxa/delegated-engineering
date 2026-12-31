@@ -231,7 +231,7 @@ Paseo is asked once a sweep for each recorded home, with `paseo ls -g -a --json 
 
 A due folder is first renamed, inside `work/`, to `.<folder name>.aside`. There the sweep looks through it again and then reads its record again, without asking Paseo again. A folder or record changed since the first look, a `hold` included, sends the folder back to its path; only otherwise is it removed. If the rename took something that is not the recorded folder, it is moved straight back. From the rename on, a write by the old path fails for the writer, and what takes that path meanwhile is never overwritten: the folder then stays under the aside name, and `list` names it.
 
-Every move, onto the aside name and back, is the system's rename that refuses to replace (macOS `renamex_np` with `RENAME_EXCL`, Linux `renameat2` with `RENAME_NOREPLACE`), never a plain one. Where the system or filesystem lacks or refuses it, a folder stays where it is: none is moved, so none is removed, and one already set aside stays there.
+Every move, onto the aside name and back, is the system's rename that refuses to replace (macOS `renamex_np` with `RENAME_EXCL`, Linux `renameat2` with `RENAME_NOREPLACE`), never a plain one. Where the system or filesystem lacks or refuses it, no folder is moved. One still at its path therefore stays and is not removed. One already set aside cannot be sent back, and is still removed from there once it is due, since that takes no move.
 
 A program already inside the folder, or holding a file of it open, is not stopped. What it writes to a place the sweep has already looked at, while the rest of the last look or the removal runs, is lost, and a `hold` set after the record was read is not seen: the folder is removed.
 
@@ -243,7 +243,7 @@ Holds (`scripts/test_de_temp.py`): exactly the due folders go and a second sweep
 
 ### `de temp list`
 
-Prints one tab-separated line per folder: a code, the path (the record file when its path cannot be read) and a detail. It removes and moves nothing and runs no git. When a stopped or blocked sweep left a folder under its aside name, the detail says `now at <that path>`, and why it cannot go back when its path is taken or the rename is unavailable; a `due` row says when the rename is unavailable. A filesystem that refuses the rename only on a real move shows that in the sweep's result alone. It walks whole trees, so where large folders are there it can take tens of seconds. Exit 0; exit 1 for any argument, or for a refused root.
+Prints one tab-separated line per folder: a code, the path (the record file when its path cannot be read) and a detail. It removes and moves nothing and runs no git. When a stopped or blocked sweep left a folder under its aside name, the detail says `now at <that path>`, and why it cannot go back when its path is taken or the rename is unavailable; a `due` row says when the rename is unavailable. A filesystem that refuses the rename only on a real move shows that in the sweep's result alone. It walks whole trees, so where large folders are there it can take tens of seconds. Exit 0; exit 1 for any argument, or for a refused root. A record whose path cannot be looked at keeps its own row and does not stop the others, and characters that cannot be written out are printed escaped.
 
 | Code | Meaning |
 | --- | --- |

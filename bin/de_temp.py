@@ -220,7 +220,8 @@ def held_up(row: Row, record: Dict[str, object], unmovable: str) -> Row:
     aside = aside_of(row.path)
     try:
         found: Optional[os.stat_result] = os.lstat(aside)
-    except FileNotFoundError:
+    except (OSError, ValueError):
+        # A record can name a place that cannot be looked at; the others are still listed.
         found = None
     own = record.get("temp")
     if found and isinstance(own, dict) and (own.get("dev"), own.get("ino")) == (found.st_dev, found.st_ino):
@@ -726,7 +727,10 @@ def command_list(plugin_root: Path, args: List[str]) -> int:
         print("Usage: de temp list", file=sys.stderr)
         return 1
     for row in listing(settings_from(dict(os.environ))):
-        print(f"{row.code}\t{row.path}\t{row.detail}")
+        line = f"{row.code}\t{row.path}\t{row.detail}"
+        # A record can hold characters that cannot be written out.
+        encoding = sys.stdout.encoding or "utf-8"
+        print(line.encode(encoding, "backslashreplace").decode(encoding))
     return 0
 
 

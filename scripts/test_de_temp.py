@@ -1123,6 +1123,38 @@ class Commands(Stand):
         del after[self.calls.name]
         self.assertEqual(after, before)
 
+    def one_record_and_a_healthy_one(self, path):
+        """`list` through the command, with one record moved to `path` beside a sound one."""
+        bad, sound = self.make("bad"), self.make("sound")
+        self.edit(bad, path=path)
+        ran = self.de("list")
+        # Cleared before any assertion, so one failing case does not spill into the next.
+        for folder in (bad, sound):
+            shutil.rmtree(folder)
+            self.record(folder).unlink()
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        rows = [line.split("\t") for line in ran.stdout.splitlines()]
+        self.assertEqual([row[0] for row in rows if row[1] == str(sound)], ["changed"])
+        self.assertEqual(sorted(row[0] for row in rows), ["changed", "outside-root"])
+
+    def test_list_keeps_going_past_a_record_whose_aside_name_cannot_be_looked_at(self):
+        (self.outside / "file").write_text("x")
+        (self.outside / "loop").symlink_to(self.outside / "loop")
+        sealed = self.outside / "sealed"
+        sealed.mkdir()
+        paths = {"a parent that is a file": str(self.outside / "file" / "folder"),
+                 "a link that loops": str(self.outside / "loop" / "folder"),
+                 "a name too long": str(self.outside / ("x" * 300) / "folder"),
+                 "a NUL character": str(self.outside / "a\0b"),
+                 "a lone surrogate": str(self.outside / "a\ud800b"),
+                 "a byte that is not text": str(self.outside / "a\udcffb")}
+        if os.getuid() != 0:
+            paths["a parent that is closed"] = str(sealed / "folder")
+            sealed.chmod(0)
+        for name, path in paths.items():
+            with self.subTest(name):
+                self.one_record_and_a_healthy_one(path)
+
     def test_list_looks_at_any_depth_and_follows_no_link(self):
         git("init", "-q", str(self.scan / "deep" / "projects" / "app" / "web" / "repository"))
         (self.scan / "packages" / "a" / "b" / "c" / "d" / "e" / "node_modules").mkdir(parents=True)
