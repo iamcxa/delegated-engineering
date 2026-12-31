@@ -13,6 +13,7 @@ type Run = { active: Map<string, Question>; finished: boolean };
 export function pendingQuestions(log: string, workspaces: ReadonlySet<string>) {
   const folder: Run = { active: new Map(), finished: false };
   const runs = new Map<string, Run>();
+  const answerTimes: number[] = [];
   let unread = false;
   for (const line of log.split('\n')) {
     if (!line.trim()) continue;
@@ -33,6 +34,9 @@ export function pendingQuestions(log: string, workspaces: ReadonlySet<string>) {
       if (type === 'question.ask') {
         run.active.set(id, { title: title ?? null, since: ts ?? null });
       } else if (type === 'question.answer' || type === 'question.remove') {
+        const question = run.active.get(id);
+        const elapsed = Date.parse(ts ?? '') - Date.parse(question?.since ?? '');
+        if (ws && type === 'question.answer' && Number.isFinite(elapsed) && elapsed >= 0) answerTimes.push(elapsed);
         run.active.delete(id);
       } else if (type === 'question.update' && title) {
         if (run.active.has(id)) run.active.set(id, { ...run.active.get(id)!, title });
@@ -43,12 +47,21 @@ export function pendingQuestions(log: string, workspaces: ReadonlySet<string>) {
   }
   const pending = new Map<string, Map<string, Question>>();
   for (const [ws, run] of runs) if (run.active.size) pending.set(ws, run.active);
-  return { pending, unread };
+  return { pending, unread, answerTimes };
+}
+
+export function answerSummary(times: number[]) {
+  if (!times.length) return null;
+  const ordered = times.slice().sort((a, b) => a - b);
+  const middle = Math.floor(ordered.length / 2);
+  const median = ordered.length % 2 ? ordered[middle] : (ordered[middle - 1] + ordered[middle]) / 2;
+  return { total: ordered.length, median, p90: ordered[Math.ceil(ordered.length * 0.9) - 1] };
 }
 
 // A Progress event's workspace ID is the join key. Question IDs are local to each log.
 export async function readProgress(workspaces: ReadonlySet<string>, root = join(homedir(), '.local', 'state', 'paseo-progress')) {
   const questions = new Map<string, Question>();
+  const answerTimes: number[] = [];
   let unread = false;
   try {
     const directories = await readdir(root, { withFileTypes: true });
@@ -65,6 +78,7 @@ export async function readProgress(workspaces: ReadonlySet<string>, root = join(
         continue;
       }
       unread ||= log.value.unread;
+      for (const time of log.value.answerTimes) answerTimes.push(time);
       for (const [ws, open] of log.value.pending) {
         for (const question of open.values()) {
           const current = questions.get(ws);
@@ -75,5 +89,5 @@ export async function readProgress(workspaces: ReadonlySet<string>, root = join(
   } catch (error) {
     unread = (error as NodeJS.ErrnoException).code !== 'ENOENT';
   }
-  return { questions, unread };
+  return { questions, unread, answers: unread ? null : answerSummary(answerTimes) };
 }

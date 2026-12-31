@@ -6,6 +6,7 @@ import { SidebarRow } from '@getpaseo/plugin/client/ui';
 import { inventory, projects, type Row } from './shared/inventory.ts';
 import { githubReadTime, groupProducts, Products, useProductReads } from './client/products.tsx';
 import type { Presentation } from './client/presentation.tsx';
+import { Flow } from './client/flow.tsx';
 
 function Entry({ openScreen }: PluginSidebarItemProps) {
   return <SidebarRow icon="ListChecks" label="Fleet" onPress={() => openScreen({ screenId: 'fleet' })} />;
@@ -109,6 +110,11 @@ export default function contribute(client: PluginClientContext) {
     const rows = isError ? [] : (data?.rows ?? []);
     const waiting = rows.filter(row => row.target.kind !== 'stuck');
     const stuck = rows.filter(row => row.target.kind === 'stuck');
+    const workspaces = isError ? [] : data?.workspaces ?? [];
+    const projectUnread = projectQuery.isError || Boolean(projectQuery.data?.unread.length);
+    const productsPending = (!data && !isError) || projectQuery.isPending;
+    const productsIncomplete = unread.length > 0 || projectUnread;
+    const empty = !productsPending && !productsIncomplete && !productsList.length;
 
     function open(row: Row) {
       if (!navigation) return;
@@ -202,18 +208,28 @@ export default function contribute(client: PluginClientContext) {
       contentContainerStyle={{ padding: compact ? 12 : 24, gap: 16 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
         paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
-        <Text accessibilityRole="header" style={heading}>Fleet</Text>
+        <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 16 }}>
+          <Text accessibilityRole="header" style={heading}>Fleet</Text>
+          {data && !isError && !empty && <Text style={[small, { color: mutedOn(canvas) }]}>
+            ◌ 在動 {workspaces.filter(ws => ws.state === 'running').length} · 停著 {workspaces.filter(ws => ws.state === 'parked').length}
+            {unread.length ? ' · 部分未讀取' : ''}
+          </Text>}
+          {empty && <Text style={[small, { color: mutedOn(canvas) }]}>還沒有登記工作區</Text>}
+        </View>
         <Pressable accessibilityRole="button" disabled={isFetching} onPress={() => void refetch()}>
           <Text style={[small, { color: mutedOn(canvas), lineHeight: compact ? 44 : 32 }]}>{isFetching ? '讀取中…' : '↻ 重新讀取'}</Text>
         </Pressable>
       </View>
+      <Flow ui={ui} reads={productReads} stacked={compact || width < 900} empty={empty}
+        incomplete={productsIncomplete || productsList.some(product => product.repositoryUnread)}
+        pending={productsPending} answers={data?.answers} answersUnread={isError || Boolean(data?.answersUnread)} />
       <View style={{ flexDirection: compact ? 'column' : 'row', gap: 16 }}>
         {group('等你', waiting, true)}
         {group('卡住', stuck, false)}
       </View>
       <Products items={productsList} reads={productReads} ui={ui} wide={!compact && width >= 1200}
-        pending={!data && !isError || projectQuery.isPending}
-        unread={unread.length > 0 || projectQuery.isError || Boolean(projectQuery.data?.unread.length)}
+        pending={productsPending}
+        unread={productsIncomplete}
         onOpen={navigation && (ws => navigation.openWorkspace({ workspaceId: ws.workspaceId, serverId: ws.serverId }))} />
       <Text style={[small, { color: mutedOn(canvas) }]}>
         其他機器的「等你」只包含權限請求。{unread.length ? ' 未讀取：' + unread.join('、') : ''}

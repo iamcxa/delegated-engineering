@@ -1,14 +1,14 @@
 import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server';
 import { readProgress } from './server/progress.ts';
 import { github, githubRepository } from './shared/github.ts';
-import { inventory, projects, type Row, type Workspace } from './shared/inventory.ts';
+import { inventory, projects, type AnswerSummary, type Row, type Workspace } from './shared/inventory.ts';
 import { isHis, permissionIsHis, standingOf } from './shared/standing.ts';
 import { GitHubReader } from './server/github.ts';
 
 type Paseo = PluginHandlerContext['paseo'];
 type Page<T> = { entries: readonly T[]; pageInfo?: { hasMore: boolean; nextCursor?: string | null } };
 type Machine = Pick<Row, 'serverId' | 'machine' | 'remote'>;
-type MachineRead = { rows: Row[]; workspaces: Workspace[]; unread: string[] };
+type MachineRead = { rows: Row[]; workspaces: Workspace[]; unread: string[]; answers?: AnswerSummary | null; answersUnread?: boolean };
 const unreadMachine = (machine: string): MachineRead => ({ rows: [], workspaces: [], unread: [machine] });
 
 async function allPages<T>(list: (cursor?: string) => Promise<Page<T>>) {
@@ -91,7 +91,7 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
       repositoryUnread: ws.projectKind === 'git' && remote === undefined,
       stateIncomplete: state !== 'waiting' && (Boolean(progress?.unread) || agents.status === 'rejected') });
   }
-  return { rows, workspaces: spaces, unread };
+  return { rows, workspaces: spaces, unread, answers: progress?.answers, answersUnread: progress?.unread };
 }
 
 async function acrossMachines<T>(paseo: Paseo, localId: string, read: (api: Paseo, machine: Machine) => Promise<T>,
@@ -135,6 +135,8 @@ export default function contribute(server: PluginServerContext) {
       rows: results.flatMap(result => result.rows),
       workspaces: results.flatMap(result => result.workspaces),
       unread: results.flatMap(result => result.unread),
+      answers: results[0].answers ?? null,
+      answersUnread: results[0].answersUnread ?? true,
     };
   });
   server.handle(projects, async (_, { paseo }) => {

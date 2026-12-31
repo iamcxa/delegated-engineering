@@ -31,11 +31,16 @@ export const inventory = defineRpc({
   name: 'fleet.inventory',
   permissions: 'workspace.read',
   input: z.object({}),
-  output: z.object({ rows: z.array(row), workspaces: z.array(workspace), unread: z.array(z.string()) }),
+  output: z.object({
+    rows: z.array(row), workspaces: z.array(workspace), unread: z.array(z.string()),
+    answers: z.object({ total: z.number(), median: z.number(), p90: z.number() }).nullable(),
+    answersUnread: z.boolean(),
+  }),
 });
 
 export type Row = z.infer<typeof row>;
 export type Workspace = z.infer<typeof workspace>;
+export type AnswerSummary = NonNullable<z.infer<typeof inventory.output>['answers']>;
 
 const project = z.object({
   serverId: z.string(), projectId: z.string(), name: z.string(), git: z.boolean(),

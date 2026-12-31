@@ -21,6 +21,7 @@ const metrics = z.object({
   lastMergeUnread: z.boolean(),
   releases: series,
   issues: series,
+  openedPRs: series,
   releaseBotIssues: tally,
   openPRs: z.object({ total: z.number(), draft: z.number(), older: z.number() }).nullable(),
   failedRuns: tally,

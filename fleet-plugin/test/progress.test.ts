@@ -3,7 +3,7 @@ import test from 'node:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pendingQuestions, readProgress } from '../server/progress.ts';
+import { answerSummary, pendingQuestions, readProgress } from '../server/progress.ts';
 
 test('only unanswered questions in the current unfinished run are open', () => {
   const rows = [
@@ -58,4 +58,16 @@ test('an empty Progress folder is readable, but a bad log path is unread', async
   assert.equal((await readProgress(new Set(), root)).unread, false);
   await mkdir(join(workspace, 'progress.jsonl'));
   assert.equal((await readProgress(new Set(), root)).unread, true);
+});
+
+test('answer duration uses the matched ask, with one sample per answered question', () => {
+  const rows = [
+    { type: 'question.ask', ws: 'one', id: 'Q1', ts: '2025-01-01T00:00:00Z' },
+    { type: 'question.answer', ws: 'other', id: 'Q1', ts: '2025-01-01T00:01:00Z' },
+    { type: 'question.answer', ws: 'one', id: 'Q1', ts: '2025-01-01T00:02:00Z' },
+    { type: 'question.answer', ws: 'one', id: 'Q1', ts: '2025-01-01T00:03:00Z' },
+  ];
+  const { answerTimes } = pendingQuestions(rows.map(row => JSON.stringify(row)).join('\n'), new Set(['one']));
+  assert.deepEqual(answerTimes, [120_000]);
+  assert.deepEqual(answerSummary([120_000, 60_000]), { total: 2, median: 90_000, p90: 120_000 });
 });

@@ -10,6 +10,7 @@ const merge = z.object({ mergedAt: stamp });
 const release = z.object({ publishedAt: stamp });
 const issue = z.object({ createdAt: stamp, author: z.object({ login: z.string() }).nullable() });
 const openPR = z.object({ createdAt: stamp, isDraft: z.boolean() });
+const createdPR = z.object({ createdAt: stamp });
 const run = z.object({ createdAt: stamp });
 
 function runList(args: string[]) {
@@ -60,24 +61,26 @@ export async function readMetrics(repository: string, now: Date, read: List): Pr
   // GitHub date filters are UTC. Pad the query, then count days in the daemon's time zone.
   const before = '>=' + padded[0];
   const since7 = days.slice(-7)[0];
-  const [merged, releases, issues, open, failures] = await Promise.all([
+  const [merged, releases, issues, open, failures, opened] = await Promise.all([
     list(read, repository, 'pr', merge, 'mergedAt', ['--state', 'merged', '--search', 'merged:' + before]),
     list(read, repository, 'release', release, 'publishedAt', ['--exclude-drafts']),
     list(read, repository, 'issue', issue, 'createdAt,author', ['--state', 'all', '--search', 'created:' + before]),
     list(read, repository, 'pr', openPR, 'createdAt,isDraft', ['--state', 'open']),
     list(read, repository, 'run', run, 'createdAt', ['--status', 'failure', '--created', '>=' + padded[7]]),
+    list(read, repository, 'pr', createdPR, 'createdAt', ['--state', 'all', '--search', 'created:' + before]),
   ]);
   const past = merged?.length === 0
     ? await list(read, repository, 'pr', merge, 'mergedAt', ['--state', 'merged'])
     : merged;
   const olderThan = now.getTime() - 7 * 86_400_000;
   return {
-    repository, readAt: [merged, releases, issues, open, failures].some(result => result !== null) ? new Date().toISOString() : null, days,
+    repository, readAt: [merged, releases, issues, open, failures, opened].some(result => result !== null) ? new Date().toISOString() : null, days,
     merges: counts(days, merged?.map(pr => pr.mergedAt) ?? null),
     lastMerge: past ? latest(past.map(pr => pr.mergedAt)) : null,
     lastMergeUnread: past === null,
     releases: counts(days, releases?.map(item => item.publishedAt) ?? null),
     issues: counts(days, issues?.map(item => item.createdAt) ?? null),
+    openedPRs: counts(days, opened?.map(item => item.createdAt) ?? null),
     releaseBotIssues: issues?.filter(item => dayKey(new Date(item.createdAt)) >= start && isReleaseBot(item.author?.login)).length ?? null,
     openPRs: open && { total: open.length, draft: open.filter(pr => pr.isDraft).length,
       older: open.filter(pr => Date.parse(pr.createdAt) < olderThan).length },
