@@ -986,22 +986,44 @@ class CodeChecks(unittest.TestCase):
         checks = ci_checks(self.show_rows())
         self.assertEqual(set(checks), {("Python", "faults"), ("Python", "format"), ("Python", "types")})
 
-    def test_install_uses_the_unique_locked_biome_version(self):
+    def test_install_counts_every_locked_biome_version(self):
         self.write("entry.ts", "export const value = 1;\n")
         package = "@biomejs/biome"
-        for lock, content in (
-            ("package-lock.json", json.dumps({"packages": {f"node_modules/{package}": {"version": "2.3.11"}}})),
-            ("pnpm-lock.yaml", f"packages:\n  '{package}@2.3.11':\n    resolution: {{}}\n"),
-            ("yarn.lock", f'"{package}@^2.3.0":\n  version "2.3.11"\n'),
-            ("bun.lock", f'{{"packages": {{"{package}": ["{package}@2.3.11", "", {{}}, "hash"],}},}}'),
+        direct = {"version": "2.3.11"}
+        npm_path = f"node_modules/{package}"
+        for label, lock, content, expected in (
+            ("npm", "package-lock.json", json.dumps({"packages": {npm_path: direct}}), "2.3.11"),
+            ("pnpm", "pnpm-lock.yaml", f"packages:\n  '{package}@2.3.11':\n    resolution: {{}}\n", "2.3.11"),
+            ("yarn", "yarn.lock", f'"{package}@^2.3.0":\n  version "2.3.11"\n', "2.3.11"),
+            ("bun", "bun.lock", f'{{"packages": {{"{package}": ["{package}@2.3.11", "", {{}}, "hash"],}},}}', "2.3.11"),
+            ("npm alias", "package-lock.json", json.dumps({"packages": {npm_path: direct,
+                "node_modules/biome-old": {"name": package, "version": "2.2.0"}}}), "2.6.12"),
+            ("npm v1 alias", "package-lock.json", json.dumps({"dependencies": {
+                package: direct, "biome-old": {"version": f"npm:{package}@2.2.0"}}}), "2.6.12"),
+            ("yarn 1 alias", "yarn.lock", f'"{package}@2.3.11":\n  version "2.3.11"\n\n'
+             f'"biome-old@npm:{package}@2.2.0":\n  version "2.2.0"\n', "2.6.12"),
+            ("pre-release beside a release", "package-lock.json", json.dumps({"packages": {npm_path: direct,
+                f"node_modules/child/{npm_path}": {"version": "2.0.0-beta.1"}}}), "2.6.12"),
         ):
-            with self.subTest(lock=lock):
+            with self.subTest(label):
                 self.write(lock, content)
                 result = self.de("code", "install")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads((self.repo / ".code-checks.json").read_text())["tools"]["biome"], "2.3.11")
-                (self.repo / ".code-checks.json").unlink()
+                settings_file = self.repo / ".code-checks.json"
+                pin = json.loads(settings_file.read_text())["tools"]["biome"]
+                settings_file.unlink()
                 (self.repo / lock).unlink()
+                self.assertEqual(pin, expected)
+
+    def test_javascript_typescript_and_shell_test_paths(self):
+        for language, paths, program in (
+            ("JavaScript", ("test/a.mjs", "src/__tests__/a.js", "src/a.test.jsx"), "src/a.js"),
+            ("TypeScript", ("tests/a.ts", "src/a.spec.tsx"), "src/a.ts"),
+            ("Shell", ("test/a.sh", "tests/a.bash", "src/a.bats", "src/test_a.sh"), "src/a.sh"),
+        ):
+            with self.subTest(language):
+                self.assertEqual([code.is_test_file(path, language) for path in (*paths, program)],
+                                 [True] * len(paths) + [False])
 
     def test_install_uses_lockfile_manager_for_missing_type_check(self):
         self.write("entry.ts", "export const small = 1;\n")

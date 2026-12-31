@@ -582,33 +582,47 @@ jobs:
           "$RUNNER_TEMP/de/bin/de" check code "$BASE..$HEAD"
 """
 
-def npm_biome_versions(lock: dict[str, object], package: str) -> Iterator[object]:
+BIOME_RELEASE = rb"[0-9]+\.[0-9]+\.[0-9]+"
+BIOME_LOCK_VERSION = rb"(" + BIOME_RELEASE + rb"(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)"
+
+
+def npm_biome_versions(lock: dict[str, object], package: str) -> Iterator[str]:
     packages = lock.get("packages")
     if isinstance(packages, dict):
         for path, meta in packages.items():
-            if path.endswith("node_modules/" + package) and isinstance(meta, dict):
-                yield meta.get("version")
+            if isinstance(meta, dict) and meta.get("name", path.rsplit("node_modules/", 1)[-1]) == package:
+                if isinstance(version := meta.get("version"), str):
+                    yield version
         return
     dependencies = lock.get("dependencies")
     if not isinstance(dependencies, dict):
         return
     for name, meta in dependencies.items():
         if isinstance(meta, dict):
-            if name == package:
-                yield meta.get("version")
+            if isinstance(version := meta.get("version"), str):
+                if version.startswith(f"npm:{package}@"):
+                    yield version.removeprefix(f"npm:{package}@")
+                elif name == package:
+                    yield version
             yield from npm_biome_versions(meta, package)
+
+
+def yarn_biome_versions(lock: bytes, name: bytes) -> Iterator[bytes]:
+    # Classic gives the requested selectors. Modern Yarn also records the resolved identity.
+    entry = (rb"(?m)^(\S[^\r\n]*):\r?\n  version[: ]+['\"]?" + BIOME_LOCK_VERSION
+             + rb"['\"]?\r?\n(?:  resolution: ['\"]?([^\r\n]+))?")
+    classic = rb"(?:^|,\s*)['\"]?(?:[^,\s'\"]+@npm:" + name + rb"@|" + name + rb"@(?!npm:[^,\s'\"]+@))"
+    for selectors, version, resolution in re.findall(entry, lock):
+        if resolution.startswith(name + b"@") or (not resolution and re.search(classic, selectors)):
+            yield version
 
 
 def locked_biome_versions(files: Files) -> set[str]:
     package = TOOLS["biome"][1]
     name = re.escape(package.encode())
-    version = rb"([0-9]+\.[0-9]+\.[0-9]+)"
-    pins = set(re.findall(rb"(?m)^ +['\"]?\/?" + name + rb"[@/]" + version + rb"(?=[:'\"(\s]|$)",
+    pins = set(re.findall(rb"(?m)^ +['\"]?\/?" + name + rb"[@/]" + BIOME_LOCK_VERSION + rb"(?=[:'\"(\s]|$)",
                           files.get("pnpm-lock.yaml", b"")))
-    pins.update(re.findall(rb"(?m)^  resolution: ['\"]?" + name + rb"@npm:" + version + rb"(?=['\"\s]|$)",
-                           files.get("yarn.lock", b"")))
-    pins.update(re.findall(rb"(?m)^['\"]?" + name + rb"@[^\r\n]+:\r?\n  version ['\"]?" + version + rb"(?=['\"\s]|$)",
-                           files.get("yarn.lock", b"")))
+    pins.update(yarn_biome_versions(files.get("yarn.lock", b""), name))
     try:
         npm = jsonc_object(files.get("package-lock.json", b"{}"))
         bun = jsonc_object(files.get("bun.lock", b"{}")).get("packages")
@@ -617,10 +631,10 @@ def locked_biome_versions(files: Files) -> set[str]:
     if isinstance(bun, dict):
         for entry in bun.values():
             if isinstance(entry, list) and entry and isinstance(entry[0], str):
-                match = re.fullmatch(name + rb"@" + version, entry[0].encode())
+                match = re.fullmatch(name + rb"@" + BIOME_LOCK_VERSION, entry[0].encode())
                 if match:
                     pins.add(match[1])
-    pins.update(str(pin).encode() for pin in npm_biome_versions(npm, package) if re.fullmatch(version, str(pin).encode()))
+    pins.update(pin.encode() for pin in npm_biome_versions(npm, package) if re.fullmatch(BIOME_LOCK_VERSION, pin.encode()))
     return {pin.decode() for pin in pins}
 
 
@@ -632,10 +646,10 @@ def install_code(_plugin: Path, args: list[str]) -> int:
     tools = {tool: version for tool, (version, _, languages, _) in TOOLS.items() if kinds.intersection(languages)}
     if "biome" in tools and SETTINGS not in files:
         pins = sorted(locked_biome_versions(files))
-        if len(pins) == 1:
+        if len(pins) == 1 and re.fullmatch(BIOME_RELEASE, pins[0].encode()):
             tools["biome"] = pins[0]
         elif pins:
-            print(f"Found Biome versions {', '.join(pins)}. Set `tools.biome` in {SETTINGS} to choose one.")
+            print(f"Found Biome versions {', '.join(pins)}. `tools.biome` in {SETTINGS} takes one released x.y.z version.")
     if python_library(files) or not any(kind(p, data) == "Python" and not is_test_file(p, "Python")
                                         and not leaving(p, config["leave"]) for p, data in files.items()):
         tools.pop("vulture", None)
