@@ -137,9 +137,9 @@ DE keeps a private versioned record at `${XDG_RUNTIME_DIR:-/tmp}/de-browser-<uid
 
 Gives the command a private browser socket directory and cleans up its marked browser processes when the command finishes. The wrapped command can run longer than the idle limit and its exit status is preserved. Managed sessions started with `de browser` inside the command retain their own idle limit and cleanup helper. Calls to agent-browser itself retain the tool’s own idle settings.
 
-On macOS, when DE stops a wrapped command, DE records the command's remaining descendants by PID and start time before sending the first signal. It stops those processes after the command exits, including non-browser processes and processes whose environments macOS hides.
+On macOS, DE does not promise to close an installed Chrome that a wrapped script launches. That Chrome can stay open after an abnormal end or if the script detaches it, sometimes without warning. Use the downloaded test browser for wrapped tests. Cleanup of a script-launched installed Chrome has not been tested on Linux.
 
-The mark requires a readable exec environment. macOS hides the environment of programs such as the installed Google Chrome and some system utilities. When a script explicitly launches the installed Chrome and a signal from outside DE kills the script before DE can record its descendants, Chrome may stay open and DE prints a warning. If the script detaches that Chrome so it is already outside the script's process tree, it can stay open even after a normal exit, with no warning. A detached browser started directly by a script can also survive if the wrapper itself receives SIGKILL.
+If `de browser run` itself receives `SIGKILL`, the wrapper cannot run its cleanup.
 
 ### `de design story [<file>]`
 
