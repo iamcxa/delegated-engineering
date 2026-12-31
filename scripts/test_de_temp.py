@@ -292,6 +292,88 @@ class Sweep(Stand):
             if folder.is_symlink():
                 folder.unlink()
 
+    def test_a_write_after_it_was_judged_keeps(self):
+        folder = self.make("late")
+        now = time.time() + 48 * HOUR
+        judged = de_temp.judge_file
+        note = folder / "a" / "b" / "c" / "file"
+
+        def then_write(*args):
+            result = judged(*args)
+            note.write_text("second")
+            os.utime(note, (now, now))
+            return result
+
+        with mock.patch.object(de_temp, "judge_file", then_write):
+            rows = de_temp.sweep(self.settings(now))
+        self.assertEqual([row.code for row in rows], ["changed"])
+        self.assertEqual(note.read_text(), "second")
+        self.assertTrue(self.record(folder).exists())
+
+    def test_a_record_that_names_another_folder_removes_nothing(self):
+        folder = self.make("case")
+        other = self.work / "manual"
+        other.mkdir()
+        (other / "mine").write_text("never recorded")
+        own = json.loads(self.record(folder).read_text())
+        found = os.lstat(other)
+        aimed = dict(own, path=str(other), temp=dict(own["temp"], dev=found.st_dev, ino=found.st_ino))
+        for name, file, record in (("another folder", folder.name, aimed),
+                                   ("another id", folder.name, dict(own, id="manual")),
+                                   ("another file name", "manual-record", own)):
+            with self.subTest(name):
+                for old in self.registry.iterdir():
+                    old.unlink()
+                self.add_record(file, **record)
+                rows = de_temp.sweep(self.settings(time.time() + 48 * HOUR))
+                self.assertEqual([row.code for row in rows], ["unreadable-record"])
+                self.assertTrue((other / "mine").exists())
+                self.assertTrue(folder.is_dir())
+
+    def test_nothing_goes_without_its_removal_line(self):
+        folder, gone = self.make("case"), self.make("gone")
+        shutil.rmtree(gone)
+        log = self.root / "removed.log"
+        log.mkdir()
+        settings = self.settings(time.time() + 48 * HOUR)
+        self.assertEqual({row.code for row in de_temp.sweep(settings)}, {"cannot-remove"})
+        self.assertTrue((folder / "a" / "b" / "c" / "file").exists())
+        self.assertTrue(self.record(folder).exists() and self.record(gone).exists())
+        log.rmdir()
+        unlink = os.unlink
+
+        def interrupted(path, *, dir_fd=None):
+            if dir_fd is not None:
+                raise PermissionError("interrupted")
+            unlink(path)
+
+        with mock.patch.object(os, "unlink", interrupted):
+            rows = de_temp.sweep(settings._replace(scan=[]))
+        self.assertIn("cannot-remove", [row.code for row in rows])
+        self.assertTrue(self.record(folder).exists())
+        self.assertNotIn(folder.name, log.read_text() if log.exists() else "")
+        self.assertEqual([row.code for row in de_temp.sweep(self.settings(time.time() + 96 * HOUR))
+                          if Path(row.path) == folder], ["removed"])
+        lines = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(sorted((line["action"], Path(line["path"]).name) for line in lines),
+                         sorted([("removed", folder.name), ("dropped", gone.name)]))
+        self.assertEqual(list(self.registry.iterdir()), [])
+
+    def test_the_record_is_in_place_before_the_folder_is_handed_over(self):
+        replace = os.replace
+        seen = []
+
+        def rename(source, target):
+            record = json.loads(Path(source).read_text())
+            seen.append((Path(target).exists(), Path(record["path"]).is_dir(), record["temp"]["PASEO_AGENT_ID"]))
+            return replace(source, target)
+
+        settings = self.settings(time.time())._replace(owner={"PASEO_AGENT_ID": "one"})
+        with mock.patch.object(os, "replace", rename):
+            folder = Path(de_temp.new(settings, "case"))
+        self.assertEqual(seen, [(False, True, "one")])
+        self.assertTrue(self.record(folder).is_file())
+
     def test_a_recorded_use_keeps_the_folder(self):
         folder = self.make("used")
         now = time.time()
@@ -407,6 +489,19 @@ class Owners(Stand):
         self.assertEqual(self.codes(start + DAY + 0.5, written=[inside]), {"busy": "changed"})
         self.assertTrue(inside.exists())
 
+    def test_a_hold_set_while_paseo_answers_keeps(self):
+        start = self.made("held")
+        record = self.record(self.folders["held"])
+        staged = self.base / "staged"
+        staged.write_text(json.dumps(dict(json.loads(record.read_text()), hold=True)))
+        answer = json.dumps([{"id": "held", "archivedAt": paseo_time(start - 100 * HOUR)}])
+        self.stand_in(f"os.replace({str(staged)!r}, {str(record)!r})\nprint({answer!r})")
+        rows = de_temp.sweep(self.settings(start + 2 * DAY))
+        self.assertEqual([row.code for row in rows], ["changed"])
+        self.assertTrue(self.folders["held"].is_dir())
+        self.assertTrue(record.exists())
+        self.assertEqual(len(self.asked()), 1)
+
     def test_while_paseo_cannot_be_asked_every_agent_folder_is_kept(self):
         start = self.made("mine")
         later = start + 30 * DAY
@@ -421,6 +516,7 @@ class Owners(Stand):
             "cut short": f"print({listed[:-1]!r})",
             "not text": "sys.stdout.buffer.write(bytes([255, 254, 253]))",
             "not a list": f"print({json.dumps({'mine': gone})!r})",
+            "two rows disagree": f"print({json.dumps([{'id': 'mine', 'archivedAt': None}, {'id': 'mine', 'archivedAt': gone}])!r})",
             "no archive field": f"print({json.dumps([{'id': 'mine'}])!r})",
             "a time without a zone": f"print({json.dumps([{'id': 'mine', 'archivedAt': gone[:-1]}])!r})",
         }
@@ -446,7 +542,9 @@ class Owners(Stand):
         home = str(self.base / "home")
         self.make("first", PASEO_AGENT_ID="a", PASEO_HOME=home)
         self.make("second", PASEO_AGENT_ID="b", PASEO_HOME=home)
-        self.make("third", PASEO_AGENT_ID="c")
+        third = self.make("third", PASEO_AGENT_ID="c")
+        own = json.loads(self.record(third).read_text())["temp"]
+        self.edit(third, temp=dict(own, PASEO_CLI=str(self.base / "from-a-record")))
         self.stand_in("print('[]')")
         with mock.patch.dict(os.environ, PASEO_HOME="/the/sweeper/own", PASEO_HOST="elsewhere:1"):
             de_temp.sweep(self.settings(time.time() + 2 * DAY))
@@ -491,6 +589,8 @@ class Commands(Stand):
         self.assertEqual([sorted(set(own) - {"dev", "ino"}) for own in records],
                          [[], ["PASEO_AGENT_ID", "PASEO_HOME"]])
         self.assertEqual((records[1]["PASEO_AGENT_ID"], records[1]["PASEO_HOME"]), ("a", home))
+        self.assertTrue(alone.stderr.strip())
+        self.assertTrue(agent.stderr.strip())
         self.assertNotEqual(alone.stderr, agent.stderr)
 
     def test_a_task_name_cannot_leave_the_work_folder(self):
@@ -510,10 +610,12 @@ class Commands(Stand):
         (self.scan / "installed" / "web" / "node_modules").mkdir(parents=True)
         (self.scan / "plain").mkdir()
         (self.work / "stray" / "node_modules").mkdir(parents=True)
+        later = time.time() + 48 * HOUR
         before = manifest(self.base)
-        ran = self.de("list", now=time.time() + 48 * HOUR)
+        ran = self.de("list", now=later)
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        rows = [de_temp.Row(*line.split("\t")) for line in ran.stdout.splitlines()]  # reader: this test
+        rows = de_temp.listing(self.settings(later))
+        self.assertEqual(len(ran.stdout.splitlines()), len(rows))
         self.assertEqual(self.rows(rows), {kept.name: "due", held.name: "hold", "clone": "unrecorded",
                                            open_agent.name: "agent-open",
                                            unasked.name: "paseo-unavailable",
@@ -521,6 +623,18 @@ class Commands(Stand):
         after = manifest(self.base)
         del after[self.calls.name]
         self.assertEqual(after, before)
+
+    def test_list_looks_at_any_depth_and_follows_no_link(self):
+        git("init", "-q", str(self.scan / "deep" / "projects" / "app" / "web" / "repository"))
+        (self.scan / "packages" / "a" / "b" / "c" / "d" / "e" / "node_modules").mkdir(parents=True)
+        git("init", "-q", str(self.scan / "stops" / "repository"))
+        (self.scan / "stops" / "repository" / "web" / "node_modules").mkdir(parents=True)
+        git("init", "-q", str(self.outside / "elsewhere"))
+        (self.scan / "linked").mkdir()
+        (self.scan / "linked" / "to").symlink_to(self.outside)
+        rows = de_temp.listing(self.settings(time.time()))
+        self.assertEqual({Path(row.path).name: row.detail for row in rows},
+                         {"deep": "git clone", "packages": "installed packages", "stops": "git clone"})
 
     def test_the_session_start_hook_sweeps_in_the_background(self):
         folder = self.make("dead-session")

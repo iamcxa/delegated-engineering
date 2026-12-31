@@ -168,7 +168,8 @@ The session-start learning check reports missing learning evidence. Proposal dec
 
 ## Who calls whom
 
-- Workflow pages and skills run `bin/de` (`merge`, `check version`, `check title`, `check walk`, `check handoff`, `check ia`, `check blueprint`, `check docs`, `progress`, `dispatch model`, `flow route`, `design story`, `design draw`, `design look`), the scripts named in the entries below, `spacedock`, `gh` (the review skill's `gh pr view`) and `paseo-progress` (`question ask`).
+- Workflow pages and skills run `bin/de` (`merge`, `check version`, `check title`, `check walk`, `check handoff`, `check ia`, `check blueprint`, `check docs`, `progress`, `dispatch model`, `flow route`, `design story`, `design draw`, `design look`, `temp new`), the scripts named in the entries below, `spacedock`, `gh` (the review skill's `gh pr view`) and `paseo-progress` (`question ask`).
+- `bin/de temp new` and `bin/de temp list` run `bin/de_temp.py`, which runs `paseo ls` when a folder a Paseo agent made is over 24 hours unchanged ([de-command.md](de-command.md#de-temp-new-task)).
 - Hooks run `scripts/learn.py`, `scripts/practice.py`, `bin/de_temp.py` ([de-command.md](de-command.md#de-temp-new-task); it runs `paseo ls`) and `extensions/progress/sync.py`, plus `cat` of `PROTOCOL.md` on compaction (see Hooks).
 - Scripts import each other (`scope_check.py` imports `learn` and `past_failures`; `past_failures.py` imports `learn` and `deferred`; `learn.py` imports `bin/de_pages.py` for the settings file; `council.py` imports `workflow_check` and `de_dispatch`; `learn.py`, `scope_check.py`, `close_cleanup.py`, `deferred.py`, `past_failures.py` and `sync.py` import `state_root`), call `spacedock` through `state_root.py` and call `gh` (`pr_comments.py`, `repo_settings.py`, `learn.py`).
 - `sync.py` also runs `paseo-progress`.

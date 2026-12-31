@@ -227,9 +227,11 @@ def archive_times(answer: object) -> Dict[str, Optional[float]]:
         if not (isinstance(agent, dict) and isinstance(agent.get("id"), str) and "archivedAt" in agent):
             raise unavailable("unexpected output")
         try:
-            times[agent["id"]] = None if agent["archivedAt"] is None else seconds_of(agent["archivedAt"])
+            archived = None if agent["archivedAt"] is None else seconds_of(agent["archivedAt"])
         except Keep:
             raise unavailable("unexpected output") from None
+        if times.setdefault(agent["id"], archived) != archived:
+            raise unavailable("two answers for one agent")
     return times
 
 
@@ -291,7 +293,7 @@ def maker_of(record: Dict[str, object]) -> Tuple[Optional[str], Optional[str]]:
 
 
 # see docs/adr/0041-remove-only-recorded-scratch.md
-def judge(record: Dict[str, object], settings: Settings, paseo: Paseo,
+def judge(record: Dict[str, object], name: str, settings: Settings, paseo: Paseo,
           lstat: Lstat = os.lstat) -> Row:
     """`due`, `gone`, or the reason the recorded folder is kept."""
     path, device, inode = identity_of(record)
@@ -300,6 +302,9 @@ def judge(record: Dict[str, object], settings: Settings, paseo: Paseo,
     work = str(settings.root / "work")
     if os.path.dirname(path) != work or os.path.basename(path) in ("", ".", ".."):
         raise Keep("outside-root")
+    # `new` gives all three one name; a record that has drifted from it names nothing.
+    if record.get("id") != name or os.path.basename(path) != name:
+        raise Keep("unreadable-record", "its id, file and folder names differ")
     try:
         found = lstat(path)
     except FileNotFoundError:
@@ -341,7 +346,7 @@ def judge_file(file: Path, settings: Settings, paseo: Paseo,
     record: Dict[str, object] = {}
     try:
         record = read_record(file)
-        return judge(record, settings, paseo, lstat), record
+        return judge(record, file.stem, settings, paseo, lstat), record
     except Keep as kept:
         path = record.get("path")
         return Row(kept.code, path if isinstance(path, str) else str(file), kept.detail), record
@@ -396,27 +401,45 @@ def only_sweeper(settings: Settings) -> Iterator[bool]:
         os.close(descriptor)
 
 
-def log(settings: Settings, action: str, row: Row, record: Dict[str, object]) -> None:
+def log_then(settings: Settings, action: str, row: Row, record: Dict[str, object],
+             remove: Callable[[], None]) -> None:
+    """Write the line, then remove: nothing goes without one. A failure takes the line back."""
     line = {"at": stamp(settings.now), "action": action, "path": row.path,
             "task": record.get("task"), "detail": row.detail}
+    data = (json.dumps(line) + "\n").encode()
     descriptor = os.open(settings.root / "removed.log",
                          os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(line) + "\n")
+    try:
+        size = os.fstat(descriptor).st_size
+        try:
+            if os.write(descriptor, data) != len(data):
+                raise OSError(errno.ENOSPC, "the removal line was cut short")
+            remove()
+        except (OSError, RecursionError):
+            os.ftruncate(descriptor, size)
+            raise
+    finally:
+        os.close(descriptor)
 
 
 def sweep_record(file: Path, settings: Settings, paseo: Paseo, lstat: Lstat) -> Row:
     row, record = judge_file(file, settings, paseo, lstat)
     if row.code not in ("due", "gone"):
         return row
-    if row.code == "due":
-        try:
-            remove_folder(settings, record)
-        except (OSError, RecursionError) as error:
-            return Row("cannot-remove", row.path, str(error))
-    file.unlink()
+    # Judged again just before removing: a change or a `hold` since then keeps the
+    # folder. Paseo's answer is the one already held, so it is not asked again.
+    again, fresh = judge_file(file, settings, paseo, lstat)
+    if fresh != record:
+        return Row("changed", row.path, "the record changed while it was judged")
+    if again.code != row.code:
+        return again
     action = "removed" if row.code == "due" else "dropped"
-    log(settings, action, row, record)
+    try:
+        log_then(settings, action, row, record,
+                 (lambda: remove_folder(settings, record)) if row.code == "due" else lambda: None)
+    except (OSError, RecursionError) as error:
+        return Row("cannot-remove", row.path, str(error))
+    file.unlink()
     return Row(action, row.path, row.detail)
 
 
@@ -469,22 +492,26 @@ def new(settings: Settings, task: str) -> str:
     return folder
 
 
-def holdings(folder: str, depth: int = 3) -> Set[str]:
-    """What an unrecorded folder holds; nothing is run, git included."""
-    try:
-        with os.scandir(folder) as entries:
-            children = {entry.name: entry.is_dir(follow_symlinks=False) for entry in entries}
-    except OSError:
-        return set()
-    held = set()
-    if ".git" in children or (children.get("objects") and children.get("refs") and "HEAD" in children):
-        held.add("git clone")
-    if children.get("node_modules") or children.get("site-packages") or "pyvenv.cfg" in children:
-        held.add("installed packages")
-    if depth:
-        for name, is_directory in children.items():
-            if is_directory and name not in (".git", "node_modules", "site-packages"):
-                held |= holdings(os.path.join(folder, name), depth - 1)
+def holdings(folder: str) -> Set[str]:
+    """What an unrecorded folder holds, at any depth; nothing is run, git included."""
+    held: Set[str] = set()
+    pending = [folder]
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as entries:
+                children = {entry.name: entry.is_dir(follow_symlinks=False) for entry in entries}
+        except OSError:
+            continue
+        found = set()
+        if ".git" in children or (children.get("objects") and children.get("refs") and "HEAD" in children):
+            found.add("git clone")
+        if children.get("node_modules") or children.get("site-packages") or "pyvenv.cfg" in children:
+            found.add("installed packages")
+        held |= found
+        if not found:
+            pending.extend(os.path.join(directory, name)
+                           for name, is_directory in children.items() if is_directory)
     return held
 
 
