@@ -380,7 +380,7 @@ function sizes(phone: boolean, selected: boolean) {
 }
 
 export function useSending(question: Question, shut: boolean, after?: () => void, prior?: Prior) {
-  const { say, phone, open } = useScreen();
+  const { say, phone, open, popped } = useScreen();
   const { draftOf, pickOf, give } = useAnswering();
   const words = draftOf(question);
   const chosen = choiceOf(pickOf(question), words);
@@ -389,8 +389,8 @@ export function useSending(question: Question, shut: boolean, after?: () => void
   const choice = chosen === inOwnWords ? null : chosen;
   const both = !!question.by && !prior && !!words.trim();
   const showMissing = () => {
-    if (!after) open(asPop(question));
-    else if (prior) after();
+    if (prior) after?.();
+    if (!popped) open(asPop(question));
   };
   const send = () => {
     give(question, { choice, words, change: prior?.at }, undefined, after, showMissing);

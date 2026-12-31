@@ -1440,8 +1440,12 @@ test('the last correction is selected separately from the earlier board record',
   });
   const page = await popUpOf('AskedView', q, changed);
   assert.ok(page.includes('B') && page.includes('boardStill'));
-  const lost = await popUpOf('AskedView', q, { ...changed, state: 'gone', linked: undefined });
-  assert.ok(lost.includes('B') && lost.includes('work-hand') && lost.includes('nobody'));
+  for (const view of ['AskedView', 'WaitingView'] as const) {
+    const lost = await popUpOf(view, q, { ...changed, state: 'gone', linked: undefined });
+    assert.ok(
+      lost.includes('B') && lost.includes('work-hand') && lost.includes('work-copy') && lost.includes('nobody'),
+    );
+  }
 });
 test('a reply press also works on hosts without Web Crypto', async () => {
   const { replyPress } = (await compiled('answering.tsx', {

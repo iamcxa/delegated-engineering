@@ -41,6 +41,7 @@ function asAnswer(question: Question, given: Given, there: boolean): Reach {
   if (state === 'held') return 'held';
   if (state === 'sending') return 'sent';
   if (state === 'sent' && question.answer) return holds(question, given) ? 'received' : 'otherwise';
+  if (state === 'gone' && given.from) return 'nobody';
   if (state === 'closed' || question.answer) return 'before';
   if (state === 'failed') return 'failed';
   return state === 'sent' && (there || given.unsure) ? 'sent' : 'nobody';

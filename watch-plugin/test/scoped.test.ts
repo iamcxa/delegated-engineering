@@ -3,6 +3,10 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import * as jsx from 'react/jsx-runtime';
+import * as model from '../client/work/model.ts';
+import { reachOf } from '../client/work/reach.ts';
+import { compiled } from './compiled.ts';
 import contribute from '../index.server.ts';
 import { DeTool } from '../server/de.ts';
 import { DiscussionCommand } from '../server/discussion.ts';
@@ -43,7 +47,7 @@ async function host(t: TestContext) {
   });
   const cached = structuredClone(work);
   t.mock.method(WorkCommand.prototype, 'boards', async () => ({ ok: true, data: cached }));
-  t.mock.method(WorkCommand.prototype, 'fresh', async () => ({ ok: true, data: work }));
+  const freshRead = t.mock.method(WorkCommand.prototype, 'fresh', async () => ({ ok: true, data: work }));
   t.mock.method(DeTool.prototype, 'tool', async () => ({ de: '/garden/de' }));
   const talk = { agent, id: 'garden', asked: at(1), said: 'More water?', answer: null, state: 'chat' };
   t.mock.method(DiscussionCommand.prototype, 'read', async () => ({ ok: true, data: { entries: [talk] } }));
@@ -146,6 +150,7 @@ async function host(t: TestContext) {
     agents: work.boards.agents,
     cached: cached.boards,
     fresh: work.boards,
+    freshRead: freshRead.mock,
   };
 }
 
@@ -426,6 +431,57 @@ async function correction(t: TestContext) {
     ...h,
     give: { ...h.give, press: 'b'.repeat(32), kind: 'answer', change: at(1), answer: { words: 'Two coats' } },
   };
+}
+
+async function pressChange(t: TestContext, surface: string, timing: string) {
+  const h = await correction(t);
+  const { call, give, agents, row, cached, freshRead } = h;
+  agents.other = { ...agents[agent], seat: 'paint' };
+  delete agents[agent];
+  if (timing === 'on recheck') freshRead.mockImplementationOnce(async () => ({ ok: true, data: workOf(cached) }));
+  const opened: unknown[] = [];
+  const screen = { popped: surface === 'pane', say: (key: string) => key, open: (pop: unknown) => opened.push(pop) };
+  const send = t.mock.fn();
+  const { useSending: sending } = (await compiled('waiting.tsx', {
+    'react/jsx-runtime': jsx,
+    './model.ts': model,
+    './parts.tsx': { useScreen: () => screen },
+    './answering.tsx': {
+      useAnswering: () => ({ draftOf: () => give.answer.words, pickOf: () => '', give: send }),
+    },
+  })) as typeof import('../client/work/waiting.tsx');
+  sending(row, false, () => opened.push('close'), currentAnswer(row)).enter?.();
+  const [, { words, change }, , , missing] = send.mock.calls[0].arguments;
+  const reply = (await call(giveAnswer, { ...give, answer: { words }, change })) as { missing: boolean };
+  assert.equal(reply.missing, true);
+  missing();
+  assert.deepEqual(opened, screen.popped ? ['close'] : ['close', { kind: 'question', question: row }]);
+  return h;
+}
+
+for (const timing of ['at the press', 'on recheck']) {
+  for (const surface of ['pane', 'card'])
+    test(`a correction from the ${surface} offers hand-over when the asker is gone ${timing}`, async t => {
+      const { call, give, row, flush, recipients } = await pressChange(t, surface, timing);
+      await flush();
+      const {
+        given: [gone],
+      } = (await call(readAnswers, {})) as { given: Given[] };
+      assert.equal(gone.state, 'gone');
+      assert.equal(gone.said, give.answer.words);
+      assert.equal(reachOf(row, gone, false), 'nobody');
+      for (const state of ['failed', 'closed'] as const) {
+        assert.equal(reachOf(row, { ...gone, state }, false), 'before');
+      }
+      assert.equal(reachOf(row, { ...gone, from: undefined }, false), 'before');
+      row.answer = { at: at(6), choice: 'B', words: null, by: agent };
+      const hand = { ...give, to: 'other', press: 'c'.repeat(32) };
+      const result = (await call(giveAnswer, hand)) as { refused: boolean; changed?: string };
+      assert.equal(result.refused, true);
+      assert.equal(result.changed, give.change);
+      await flush();
+      assert.deepEqual(recipients, []);
+    });
 }
 
 test('a change clears only the draft sent before the board lookup', async t => {
