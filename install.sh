@@ -425,19 +425,44 @@ if ! command -v paseo >/dev/null 2>&1; then
 fi
 source="git:$repo:watch-plugin"
 ref=(); [ -n "${DE_REF:-}" ] && ref=(--ref "$DE_REF")
-# Only an exact id match can be replaced. Fleet stays installed alongside Watch.
-plugins=$(paseo plugin ls --json 2>/dev/null) || plugins='[]'
+# Do not start Watch alongside an older pane or remove one we cannot restore.
+plugins=$(paseo plugin ls --json) || { echo "Cannot list Paseo plugins. Watch was not installed." >&2; exit 1; }
+legacy=$(printf '%s\n' "$plugins" | python3 -I -c '
+import json, re, sys
+entries = json.load(sys.stdin)
+if not isinstance(entries, list):
+    sys.exit("Cannot read the Paseo plugin list.")
+old = [item for item in entries if item.get("id") == "watcher-activity"]
+if not old:
+    sys.exit(0)
+item = old[0]
+install = item.get("installation") or {}
+identity = install.get("identity") or {}
+remote = identity.get("remote", item.get("remote", ""))
+repo = sys.argv[1]
+if (len(old) != 1 or identity.get("kind", item.get("source")) != "git"
+        or identity.get("pluginPath", "paseo-plugin") != "paseo-plugin"
+        or remote.removesuffix(".git") not in ("https://github.com/" + repo, "git@github.com:" + repo, "ssh://git@github.com/" + repo)):
+    sys.exit("Left watcher-activity from another source in place. With Watch, do not use both.\n"
+             "To switch, run paseo plugin remove watcher-activity and rerun the installer.")
+revision = item.get("commit") or install.get("currentRevision")
+if not isinstance(revision, str) or not re.fullmatch("[a-fA-F0-9]{40}", revision):
+    sys.exit("No recorded commit for watcher-activity. Left it in place and skipped Watch.")
+print(revision)
+' "$repo")
 current=$(printf '%s\n' "$plugins" | python3 -I -c '
 import json, sys
 entries = json.load(sys.stdin)
-if any(item.get("id") == "watcher-activity" for item in entries):
-    print("The side pane is now the plugin watch. Leaving watcher-activity unchanged.", file=sys.stderr)
 watch = [item for item in entries if item.get("id") == sys.argv[1]]
 if watch:
     print(json.dumps(watch, ensure_ascii=False, indent=2))
 ' "$panel")
 has() { printf '%s\n' "$current" | grep -Eq "$1"; }
+remove_former_pane() {
+  if [ -n "$legacy" ]; then paseo plugin remove watcher-activity; fi
+}
 if has '^    "remote": "https://github\.com/iamcxa/delegated-engineering(\.git)?",?$' && has '^    "source": "git",?$'; then
+  remove_former_pane
   if [ ${#ref[@]} -gt 0 ]; then paseo plugin update "$panel" "${ref[@]}"; else paseo plugin update "$panel" --yes; fi
 else
   previous=
@@ -456,8 +481,14 @@ else
     fi
     paseo plugin remove "$panel"
   fi
+  remove_former_pane
   if ! paseo plugin install "$source" ${ref[@]+"${ref[@]}"}; then
-    if [ -n "$previous" ]; then
+    if [ -n "$legacy" ]; then
+      restore=(paseo plugin install "git:$repo:paseo-plugin" --ref "$legacy")
+      echo "Watch install failed. Restoring watcher-activity with this command:" >&2
+      echo "${restore[*]}" >&2
+      "${restore[@]}" || echo "Restore failed. Retry the command above." >&2
+    elif [ -n "$previous" ]; then
       echo "The GitHub install failed; putting back the panel from $previous" >&2
       paseo plugin install "$previous"
     fi

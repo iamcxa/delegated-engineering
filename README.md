@@ -49,7 +49,7 @@ When switching by hand, uninstall your current user-scope plugin first with `cla
     /plugin marketplace add iamcxa/delegated-engineering#next
     /plugin install delegated-engineering@de-edge
 
-For the [Watch side pane](watch-plugin/README.md), run `paseo plugin install git:iamcxa/delegated-engineering:watch-plugin`. The installer leaves an existing `watcher-activity` installation alone. [Fleet and the workflow editor](paseo-plugin/README.md) remain available separately.
+For the [Watch side pane](watch-plugin/README.md), run `paseo plugin install git:iamcxa/delegated-engineering:watch-plugin`. The installer removes this repository’s Git installation of `watcher-activity` before installing Watch. If installation fails, it prints and runs the command to restore the old plugin at its recorded commit. Without a recorded commit it leaves the old plugin in place. For another source, it stops and shows `paseo plugin remove watcher-activity`. Do not run both panes together. [Fleet and the workflow editor](paseo-plugin/README.md) remain available separately.
 
 Enable one copy of the plugin per project. The marketplace names let you choose the source, and both copies expose the same skills.
 

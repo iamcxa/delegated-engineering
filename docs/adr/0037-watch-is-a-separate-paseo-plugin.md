@@ -16,6 +16,6 @@ The side pane is **Watch** in every language. The Paseo plugin in `watch-plugin/
 
 ## Consequences
 
-The installer installs or updates Watch. It leaves an existing `watcher-activity` installation untouched and tells the user about the new plugin. An older copy can still contain the former pane.
+The installer removes this repository’s Git installation of `watcher-activity` before installing Watch. If installation fails, it prints and runs the command to restore the old plugin at its recorded commit. Without a recorded commit it leaves the old plugin in place. For another source, it stops and shows `paseo plugin remove watcher-activity`. Do not run both panes together.
 
 All records keep their names and formats under `~/.local/state/delegated-engineering/pane/`. Watch reads existing answers, drafts, talks, linked replies and talk numbers in place. No migration or renumbering is needed.

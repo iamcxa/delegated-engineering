@@ -16,8 +16,8 @@ FAKE_PASEO = textwrap.dedent("""\
     #!/bin/bash
     echo "paseo $*" >> "$CALLS"
     case "$1 $2" in
-      "plugin ls") [ -f "$LS_JSON" ] && cat "$LS_JSON" && exit 0; echo '{"error": {}}'; exit 1 ;;
-      "plugin install") case "$3" in git:*) [ -n "${FAIL_GIT:-}" ] && exit 1 ;; *) [ -d "$3" ] || exit 1 ;; esac ;;
+      "plugin ls") [ -f "$LS_JSON" ] && cat "$LS_JSON" && exit 0; echo '[]'; exit 0 ;;
+      "plugin install") case "$3" in git:*:paseo-plugin) exit 0 ;; git:*) [ -n "${FAIL_GIT:-}" ] && exit 1 ;; *) [ -d "$3" ] || exit 1 ;; esac ;;
     esac
     exit 0
     """)
@@ -311,16 +311,41 @@ class Install(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertFalse([call for call in self.calls if call.split()[:3] == ["claude", "plugin", "uninstall"]])
 
-    def test_fleet_stays_installed_when_the_pane_moves_to_watch(self):
-        old = {"id": "watcher-activity", "enabled": True, "path": "/demo/fleet"}
-        current = json.loads(listing({"kind": "git", "remote": "https://github.com/iamcxa/delegated-engineering.git",
-                                     "pluginPath": "watch-plugin"}, "/demo/watch"))[0]
-        for others, expected in [([], "install git:iamcxa/delegated-engineering:watch-plugin"),
-                                 ([current], "update watch --yes")]:
-            run, calls = self.run_script(json.dumps([old, *others], indent=2))
-            self.assertEqual(run.returncode, 0, run.stderr)
-            self.assertEqual(calls, ["paseo plugin " + expected])
-            self.assertEqual(run.stderr.count(old["id"]), 1)
+    def former_panel(self, remote="https://github.com/iamcxa/delegated-engineering.git", revision="a" * 40):
+        identity = {"kind": "git", "remote": remote, "pluginPath": "paseo-plugin"}
+        old = json.loads(listing(identity, "/demo/old"))[0]
+        old["id"] = "watcher-activity"
+        old["installation"]["currentRevision"] = revision
+        return old
+
+    def test_old_panel_is_removed_before_watch_is_installed(self):
+        run, calls = self.run_script(json.dumps([self.former_panel()]), extra={"DE_REF": "trial"})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(calls, ["paseo plugin remove watcher-activity",
+                                 "paseo plugin install git:iamcxa/delegated-engineering:watch-plugin --ref trial"])
+
+    def test_failed_watch_move_restores_the_recorded_commit_and_prints_it(self):
+        old = self.former_panel(revision=None)
+        old.update(commit="b" * 40, ref="moving")
+        run, calls = self.run_script(json.dumps([old]), fail_git=True)
+        restore = "paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin --ref " + old["commit"]
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn(restore, run.stderr.splitlines())
+        self.assertIn("Watch install failed", run.stderr)
+        self.assertEqual(calls[-1], restore)
+
+    def test_foreign_panel_is_left_alone_without_installing_a_second_pane(self):
+        for old in [self.former_panel("https://example.org/another.git"), {"id": "watcher-activity", "path": "/demo"}]:
+            run, calls = self.run_script(json.dumps([old]))
+            self.assertEqual(calls, [])
+            self.assertIn("do not use both", run.stderr)
+            self.assertIn("paseo plugin remove watcher-activity", run.stderr)
+
+    def test_without_a_restore_revision_or_a_readable_list_nothing_is_removed_or_installed(self):
+        for data in [json.dumps([self.former_panel(revision=None)]), "null"]:
+            run, calls = self.run_script(data)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertEqual(calls, [])
 
     def test_no_panel_installs_from_github(self):
         run, calls = self.run_script()
