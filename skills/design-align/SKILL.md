@@ -91,6 +91,8 @@ Shared instructions:
 
 **Look each round.** Capture each state, theme and width due this round. Give the pictures and relevant brief requirements to one reader who did not draw. Ask four questions (what needs you, what do you press, what moves, what is wrong). Any reader he named looks too. Hold if a required reader is unavailable.
 
+A browser you drive yourself is opened with `de browser <arguments>`, or your script runs inside `de browser run -- <command>`; `de design look` needs neither. Put that sentence in the brief of anyone you start who may open a page.
+
 Ask the reader to flag a repeated fact, one state drawn two ways, an irreversible one-press action, a state or theme due this round but missing from the pictures, phone touch targets too small and a broken ruling in force.
 
 Get at most five faults. Return wrong facts and blockers before he sees it. Add missing rules to the brief. Send other faults to the drawer. At most two review rounds, then he looks. A fault still open becomes a criterion on the card, for build to meet and verify to check.
