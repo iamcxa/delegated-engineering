@@ -149,11 +149,16 @@ export function useAsked() {
   const noted = new Map<string, Noted>();
   const told = new Set<string>();
   const asks = new Set<string>();
+  const unsent = new Set<string>();
   const gone = new Set<string>();
   const rests = new Map<string, Later>();
   const { resting } = useAnswering();
   const { halted, agents, quiet } = stopsOf(work, stopped, resting.now);
   const waitingForAgent = (given: Given | undefined, reach: Reach) => given?.kind === 'ask' && reach === 'held';
+  const markAnswer = (key: string, state: ReturnType<typeof standingOf>, given?: Given) => {
+    (isHis(state) ? asks : told).add(key);
+    if (state === 'held' || given?.state === 'sending') unsent.add(key);
+  };
   waits.forEach(row => {
     const read = reachOf(row);
     const { given, reach, rest } = read;
@@ -162,7 +167,7 @@ export function useAsked() {
     if (waitingForAgent(given, reach)) noted.set(row.key, 'going');
     else if (isNoted(reach)) noted.set(row.key, reach);
     else if (rest && (state === 'rests' || state === 'putOff')) rests.set(row.key, { question: row, rest });
-    else (isHis(state) ? asks : told).add(row.key);
+    else markAnswer(row.key, state, given);
   });
   const has = ({ questions }: Of, of: { has: (key: string) => boolean }) => questions.some(key => of.has(key));
   return {
@@ -192,6 +197,7 @@ export function useAsked() {
     dropped: new Set(all.filter(isTaken).map(({ key }) => key)),
     // Whether he took away what it asked him; and whether he answered all of it.
     isDropped: (step: Of) => all.some(row => step.questions.includes(row.key) && isTaken(row)),
+    awaitsAnswer: (step: Of) => has(step, asks) || has(step, unsent),
     isTold: (step: Of) => has(step, told) && !has(step, rests) && !has(step, asks) && !has(step, noted),
     // How the last of his answers for these steps stands with the host, once nothing of theirs waits for him.
     notedIn: (steps: Of[]) => (steps.some(step => has(step, asks)) ? undefined : notedOf(steps, noted)),

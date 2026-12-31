@@ -218,28 +218,30 @@ test('the limit includes idle registered work and only nonquiet legacy runs of t
   assert.ok(labels.includes('多了 1 件'), labels.join('|'));
 });
 
-test('one visible card and two idle ones still explain why the owner is over the limit', async () => {
-  const page = await progress(
-    read([linked, entry('P2', 'doing', { at: at(-6000) }), entry('P3', 'doing', { at: at(-6000) })]),
-  );
-  const label = page.show(true).join('');
-  assert.ok(label.includes('在做1 件，最多 2 件，多了 1 件（含沒動的 2 件）'), label);
-});
-
-test('the excess names only the folded pieces included in this owner’s limit', async () => {
-  const work = read([
-    linked,
-    ...Array.from({ length: 9 }, (_, i) => entry(`P${i + 2}`, 'doing', { at: at(i < 4 ? 0 : -6000) })),
-    entry('other', 'doing', { owner: agent, at: at(-6000) }),
-    entry('quiet', 'doing', { legacy: true, quiet: true, at: at(-6000) }),
-  ]);
-  const zh = await progress(work);
-  const en = await progress(work, false);
-  assert.deepEqual(
-    [zh.show(true).join(''), en.show(true).join('')],
-    [
-      '進度在做5 件，最多 2 件，多了 8 件（含沒動的 5 件）',
-      'ProgressDoing5; Up to 2; 8 over the limit (including 5 not touched)',
-    ],
-  );
-});
+for (const [visible, idle, over] of [
+  [1, 2, 1],
+  [2, 1, 1],
+  [3, 5, 6],
+  [5, 5, 8],
+  [3, 0, 1],
+]) {
+  test(`the limit counts ${visible} visible and ${idle} untouched pieces of this owner`, async () => {
+    const work = read([
+      linked,
+      ...Array.from({ length: visible + idle - 1 }, (_, i) =>
+        entry(`P${i + 2}`, 'doing', { at: at(i + 1 < visible ? 0 : -6000) }),
+      ),
+      entry('other', 'doing', { owner: agent, at: at(-6000) }),
+      entry('quiet', 'doing', { legacy: true, quiet: true, at: at(-6000) }),
+    ]);
+    const zh = await progress(work);
+    const en = await progress(work, false);
+    assert.deepEqual(
+      [zh.show(true).join(''), en.show(true).join('')],
+      [
+        `進度在做${visible} 件，最多 2 件，多了 ${over} 件` + (idle ? `（算進沒動的 ${idle} 件）` : ''),
+        `ProgressDoing${visible}; Up to 2; ${over} over the limit` + (idle ? ` (counting ${idle} not touched)` : ''),
+      ],
+    );
+  });
+}

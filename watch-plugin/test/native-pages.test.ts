@@ -763,26 +763,31 @@ test('a linked countdown and receipt name the piece without predicting a restart
   assert.doesNotMatch(held + sent, /接著做/);
 });
 
-test('a waiting block stays orange during countdown and undo until the answer goes out', () => {
-  const q = question({ board });
-  const step = stepOf('waiting', { questions: [q.key] });
-  const screen = screenFor({ kind: 'question', question: q });
-  screen.work.boards.purposes = [purposeOf(board, [step])];
+test('each waiting block stays orange during its own countdown and undo, even off the jump target', () => {
+  const first = question({ board });
+  const other = question({ board, id: 'Q2', key: board + '#Q2', asked: at(1) });
+  const waits = [first, other];
+  const steps = waits.map(q => stepOf('waiting', { id: q.id, questions: [q.key] }));
+  const screen = screenFor({ kind: 'question', question: first });
+  screen.work.boards.questions = waits;
+  screen.work.boards.purposes = [purposeOf(board, steps)];
   screen.work.boards.agents[agent] = { name: 'Gardener', parent: null, created: at(0), task: null, ticket: null };
   setup(screen, false);
-  provide('waiting-list', 'RoundCarrier', { ...round, waits: [q], counted: new Set([q.key]) });
+  provide('waiting-list', 'RoundCarrier', { ...round, waits, counted: new Set(waits.map(q => q.key)) });
   const { useWay: wayOf } = load('./course.tsx') as typeof import('../client/work/course.tsx');
   const { useQueue: queueOf } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
-  const look = (state?: string) => {
+  const look = (q: typeof first, state?: string) => {
     const given = state && { ...q, state, kind: 'answer', choice: 'A', due: Date.now() + 5000 };
-    provide('answering', 'AnsweringCarrier', { ...answering, of: () => given });
+    provide('answering', 'AnsweringCarrier', { ...answering, of: (row: typeof first) => row.key === q.key && given });
     const { targets } = queueOf();
     provide('parts', 'ScreenProvider', { ...screen, waiting: { targets } });
-    return [targets.has(board), wayOf(board, board, [step]).rows[0].look];
+    return [targets.get(board)?.key, ...wayOf(board, board, steps).rows.map(row => row.look)];
   };
-  for (const state of [undefined, 'held', undefined, 'held', 'sending'])
-    assert.deepEqual(look(state), [true, 'his'], state);
-  assert.deepEqual(look('sent'), [false, 'rest']);
+  for (const q of waits)
+    for (const state of [undefined, 'held', undefined, 'held', 'sending'])
+      assert.deepEqual(look(q, state), [first.key, 'his', 'his'], q.id + ' ' + state);
+  assert.deepEqual(look(first, 'sent'), [other.key, 'rest', 'his']);
+  assert.deepEqual(look(other, 'sent'), [first.key, 'his', 'rest']);
 });
 
 test('the countdown uses the same number inset and title gap as the waiting row', () => {
