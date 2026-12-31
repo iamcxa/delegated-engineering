@@ -144,6 +144,54 @@ int main(void) {
 }
 """
 
+CALLER_JOB = r"""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+report, orphan, de, *args = sys.argv[1:]
+leaf = "import os, sys, time; from pathlib import Path; Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(60)"
+job = leaf
+if orphan == "yes":
+    job = (
+        "import subprocess, sys, time; from pathlib import Path\n"
+        "subprocess.Popen([sys.executable, '-c', sys.argv[2], sys.argv[1]])\n"
+        "while not Path(sys.argv[1] + '.orphan').exists(): time.sleep(.02)\n"
+    )
+parent = subprocess.Popen([sys.executable, "-c", job, report, leaf], start_new_session=True,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+Path(report + ".parent").write_text(str(parent.pid))
+while not Path(report).exists():
+    time.sleep(.02)
+os.execv(sys.executable, [sys.executable, de, "browser", *args])
+"""
+
+SEALED_CHILD = r"""
+import ctypes
+import os
+from pathlib import Path
+import sys
+import time
+
+# PR_SET_DUMPABLE = 0 denies same-user reads of /proc/<pid>/environ.
+assert ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) == 0
+Path(sys.argv[1]).write_text(str(os.getpid()))
+time.sleep(60)
+"""
+
+HOLD = r"""
+from pathlib import Path
+import sys
+import time
+
+report = Path(sys.argv[1])
+report.touch()
+while not report.with_suffix(".release").exists():
+    time.sleep(.02)
+"""
+
 
 @unittest.skipUnless(sys.platform in ("darwin", "linux"), "requires a Unix process reader")
 class BrowserTests(unittest.TestCase):
@@ -493,7 +541,8 @@ class BrowserTests(unittest.TestCase):
                 ("normal", "normal", None, 0), ("failure", "failure", None, 17),
                 ("script", "normal", signal.SIGKILL, 137),
                 ("term", "normal", signal.SIGTERM, 143),
-                ("int", "normal", signal.SIGINT, 130)):
+                ("int", "normal", signal.SIGINT, 130),
+                ("hup", "normal", signal.SIGHUP, 129)):
             with self.subTest(ending=name):
                 report = self.root / name
                 runner = self.start("run", "--", sys.executable, "-c", WRAPPED,
@@ -513,6 +562,104 @@ class BrowserTests(unittest.TestCase):
                     self.assertIsNone(outsider.poll())
                 finally:
                     self.stop_child(runner)
+
+    def start_with_caller_job(self, report, orphan, *args):
+        return subprocess.Popen(
+            [sys.executable, "-c", CALLER_JOB, str(report), orphan, str(BIN / "de"), *args],
+            env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+
+    def caller_job_during_call(self, report, orphan):
+        parent = self.reported_browser(Path(str(report) + ".parent"))
+        job = self.reported_browser(report)
+        if orphan == "yes":
+            Path(str(report) + ".orphan").touch()
+            self.wait_until(lambda: not de_browser.status(self.process, parent))
+        return job
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_wrapped_run_leaves_inherited_jobs_and_their_orphans_running(self):
+        for orphan in ("no", "yes"):
+            with self.subTest(orphan=orphan):
+                report = self.root / f"wrapped-job-{orphan}"
+                ready = self.root / f"wrapped-ready-{orphan}"
+                runner = self.start_with_caller_job(report, orphan, "run", "--",
+                                                    sys.executable, "-c", HOLD, str(ready))
+                try:
+                    self.wait_until(ready.exists)
+                    job = self.caller_job_during_call(report, orphan)
+                    ready.with_suffix(".release").touch()
+                    _, err = runner.communicate(timeout=12)
+                    self.assertEqual(runner.returncode, 0, err)
+                    self.assertTrue(de_browser.status(self.process, job))
+                finally:
+                    self.stop_child(runner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_direct_call_leaves_inherited_jobs_and_their_orphans_running(self):
+        for orphan in ("no", "yes"):
+            with self.subTest(orphan=orphan):
+                report = self.root / f"direct-job-{orphan}"
+                browser_report = self.root / f"direct-browser-{orphan}"
+                previous = set(self.paths())
+                self.env.update(TEST_UNMARKED_PID_FILE=str(browser_report), CODEX_THREAD_ID=orphan)
+                owner = self.start_with_caller_job(report, orphan, "--idle", "1", "busy")
+                try:
+                    browser = self.reported_browser(browser_report)
+                    folder = self.wait_until(lambda: next(
+                        (path.parent for path in self.paths() if path not in previous
+                         and (path.parent / "s/default.sock").exists()), None))
+                    job = self.caller_job_during_call(report, orphan)
+                    daemon_pid = int((folder / "s/default.pid").read_text())
+                    self.signal_identity((daemon_pid, self.process.start(daemon_pid)), signal.SIGKILL)
+                    (folder / "s/release").touch()
+                    _, err = owner.communicate(timeout=12)
+                    self.assertEqual(owner.returncode, 0, err)
+                    self.assertFalse(de_browser.status(self.process, browser))
+                    self.assertTrue(de_browser.status(self.process, job))
+                finally:
+                    self.stop_child(owner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux process environment")
+    def test_wrapped_run_cleans_an_owned_child_with_an_unreadable_environment(self):
+        report = self.root / "sealed"
+        script = (
+            "from pathlib import Path\n"
+            "import subprocess, sys, time\n"
+            "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]], env={}, "
+            "start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+            "while not Path(sys.argv[2]).with_suffix('.release').exists(): time.sleep(.02)\n"
+        )
+        runner = self.start("run", "--", sys.executable, "-c", script, SEALED_CHILD, str(report))
+        try:
+            child = self.reported_browser(report)
+            report.with_suffix(".release").touch()
+            _, err = runner.communicate(timeout=12)
+            self.assertEqual(runner.returncode, 0, err)
+            self.assertFalse(de_browser.status(self.process, child), err)
+            self.assertFalse(list(self.root.glob("de-browser-*/run-*")), err)
+        finally:
+            self.stop_child(runner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux process environment")
+    def test_unreadable_unrelated_job_does_not_leave_a_run_folder(self):
+        ready = self.root / "ready"
+        report = self.root / "sealed-outsider"
+        runner = self.start("run", "--", sys.executable, "-c", HOLD, str(ready))
+        try:
+            self.wait_until(ready.exists)
+            outsider = subprocess.Popen([sys.executable, "-c", SEALED_CHILD, str(report)], env={})
+            try:
+                unrelated = self.reported_browser(report)
+                ready.with_suffix(".release").touch()
+                _, err = runner.communicate(timeout=12)
+                self.assertEqual(runner.returncode, 0, err)
+                self.assertTrue(de_browser.status(self.process, unrelated))
+                self.assertFalse(list(self.root.glob("de-browser-*/run-*")), err)
+            finally:
+                self.stop_child(outsider)
+        finally:
+            self.stop_child(runner)
 
     @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
     def test_killed_daemon_cleans_unmarked_browser_during_or_after_open(self):
