@@ -213,9 +213,12 @@ for (const check of ['questions', 'missing history', 'last good history']) {
       noticeOf(show().work!, sayIn(chinese), !!show().old, show().query.data?.historyFailed);
     await show().query.refetch({ cancelRefetch: false });
     if (check === 'missing history') {
-      assert.equal(message(), '讀不到目標和工作歷程');
+      assert.equal(message(), '讀不到目標和部分時間軸');
       const partial = workOf({ agents_read: false });
-      assert.equal(noticeOf(partial, sayIn(true), false, null), `${sayIn(true)('agentsUnread')}\n讀不到目標和工作歷程`);
+      assert.equal(
+        noticeOf(partial, sayIn(true), false, null),
+        `${sayIn(true)('agentsUnread')}\n讀不到目標和部分時間軸`,
+      );
     }
     const stamp = fail ? null : at(0);
     fail = true;

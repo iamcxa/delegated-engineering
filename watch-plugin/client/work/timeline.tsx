@@ -96,11 +96,11 @@ function filtered(entries: Entry[], counts: Record<Kind, number | undefined>, ki
 function showFilter(kind: Shown, total: number | undefined, entries: Entry[]) {
   return kind !== 'all' || (total ?? entries.length) > 1;
 }
-function emptyLine(total: number | undefined, find: string) {
-  return total === undefined ? 'reading' : find ? 'nothingFound' : 'lineNone';
+function emptyLine(reading: boolean, find: string) {
+  return reading ? 'reading' : find ? 'nothingFound' : 'lineNone';
 }
 export function TimelinePart(of: Of) {
-  const { say, work, incomplete, historyFailed } = useScreen();
+  const { say, work, incomplete, historyFailed, pending } = useScreen();
   const [kind, setKind] = useStays<Shown>('kind', 'all');
   const [count, setCount] = useStays('line', few);
   const [find, setFind] = useStays('find', '');
@@ -112,6 +112,7 @@ export function TimelinePart(of: Of) {
   );
   const { all, total, rows, left, open } = filtered(entries, counts, kind, count);
   const more = say(entries.some(e => daysBetween(e.at, work.at) > 1) ? 'olderEntries' : 'moreEntries', { count: left });
+  const reading = pending === 'work' || total === undefined;
   const empty = !rows.length && !incomplete && !unread && historyFailed === undefined;
   const show = () => setCount(open ? count + page : page);
   return (
@@ -138,7 +139,7 @@ export function TimelinePart(of: Of) {
         </Words>
       )}
       <Rail rows={rows} goesOn={left > 0} />
-      {empty && <Empty text={say(emptyLine(total, find), { text: find })} />}
+      {empty && <Empty text={say(emptyLine(reading, find), { text: find })} />}
       {left > 0 && (
         <View>
           <RailLine last />

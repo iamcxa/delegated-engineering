@@ -299,7 +299,7 @@ function usePlace(
 function BeforeBoards({ query }: Pick<ReturnType<typeof useWork>, 'query'>) {
   const { say } = useScreen();
   const history = query.data?.pending === 'boards' ? query.data.work : undefined;
-  const status = query.isError ? 'failed' : history ? 'readingBoards' : query.data ? 'noProject' : 'loading';
+  const status = query.isError ? 'failed' : !query.data || history ? 'loading' : 'noProject';
   return (
     <View style={{ padding: 24, alignItems: 'flex-start' }}>
       <Words tone="soft">{say(status)}</Words>

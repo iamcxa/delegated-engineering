@@ -11,7 +11,7 @@ import * as view from '../client/work/view.ts';
 import { textOf } from '../shared/asked.ts';
 import * as shapes from '../shared/need.ts';
 import type { Question, Step } from '../shared/work.ts';
-import { compiled } from './compiled.ts';
+import { compiled, paneHooks, textReader } from './compiled.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf } from './work-harness.ts';
 
 const nothing = () => undefined;
@@ -159,6 +159,34 @@ async function timelineOf(
 }
 const mine = (id: string) =>
   ({ kind: 'mine', whose: { id, steps: [], units: [], over: [] } }) as unknown as Of['place'];
+
+test('an empty timeline reports no records only after work history finishes loading', () => {
+  const hooks = paneHooks();
+  const screen = { say: sayIn(false), work: workOf({}), pending: 'work' as string | undefined };
+  const counts = { question: 0, output: 0, talk: 0, move: 0 };
+  const { TimelinePart } = compiled('timeline.tsx', {
+    react: hooks.react,
+    'react/jsx-runtime': jsx,
+    './parts.tsx': { useScreen: () => screen, ScreenProvider: 'Provider' },
+    './entries.tsx': { useEntries: () => ({ entries: [], counts }) },
+    './section.tsx': { Section: 'Section' },
+    './rows.tsx': { Empty: 'Empty' },
+    './stack.tsx': { useKept: nothing },
+    './live.ts': { useLive: nothing },
+  }) as typeof import('../client/work/timeline.tsx');
+  const read = textReader(['children', 'text']);
+  const render = () => {
+    hooks.begin();
+    return read(TimelinePart({ place: mine(agent) }));
+  };
+  for (const chinese of [true, false]) {
+    screen.say = sayIn(chinese);
+    screen.pending = 'work';
+    assert.deepEqual(render(), [screen.say('reading')]);
+    screen.pending = undefined;
+    assert.deepEqual(render(), [screen.say('lineNone')]);
+  }
+});
 
 const answer = { choice: 'A', words: null, by: agent, at: at(20) };
 const asked = question({ answer, waits: false, ticket: 'T01', board: 'shed' });
