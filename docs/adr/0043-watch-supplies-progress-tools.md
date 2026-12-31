@@ -22,6 +22,8 @@ Progress must stay installed. Watch carries the tool definitions and instruction
 
 In Paseo 0.23.2 each plugin receives an empty tool list in its open hook. Watch relies on `enabled: false` to keep the providers apart. During a switch Paseo can publish that setting before Progress stops. If duplicate tool names prevent an agent from opening, open it again after the switch.
 
-An open interactive agent that received the Progress instructions gets Watch's tools immediately. Background agents and zcode agents lack the tools until Paseo reopens them once idle, before the next prompt. While Progress is disabled, its command uses the **Work around** question mode regardless of the previous setting.
+In a Paseo 0.23.2 trial, switching Progress off during a turn left both an interactive Claude agent and a background Claude agent unable to record on their next call in that turn. Each got `Plugin tool is not available` and could write again on its next prompt. Idle agents wrote normally on their next prompt, as did newly opened agents. The trial did not cover a busy Codex agent or a retry in the same turn.
+
+While Progress is disabled, its command uses the **Work around** question mode regardless of the previous setting.
 
 Run `paseo plugin enable progress` to restore Progress as the tool provider on the next agent open. No data migration is needed.
