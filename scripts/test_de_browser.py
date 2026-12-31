@@ -468,8 +468,10 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(record["client"], client)
             self.wait_until(lambda: self.daemon_gone(record), timeout=8)
             if browser is not None:
+                # The worker can still be adopting the browser after the
+                # daemon has gone. The closed record marks cleanup completion.
+                self.wait_until(lambda: self.records()[0]["closed"], timeout=8)
                 self.assertFalse(de_browser.status(self.process, browser))
-                self.wait_until(lambda: self.records()[0]["closed"])
         finally:
             self.stop_child(owner)
 
