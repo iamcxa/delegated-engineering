@@ -144,7 +144,7 @@ jobs:
               extensions/adr/*) adr=true ;;
               watcher/watcher) watcher=true; plugin=true ;;
               watcher/*) watcher=true ;;
-              bin/de|bin/de_flow.py|bin/de_watch.py|bin/de_fleet*.py|bin/de_walk.py) map=true; plugin=true ;;
+              bin/de|bin/de_flow.py|bin/de_watch.py|bin/timeline.py|bin/de_fleet*.py|bin/de_walk.py) map=true; plugin=true ;;
               scripts/practice.py) plugin=true ;;
               bin/*|scripts/de_map.mjs|scripts/de_map.test.mjs|scripts/map_check.mjs) map=true ;;
               product-map/cli/*|product-map/lib/*) map=true; blueprint=true; panes=true ;;

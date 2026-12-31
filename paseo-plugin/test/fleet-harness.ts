@@ -144,7 +144,7 @@ const councilListing = z.object({ adopted: z.boolean(), unreadable: z.number().i
 export async function councilRead(root: string) {
   return councilListing.parse(
     JSON.parse(
-      execFileSync('python3', ['-I', join(pluginFolder, 'scripts', 'timeline.py'), root, '--council', '--json'], {
+      execFileSync('python3', ['-I', join(pluginFolder, '..', 'bin', 'timeline.py'), root, '--council', '--json'], {
         encoding: 'utf8',
       }),
     ),

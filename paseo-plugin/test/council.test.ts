@@ -24,7 +24,7 @@ async function scratch(t: TestContext) {
 }
 
 const t = (key: string, args?: Record<string, string>) => args?.choice ?? key;
-const cli = fileURLToPath(new URL('../scripts/timeline.py', import.meta.url));
+const cli = fileURLToPath(new URL('../../bin/timeline.py', import.meta.url));
 const day = (root: string, on = demoDay) =>
   JSON.parse(execFileSync('python3', [cli, root, '--day', on, '--json'], { encoding: 'utf8' })) as {
     adopted: boolean;

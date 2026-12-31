@@ -50,7 +50,7 @@ def read_cards(root, failed):
 
 def read_history(root, plugin_root):
     """(workflow, slug) -> the steps git holds for the card, and each workflow's stages."""
-    script = plugin_root / "paseo-plugin" / "scripts" / "timeline.py"
+    script = plugin_root / "bin" / "timeline.py"
     done = subprocess.run([sys.executable, "-I", script, root, "--cards", "--json"], capture_output=True, text=True, timeout=80)
     if done.returncode:
         raise ValueError("timeline.py: " + (done.stderr.strip().splitlines() or ["no reason given"])[-1])

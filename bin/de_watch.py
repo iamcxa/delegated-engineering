@@ -187,7 +187,7 @@ def card_problem(w, record, text_keys):
 
 def read_timeline(w, root, mode, text_keys, top_keys):
     """What `timeline.py <root> --cards|--council --json` prints, its top keys checked; StepFailed otherwise."""
-    script = os.path.join(os.path.dirname(w.HERE), "paseo-plugin", "scripts", "timeline.py")
+    script = os.path.join(os.path.dirname(w.HERE), "bin", "timeline.py")
     rc, out, err = w.run_in(None, [sys.executable, "-I", script, root, mode, "--json"], timeout=80)
     if rc != 0:
         raise w.StepFailed("exit %s: %s" % (rc, (err.strip().splitlines() or [""])[-1][:160]))

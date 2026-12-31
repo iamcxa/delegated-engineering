@@ -1,4 +1,4 @@
-export const timelineSource = String.raw`
+#!/usr/bin/env python3
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
@@ -229,8 +229,26 @@ def timestamp(value):
     return datetime.fromisoformat(value).timestamp()
 
 
-def history(folder, workflow, day=None, snapshots=None, path=".", touched=None):
-    relative_dir = "" if path == "." else path + "/"
+def changed_slugs(paths, relative_dir, workflow):
+    slugs = set()
+    for index, raw in enumerate(paths.split(b"\0")):
+        if index <= 1:
+            raw = raw.lstrip(b"\n")
+        relative = os.fsdecode(raw).removeprefix(relative_dir)
+        if workflow == "learn" and re.fullmatch(r"daily/[0-9]{4}-[0-9]{2}-[0-9]{2}\.md", relative):
+            slugs.add(relative.removesuffix(".md"))
+            continue
+        folder_card = re.fullmatch(r"(?:_archive/)?([^/\r\n]+)/index\.md", relative)
+        if folder_card:
+            slugs.add(folder_card[1])
+            continue
+        if not re.fullmatch(r"(?:_archive/)?[^/\r\n]+\.md", relative) or Path(relative).name == "README.md":
+            continue
+        slugs.add(Path(relative).stem)
+    return sorted(slugs)
+
+
+def changes_in(folder, workflow, day, path, relative_dir):
     bounds = []
     if day:
         start = datetime.combine(day, datetime.min.time()).astimezone()
@@ -246,29 +264,73 @@ def history(folder, workflow, day=None, snapshots=None, path=".", touched=None):
         parent = parents[0] if parents else None
         if day and not start.timestamp() <= timestamp(when) < end.timestamp():
             continue
-        slugs = set()
-        for index, raw in enumerate(paths.split(b"\0")):
-            if index <= 1:
-                raw = raw.lstrip(b"\n")
-            relative = os.fsdecode(raw).removeprefix(relative_dir)
-            if workflow == "learn" and re.fullmatch(r"daily/[0-9]{4}-[0-9]{2}-[0-9]{2}\.md", relative):
-                slugs.add(relative.removesuffix(".md"))
-                continue
-            folder_card = re.fullmatch(r"(?:_archive/)?([^/\r\n]+)/index\.md", relative)
-            if folder_card:
-                slugs.add(folder_card[1])
-                continue
-            if not re.fullmatch(r"(?:_archive/)?[^/\r\n]+\.md", relative) or Path(relative).name == "README.md":
-                continue
-            slugs.add(Path(relative).stem)
-        for slug in sorted(slugs):
+        for slug in changed_slugs(paths, relative_dir, workflow):
             locations = ("",) if slug.startswith("daily/") else ("", "_archive/")
             paths = [f"./{relative_dir}{location}{slug}{suffix}" for location in locations for suffix in (".md", "/index.md")]
             before = [f"{parent}:{path}" for path in paths] if parent else []
             after = [f"{ref}:{path}" for path in paths]
             names.extend(before + after)
             changes.append((ref, when, slug, before, after))
-    objects = blobs(folder, names)
+    return changes, blobs(folder, names)
+
+
+def gate_events(emit, old_attempts, old_decisions, attempts, decisions):
+    previous = {identity for identity, _ in old_attempts}
+    for identity, gate in attempts:
+        if identity not in previous:
+            emit("asked", gate=gate)
+    previous_decisions = set(old_decisions)
+    for identity, decision in decisions:
+        if (identity, decision) not in previous_decisions:
+            emit("answered", gate=dict(attempts).get(identity), decision=decision)
+
+
+def card_events(workflow, relative_dir, ref, when, slug, oldname, newname, old, new, snapshots):
+    events = []
+    old_fields, old_attempts, old_decisions, _ = old or ({}, [], [], [])
+    fields, attempts, decisions, options = new or ({}, [], [], [])
+    key = f"{workflow}/{slug}/{ref}"
+    emitted = 0
+
+    def emit(kind, **extra):
+        nonlocal emitted
+        event = {"id": key if not emitted else f"{key}/{emitted}", "time": when,
+                 "workflow": workflow, "card": slug, "event": kind, "ref": ref}
+        detail = (fields if new else old_fields).get("title")
+        if detail:
+            event["detail"] = detail
+        event.update({k: v for k, v in extra.items() if v is not None})
+        events.append(event)
+        emitted += 1
+
+    if new:
+        if snapshots is not None:
+            snapshots[slug] = (fields, options)
+        if not oldname:
+            emit("opened")
+        elif old and old_fields.get("status") != fields.get("status"):
+            emit("stage", **{"from": old_fields.get("status"), "to": fields.get("status")})
+        gate_events(emit, old_attempts, old_decisions, attempts, decisions)
+        verdict = fields.get("verdict")
+        if workflow == "council" and verdict and verdict != old_fields.get("verdict"):
+            emit("council-ruled", verdict=verdict, choice=fields.get("choice"))
+        def retired(name):
+            return name is not None and name.split(":./", 1)[1].startswith(f"{relative_dir}_archive/")
+
+        archived = retired(newname) and not retired(oldname)
+        if workflow == "learn":
+            if old_fields.get("status") != "closed" and (fields.get("status") == "closed" or archived):
+                emit("closed", verdict=verdict)
+        elif archived:
+            emit("closed")
+    elif old and not newname:
+        emit("removed")
+    return events
+
+
+def history(folder, workflow, day=None, snapshots=None, path=".", touched=None):
+    relative_dir = "" if path == "." else path + "/"
+    changes, objects = changes_in(folder, workflow, day, path, relative_dir)
     events, unreadable = [], set()
     for ref, when, slug, before, after in changes:
         oldname = next((name for name in before if name in objects), None)
@@ -286,51 +348,7 @@ def history(folder, workflow, day=None, snapshots=None, path=".", touched=None):
             unreadable.add(slug)
         if not old and not new:
             continue
-        old_fields, old_attempts, old_decisions, _ = old or ({}, [], [], [])
-        fields, attempts, decisions, options = new or ({}, [], [], [])
-        key = f"{workflow}/{slug}/{ref}"
-        emitted = 0
-
-        def emit(kind, **extra):
-            nonlocal emitted
-            event = {"id": key if not emitted else f"{key}/{emitted}", "time": when,
-                     "workflow": workflow, "card": slug, "event": kind, "ref": ref}
-            detail = (fields if new else old_fields).get("title")
-            if detail:
-                event["detail"] = detail
-            event.update({k: v for k, v in extra.items() if v is not None})
-            events.append(event)
-            emitted += 1
-
-        if new:
-            if snapshots is not None:
-                snapshots[slug] = (fields, options)
-            if not oldname:
-                emit("opened")
-            elif old and old_fields.get("status") != fields.get("status"):
-                emit("stage", **{"from": old_fields.get("status"), "to": fields.get("status")})
-            previous = {identity for identity, _ in old_attempts}
-            for identity, gate in attempts:
-                if identity not in previous:
-                    emit("asked", gate=gate)
-            previous_decisions = set(old_decisions)
-            for identity, decision in decisions:
-                if (identity, decision) not in previous_decisions:
-                    emit("answered", gate=dict(attempts).get(identity), decision=decision)
-            verdict = fields.get("verdict")
-            if workflow == "council" and verdict and verdict != old_fields.get("verdict"):
-                emit("council-ruled", verdict=verdict, choice=fields.get("choice"))
-            def retired(name):
-                return name is not None and name.split(":./", 1)[1].startswith(f"{relative_dir}_archive/")
-
-            archived = retired(newname) and not retired(oldname)
-            if workflow == "learn":
-                if old_fields.get("status") != "closed" and (fields.get("status") == "closed" or archived):
-                    emit("closed", verdict=verdict)
-            elif archived:
-                emit("closed")
-        elif old and not newname:
-            emit("removed")
+        events.extend(card_events(workflow, relative_dir, ref, when, slug, oldname, newname, old, new, snapshots))
     return sorted(events, key=lambda event: timestamp(event["time"])), len(unreadable)
 
 
@@ -344,6 +362,29 @@ def card_record(workflow, slug, fields, options, steps, updated):
             ("owner", "owner")]
         if fields.get(key)
     })
+
+
+def add_file_details(record, folder, path, committed, root, disk):
+    if disk:
+        before = committed.get(f"HEAD:./{path}")
+        before = card(before.decode("utf-8", errors="replace")) if before is not None else None
+        if before:
+            record["committedStatus"] = before[0].get("status") or ""
+        try:
+            record["fileUpdated"] = datetime.fromtimestamp((Path(folder) / path).stat().st_mtime, timezone.utc).isoformat()
+        except OSError:
+            pass
+    if path.startswith("_archive/"):
+        record["archived"] = True
+    elif disk and root and record.get("worktree"):
+        tree = registered_tree(root, record["worktree"])
+        if tree:
+            try:
+                stamp = run("git", "-c", "core.fsmonitor=false", "-C", str(tree), "log", "-1", "--format=%cI", "HEAD").decode().strip()
+            except subprocess.CalledProcessError:
+                stamp = ""
+            if stamp:
+                record["treeUpdated"] = stamp
 
 
 def cards(folder, workflow, root=None, disk=False):
@@ -380,26 +421,7 @@ def cards(folder, workflow, root=None, disk=False):
             continue
         fields, _, _, options = parsed
         record = card_record(workflow, slug, fields, options, by_card.get(slug, []), touched.get(slug))
-        if disk:
-            before = committed.get(f"HEAD:./{path}")
-            before = card(before.decode("utf-8", errors="replace")) if before is not None else None
-            if before:
-                record["committedStatus"] = before[0].get("status") or ""
-            try:
-                record["fileUpdated"] = datetime.fromtimestamp((Path(folder) / path).stat().st_mtime, timezone.utc).isoformat()
-            except OSError:
-                pass
-        if path.startswith("_archive/"):
-            record["archived"] = True
-        elif disk and root and record.get("worktree"):
-            tree = registered_tree(root, record["worktree"])
-            if tree:
-                try:
-                    stamp = run("git", "-c", "core.fsmonitor=false", "-C", str(tree), "log", "-1", "--format=%cI", "HEAD").decode().strip()
-                except subprocess.CalledProcessError:
-                    stamp = ""
-                if stamp:
-                    record["treeUpdated"] = stamp
+        add_file_details(record, folder, path, committed, root, disk)
         records.append(record)
     for slug, (fields, options) in snapshots.items():
         if slug not in claimed and by_card.get(slug, []) and by_card[slug][-1]["event"] == "removed":
@@ -418,6 +440,90 @@ def mark_returns(events, states):
 
 
 CARD_WORKFLOWS = ("dev", "review", "plan", "council")
+
+
+def retired_jobs(pool, retired, docs, parsed, read_history, root):
+    retired_reads = []
+    for name, raw in retired.items():
+        page = docs / name
+        definition = parsed.get(definition_id(raw))
+        if definition is None:
+            print(f"Timeline: {page.name} stage definition unavailable", file=sys.stderr)
+            continue
+        states, state = definition
+        # Boot cannot resolve a removed page. Use its last committed state path, if still present.
+        if state:
+            if not isinstance(state, str):
+                continue
+            folder = (page / state).resolve()
+            if not folder.is_relative_to(page) or not (folder / ".git").exists():
+                continue
+            future = pool.submit(read_history, page, folder)
+        else:
+            future = pool.submit(read_history, page, root, f"docs/{name}")
+        retired_reads.append((future, states))
+    return retired_reads
+
+
+def collect(result, args, read, states, workflow_name, unavailable=False):
+        result["adopted"] = True
+        if args.cards or args.council:
+            for card in read.get("cards", []):
+                mark_returns(card["steps"], states)
+            result["cards"].extend(read.get("cards", []))
+            result["unreadable"] += read.get("unreadable", 0)
+            if args.cards:
+                result["unreadableCards"].extend({"workflow": workflow_name, **entry} for entry in read.get("unreadableCards", []))
+            if args.cards and read:
+                result["workflows"][workflow_name] = states
+        else:
+            events = read.get("events", [])
+            mark_returns(events, states)
+            result["events"].extend(events)
+            result["unreadable"] += read.get("unreadable", 0) + int(unavailable and bool(read))
+
+
+def collect_pages(pages, active, raw_pages, parsed, result, args, types):
+    for page, read in zip(pages, active):
+        if read is None:
+            if args.cards:
+                result["adopted"] = True
+                result["unreadable"] += 1
+                result["unreadableCards"].append({"workflow": page.name, "slug": "", "reason": "noStateCheckout"})
+            continue
+        definition = parsed.get(definition_id(raw_pages[page]))
+        if definition is None:
+            print(f"Timeline: {page.name} stage definition unavailable", file=sys.stderr)
+        states = definition[0] if definition is not None else []
+        if args.command == "types":
+            if definition is not None:
+                types.append({"workflow": page.name, "states": [
+                    {k: v for k, v in state.items() if k in ("name", "feedback-to")} for state in states]})
+        else:
+            collect(result, args, read, states, page.name, unavailable=definition is None)
+
+
+def print_result(args, types, result, parsed):
+    if args.command == "types":
+        if args.json:
+            print(json.dumps(types, ensure_ascii=False))
+        else:
+            for entry in types:
+                print(entry["workflow"] + ":", ", ".join(
+                    state["name"] + (f' (feedback-to: {state["feedback-to"]})' if "feedback-to" in state else "")
+                    for state in entry["states"]))
+        return
+    if not (args.council or args.cards):
+        result["events"].sort(key=lambda event: timestamp(event["time"]))
+    if args.definition_cache:
+        print(json.dumps({"result": result, "definitions": parsed}, ensure_ascii=False))
+    elif args.json or args.council or args.cards:
+        print(json.dumps(result, ensure_ascii=False))
+    else:
+        for event in result["events"]:
+            label = event["event"] + (" 退回" if event.get("returned") else "")
+            print(event["time"], f'{event["workflow"]}/{event["card"]}', label, event.get("detail", ""))
+        print("Only questions recorded on cards are shown.")
 
 
 def main():
@@ -484,86 +590,14 @@ def main():
                     raw_pages[page] = None
             retired = retired_read.result() if retired_read else {}
             parsed = definitions(list(raw_pages.values()) + list(retired.values()), ruby, cached)
-            retired_reads = []
-            for name, raw in retired.items():
-                page = docs / name
-                definition = parsed.get(definition_id(raw))
-                if definition is None:
-                    print(f"Timeline: {page.name} stage definition unavailable", file=sys.stderr)
-                    continue
-                states, state = definition
-                # Boot cannot resolve a removed page. Use its last committed state path, if still present.
-                if state:
-                    if not isinstance(state, str):
-                        continue
-                    folder = (page / state).resolve()
-                    if not folder.is_relative_to(page) or not (folder / ".git").exists():
-                        continue
-                    future = pool.submit(read_history, page, folder)
-                else:
-                    future = pool.submit(read_history, page, root, f"docs/{name}")
-                retired_reads.append((future, states))
-
-            def collect(read, states, workflow_name, unavailable=False):
-                result["adopted"] = True
-                if listing:
-                    for card in read.get("cards", []):
-                        mark_returns(card["steps"], states)
-                    result["cards"].extend(read.get("cards", []))
-                    result["unreadable"] += read.get("unreadable", 0)
-                    if args.cards:
-                        result["unreadableCards"].extend({"workflow": workflow_name, **entry} for entry in read.get("unreadableCards", []))
-                    if args.cards and read:
-                        result["workflows"][workflow_name] = states
-                else:
-                    events = read.get("events", [])
-                    mark_returns(events, states)
-                    result["events"].extend(events)
-                    result["unreadable"] += read.get("unreadable", 0) + int(unavailable and bool(read))
-
-            for page, read in zip(pages, active):
-                if read is None:
-                    if args.cards:
-                        result["adopted"] = True
-                        result["unreadable"] += 1
-                        result["unreadableCards"].append({"workflow": page.name, "slug": "", "reason": "noStateCheckout"})
-                    continue
-                definition = parsed.get(definition_id(raw_pages[page]))
-                if definition is None:
-                    print(f"Timeline: {page.name} stage definition unavailable", file=sys.stderr)
-                states = definition[0] if definition is not None else []
-                if types_only:
-                    if definition is not None:
-                        types.append({"workflow": page.name, "states": [
-                            {k: v for k, v in state.items() if k in ("name", "feedback-to")} for state in states]})
-                else:
-                    collect(read, states, page.name, unavailable=definition is None)
+            retired_reads = retired_jobs(pool, retired, docs, parsed, read_history, root)
+            collect_pages(pages, active, raw_pages, parsed, result, args, types)
             for future, states in retired_reads:
-                collect(future.result(), states, "")
+                collect(result, args, future.result(), states, "")
     elif pages:
         print("Timeline: spacedock and git are required", file=sys.stderr)
-    if types_only:
-        if args.json:
-            print(json.dumps(types, ensure_ascii=False))
-        else:
-            for entry in types:
-                print(entry["workflow"] + ":", ", ".join(
-                    state["name"] + (f' (feedback-to: {state["feedback-to"]})' if "feedback-to" in state else "")
-                    for state in entry["states"]))
-        return
-    if not listing:
-        result["events"].sort(key=lambda event: timestamp(event["time"]))
-    if args.definition_cache:
-        print(json.dumps({"result": result, "definitions": parsed}, ensure_ascii=False))
-    elif args.json or listing:
-        print(json.dumps(result, ensure_ascii=False))
-    else:
-        for event in result["events"]:
-            label = event["event"] + (" 退回" if event.get("returned") else "")
-            print(event["time"], f'{event["workflow"]}/{event["card"]}', label, event.get("detail", ""))
-        print("Only questions recorded on cards are shown.")
+    print_result(args, types, result, parsed)
 
 
 if __name__ == "__main__":
     main()
-`;

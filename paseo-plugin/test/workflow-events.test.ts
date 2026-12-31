@@ -13,7 +13,7 @@ async function fixture(t: TestContext, merge = false) {
   const root = await mkdtemp(join(tmpdir(), 'demo-workflows-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const seed = await seedWorkflowDemo(root, merge);
-  const cli = fileURLToPath(new URL('../scripts/timeline.py', import.meta.url));
+  const cli = fileURLToPath(new URL('../../bin/timeline.py', import.meta.url));
   const read = async () =>
     JSON.parse(execFileSync('python3', [cli, root, '--day', demoDay, '--json'], { encoding: 'utf8' })) as {
       events: CardEvent[];
@@ -23,7 +23,7 @@ async function fixture(t: TestContext, merge = false) {
     JSON.parse(
       execFileSync(
         'python3',
-        [fileURLToPath(new URL('../scripts/timeline.py', import.meta.url)), root, 'types', '--json'],
+        [fileURLToPath(new URL('../../bin/timeline.py', import.meta.url)), root, 'types', '--json'],
         { encoding: 'utf8' },
       ),
     );
