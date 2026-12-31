@@ -145,6 +145,8 @@ async function progress(w: Work) {
     './model.ts': await import('../client/work/model.ts'),
     './view.ts': await import('../client/work/view.ts'),
     './register.ts': await import('../client/work/register.ts'),
+    './waiting-section.tsx': { useGroupStyle: () => ({}) },
+    './live.ts': { useLive: () => () => false },
     './record-words.ts': await import('../client/work/record-words.ts'),
     './served.ts': await import('../client/work/served.ts'),
     './halts.ts': await import('../client/work/halts.ts'),
@@ -181,4 +183,14 @@ test('the count above the limit uses plain text', async () => {
   const page = await progress(read([linked, entry('P2', 'doing'), entry('P3', 'doing'), entry('P4', 'doing')]));
   page.show(true);
   assert.equal(page.tones.get('多了 2 件'), 'plain');
+});
+
+test('an idle registered piece opens in place and folds again', async () => {
+  const page = await progress(read([entry('P5', 'doing', { at: at(-5000) })]));
+  const first = page.show();
+  assert.ok(first.includes('三天以上沒動的 1 件') && !first.includes('Gate P5'));
+  page.toggle();
+  assert.ok(page.show().includes('Gate P5'));
+  page.toggle();
+  assert.ok(!page.show().includes('Gate P5'));
 });

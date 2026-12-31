@@ -411,7 +411,14 @@ for (const width of [310, 390, 580]) {
     const opened: Pop[] = [];
     const jumps: string[] = [];
     const chinese = width === 390;
-    const panel = { ...screen, width, wide: width > 440, say: sayIn(chinese), open: (pop: Pop) => opened.push(pop) };
+    const panel = {
+      ...screen,
+      width,
+      phone: width === 390,
+      wide: width > 440,
+      say: sayIn(chinese),
+      open: (pop: Pop) => opened.push(pop),
+    };
     setup(panel, false);
     provide('waiting-list', 'RoundCarrier', { ...round, waits: [q] });
     seen.clear();
@@ -436,6 +443,7 @@ for (const width of [310, 390, 580]) {
     assert.ok(lines.includes(chinese ? 'T4 停著，等這題' : 'T4 is waiting for this answer'), lines);
     assert.ok(lines.includes(chinese ? '停著，等你 Q1' : 'Stopped, waiting for you on Q1'), lines);
     assert.equal(seen.has('work-handle'), false);
+    assert.ok(!seen.has('work-block-plant'));
     assert.ok(seen.has('Drawn') && !seen.has('Moving') && !seen.has('work-blocks'));
     presses.get('work-unit-garden')?.();
     assert.deepEqual(jumps, [q.key]);
@@ -514,3 +522,90 @@ for (const chinese of [true, false]) {
     assert.deepEqual(bits.slice(at, at + 3), [waiting, say('waited', { time: minutes(40) }), 'Greenhouse']);
   });
 }
+
+for (const width of [310, 390, 580]) {
+  test(`progress at ${width} keeps titles, news, time, and the card target`, t => {
+    const { ProgressPart } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+    const screen = screenFor({ kind: 'work', id: board });
+    const open: Pop[] = [];
+    const zh = width !== 310;
+    const say = sayIn(zh);
+    const title = 'Move all the pots outside and leave room along the fence for seedlings';
+    const step = stepOf('working', {
+      id: 'pots',
+      title: 'Clear shelves',
+      detail: 'Finding a tray',
+      eta: at(70),
+      percent: 25,
+    });
+    const id = `pots-${width}`;
+    const purpose = purposeOf(id, [step], { title, piece_id: 'T8' });
+    screen.work.boards.purposes = [
+      purpose,
+      purposeOf('untouched', [stepOf('working', { updated: at(-5000) })], { last: at(-5000) }),
+    ];
+    const phone = width === 390;
+    setup({ ...screen, width, phone, wide: width === 580, say, open: (p: Pop) => open.push(p) }, false);
+    const show = () => {
+      effects.length = 0;
+      words.length = 0;
+      seen.clear();
+      presses.clear();
+      lines.clear();
+      mount(ProgressPart());
+      for (const run of effects) run()?.();
+    };
+    t.after(() => {
+      for (const cleanup of release.splice(0).reverse()) cleanup();
+    });
+    show();
+    assert.ok(seen.has('work-place-stale') && !seen.has('work-unit-untouched'));
+    assert.ok(words.includes(zh ? '三天以上沒動的 1 件' : 'Idle for at least 3 days (1)'));
+    assert.ok(lines.has(title) && !lines.get(title));
+    assert.equal(lines.get('Finding a tray'), 1);
+    assert.ok(words.some(w => w.includes('25%') && w.includes('10')));
+    assert.ok(words.some(w => w.includes('Clear shelves') && lines.get(w) === 1));
+    assert.ok(words.includes(say('startedOn', { date: '1/2' })));
+    assert.equal(seen.has('work-block-pots'), !phone);
+    presses.get(`work-unit-${id}`)!();
+    assert.deepEqual(open.pop(), { kind: 'work', id });
+    purpose.steps.unshift(...finished.slice(0, 2));
+    show();
+    assert.ok(seen.has('work-looked'));
+    assert.ok(words.includes(width === 580 ? '上次看之後做完 2 步' : zh ? '新做完 2 步' : '2 newly done'));
+    if (!phone) {
+      presses.get('work-block-seed-0')!();
+      const { opened } = load('./stack.tsx') as typeof import('../client/work/stack.tsx');
+      const [entry] = opened([], open.pop()!);
+      assert.equal(entry.pop.kind, 'work');
+      assert.equal(entry.kept.row, `step ${id}#seed-0`);
+      assert.equal(entry.kept.finished, true);
+    }
+  });
+}
+
+test('permission details and errors on progress, including a piece without steps', t => {
+  const { ProgressPart } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+  const screen = screenFor({ kind: 'work', id: board });
+  const say = sayIn(true);
+  screen.work.register = {
+    pieces: [{ id: 'P2', title: 'Flowers', at: at(0), legacy: false, order: 2, place: 'doing', owner: agent }],
+    events: [],
+    failed: [],
+    cut: false,
+  };
+  t.after(() => {
+    for (const cleanup of release.splice(0).reverse()) cleanup();
+  });
+  for (const why of ['permission', 'error']) {
+    const stopped = [{ id: agent, why, name: 'Gardener', workspaceId: workspace, since: at(50), command: 'plant' }];
+    setup({ ...screen, stopped, say }, false);
+    words.length = 0;
+    effects.length = 0;
+    mount(ProgressPart());
+    for (const run of effects) run()?.();
+    assert.equal(words.filter(w => w === say('noBetYet')).length, 1);
+    assert.ok(words.includes(say('notSplit')));
+    assert.equal(words.filter(w => w === say(why === 'error' ? 'haltError' : 'runCommand')).length, 1);
+  }
+});

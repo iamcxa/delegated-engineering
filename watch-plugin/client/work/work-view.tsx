@@ -61,9 +61,12 @@ function useWorkFoot(
   return box ? { act: null, above: box } : ask;
 }
 
-function useCurrent({ steps, unit, state }: Piece, { asks, halted }: ReturnType<typeof useAsked>) {
+function useCurrent(
+  { steps, unit, state }: Piece,
+  { asks, halted }: ReturnType<typeof useAsked>,
+  live: ReturnType<typeof useLive>,
+) {
   const { say, work } = useScreen();
-  const live = useLive();
   const { newest } = movesOf(
     steps.filter(step => !halted?.has(step)),
     asks,
@@ -136,13 +139,14 @@ export function WorkView({ whole, write }: { whole: Unit; write?: true | string 
   const nameOfStopped = useStoppedName();
   const stops = asked.agents.filter(agent => agent.unit?.id === id);
   const { open, today } = usePieces();
-  const rows = pageOrder(work, place, [...open, ...today]);
+  const live = useLive();
+  const rows = pageOrder(work, place, [...open, ...today], live);
 
   const [piece] = piecesOf(work, { kind: 'work', unit: whole }, asked);
   const { state, steps, unit } = piece;
   const { row } = unit;
   const at = lineOfPiece(work, piece);
-  const progress = useCurrent(piece, asked);
+  const progress = useCurrent(piece, asked, live);
   const { current, description, report } = progress;
 
   const inNeed = useNeedIn()(piece);

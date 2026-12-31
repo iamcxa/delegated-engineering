@@ -14,7 +14,8 @@ export const rowStyle = {
 } as const satisfies ViewStyle;
 
 // A part of a small line; what is not there leaves no gap.
-export type Bit = string | false | null | undefined | { text: string; tone: Tone; bold?: boolean };
+export type Bit =
+  string | false | null | undefined | { text: string; tone: Tone; bold?: boolean; short?: boolean; icon?: ReactNode };
 const together =
   Platform?.OS === 'web' ? ({ wordBreak: 'keep-all', overflowWrap: 'anywhere' } as TextStyle) : undefined;
 const partsOf = (bits: Bit[], plain: Tone) =>
@@ -34,16 +35,31 @@ export function WrappedBits({ bits }: { bits: Bit[] }) {
   return (
     <View style={{ overflow: 'hidden' }}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginLeft: -separator }}>
-        {parts.map(({ text, tone, bold }) => (
-          <View key={key(text)} style={{ paddingLeft: separator, maxWidth: '100%' }}>
+        {parts.map(({ text, tone, bold, short, icon }) => (
+          <View
+            key={key(text)}
+            style={{
+              paddingLeft: separator,
+              maxWidth: short ? '60%' : '100%',
+              flexDirection: 'row',
+              alignItems: 'center',
+            }}
+          >
             <View aria-hidden style={{ position: 'absolute', left: 0, width: separator }}>
               <Words as="small" tone="muted" style={{ textAlign: 'center' }}>
                 ·
               </Words>
             </View>
-            <Words as="small" tone={tone} bold={bold}>
+            <Words
+              as="small"
+              tone={tone}
+              bold={bold}
+              lines={short ? 1 : undefined}
+              style={{ flexShrink: 1, marginLeft: icon ? 16 : 0 }}
+            >
               {text}
             </Words>
+            {icon && <View style={{ position: 'absolute', left: separator }}>{icon}</View>}
           </View>
         ))}
       </View>
@@ -168,9 +184,29 @@ function End({ reason, children }: { reason: ReactNode; children: ReactNode }) {
   );
 }
 
+function rowStyles(
+  { wide, timeline }: ReturnType<typeof useScreen>,
+  action: boolean,
+  full: boolean | undefined,
+  card: boolean | undefined,
+  lit: ViewStyle | false | undefined,
+  beside: ReactNode,
+) {
+  return [
+    rowStyle,
+    timeline && timelineStyle(wide, action),
+    full && waitingStyle(wide),
+    card && { paddingRight: wide ? 12 : 8, paddingBottom: 10, borderRadius: 8 },
+    lit,
+    !!beside && { flex: 1, minWidth: 0, marginRight: 0 },
+  ];
+}
+
 // The one row of every list: the number, the name of the thing itself, a small line with its state, who and when, and at
 // the right end one thing to do. A press opens the pop-up, or does what `onPress` says.
 export function Row({
+  card,
+  children,
   lineEnd,
   id,
   tone,
@@ -194,6 +230,8 @@ export function Row({
   testID,
 }: {
   id?: string;
+  card?: boolean;
+  children?: ReactNode;
   lineEnd?: 'below' | 'beside';
   // The colour of the number.
   tone?: Tone;
@@ -225,45 +263,61 @@ export function Row({
   testID?: string;
 }) {
   const screen = useScreen();
-  const { open, popped, wide, timeline } = screen;
+  const { open, popped } = screen;
   const see = useRowSight(pop, mark);
   const press = onPress ?? (pop && (() => open(pop)));
-  const end = act || goEnd(press, beside, does, to);
+  const end = card ? null : act || goEnd(press, beside, does, to);
+  const full = waiting || card;
   // Words at the end take the room of the title in a narrow pane, so they stand under it there.
   const below = endBelow(screen, lineEnd, waiting) && Boolean(act ?? does);
 
   const action = Boolean(does || beside);
   const body = (
     <>
-      {lead ?? (id !== undefined && <Numeral waiting={waiting} id={id} tone={tone} broad={broad} />)}
+      {lead ?? (id !== undefined && <Numeral waiting={full} id={id} tone={tone} broad={broad} />)}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Name quiet={quiet} lines={titleLines(waiting, popped)}>
-          {title}
-        </Name>
+        <Title card={card} act={act} quiet={quiet} lines={titleLines(full, popped)} title={title} />
         {reason}
         <Detail waiting={waiting} action={below && end}>
-          <Lines bits={bits} sign={sign} under={under} full={waiting || !!reason} extend={!action} />
+          <Lines card={card} bits={bits} sign={sign} under={under} full={waiting || !!reason} extend={!action} />
         </Detail>
+        {children}
       </View>
       {!below && end && <End reason={reason}>{end}</End>}
     </>
   );
   return (
     <View ref={see} style={beside ? { flexDirection: 'row', alignItems: 'center' } : undefined}>
-      <Ground
-        testID={testID}
-        press={press}
-        style={[
-          rowStyle,
-          timeline && timelineStyle(wide, action),
-          waiting && waitingStyle(wide),
-          lit,
-          !!beside && { flex: 1, minWidth: 0, marginRight: 0 },
-        ]}
-      >
+      <Ground testID={testID} press={press} style={rowStyles(screen, action, full, card, lit, beside)}>
         {body}
       </Ground>
       <Beside>{beside}</Beside>
+    </View>
+  );
+}
+function Title({
+  title,
+  quiet,
+  lines,
+  card,
+  act,
+}: {
+  title: string;
+  quiet?: boolean;
+  lines?: number;
+  card?: boolean;
+  act: ReactNode;
+}) {
+  const name = (
+    <Name quiet={quiet} lines={lines}>
+      {title}
+    </Name>
+  );
+  if (!card || !act) return name;
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+      <View style={{ flex: 1 }}>{name}</View>
+      {act}
     </View>
   );
 }
@@ -316,12 +370,14 @@ function Ground({
 }
 // The small lines under the title of a row.
 function Lines({
+  card,
   bits,
   sign,
   under,
   full,
   extend,
 }: {
+  card?: boolean;
   full: boolean;
   extend?: boolean;
   bits: Bit[];
@@ -335,7 +391,11 @@ function Lines({
       <View style={{ flexDirection: 'row', gap: 6, paddingRight: timeline && !extend ? 20 : 0 }}>
         {sign && <View style={{ height: 18, justifyContent: 'center' }}>{sign}</View>}
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Small bits={bits} wrap={full} lines={full ? undefined : 2} />
+          {card ? (
+            <WrappedBits bits={bits.flatMap<Bit>(bit => (typeof bit === 'string' ? bit.split(' · ') : bit))} />
+          ) : (
+            <Small bits={bits} wrap={full} lines={full ? undefined : 2} />
+          )}
         </View>
       </View>
       {under.map(

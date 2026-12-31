@@ -2,20 +2,29 @@ import { useEffect, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { faded, his, isDark, useScreen, Words } from './parts.tsx';
 
+export function useGroupStyle() {
+  const { colors, wide } = useScreen();
+  return {
+    backgroundColor: isDark(colors.surface0) ? colors.surface1 : colors.surface0,
+    borderColor: colors.border,
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: wide ? 12 : 8,
+    marginHorizontal: wide ? -16 : -12,
+    marginBottom: 12,
+  };
+}
+
 export function WaitingGroup({ count, children }: { count: number; children: ReactNode }) {
-  const { colors, say, waiting, wide } = useScreen();
+  const { say, waiting } = useScreen();
   return (
     <View
       testID="work-waiting"
       onLayout={({ nativeEvent: { layout } }) => waiting?.section(layout.y, layout.height)}
       style={{
-        backgroundColor: isDark(colors.surface0) ? colors.surface1 : colors.surface0,
-        borderColor: faded(his.fill, '73'),
-        borderWidth: 1,
-        borderRadius: 12,
+        ...useGroupStyle(),
         padding: 12,
-        marginHorizontal: wide ? -16 : -12,
-        marginBottom: 12,
+        borderColor: faded(his.fill, '73'),
         gap: 8,
       }}
     >
@@ -37,7 +46,7 @@ export function WaitingGroup({ count, children }: { count: number; children: Rea
 }
 
 export function WaitingItem({ id, children }: { id: string; children: ReactNode }) {
-  const { colors, waiting } = useScreen();
+  const { waiting } = useScreen();
   const lit = waiting?.lit === id;
   const positions = waiting?.rows;
   useEffect(() => () => void positions?.delete(id), [positions, id]);
@@ -45,14 +54,21 @@ export function WaitingItem({ id, children }: { id: string; children: ReactNode 
     <View
       onLayout={event => waiting?.locate(id, event.nativeEvent.layout.y)}
       style={{
-        borderRadius: 8,
+        ...useCardStyle(lit),
         overflow: 'hidden',
-        borderWidth: 1,
-        borderColor: lit ? his.fill : colors.border,
-        backgroundColor: lit ? faded(his.fill, '38') : isDark(colors.surface0) ? colors.surface2 : colors.surface1,
       }}
     >
       {children}
     </View>
   );
+}
+
+export function useCardStyle(lit?: boolean) {
+  const { colors } = useScreen();
+  return {
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: lit ? his.fill : colors.border,
+    backgroundColor: lit ? faded(his.fill, '38') : isDark(colors.surface0) ? colors.surface2 : colors.surface1,
+  };
 }

@@ -18,10 +18,10 @@ export function pieceTitle(row: Purpose | Lone, record?: Registered) {
   return [pieceNumber(row, record), nameOf(row)].filter(Boolean).join(' ');
 }
 
-export function stepLine(steps: Step[], step: Step, say: Say, news = false) {
+export function stepLine(steps: Step[], step: Step, say: Say) {
   const n = steps.indexOf(step) + 1;
   if (!n) return;
-  return `${say('stepNumber', { n, all: steps.length })} ${(news && step.news) || nameOf(step)}`;
+  return `${say('stepNumber', { n, all: steps.length })} ${nameOf(step)}`;
 }
 export const counted = (steps: Step[]) => {
   const kept = steps.filter(step => step.state !== 'skipped');

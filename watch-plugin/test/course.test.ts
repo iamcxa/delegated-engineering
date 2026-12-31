@@ -281,3 +281,18 @@ for (const chinese of [true, false]) {
     }
   });
 }
+
+test('the gaps leave space for every block beside the date, including a narrow bar', () => {
+  const { CardBar } = compiled('course.tsx', {
+    'react/jsx-runtime': jsx,
+    'react-native': { ...native, View: 'View' },
+    react: { useState: () => [64, () => {}] },
+    './parts.tsx': { useScreen: () => ({ phone: false }) },
+  }) as { CardBar: (props: object) => jsx.JSX.Element };
+  const gap = (length: number) => {
+    const bar = CardBar({ way: { rows: Array.from({ length }) }, board: 'garden' });
+    return (bar.props as { style: { columnGap: number } }).style.columnGap;
+  };
+  assert.equal(gap(4), 3);
+  assert.ok(gap(32) * 31 <= 32);
+});

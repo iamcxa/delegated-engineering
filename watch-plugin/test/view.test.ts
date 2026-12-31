@@ -487,3 +487,76 @@ test('working with an open question stays in doing with later, dependent or no o
     );
   }
 });
+
+test('the progress list and piece paging share bet groups, register order and the idle fold', async () => {
+  const { pageOrder, progressOrder } = await import('../client/work/view.ts');
+  const old = at(60 - 3 * 1440);
+  const item = (id: string, bet: string | null, last = at(0)) =>
+    purposeOf(id, [signed('working', id, { updated: last })], { outcome: 'yard', bet, last });
+  const work = workOf({
+    purposes: [
+      item('loose', null),
+      item('water', 'herbs'),
+      item('lime', 'trees'),
+      item('sow', 'herbs'),
+      item('old', null, old),
+      item('live', null, old),
+      item('near', null, at(61 - 3 * 1440)),
+      item('blocked', null, old),
+      item('asked', null, old),
+      item('halt', null, old),
+    ],
+  });
+  const node = { state: 'moving' as const, moved: null, pieces: [], name: null, why: null };
+  work.outcomes = [
+    { ...node, id: 'yard', title: 'Yard', bets: ['trees', 'herbs'].map(id => ({ ...node, id, title: id })) },
+  ];
+  const place = seen(work, true);
+  const pieces = piecesOf(work, place, { asks: new Set() });
+  const piece = (id: string) => pieces.find(p => p.unit.id === id)!;
+  piece('blocked').steps[0].state = 'stuck';
+  piece('asked').waiting = true;
+  piece('halt').state = 'halted';
+  const record = { at: at(0), title: 'Pot', place: 'doing' as const, owner: agent, legacy: false };
+  piece('water').unit.record = { ...record, id: 'P1', order: 3 };
+  piece('sow').unit.record = { ...record, id: 'P2', order: 1 };
+  piece('lime').unit.record = { ...record, id: 'P3', order: 2 };
+  const live = (s: Step) => s.id === 'live';
+  const { active, stale } = progressOrder(work, pieces, live);
+  const names = (rows: typeof pieces) => rows.map(p => p.unit.id);
+  assert.deepEqual(names(stale), ['old']);
+  assert.deepEqual(
+    active.map(group => names(group)),
+    [['sow', 'water'], ['lime'], ['loose', 'near', 'live', 'blocked', 'asked', 'halt']],
+  );
+  assert.deepEqual(names(pageOrder(work, place, pieces, live)), names([...active.flat(), ...stale]));
+});
+
+test('a hand request or swap yields the front of the queue', () => {
+  const work = workOf({ tickets: ['a', 'b', 'c'].map(id => loneOf(id, 'todo')) });
+  const pieces = piecesOf(work, seen(work, true), { asks: new Set() });
+  for (const [i, p] of pieces.entries()) {
+    p.unit.record = {
+      id: p.unit.row.id,
+      title: 'Pot',
+      place: 'next',
+      at: at(0),
+      owner: agent,
+      legacy: false,
+      order: i + 1,
+    };
+  }
+  pieces[0].unit.record!.requested = { at: at(1), to: agent };
+  work.register = {
+    pieces: [],
+    failed: [],
+    cut: false,
+    events: [{ kind: 'first', swap: 'b', id: 'd', at: at(0), by: agent, v: 1 }],
+  };
+  assert.deepEqual(
+    byLine(work, pieces)
+      .get('next')
+      ?.map(p => p.unit.row.id),
+    ['c', 'a', 'b'],
+  );
+});

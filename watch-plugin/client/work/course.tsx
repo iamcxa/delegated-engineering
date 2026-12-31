@@ -136,6 +136,7 @@ function Block({
   row,
   share,
   board,
+  piece,
   stop,
   hold,
   onStop,
@@ -144,6 +145,7 @@ function Block({
   row: Way['rows'][number];
   share: number;
   board: string;
+  piece?: string;
   // The keyboard comes to the row here.
   stop: boolean;
   hold: (button: Button | null) => void;
@@ -153,7 +155,9 @@ function Block({
   const { open, say } = useScreen();
   const { step, look, nth, fresh } = row;
   const said = useStepStands()(board, step).state || '';
-  const pop: Pop = { ...stepAsPop(board, step), block: true };
+  const pop: Pop = piece
+    ? { kind: 'work', id: piece, atStep: { board, id: step.id, done: step.state === 'done' } }
+    : { ...stepAsPop(board, step), block: true };
   const see = useSight(useLeft() === leftAt(pop));
   const [over, setOver] = useState(false);
   const name = nameOf(step);
@@ -190,7 +194,7 @@ function Block({
             if (onKey(event.key)) event.preventDefault();
           },
         }}
-        style={{ height: 32, justifyContent: 'center', paddingHorizontal: gap / 2, borderRadius: 6 }}
+        style={{ height: 32, justifyContent: 'center', paddingHorizontal: piece ? 0 : gap / 2, borderRadius: 6 }}
       >
         <Stretch look={look} nth={nth} lit={over} />
       </Pressable>
@@ -199,7 +203,7 @@ function Block({
 }
 
 // Every step a place to press, and one stop for the keyboard.
-function Apart({ way: { rows }, board }: { way: Way; board: string }) {
+function Apart({ way: { rows }, board, piece }: { way: Way; board: string; piece?: string }) {
   const buttons = useRef(new Map<string, Button | null>());
   const [last, setLast] = useState<string>();
   const steps = rows.map(({ step }) => step);
@@ -210,6 +214,7 @@ function Apart({ way: { rows }, board }: { way: Way; board: string }) {
       row={row}
       share={shareOf(row, rows.length)}
       board={board}
+      piece={piece}
       stop={row.step === at}
       hold={button => void buttons.current.set(row.step.id, button)}
       onStop={() => setLast(row.step.id)}
@@ -222,7 +227,7 @@ function Apart({ way: { rows }, board }: { way: Way; board: string }) {
   ));
 }
 
-export function Drawn({ way: { id, rows, there } }: { way: Way }) {
+export function Drawn({ way: { id, rows, there }, compact }: { way: Way; compact?: boolean }) {
   return (
     <>
       {rows.map(row => (
@@ -230,7 +235,7 @@ export function Drawn({ way: { id, rows, there } }: { way: Way }) {
           key={row.step.id}
           style={{
             ...{ flexGrow: shareOf(row, rows.length), flexShrink: 1, flexBasis: 0, minWidth: 0 },
-            ...{ height: 32, justifyContent: 'center', paddingHorizontal: 1 },
+            ...{ height: compact ? 18 : 32, justifyContent: 'center', paddingHorizontal: compact ? 0 : 1 },
           }}
         >
           {!row.fresh && <Before />}
@@ -266,6 +271,23 @@ function Together({ way, word, count, id }: { way: Way; word: string; count: num
       >
         <Drawn way={way} />
       </Press>
+    </View>
+  );
+}
+
+export function CardBar({ way, board, single }: { way: Way; board: string; single: boolean }) {
+  const { phone } = useScreen();
+  const apart = !phone && !single;
+  const [width, setWidth] = useState(0);
+  const columnGap = Math.min(gap, width / (2 * way.rows.length));
+  return (
+    <View
+      testID="work-bar"
+      role={apart ? 'toolbar' : undefined}
+      onLayout={({ nativeEvent }: LayoutChangeEvent) => setWidth(nativeEvent.layout.width)}
+      style={{ flex: 1, minWidth: 0, flexDirection: 'row', columnGap, marginVertical: apart ? -7 : 0 }}
+    >
+      {apart ? <Apart way={way} board={board} piece={way.id} /> : <Drawn way={way} compact />}
     </View>
   );
 }

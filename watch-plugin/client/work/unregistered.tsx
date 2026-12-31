@@ -1,12 +1,14 @@
 import { useSyncExternalStore } from 'react';
-import { useScreen } from './parts.tsx';
+import { View } from 'react-native';
+import { useCardStyle } from './waiting-section.tsx';
+import { Words, useScreen } from './parts.tsx';
 import { hasRegister } from './register.ts';
-import { parentWords } from './halts.ts';
+import { quietBits } from './halts.ts';
 import { useAsked } from './waiting-list.tsx';
 import { watch } from './stopped.ts';
 import { placedSteps, labelled, inConversation } from './whose.ts';
 import { ChatButton } from './who.tsx';
-import { Row, Dot } from './rows.tsx';
+import { Row } from './rows.tsx';
 import { calledOf } from './model.ts';
 import type { Work } from '../../shared/work.ts';
 
@@ -19,7 +21,7 @@ function unmatched(work: Work, workers: Set<string>, owner: string) {
   });
 }
 export function Unregistered() {
-  const { work, say, place, incomplete, old } = useScreen();
+  const { work, say, place, incomplete, old, colors, wide } = useScreen();
   const mine = place.kind === 'mine' ? place.whose : undefined;
   const { quiet, agents } = useAsked();
   const pending = quiet.filter(row => !row.unit && (mine ? inConversation(mine, row.id) : place.kind === 'all'));
@@ -33,25 +35,47 @@ export function Unregistered() {
       ]),
     ].join('\n');
   const ids = useSyncExternalStore(watch.hear, running, running);
+  const style = useCardStyle();
   if (!ids) return null;
-  return ids.split('\n').map(id => {
-    const stop = pending.find(row => row.id === id);
-    const name = calledOf(work, id, say) ?? stop?.name ?? id;
-    return (
-      <Row
-        key={id}
-        title={name}
-        lead={<Dot />}
-        bits={stop ? [parentWords(stop, work.at, say), say('noPieceYet')] : [say('unregistered')]}
-        act={
-          <ChatButton
-            by={id}
-            word={say('goTo', { name })}
-            short={say('goToShort')}
-            testID={`work-unregistered-${id}`}
-          />
-        }
-      />
-    );
-  });
+  return (
+    <View style={{ gap: 8, marginBottom: 12 }}>
+      <Words as="small" tone="muted">
+        {say('noPieceYet')}
+      </Words>
+      {ids.split('\n').map(id => {
+        const stop = pending.find(row => row.id === id);
+        const name = calledOf(work, id, say) ?? stop?.name ?? id;
+        return (
+          <View key={id} style={style}>
+            <Row
+              card
+              title={name}
+              lead={
+                <View aria-hidden style={{ width: wide ? 48 : 40, paddingTop: 7 }}>
+                  <View
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderWidth: 1,
+                      borderColor: colors.foregroundMuted,
+                      borderRadius: 4,
+                    }}
+                  />
+                </View>
+              }
+              bits={stop ? quietBits(stop, work.at, say) : [say('unregistered')]}
+              act={
+                <ChatButton
+                  by={id}
+                  word={say('goTo', { name })}
+                  short={say('goToShort')}
+                  testID={`work-unregistered-${id}`}
+                />
+              }
+            />
+          </View>
+        );
+      })}
+    </View>
+  );
 }

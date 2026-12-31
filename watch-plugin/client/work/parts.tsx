@@ -27,7 +27,7 @@ export type Pop =
   // `block`: he pressed its block, not its row.
   | { kind: 'step'; board: string; id: string; block?: boolean }
   // `write`: focus the box for the piece (true) or the step he came from.
-  | { kind: 'work'; id: string; write?: true | string }
+  | { kind: 'work'; id: string; write?: true | string; atStep?: { board: string; id: string; done: boolean } }
   | { kind: 'practice'; id: string }
   | { kind: 'outcome' | 'activity'; id: string }
   // `write`: he came to go on with it.

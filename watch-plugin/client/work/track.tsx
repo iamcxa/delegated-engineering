@@ -22,7 +22,7 @@ export type Look = 'done' | 'moving' | 'idle' | 'his' | 'rest' | 'stuck' | 'none
 // still: full, fading with a light, full with a point, hollow, striped, a thin line. Light runs only where an agent works.
 // `nth`: how manieth in its row, so that the light goes from one to the next. `lit`: the pointer or the keyboard is on it.
 export function Stretch({ look, nth = 0, lit }: { look: Look; nth?: number; lit?: boolean }) {
-  const { colors } = useScreen();
+  const { colors, popped } = useScreen();
   const calm = useCalm();
   const { foreground, foregroundMuted: muted, statusDanger: red, statusSuccess: green, surface0 } = colors;
   const stripes = `repeating-linear-gradient(120deg, ${red} 0 4px, ${faded(red, '73')} 4px 6.5px)`;
@@ -51,7 +51,10 @@ export function Stretch({ look, nth = 0, lit }: { look: Look; nth?: number; lit?
   const late = { animationDelay: `${(nth * 0.22 - 0.7).toFixed(2)}s` } as ViewStyle;
   const around = { outlineWidth: 1.5, outlineStyle: 'solid', outlineOffset: 2, outlineColor: foreground } as const;
   return (
-    <View aria-hidden style={[{ height, borderRadius: 2, overflow: 'hidden' }, style, lit && around]}>
+    <View
+      aria-hidden
+      style={[{ height: popped ? height : 6, borderRadius: 2, overflow: 'hidden' }, style, lit && around]}
+    >
       {look === 'his' && <View style={{ width: 3, height: 3, borderRadius: 2, backgroundColor: surface0 }} />}
       {look === 'moving' && !calm && Platform.OS === 'web' && (
         <View style={[all, { right: '8%', overflow: 'hidden' }]}>

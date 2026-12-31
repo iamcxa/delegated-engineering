@@ -1,8 +1,10 @@
+import { servedBy } from './served.ts';
 import type { Halt } from './halts.ts';
 import type { Activity, Deliverable, Question, Step, Work } from '../../shared/work.ts';
 import {
   calledOf,
   clock,
+  daysBetween,
   doneAt,
   everyUnit,
   isOver,
@@ -97,7 +99,7 @@ export type State =
   // He took away what it asked him, and its agent has not gone on yet.
   | 'dropped'
   | 'resting';
-export type Piece = { unit: Unit; state: State; steps: Step[]; quiet?: Halt[]; waiting?: boolean };
+export type Piece = { unit: Unit; state: State; steps: Step[]; quiet?: Halt[]; stopped?: boolean; waiting?: boolean };
 // The questions a step can wait for, by their keys: those without his answer, those of them whose asker is gone, those
 // he answered while the records still say that they wait, and those whose answer is still being noted.
 export type Asked = { asks: Set<string>; gone?: Set<string>; told?: Set<string>; noted?: Map<string, unknown> } & {
@@ -200,7 +202,15 @@ export function piecesOf(work: Work, place: Place, asked: Asked): Piece[] {
     .map(unit => {
       const steps = stepsIn(unit);
       const quiet = asked.quiet?.filter(stop => stop.unit?.id === unit.id);
-      return { unit, state: stateOf(work, unit, asked), steps, quiet, waiting: askedBy(steps, asked.asks).length > 0 };
+      const stopped = asked.agents?.some(stop => stop.unit?.id === unit.id);
+      return {
+        unit,
+        state: stateOf(work, unit, asked),
+        steps,
+        quiet,
+        stopped,
+        waiting: askedBy(steps, asked.asks).length > 0,
+      };
     })
     .sort((a, b) => Date.parse(lastOf(b.unit)) - Date.parse(lastOf(a.unit)));
 }
@@ -370,11 +380,59 @@ export function byLine(work: Work, pieces: Piece[]) {
     const at = lineOfPiece(work, piece);
     if (at) groups.get(at.line)?.push(piece);
   }
+  const swaps = new Map(work.register?.events.flatMap(e => (e.swap ? [[e.swap, e.at] as const] : [])));
+  const last = ({ unit: { record } }: Piece) =>
+    Number(!!record && (!!record.requested || swaps.get(record.id) === record.at));
   for (const rows of groups.values())
-    rows.sort((a, b) => (a.unit.record?.order ?? Infinity) - (b.unit.record?.order ?? Infinity));
+    rows.sort((a, b) => last(a) - last(b) || (a.unit.record?.order ?? Infinity) - (b.unit.record?.order ?? Infinity));
   return groups;
 }
-export function pageOrder(work: Work, place: Place, pieces: Piece[]) {
+
+export function goalOf(work: Work, { unit: { row } }: Piece) {
+  return servedBy(work, row, 'card' in row ? row.card : undefined);
+}
+type Live = (step: Step) => boolean;
+function idle(work: Work, piece: Piece, live: Live) {
+  const { unit, steps, state, waiting, quiet, stopped } = piece;
+  if (waiting || stopped || quiet?.length || ['stuck', 'halted', 'his', 'lost', 'needs'].includes(state)) return false;
+  if (recent(work, unit) || (unit.record && daysBetween(unit.record.at, work.at) < 3)) return false;
+  return !steps.some(step => live(step) || step.state === 'stuck' || daysBetween(step.updated, work.at) < 3);
+}
+
+export function progressOrder(work: Work, pieces: Piece[], live: Live) {
+  const groups = byLine(work, pieces);
+  const bets = new Map<string, Piece[]>();
+  const loose: Piece[] = [];
+  const stale: Piece[] = [];
+  for (const piece of groups.get('doing') ?? []) {
+    if (idle(work, piece, live)) {
+      stale.push(piece);
+      continue;
+    }
+    const { outcome, bet } = goalOf(work, piece);
+    if (!bet || !outcome) loose.push(piece);
+    else {
+      const key = JSON.stringify([outcome.id, bet.id]);
+      const rows = bets.get(key) ?? [];
+      rows.push(piece);
+      bets.set(key, rows);
+    }
+  }
+  const active = [...bets.values()];
+  if (loose.length) active.push(loose);
+  const rest = lines.slice(1).flatMap(line => {
+    const rows = groups.get(line) ?? [];
+    const slots: { line: Line | 'stale'; rows: Piece[] }[] = rows.length ? [{ line, rows }] : [];
+    if (line === 'next' && stale.length) slots.push({ line: 'stale', rows: stale });
+    return slots;
+  });
+  return { active, stale, rest };
+}
+
+export function pageOrder(work: Work, place: Place, pieces: Piece[], live: Live = () => false) {
   const groups = place.kind === 'all' ? [...byAgent(work, pieces, place.back?.id).values()] : [pieces];
-  return groups.flatMap(group => [...byLine(work, group).values()].flat());
+  return groups.flatMap(group => {
+    const order = progressOrder(work, group, live);
+    return [...order.active.flat(), ...order.rest.flatMap(slot => slot.rows)];
+  });
 }

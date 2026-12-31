@@ -1,5 +1,5 @@
 import { useNews } from './following.tsx';
-import { useLayoutEffect, useEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { View, Platform } from 'react-native';
 import { revealPermission } from './reveal.ts';
 import { Icon } from '@getpaseo/plugin/client/ui';
@@ -148,7 +148,7 @@ function stepSource(step: Step, asked: unknown, say: Say) {
   if (byProgram(step)) return say('program');
   return !asked && !wordsOf(step) && say('noMoverKnown');
 }
-export function StuckPiece({ piece }: { piece: Piece }) {
+export function StuckPiece({ piece, bar }: { piece: Piece; bar?: ReactNode }) {
   const { say, work } = useScreen();
   const { kind, row } = piece.unit;
   const step = blockedStep(piece);
@@ -167,7 +167,8 @@ export function StuckPiece({ piece }: { piece: Piece }) {
     <Row
       testID={`work-stuck-${piece.unit.id}`}
       id={pieceNumber(row, piece.unit.record) ?? say('whole')}
-      lead={<PieceNumber unit={piece.unit} />}
+      card={!!bar}
+      lead={bar ? undefined : <PieceNumber unit={piece.unit} />}
       title={title}
       reason={(!program || reason !== title) && <Reason icon="TriangleAlert" text={reason} />}
       bits={[
@@ -186,7 +187,9 @@ export function StuckPiece({ piece }: { piece: Piece }) {
         )
       }
       pop={pieceAsPop(piece)}
-    />
+    >
+      {bar}
+    </Row>
   );
 }
 

@@ -27,7 +27,9 @@ export function opened(entries: Entry[], pop: Pop, y = 0): Entry[] {
   const back = backTo(entries, pop);
   if (back) return back;
   const left = change(entries, last => ({ ...last, kept: { ...last.kept, row: leftAt(pop), y } }));
-  return [...left, { id: (entries.at(-1)?.id ?? 0) + 1, pop, kept: {} }].slice(-deep);
+  const at = pop.kind === 'work' && pop.atStep;
+  const kept = at ? { row: leftAt({ kind: 'step', board: at.board, id: at.id }), finished: at.done } : {};
+  return [...left, { id: (entries.at(-1)?.id ?? 0) + 1, pop, kept }].slice(-deep);
 }
 
 // Another one in the place of this: the way back stays what it was.

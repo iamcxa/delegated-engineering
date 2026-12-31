@@ -530,6 +530,8 @@ test('the progress heading counts one piece when another step is moving', async 
   const blocks = blocksOf(all, asked.agents, groups.open);
   const { ProgressPart } = (await compiled('progress.tsx', {
     './register.ts': await import('../client/work/register.ts'),
+    './waiting-section.tsx': { useGroupStyle: () => ({}) },
+    './live.ts': { useLive: () => () => false },
     react: { useState: () => [] },
     'react/jsx-runtime': await import('react/jsx-runtime'),
     './parts.tsx': { useScreen: () => ({ work, place: all, say: zh }) },

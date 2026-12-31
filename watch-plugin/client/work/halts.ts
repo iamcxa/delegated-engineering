@@ -72,6 +72,10 @@ export function stopsOf(work: Work, stopped: Stopped[], observed?: number) {
 
 export const parentLines = (piece: Piece, now: string, say: Say) =>
   (piece.quiet ?? []).map(stop => parentWords(stop, now, say));
+export function quietBits(row: Halt, now: string, say: Say) {
+  const wants = row.detail || row.command || row.parent?.detail || row.parent?.command;
+  return [parentWords(row, now, say), row.why === 'permission' && wants && whyOf(row, say)];
+}
 export function parentWords(row: Halt, now: string, say: Say) {
   const name = row.parent?.name || say('unnamed');
   const why = row.why === 'error' ? say('haltError').trim() : say('parentPermission', { name });
