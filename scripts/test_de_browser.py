@@ -721,6 +721,7 @@ class BrowserTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
     def test_direct_dashboard_keeps_its_helper_without_a_session_daemon(self):
+        # The stand-in writes no dashboard.pid, so this test does not cover the real dashboard.
         report = self.root / "dashboard"
         result = self.run_de("dashboard", "start", TEST_HELPER_PID_FILE=str(report))
         self.assertEqual(result.returncode, 0, result.stderr)
