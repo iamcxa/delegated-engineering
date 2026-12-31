@@ -30,8 +30,9 @@ export function stepTo(key: string, at: number, count: number) {
 }
 
 // What a step looks like. What he answered for, and what is paused, holds the work and nobody is at it.
-function useLookOf(board: string) {
-  const { old } = useScreen();
+function useLookOf(board: string, id: string) {
+  const { old, waiting: queue } = useScreen();
+  const target = queue?.targets.get(id);
   const { restIn, halted, isDropped, isTold, notedIn } = useAsked();
   const shown = useShownState(halted);
   const live = useLive();
@@ -39,7 +40,8 @@ function useLookOf(board: string) {
     const noted = notedIn([step]);
     // He wrote back, and the agent is at it.
     if (noted === 'asking') return 'rest';
-    return noted || restIn([step]) || isTold(step) || isDropped(step) ? 'rest' : 'his';
+    if (isTold(step)) return target && !('stop' in target) && step.questions.includes(target.key) ? 'his' : 'rest';
+    return noted || restIn([step]) || isDropped(step) ? 'rest' : 'his';
   };
   return (step: Step): Look => {
     const state = shown(board, step);
@@ -115,7 +117,7 @@ function Goal({ there, id }: { there: boolean; id: string }) {
 // How the steps of one piece of work stand, each with its share of the row.
 type Way = ReturnType<typeof useWay>;
 export function useWay(board: string, id: string, steps: Step[]) {
-  const lookOf = useLookOf(board);
+  const lookOf = useLookOf(board, id);
   const { kept } = counted(steps);
   const fresh = useSince(
     id,

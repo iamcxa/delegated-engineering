@@ -550,6 +550,7 @@ function Count({ agent, active }: { agent?: string; active: Piece[] }) {
   const registered = hasRegister(work) && place.kind === 'mine';
   const rows = registered ? runningOf(work, place.whose.id) : [];
   const over = rows.length > 2 && !(rows.length === 3 && rows.some(r => r.allowed));
+  const idle = rows.length - active.length;
   const stuck = active.filter(p => p.state === 'stuck').length;
   const comma = registered ? say('comma') : '';
   const size = agent ? 'small' : 'body';
@@ -570,7 +571,7 @@ function Count({ agent, active }: { agent?: string; active: Piece[] }) {
       {over && (
         <Words tone="plain">
           {say('overTwo', { n: rows.length - 2 })}
-          {rows.length > active.length && say('includingIdle')}
+          {idle > 0 && say('includingIdle', { n: idle })}
         </Words>
       )}
     </View>

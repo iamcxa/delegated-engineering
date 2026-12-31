@@ -121,11 +121,11 @@ test('piece numbers prefer the ticket then the registered piece, never a board k
   assert.equal(pieceNumber(purposeOf('shed', [])), undefined);
 });
 
-async function progress(w: Work) {
+async function progress(w: Work, chinese = true) {
   const hooks = paneHooks();
   const place = placeOf(whoseOf(w, 'owner'), false);
   const groups = groupedBy(w, piecesOf(w, place, { asks: new Set() }));
-  const screen = { work: w, place, colors: {}, say: sayIn(true), changes: {} };
+  const screen = { work: w, place, colors: {}, say: sayIn(chinese), changes: {} };
   const tones = new Map<string, string>();
   let toggle: () => void = () => assert.fail('missing fold');
   const modules = {
@@ -183,6 +183,7 @@ test('the count above the limit uses plain text', async () => {
   const page = await progress(read([linked, entry('P2', 'doing'), entry('P3', 'doing'), entry('P4', 'doing')]));
   page.show(true);
   assert.equal(page.tones.get('多了 2 件'), 'plain');
+  assert.ok(page.show(true).join('').endsWith('多了 2 件'));
 });
 
 test('an idle registered piece opens in place and folds again', async () => {
@@ -222,5 +223,23 @@ test('one visible card and two idle ones still explain why the owner is over the
     read([linked, entry('P2', 'doing', { at: at(-6000) }), entry('P3', 'doing', { at: at(-6000) })]),
   );
   const label = page.show(true).join('');
-  assert.ok(label.includes('在做1 件，最多 2 件，多了 1 件（含閒置）'), label);
+  assert.ok(label.includes('在做1 件，最多 2 件，多了 1 件（含沒動的 2 件）'), label);
+});
+
+test('the excess names only the folded pieces included in this owner’s limit', async () => {
+  const work = read([
+    linked,
+    ...Array.from({ length: 9 }, (_, i) => entry(`P${i + 2}`, 'doing', { at: at(i < 4 ? 0 : -6000) })),
+    entry('other', 'doing', { owner: agent, at: at(-6000) }),
+    entry('quiet', 'doing', { legacy: true, quiet: true, at: at(-6000) }),
+  ]);
+  const zh = await progress(work);
+  const en = await progress(work, false);
+  assert.deepEqual(
+    [zh.show(true).join(''), en.show(true).join('')],
+    [
+      '進度在做5 件，最多 2 件，多了 8 件（含沒動的 5 件）',
+      'ProgressDoing5; Up to 2; 8 over the limit (including 5 not touched)',
+    ],
+  );
 });

@@ -763,6 +763,28 @@ test('a linked countdown and receipt name the piece without predicting a restart
   assert.doesNotMatch(held + sent, /接著做/);
 });
 
+test('a waiting block stays orange during countdown and undo until the answer goes out', () => {
+  const q = question({ board });
+  const step = stepOf('waiting', { questions: [q.key] });
+  const screen = screenFor({ kind: 'question', question: q });
+  screen.work.boards.purposes = [purposeOf(board, [step])];
+  screen.work.boards.agents[agent] = { name: 'Gardener', parent: null, created: at(0), task: null, ticket: null };
+  setup(screen, false);
+  provide('waiting-list', 'RoundCarrier', { ...round, waits: [q], counted: new Set([q.key]) });
+  const { useWay: wayOf } = load('./course.tsx') as typeof import('../client/work/course.tsx');
+  const { useQueue: queueOf } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
+  const look = (state?: string) => {
+    const given = state && { ...q, state, kind: 'answer', choice: 'A', due: Date.now() + 5000 };
+    provide('answering', 'AnsweringCarrier', { ...answering, of: () => given });
+    const { targets } = queueOf();
+    provide('parts', 'ScreenProvider', { ...screen, waiting: { targets } });
+    return [targets.has(board), wayOf(board, board, [step]).rows[0].look];
+  };
+  for (const state of [undefined, 'held', undefined, 'held', 'sending'])
+    assert.deepEqual(look(state), [true, 'his'], state);
+  assert.deepEqual(look('sent'), [false, 'rest']);
+});
+
 test('the countdown uses the same number inset and title gap as the waiting row', () => {
   const { NumberedLine } = load('./counting.tsx') as typeof import('../client/work/counting.tsx');
   for (const wide of [false, true]) {
