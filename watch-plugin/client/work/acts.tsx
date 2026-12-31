@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pressable, View, type ViewStyle } from 'react-native';
+import { Platform, Pressable, View, type ViewStyle } from 'react-native';
 import { Icon, copyText } from '@getpaseo/plugin/client/ui';
 import { Drain } from './drain.tsx';
 import { useHint, type Side } from './hints.tsx';
@@ -53,6 +53,7 @@ type Button = {
 const asButton = (view: object | null) => view as Button | null;
 // Paseo gives the keyboard to its own pop-up first, or back to where it was; this comes after that.
 export const takeFocus = (view: object | null) => {
+  if (Platform.OS !== 'web') return;
   requestAnimationFrame(() => requestAnimationFrame(() => asButton(view)?.focus?.({ preventScroll: true })));
 };
 

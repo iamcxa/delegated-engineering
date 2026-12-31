@@ -294,7 +294,7 @@ function Layer(props: Props) {
       // The desktop app moves its window by the strip at the top, which would take every press there but for this mark.
       {...onWeb({ tabIndex: -1, onKeyDown: press, dataSet: { windowNoDrag: '' } })}
       style={[
-        phone ? { flex: 1 } : ({ ...fill, position: 'fixed', zIndex: 50 } as unknown as ViewStyle),
+        phone ? { flex: 1 } : { ...fill, ...onWeb({ position: 'fixed' }), zIndex: 50 },
         { backgroundColor: phone ? colors.surface0 : 'rgba(0,0,0,0.72)', padding: phone ? 0 : 16 },
         onWeb({ outlineStyle: 'none' }),
       ]}
