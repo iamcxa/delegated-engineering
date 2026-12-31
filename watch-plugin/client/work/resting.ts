@@ -22,7 +22,13 @@ export function clockOf(data?: Timed<AllRests>) {
   return { now, left, of, next };
 }
 
-type Failure = { row: RestRow; name: string; word: 'restFailed' | 'undoRestFailed' | 'wakeFailed'; hide: number };
+type Failure = {
+  id?: string;
+  row: RestRow;
+  name: string;
+  word: 'restFailed' | 'undoRestFailed' | 'wakeFailed';
+  hide: number;
+};
 
 // The pill and the question page share the failure in memory. Only the pill notice expires after five seconds.
 function useFailure(hostId: string, clock: ReturnType<typeof clockOf>) {
@@ -36,14 +42,18 @@ function useFailure(hostId: string, clock: ReturnType<typeof clockOf>) {
   };
   const lost = data && active(data) ? data : undefined;
   const hide = lost?.word === 'undoRestFailed' && lost.hide > Date.now() ? lost.hide : undefined;
-  const record = (row: RestRow, begin: boolean, ok: boolean) => {
+  const record = (row: RestRow, begin: boolean, ok: boolean, id?: string) => {
     const name = boxOf(row);
     const word = begin ? 'restFailed' : row.due === undefined ? 'wakeFailed' : 'undoRestFailed';
     client.setQueryData<Failure | null>(queryKey, old =>
-      ok ? (old?.name === name ? null : old) : { name, row, word, hide: Date.now() + holdFor },
+      ok ? (old?.name === name ? null : old) : { name, row, word, id, hide: Date.now() + holdFor },
     );
   };
-  return { lost, hide, record };
+  const acknowledge = () => {
+    if (lost?.word === 'undoRestFailed')
+      client.setQueryData<Failure | null>(queryKey, old => (old === lost ? null : old));
+  };
+  return { lost, hide, record, acknowledge };
 }
 
 export function useResting(hostId: string, workspaceId: string) {
@@ -56,7 +66,7 @@ export function useResting(hostId: string, workspaceId: string) {
   const query = useQuery({ networkMode: 'always', queryKey, queryFn: ask, retry: false, refetchInterval: 5000 });
   const data = query.isError ? undefined : query.data;
   const clock = clockOf(data);
-  const { lost, hide, record } = useFailure(hostId, clock);
+  const { lost, hide, record, acknowledge } = useFailure(hostId, clock);
   const [, wake] = useState(0);
   const offset = data ? data.now - data.since : 0;
   const next = Math.min(clock.next, hide === undefined ? Infinity : hide + offset);
@@ -66,7 +76,7 @@ export function useResting(hostId: string, workspaceId: string) {
     return () => clearTimeout(timer);
   }, [next, offset]);
   const [here, setHere] = useState<RestRow[]>([]);
-  const change = async (row: RestRow, begin: boolean) => {
+  const change = async (row: RestRow, begin: boolean, id?: string) => {
     const name = boxOf(row);
     const call = () => (begin ? put({ ...row, workspaceId }) : end(row));
     const reply = await timed(call).catch(() => undefined);
@@ -78,7 +88,7 @@ export function useResting(hostId: string, workspaceId: string) {
     const found = result?.rows.find(other => boxOf(other) === name);
     // A second page may have put it off first. A matching time on re-read recovers our undo after a lost reply.
     const ok = !!result && (begin ? !!found && found.until > result.now : found?.until !== row.until);
-    record(row, begin, ok);
+    record(row, begin, ok, id);
     if (ok && begin && found && (reply || found.until === row.until))
       setHere(before => [found, ...before.filter(other => boxOf(other) !== name)]);
     return ok;
@@ -89,9 +99,10 @@ export function useResting(hostId: string, workspaceId: string) {
     loading: !data && !query.isError,
     here,
     lost,
+    acknowledge,
     notice:
       hide && lost && here.some(row => boxOf(row) === lost.name && row.due === lost.row.due) ? lost.word : undefined,
     put: ({ key, asked }: Named, until: number) => change({ key, asked, until }, true),
-    end: ({ key, asked }: Named, until: number, due?: number) => change({ key, asked, until, due }, false),
+    end: ({ key, asked, id }: Question, until: number, due?: number) => change({ key, asked, until, due }, false, id),
   };
 }

@@ -172,7 +172,7 @@ async function rowsOf(
         children,
       ],
     },
-    './stack.tsx': { useLeft: nothing },
+    './stack.tsx': { useLeft: nothing, useKept: (_name: string, initial: unknown) => [initial, nothing] },
   };
   const rows = { ...shared, './rows.tsx': await compiled('rows.tsx', shared) };
   const waiting = await compiled('waiting-list.tsx', rows);
@@ -1084,8 +1084,8 @@ test('a failed undo reaching the list after countdown stays beside the right res
     rest: { state: 'rests', until: Date.parse(at(120)) },
   });
   shown.failUndo(row);
-  assert.ok(shown('WaitingRow', { question: row }).includes('undoRestFailed'));
-  assert.ok(!shown('WaitingRow', { question: twin }).includes('undoRestFailed'));
+  assert.ok(shown('WaitingRow', { question: row }).includes(`undoRestFailed ${row.id}`));
+  assert.ok(!shown('WaitingRow', { question: twin }).includes(`undoRestFailed ${row.id}`));
 });
 
 test('zero questions with two conversations to open explains what still needs attention', async () => {

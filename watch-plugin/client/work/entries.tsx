@@ -135,8 +135,8 @@ function useQuestions(of: Of, limit: number, find: string): Part {
   const { place, step } = of;
   const { sent, waits = [] } = useRound();
   const line = useStepLine(of);
-  const among = { ...askedIn(place), find };
-  const asked = useAskedOf({ ...among, limit }, !step);
+  const among = { ...askedIn(place), find, limit };
+  const asked = useAskedOf(among, !step);
   const has = belongsTo(place);
   const known = new Set(asked?.rows.map(({ key }) => key));
   const here = (

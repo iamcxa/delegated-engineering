@@ -4,7 +4,7 @@ import { LaterNote } from './later.tsx';
 import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { ChangeButton, ChangeNote, QuestionTalk } from './question-talk.tsx';
-import type { Given, Prior } from '../../shared/answer.ts';
+import { recordedSince, type Given, type Prior } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { CopyButton, IconButton } from './acts.tsx';
 import { useAnswering, useReach } from './answering.tsx';
@@ -19,6 +19,7 @@ import { Words, softGround, useScreen, type Pop } from './parts.tsx';
 import { headOf, isAnswered, isHeard, isHis, isListed, isUnknown, standingOf, type Reach } from './reach.ts';
 import { Small } from './rows.tsx';
 import { Section } from './section.tsx';
+import { useKept } from './stack.tsx';
 import { useRound } from './waiting-list.tsx';
 import { questionThing } from '../../shared/away.ts';
 import { useAwayTool } from './away.tsx';
@@ -97,14 +98,23 @@ export function Unsent({ question, held }: { question: Question; held?: Given })
   );
 }
 
+// As on the host, a late record of the original delivery is still the answer he meant to change.
+export function useSuperseded(question: Question, given?: Given) {
+  const { historyOf } = useAnswering();
+  if (given?.state !== 'gone' || !given.from || !question.answer || given.from.at === question.answer.at) return false;
+  return !recordedSince(question, historyOf(question).at(-1), given.from.at);
+}
+
 // Nobody has his words, or the one that got them is gone: he can copy them or, while the question waits, name another
 // agent. Nothing goes out by itself.
 export function Nobody({ question, given, text }: { question: Question; given: Given; text: string }) {
   const { say, work, workspaceId } = useScreen();
   const { give } = useAnswering();
   const goOn = useGoOn(question);
-  const [handing, setHanding] = useState(false);
-  const people = given.kind !== 'ask' && (question.waits || given.from) ? Object.entries(work.boards.agents) : [];
+  const [handing, setHanding] = useKept('handing', false);
+  const superseded = useSuperseded(question, given);
+  const people =
+    !superseded && given.kind !== 'ask' && (question.waits || given.from) ? Object.entries(work.boards.agents) : [];
   const near = useProjectWorkspaces(workspaceId);
   const others = people.filter(
     ([id, agent]) => id !== question.by && agent.seat && agent.workspaceId && near.has(agent.workspaceId),
@@ -506,6 +516,7 @@ function Sent({ question, given, reach }: { question: Question; given: Given; re
   const counts = useWays().some(row => row.question.key === question.key);
   const after = <After question={question} given={given} reach={reach} />;
   const loud = wrong.includes(reach) || given.unsure;
+  const superseded = useSuperseded(question, given);
   return (
     <>
       {!question.waits && <Unsent question={question} />}
@@ -518,7 +529,8 @@ function Sent({ question, given, reach }: { question: Question; given: Given; re
       <FilesPart question={question} />
       <Section question name={say(loud ? 'couldChoose' : 'yourAnswer')}>
         {!loud && <View style={{ marginBottom: 8 }}>{counts ? <AnswerRow alone question={question} /> : after}</View>}
-        <Options question={question} chosen={given.choice} />
+        {superseded && <Recorded question={question} />}
+        <Options question={question} chosen={superseded ? (question.answer?.choice ?? null) : given.choice} />
       </Section>
     </>
   );

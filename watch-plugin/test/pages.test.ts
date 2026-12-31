@@ -8,7 +8,7 @@ import type { Entry, opened as Opened, turnedTo as TurnedTo, wentOn as WentOn } 
 import * as talking from '../client/work/talking.ts';
 import { sayIn } from '../client/work/words.ts';
 import { compiled, textReader, paneHooks } from './compiled.ts';
-import { agent, at, loneOf, workOf } from './work-harness.ts';
+import { agent, at, loneOf, question, workOf } from './work-harness.ts';
 
 const react = { createContext: () => ({}) };
 
@@ -39,6 +39,20 @@ test('a page leads back to the two before it, never to one twice, and to the lis
     const back: Entry[] = next(open(work('q'), list, work('r')), work('q'));
     assert.deepEqual([names(back), back[0].kept.y], [['work q'], 7]);
   }
+});
+
+test('turning past the twentieth answer keeps the fetched range and drops the previous page state', async () => {
+  const keyOf = (pop: Pop) => (pop.kind === 'question' ? pop.question.key : pop.kind);
+  const { turnedTo } = (await compiled('stack.tsx', { react, './parts.tsx': { keyOf } })) as {
+    turnedTo: typeof TurnedTo;
+  };
+  const among = { find: 'bread' };
+  const page = (n: number): Pop => ({ kind: 'question', question: question({ key: String(n), waits: false }), among });
+  const current: Entry = { id: 1, pop: page(20), kept: { limit: 70, y: 128, handing: true } };
+  const [next] = turnedTo([current], page(21));
+  assert.deepEqual(next.kept, { limit: 70 });
+  assert.deepEqual(turnedTo([next], page(20))[0].kept, { limit: 70 });
+  assert.deepEqual(turnedTo([next], { kind: 'question', question: question() })[0].kept, {});
 });
 
 test('what was done since he last looked is told apart for as long as that look lasts, and never at the first', () => {

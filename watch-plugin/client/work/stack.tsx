@@ -32,7 +32,12 @@ export function opened(entries: Entry[], pop: Pop, y = 0): Entry[] {
 
 // Another one in the place of this: the way back stays what it was.
 export const turnedTo = (entries: Entry[], pop: Pop): Entry[] =>
-  backTo(entries, pop) ?? change(entries, last => ({ ...last, pop, kept: {} }));
+  backTo(entries, pop) ??
+  change(entries, last => {
+    const sameList =
+      pop.kind === 'question' && pop.among && last.pop.kind === 'question' && last.pop.among === pop.among;
+    return { ...last, pop, kept: sameList && last.kept.limit ? { limit: last.kept.limit } : {} };
+  });
 // He is done with this one: the next takes its place, and what it stood on stays. Without a next one he is back there;
 // the list of what waits stands there only while it has something to show (`left`).
 export const wentOn = (entries: Entry[], pop: Pop | null, left = false): Entry[] =>

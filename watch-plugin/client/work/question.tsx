@@ -20,7 +20,7 @@ import { QuestionRow } from './rows.tsx';
 import { Section } from './section.tsx';
 import { useKept } from './stack.tsx';
 import { useAsker, useMissedBit, useWaitBit } from './waiting-list.tsx';
-import { Nobody, NotKnown, Unsent, Unsure, asPop } from './waiting.tsx';
+import { Nobody, NotKnown, Unsent, Unsure, asPop, useSuperseded } from './waiting.tsx';
 import { isGone, type Turn } from './whose.ts';
 import type { Word } from './words.ts';
 
@@ -104,7 +104,7 @@ function OwnWords({ question }: { question: Question }) {
 // The rows of the list it was opened from, a few more whenever he comes near their end. One that stopped waiting while he
 // went through those that wait keeps its place among them.
 function useAmong(question: Question, turn?: Turn, among?: AskedOf) {
-  const [limit, setLimit] = useKept('limit', 20);
+  const [limit, setLimit] = useKept('limit', among?.limit ?? 20);
   const asked = useAskedOf({ ...among, limit }, !!among);
   const rows = (among && asked?.rows) || [];
   const at = rows.findIndex(row => row.key === question.key);
@@ -170,6 +170,7 @@ function Chosen({ question }: { question: Question }) {
   const { given, reach } = useReach()(question);
   const { answer } = question;
   const replacement = replacementOf(given);
+  const superseded = useSuperseded(question, given);
   return (
     <>
       <OwnWords question={question} />
@@ -181,7 +182,10 @@ function Chosen({ question }: { question: Question }) {
           {say('boardStill', { answer: answer?.choice ?? answer?.words ?? '' })}
         </Words>
       )}
-      <Options question={question} chosen={replacement ? replacement.choice : (answer?.choice ?? null)} />
+      <Options
+        question={question}
+        chosen={replacement && !superseded ? replacement.choice : (answer?.choice ?? null)}
+      />
     </>
   );
 }

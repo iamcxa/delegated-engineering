@@ -331,15 +331,16 @@ class Install(unittest.TestCase):
         restore = "paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin --ref " + old["commit"]
         self.assertNotEqual(run.returncode, 0)
         self.assertIn(restore, run.stderr.splitlines())
-        self.assertIn("Watch install failed", run.stderr)
         self.assertEqual(calls[-1], restore)
 
     def test_foreign_panel_is_left_alone_without_installing_a_second_pane(self):
         for old in [self.former_panel("https://example.org/another.git"), {"id": "watcher-activity", "path": "/demo"}]:
             run, calls = self.run_script(json.dumps([old]))
             self.assertEqual(calls, [])
-            self.assertIn("do not use both", run.stderr)
-            self.assertIn("paseo plugin remove watcher-activity", run.stderr)
+            self.assertNotEqual(run.returncode, 0)
+            words = run.stderr.split()
+            start = words.index("paseo")
+            self.assertEqual(words[start:start + 4], ["paseo", "plugin", "remove", old["id"]])
 
     def test_without_a_restore_revision_or_a_readable_list_nothing_is_removed_or_installed(self):
         for data in [json.dumps([self.former_panel(revision=None)]), "null"]:

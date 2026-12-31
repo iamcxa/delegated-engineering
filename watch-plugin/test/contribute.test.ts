@@ -487,6 +487,39 @@ for (const delayed of [false, true]) {
   });
 }
 
+test('opening the set-aside list clears only its own failed undo', async t => {
+  const { call, row, cleanup } = await pluginAt(t);
+  t.after(cleanup);
+  const page = await laterOn(async (rpc, input) => {
+    if (rpc === reminders.restEnd) throw Error('offline');
+    return call(rpc, input);
+  });
+  const until = Date.now() + 3600000;
+  await page().put(row, until);
+  await page().end(row, until, page().of(row)?.due);
+  const { sayIn } = await import('../client/work/words.ts');
+  const opened: string[] = [];
+  const { RestLine } = (await compiled('later.tsx', {
+    'react/jsx-runtime': jsx,
+    '../../shared/answer.ts': answers,
+    './model.ts': model,
+    './acts.tsx': { icons: {} },
+    './parts.tsx': {
+      Press: 'Press',
+      useScreen: () => ({ colors: {}, say: sayIn(true), open: (pop: { kind: string }) => opened.push(pop.kind) }),
+    },
+    './answering.tsx': { useAnswering: () => ({ resting: page() }) },
+  })) as { RestLine: (props: object) => { props: { onPress: () => void; label: string } } };
+  const line = (q: typeof row) => RestLine({ rows: [{ question: q, rest: page().of(row) }] }).props;
+  line({ ...row, key: 'other' }).onPress();
+  assert.ok(line(row).label.includes(`沒能收回 ${row.id}，它還放著。`));
+  line(row).onPress();
+  assert.deepEqual(opened, ['later', 'later']);
+  assert.equal(page().lost, undefined);
+  assert.equal(page().notice, undefined);
+  assert.ok(page().of(row));
+});
+
 for (const undo of [true, false]) {
   test(`a failed reminder ${undo ? 'undo' : 'recall'} says what failed at the press and on the page`, async t => {
     const { call, row, cleanup } = await pluginAt(t);
@@ -506,8 +539,8 @@ for (const undo of [true, false]) {
     for (const chinese of [true, false]) {
       const want = undo
         ? chinese
-          ? '沒能收回，這題還放著。'
-          : 'Could not undo. This question is still set aside.'
+          ? `沒能收回 ${row.id}，它還放著。`
+          : `Could not undo. ${row.id} is still set aside.`
         : chinese
           ? '沒能叫回來，這題還放著。'
           : 'Could not bring it back. This question is still set aside.';

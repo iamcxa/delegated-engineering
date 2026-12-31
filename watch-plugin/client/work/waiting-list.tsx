@@ -286,7 +286,7 @@ export function useWaitBit() {
     const when = say(state === 'open' ? 'backSince' : 'asksAgain', { time });
     const failed = resting.lost;
     if (state === 'rests' && failed?.word === 'undoRestFailed' && failed.name === boxOf(question))
-      return [when, { text: say(failed.word), tone: 'danger' }];
+      return [when, { text: say(failed.word, { id: question.id }), tone: 'danger' }];
     return [when];
   };
   return (question: Question): Bit[] => {

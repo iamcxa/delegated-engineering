@@ -2,7 +2,7 @@ import { type ReactNode, useState, useLayoutEffect, useSyncExternalStore } from 
 import { View, useWindowDimensions } from 'react-native';
 import { ScrollView, Icon } from '@getpaseo/plugin/client/ui';
 import { useRpc, useAgent } from '@getpaseo/plugin/client';
-import { spokeAfter, boxOf, holdFor, type Given, type Prior } from '../../shared/answer.ts';
+import { currentAnswer, spokeAfter, boxOf, holdFor, type Given, type Prior } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { IconButton, IconSign } from './acts.tsx';
 import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
@@ -17,7 +17,7 @@ import { watch } from './stopped.ts';
 import { Ask, useSending, useCancelChange } from './waiting.tsx';
 import { Small } from './rows.tsx';
 import { useRound, useWaitBit } from './waiting-list.tsx';
-import { isGone, ownerOf, workersOf } from './whose.ts';
+import { asItIs, isGone, ownerOf, workersOf } from './whose.ts';
 
 // The footer and composer are separate React trees. Only the composer reads the host.
 type Source = { screen: Screen; answering: ReturnType<typeof useAnswering>; rows: Question[] };
@@ -628,8 +628,16 @@ function usePlacement(rows: Question[], visible?: Question, held?: Question) {
   return { above, below, count: remaining - inline, inline };
 }
 function useCard(agentId: string, rows: Question[]) {
-  const { open } = useScreen();
+  const { open, work } = useScreen();
+  const { changedOf, of } = useAnswering();
   const [edit, setEdit] = useState<Edit>();
+  // Only a refusal can advance an open editor. Leave the pick and draft in their existing boxes.
+  useLayoutEffect(() => {
+    if (!edit || changedOf(edit.question) !== edit.prior.at) return;
+    const question = asItIs(work, edit.question);
+    const prior = currentAnswer(question, of(question));
+    if (prior && Date.parse(prior.at) > Date.parse(edit.prior.at)) setEdit({ question, prior });
+  }, [edit, work, changedOf, of]);
   const { held, given, newest } = useLast(rows, agentId);
   const ask = given?.kind === 'ask';
   const { focus, select, allow } = useFocus(rows, agentId);

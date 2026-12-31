@@ -291,6 +291,7 @@ test('the pill takes back the answer it counts down, not an older one to a quest
           here: [reminder],
           of: nothing,
           notice,
+          lost: notice && { id: current.id },
           left: (due: number) => due,
           end: (...args: unknown[]) => back.push(args),
         },
@@ -348,11 +349,11 @@ test('the pill takes back the answer it counts down, not an older one to a quest
   notice = 'undoRestFailed';
   for (const language of [true, false]) {
     chinese = language;
-    const want = chinese ? '沒能收回，這題還放著。' : 'Could not undo. This question is still set aside.';
+    const want = chinese ? `沒能收回 ${current.id}，它還放著。` : `Could not undo. ${current.id} is still set aside.`;
     assert.ok(render().some(({ props }) => props.children === want));
   }
   const latest = putting.pop();
-  assert.ok(render().some(({ props }) => props.children === 'Could not undo. This question is still set aside.'));
+  assert.ok(render().some(({ props }) => props.children === `Could not undo. ${current.id} is still set aside.`));
   if (latest) putting.push(latest);
   notice = undefined;
   putting[0].rest = { ...reminder, due: 5000 };

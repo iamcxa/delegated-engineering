@@ -152,7 +152,7 @@ test('a box opened before the host answered stays as it was, and the next one sh
 test('a question advances only its own full page once while the old rows stay in view', async () => {
   const rows = Array.from({ length: 20 }, (_, i) => question({ key: String(i), waits: false }));
   const work = workOf({ questions: rows });
-  let limit = 20;
+  let limit: number | undefined;
   let page = rows.slice(0, 1);
   const { AskedView } = (await compiled('question.tsx', {
     react: { useEffect: (effect: () => void) => effect() },
@@ -163,12 +163,15 @@ test('a question advances only its own full page once while the old rows stay in
     './parts.tsx': { useScreen: () => ({ say: (key: string) => key, work }) },
     './answering.tsx': { useReach: () => () => ({}), useOwnWords: () => () => undefined },
     './stack.tsx': {
-      useKept: () => [
-        limit,
-        (value: number) => {
-          limit = value;
-        },
-      ],
+      useKept: (_name: string, initial: number) => {
+        limit ??= initial;
+        return [
+          limit,
+          (value: number) => {
+            limit = value;
+          },
+        ];
+      },
     },
     './asked.tsx': { useAskedOf: () => ({ rows: page, found: 24 }) },
     './frame.tsx': { besideOf: () => undefined },
@@ -186,6 +189,10 @@ test('a question advances only its own full page once while the old rows stay in
   assert.equal(limit, 70);
   AskedView({ question: last, among });
   assert.equal(limit, 70);
+  limit = undefined;
+  const longer = { find: '', limit: 40 };
+  AskedView({ question: question({ key: '21', waits: false }), among: longer });
+  assert.equal(limit, 40);
 });
 
 test('an answered question shows what he sent beside what the agent noted, when the two differ', async () => {
@@ -213,7 +220,7 @@ test('an answered question shows what he sent beside what the agent noted, when 
       },
       ...{ './asked.tsx': { useAskedOf: () => undefined }, './stack.tsx': { useKept: () => [20, () => {}] } },
       ...{ './frame.tsx': { besideOf: () => undefined }, './waiting-list.tsx': { useAsker: () => () => 'agent' } },
-      './waiting.tsx': {},
+      './waiting.tsx': { useSuperseded: () => false },
       './section.tsx': { Section: ({ children }: { children: unknown }) => children },
     })) as { AskedView: (props: { question: typeof row }) => unknown };
     assert.deepEqual(read(AskedView({ question: row })), shown);
@@ -237,6 +244,8 @@ async function popUpOf(
   pressed?: reaches.Reach,
   lost = false,
   seated?: boolean | 'elsewhere',
+  state = new Map<string, unknown>(),
+  press?: string,
 ) {
   const work = workOf({
     questions: [row],
@@ -278,6 +287,7 @@ async function popUpOf(
         boxOf: nothing,
         lostOf: () => lost,
         changedOf: nothing,
+        historyOf: () => [],
         unsavedOf: nothing,
       }),
     },
@@ -288,7 +298,10 @@ async function popUpOf(
     './counting.tsx': { useWays: () => [] },
     './acts.tsx': {
       CopyButton: ({ testID, does }: { testID: string; does: string }) => [testID, does],
-      IconButton: 'IconButton',
+      IconButton: ({ testID, onPress }: { testID: string; onPress: () => void }) => {
+        if (press && press === testID) onPress();
+        return testID;
+      },
     },
     './writing.tsx': { OwnBox: 'OwnBox', NotSaved: nothing },
     ...{ './options.tsx': { Options: ({ chosen }: { chosen: string }) => chosen } },
@@ -300,7 +313,10 @@ async function popUpOf(
       useAsker: () => () => 'agent',
       useRound: () => ({ waits: [], others: [], sent: [] }),
     },
-    ...{ './asked.tsx': { useAskedOf: nothing }, './stack.tsx': { useKept: () => [20, nothing] } },
+    './asked.tsx': { useAskedOf: nothing },
+    './stack.tsx': {
+      useKept: (key: string, first: unknown) => [state.get(key) ?? first, (value: unknown) => state.set(key, value)],
+    },
   };
   const waiting = await compiled('waiting.tsx', shared);
   const views = { ...waiting, ...(await compiled('question.tsx', { ...shared, './waiting.tsx': waiting })) };
@@ -1430,6 +1446,26 @@ test('a lost clarification can only be copied, a lost answer can be handed over'
     ),
   );
 });
+test('one hand-over press survives the switch from the waiting page to the answered page', async () => {
+  const row = question({ waits: false, answer: { choice: 'A', by: agent, at: at(1), words: null } });
+  const gone = sentHere('gone', { kind: 'answer', choice: 'B', from: shapes.currentAnswer(row) });
+  const kept = new Map<string, unknown>();
+  await popUpOf('WaitingView', row, gone, '', undefined, false, true, kept, 'work-hand');
+  const opened = await popUpOf('AskedView', row, gone, '', undefined, false, true, kept);
+  assert.ok(opened.includes('work-hand-to') && !opened.includes('work-hand'));
+});
+
+test('a gone correction can only be copied after the board records another answer', async () => {
+  const row = question({ waits: false, answer: { choice: 'A', by: agent, at: at(1), words: null } });
+  const gone = sentHere('gone', { kind: 'answer', choice: 'B', from: shapes.currentAnswer(row) });
+  const fresh = { ...row, answer: { choice: 'C', by: agent, at: at(4), words: null } };
+  for (const view of ['AskedView', 'WaitingView'] as const) {
+    const shown = await popUpOf(view, fresh, gone);
+    assert.ok(shown.includes('work-copy') && shown.includes('C'), shown.join(' '));
+    assert.ok(!shown.includes('work-hand') && !shown.includes('work-hand-to'));
+  }
+});
+
 test('the last correction is selected separately from the earlier board record', async () => {
   const q = question({ answer: { at: at(1), by: agent, choice: 'A', words: null }, waits: false });
   const changed = sentHere('sent', {

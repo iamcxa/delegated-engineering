@@ -40,6 +40,8 @@ async function onScreen(
   let permission = false;
   let sent: answers.Given | undefined;
   let draft = '';
+  let changed: string | undefined;
+  let pick = '';
   const work = workOf({
     questions: [board, child, other],
     purposes: [purposeOf('T8', [stepOf('working', { id: 'T3', title: 'Mix' })], { title: 'Paint', board: 'shed' })],
@@ -53,9 +55,10 @@ async function onScreen(
     of,
     pressedOf: () => undefined,
     draftOf: () => draft,
-    pickOf: () => '',
+    pickOf: () => pick,
+    changedOf: () => changed,
     leftOf: () => 3000,
-    lostOf: () => false,
+    lostOf: () => !!changed,
     historyOf: () => [],
   };
   const say = sayIn(true);
@@ -103,9 +106,17 @@ async function onScreen(
         return children;
       },
     },
+    './question-talk.tsx': {
+      ChangeButton: ({ question, change }: { question: Question; change: (prior: answers.Prior) => void }) => {
+        actions.change = () => change(answers.currentAnswer(question, sent)!);
+        return null;
+      },
+    },
     './waiting.tsx': {
       useCancelChange: () => () => {},
-      useSending: () => ({ buttons: 'controls' }),
+      useSending: (_q: Question, _shut: boolean, _after: unknown, prior?: answers.Prior) => ({
+        buttons: prior ? [prior.at, prior.choice, answering.draftOf(), answering.pickOf()] : 'controls',
+      }),
       Ask: ({ compact }: { compact: (child: string) => unknown }) => compact('input'),
     },
     './stopped.ts': { watch: { message: () => message } },
@@ -119,15 +130,37 @@ async function onScreen(
       sent: answers.Given;
       permission: boolean;
       draft: string;
+      changed: string;
+      pick: string;
+      fresh: Question;
     }> = {},
   ) => {
     ({ waits = waits, message = message, sent = sent, permission = permission, draft = draft } = change);
+    if (change.fresh) work.boards.questions[0] = change.fresh;
+    changed = change.changed;
+    pick = change.pick ?? pick;
     begin();
     const props = { agentId };
     ForCard(props);
     return read(Footer(props));
   };
 }
+
+test('a refused second correction takes the fresh board answer without dropping the draft or pick', async () => {
+  const board = question({ waits: false, answer: { choice: 'A', by: agent, at: at(1), words: null } });
+  const actions: Record<string, () => void> = {};
+  const draw = await onScreen(actions, undefined, board);
+  const sent = { ...given, choice: 'B', state: 'sent' as const, from: answers.currentAnswer(board) };
+  draw({ sent, waits: [] });
+  actions.change();
+  const changed = at(1);
+  assert.ok(draw({ changed, draft: 'Try plum', pick: 'C' }).includes(changed));
+  const fresh = { ...board, answer: { choice: 'B', by: agent, at: at(3), words: null } };
+  draw({ fresh, changed });
+  const page = draw({ changed });
+  for (const word of [at(3), 'B', 'Try plum', 'C']) assert.ok(page.includes(word), page.join(' '));
+  assert.ok(draw().includes(at(3)));
+});
 
 test('the footer stays in the family, keeps the open question, and folds for permission unless writing', async () => {
   const draw = await onScreen();

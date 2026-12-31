@@ -22,15 +22,18 @@ function useTime() {
 export function RestLine({ rows, shut }: { rows: Later[]; shut?: boolean }) {
   const { colors, phone, open, say } = useScreen();
   const time = useTime()(rows[0].rest.until);
-  const { lost } = useAnswering().resting;
-  const failed = lost?.word === 'undoRestFailed' && rows.some(row => boxOf(row.question) === lost.name);
+  const { lost, acknowledge } = useAnswering().resting;
+  const failed = lost?.word === 'undoRestFailed' && rows.find(row => boxOf(row.question) === lost.name);
   const line = say(rows.length > 1 ? 'restMany' : 'restOne', { count: rows.length, time });
-  const label = failed ? `${say(lost.word)} ${line}` : line;
+  const label = failed ? `${say(lost.word, { id: failed.question.id })} ${line}` : line;
   return (
     <Press
       testID="work-later-line"
       label={label}
-      onPress={() => open({ kind: 'later' })}
+      onPress={() => {
+        open({ kind: 'later' });
+        if (failed) acknowledge();
+      }}
       hover={colors.surface2}
       style={{
         flexDirection: 'row',
@@ -76,7 +79,7 @@ export function RestCount({ question, rest: { until, due } }: Later) {
         >
           {failed && (
             <Words as="note" tone="danger">
-              {say(lost.word)}
+              {say(lost.word, { id })}
             </Words>
           )}
           <Small bits={[soon, say('asksAgain', { time }), calledOf(work, question.by, say)]} />
@@ -200,7 +203,7 @@ export function LaterNote({ question, rest }: { question: Question; rest?: Rest 
       )}
       {resting.lost?.name === boxOf(question) && (resting.lost.word === 'restFailed' ? !rest : !!rest) && (
         <Words as="note" tone="danger">
-          {say(resting.lost.word)}
+          {say(resting.lost.word, { id: question.id })}
         </Words>
       )}
     </>

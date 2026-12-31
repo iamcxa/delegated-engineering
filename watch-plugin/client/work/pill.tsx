@@ -186,11 +186,11 @@ function Face({ footer }: { footer: boolean }) {
   const leftOf = useLeft();
   const { mine, others } = waits.questions;
   const fresh = useNew([...mine, ...others].map(({ key, arrival }) => arrival ?? key)).length > 0;
-  const { notice } = useAnswering().resting;
+  const { notice, lost } = useAnswering().resting;
   const pill = pillOf(say, waits);
   const failure = notice && (
     <Text accessibilityRole="alert" style={{ ...text, color: colors.statusDanger, maxWidth: width - 32 }}>
-      {say(notice)}
+      {say(notice, { id: lost?.id ?? '' })}
     </Text>
   );
   if (!pill) return failure ?? null;

@@ -11,7 +11,7 @@ import type { Stopped } from './stopped.ts';
 import type { Say } from './words.ts';
 
 // Whose answered questions a list holds, and what he searched for in it.
-export type AskedOf = { of?: string; by?: string; find?: string };
+export type AskedOf = { of?: string; by?: string; find?: string; limit?: number };
 // What stands in the one pop-up. `id` of a piece of work is its unit; of activity, its board and number.
 export type Pop =
   | { kind: 'question'; question: Question; among?: AskedOf }
