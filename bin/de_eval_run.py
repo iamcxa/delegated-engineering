@@ -6,8 +6,9 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Optional, Protocol, Sequence, TypedDict, cast
+from typing import Literal, Optional, Protocol, Sequence, TypedDict, cast
 
+THINKING_OPTIONS: Literal["thinkingOptionIds"] = "thinkingOptionIds"
 ModelRow = TypedDict("ModelRow", {"id": str, "thinkingOptionIds": list[str]}, total=False)
 SeatSettings = TypedDict("SeatSettings", {"modeId": str, "thinkingOptionId": str})
 Seat = TypedDict("Seat", {"provider": str, "settings": SeatSettings})
@@ -48,7 +49,7 @@ def override_seat(model: str, reasoning: str) -> Seat:
     if not matches:
         raise ValueError(f'model not listed by Paseo: {model}')
     provider, row = matches[0]
-    if reasoning not in row.get('thinkingOptionIds', []):
+    if reasoning not in row.get(THINKING_OPTIONS, []):
         raise ValueError(f'reasoning {reasoning} not listed for {row["id"]}')
     return {'provider': f'{provider}/{row["id"]}', 'settings': {'thinkingOptionId': reasoning, 'modeId': 'auto'}}
 

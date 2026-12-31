@@ -126,7 +126,7 @@ def next_run(package: Path, root: Path, closing: str | None, progress: Sequence[
             runs: list[ScheduleLog] = json.loads(read_command(root, "paseo", "schedule", "logs", schedule["id"], "--json"))
             active = next((run for run in runs if run["status"] in ("queued", "starting", "running")), None)
             if active:
-                agent = active.get("agentId")
+                agent = active.get(AGENT_ID)
                 details: Agent | None = json.loads(read_command(root, "paseo", "agent", "inspect", agent, "--json")) if agent else None
                 reason = "permission request" if details and details.get(PERMISSIONS) else "working"
                 print(f"{name} ({schedule['id']}): {reason}")
@@ -253,7 +253,7 @@ def set_question_wait(root: Path, card: Path, slug: str, asked: str) -> bool:
 
     deadline = question_deadline(asked).isoformat()
     header: str = front(card)
-    if cast(str, field(header, "decider")) == "captain" and cast(str, field(header, "decide_by")) == deadline:
+    if field(header, "decider") == "captain" and field(header, "decide_by") == deadline:
         return False
     state_command(root, "status", "--set", slug, "decider=captain", f"decide_by={deadline}")
     return True
@@ -357,7 +357,7 @@ def resolve_proposal(root: Path, card: Path, slug: str, events: Sequence[Progres
     if not answer and (any(event["type"] == "run.start" and event.get(WS) == workspace
                            for event in events[events.index(ask) + 1:]) or agent_details(root, asker) is None):
         header: str = front(card)
-        if cast(str, field(header, "decider")) != "captain" or cast(str, field(header, "decide_by")):
+        if field(header, "decider") != "captain" or field(header, "decide_by"):
             leave_with_captain(root, slug)
             state_command(root, "state", "commit", slug)
         print(f"{slug}: {workspace}/{question} could not be answered; it stays with the Captain")
@@ -382,7 +382,7 @@ def resolve_proposal(root: Path, card: Path, slug: str, events: Sequence[Progres
         approve_progress(root, card, slug, ask, cast(ProgressAnswer, answer), reason)
         state_command(root, "state", "commit", slug)
     else:
-        if cast(str, field(cast(str, front(card)), "verdict")) != "REJECTED":
+        if field(front(card), "verdict") != "REJECTED":
             state_command(root, "status", "--set", slug, "verdict=REJECTED")
         state_command(root, "state", "commit", slug)
         state_command(root, "status", "--archive", slug)
@@ -398,7 +398,7 @@ def resolve_progress(root: Path, cards: Path, events: Sequence[ProgressEvent], n
         try:
             if not card.resolve().is_relative_to(cards.resolve()):
                 continue
-            if card.name == "README.md" or cast(str, field(cast(str, front(card)), "status")) != "proposed":
+            if card.name == "README.md" or field(front(card), "status") != "proposed":
                 continue
             resolve_proposal(root, card, slug, events, now)
         except Exception as error:
@@ -420,7 +420,7 @@ def archive_askers(root: Path, cards: Path, events: Sequence[ProgressEvent]) -> 
             slug = card.parent.name if card.name == "index.md" else card.stem
             recorded = PROGRESS_DECISION.search(card.read_text(errors="replace"))
             if (recorded and own_ask(events, slug, recorded)[0]
-                    and (pattern.startswith("_archive") or cast(str, field(cast(str, front(card)), "status")) != "proposed")):
+                    and (pattern.startswith("_archive") or field(front(card), "status") != "proposed")):
                 settled.add((recorded[1], recorded[4]))
     settled = {pair for pair in settled if pair[0] != os.environ.get("PASEO_WORKSPACE_ID")}
     if not settled:
@@ -445,7 +445,7 @@ def ask_progress(package: Path, root: Path, cards: Path, state_root: Path, optio
 
     slug = options.ask
     card = next((p for p in (cards / f"{slug}.md", cards / slug / "index.md") if p.is_file()), None)
-    if not card or not card.resolve().is_relative_to(cards.resolve()) or cast(str, field(cast(str, front(card)), "status")) != "proposed":
+    if not card or not card.resolve().is_relative_to(cards.resolve()) or field(front(card), "status") != "proposed":
         raise ValueError(f"{slug}: expected a proposed change")
     last = proposal_attempt(root, slug)
     if (last.get(APPLICATION, {}).get(STATE) == "pending"
@@ -537,6 +537,7 @@ def learn(package: Path, args: Sequence[str], action: str) -> int:
         parser.add_argument("--option-b", metavar="LABEL | CONSEQUENCE")
     parsed = parser.parse_args(args)
     paths = cast(LearnPaths, parsed)
+    ask = None
     if action == "progress" and (options := cast(ProgressOptions, parsed)).ask is not None:
         if not re.fullmatch(SLUG, options.ask) or not (options.title and options.question and options.background
                                                        and options.recommend and options.option_a and options.option_b):
@@ -544,6 +545,8 @@ def learn(package: Path, args: Sequence[str], action: str) -> int:
         if any(not all(part.strip() for part in label.partition("|")[::2])
                for label in (options.option_a, options.option_b)):
             parser.error("--option-a and --option-b each require a label and consequence separated by |")
+        ask = AskOptions(options.ask, options.title, options.question, options.background, options.recommend,
+                         options.option_a, options.option_b, options.progress_cli)
     sys.path.insert(0, str(package / "scripts"))
     from learn import anchor_on, main_root
     from state_root import resolve
@@ -577,11 +580,8 @@ def learn(package: Path, args: Sequence[str], action: str) -> int:
     directory = Path(read_command(root, "git", "rev-parse", "--absolute-git-dir").strip())
     with (directory / "de-learn-progress.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if (options := cast(ProgressOptions, parsed)).ask:
-            ask = AskOptions(options.ask, cast(str, options.title), cast(str, options.question),
-                             cast(str, options.background), cast(Literal["A", "B"], options.recommend),
-                             cast(str, options.option_a), cast(str, options.option_b), progress_cli)
-            ask_progress(package, root, cards, state_root, ask, progress, now)
+        if ask is not None:
+            ask_progress(package, root, cards, state_root, ask._replace(progress_cli=progress_cli), progress, now)
         else:
             events = events_at(progress_file(root, state_root))
             try:

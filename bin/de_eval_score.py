@@ -44,6 +44,21 @@ ScoreArm = TypedDict("ScoreArm", {"tokens": dict[str, ModelCounts], "claude_usd_
                                  "participants_complete": bool}, total=False)
 Score = TypedDict("Score", {"price_date": str, "case": Optional[str], "arms": dict[str, ScoreArm]})
 Interval = tuple[dt.datetime, dt.datetime]
+LEDGER_KEYS: tuple[Literal["event"], Literal["effective"], Literal["note"], Literal["seat"], Literal["agentId"], Literal["t"]] = (
+    "event", "effective", "note", "seat", "agentId", "t")
+EVENT, EFFECTIVE, NOTE, SEAT, AGENT_ID, LEDGER_TIME = LEDGER_KEYS
+TRANSCRIPT_KEYS: tuple[Literal["timestamp"], Literal["message"], Literal["payload"], Literal["content"], Literal["type"],
+                       Literal["name"], Literal["tool_use_id"], Literal["call_id"], Literal["usage"], Literal["model"],
+                       Literal["id"], Literal["uuid"], Literal["iterations"], Literal["info"], Literal["total_token_usage"],
+                       Literal["parent_thread_id"], Literal["thread_source"]] = (
+    "timestamp", "message", "payload", "content", "type", "name", "tool_use_id", "call_id", "usage", "model", "id", "uuid",
+    "iterations", "info", "total_token_usage", "parent_thread_id", "thread_source")
+(TIMESTAMP, MESSAGE, PAYLOAD, CONTENT, TYPE, NAME, TOOL_USE_ID, CALL_ID, USAGE, MODEL, ID, UUID,
+ ITERATIONS, INFO, TOTAL_TOKEN_USAGE, PARENT_THREAD_ID, THREAD_SOURCE) = TRANSCRIPT_KEYS
+EVAL_KEYS: tuple[Literal["missing"], Literal["tokens"], Literal["participants_complete"], Literal["roots"], Literal["case"],
+                 Literal["check"], Literal["project"], Literal["agents"], Literal["time_method"]] = (
+    "missing", "tokens", "participants_complete", "roots", "case", "check", "project", "agents", "time_method")
+MISSING, TOKENS, PARTICIPANTS_COMPLETE, ROOTS, CASE, CHECK, PROJECT, AGENTS, TIME_METHOD = EVAL_KEYS
 
 
 def lines(path: str | Path) -> Iterator[object]:
@@ -101,8 +116,8 @@ def session_events(files: Iterable[str | Path]) -> Iterator[TranscriptLine]:
 
 def waiting_event(entry: LedgerEntry) -> bool:
     """Use ledger evidence of an unresolved human or permission wait."""
-    kind = entry.get('event')
-    effective = entry.get('effective')
+    kind = entry.get(EVENT)
+    effective = entry.get(EFFECTIVE)
     if kind == 'permission':
         # A recorded approval or denial is a resolution, not evidence that the
         # entire surrounding command was blocked on that permission.
@@ -112,7 +127,7 @@ def waiting_event(entry: LedgerEntry) -> bool:
     if kind in ('human_wait', 'permission_wait'):
         return True
     if kind == 'intervention':
-        text = (str(effective or '') + ' ' + str(entry.get('note') or '')).lower()
+        text = (str(effective or '') + ' ' + str(entry.get(NOTE) or '')).lower()
         return ('pending' in text or 'waiting' in text or 'needs human' in text or 'blocked' in text) and any(word in text for word in ('human', 'person', 'permission', 'approval'))
     return False
 
@@ -122,19 +137,19 @@ def session_time(events: Iterable[TranscriptLine], provider: str,
     pending: dict[str, tuple[dt.datetime, str]] = {}
     times, calls = [], []
     for e in events:
-        if not (stamp := e.get('timestamp')):
+        if not (stamp := e.get(TIMESTAMP)):
             continue
         t = timestamp(stamp); times.append(t)
-        m: ClaudeMessage = e.get('message') or {}; p: CodexPayload = e.get('payload') or {}
-        content = m.get('content') if isinstance(m, dict) else None
+        m: ClaudeMessage = e.get(MESSAGE) or {}; p: CodexPayload = e.get(PAYLOAD) or {}
+        content = m.get(CONTENT) if isinstance(m, dict) else None
         if provider == 'claude' and isinstance(content, list):
             for c in content:
-                if c.get('type') == 'tool_use': pending[c['id']] = (t, c.get('name', ''))
-                if c.get('type') == 'tool_result' and c.get('tool_use_id') in pending:
+                if c.get(TYPE) == 'tool_use': pending[c['id']] = (t, c.get(NAME, ''))
+                if c.get(TYPE) == 'tool_result' and c.get(TOOL_USE_ID) in pending:
                     calls.append((*pending.pop(c['tool_use_id']), t))
-        if provider == 'codex' and e.get('type') == 'response_item':
-            if p.get('type') in ('function_call', 'custom_tool_call'): pending[p['call_id']] = (t, p.get('name', ''))
-            if p.get('type') in ('function_call_output', 'custom_tool_call_output') and p.get('call_id') in pending:
+        if provider == 'codex' and e.get(TYPE) == 'response_item':
+            if p.get(TYPE) in ('function_call', 'custom_tool_call'): pending[p['call_id']] = (t, p.get(NAME, ''))
+            if p.get(TYPE) in ('function_call_output', 'custom_tool_call_output') and p.get(CALL_ID) in pending:
                 calls.append((*pending.pop(p['call_id']), t))
     # A permission event is point evidence: the complete surrounding call is
     # an estimate of the wait, not a measured approval interval.
@@ -147,11 +162,11 @@ def session_time(events: Iterable[TranscriptLine], provider: str,
 def claude(files: Iterable[str | Path], prices: Prices) -> tuple[ModelCounts, float, float]:
     messages = {}
     for e in session_events(files):
-        m: ClaudeMessage = e.get('message') or {}; u = m.get('usage') if isinstance(m, dict) else None
-        if u and m.get('model') != '<synthetic>':
-            key = m.get('id') or e.get('uuid')
+        m: ClaudeMessage = e.get(MESSAGE) or {}; u = m.get(USAGE) if isinstance(m, dict) else None
+        if u and m.get(MODEL) != '<synthetic>':
+            key = m.get(ID) or e.get(UUID)
             if not key: raise ValueError('Claude usage has no message id')
-            messages[key] = (m.get('model'), u)
+            messages[key] = (m.get(MODEL), u)
     if not messages: raise ValueError('Claude transcript has no usage')
     models: ModelCounts = {}; base = advisor = 0.0
     for model, u in messages.values():
@@ -159,8 +174,8 @@ def claude(files: Iterable[str | Path], prices: Prices) -> tuple[ModelCounts, fl
         counter = models.setdefault(model, cast(dict[str, float], collections.Counter()))
         for k in FIELDS: counter[k] += u.get(k, 0)
         base += price(u, rate(model, u, prices))
-        for iteration in u.get('iterations') or []:
-            if iteration.get('type') == 'advisor_message':
+        for iteration in u.get(ITERATIONS) or []:
+            if iteration.get(TYPE) == 'advisor_message':
                 advisor += price(iteration, prices['advisor'])
     return models, base, advisor
 
@@ -170,9 +185,9 @@ def codex(files: Iterable[str | Path]) -> ModelCounts:
     for path in files:
         model = None; last = None
         for e in cast(Iterator[TranscriptLine], lines(path)):
-            p: CodexPayload = e.get('payload') or {}
-            if e.get('type') == 'turn_context' and p.get('model'): model = p['model']
-            usage = (p.get('info') or {}).get('total_token_usage')
+            p: CodexPayload = e.get(PAYLOAD) or {}
+            if e.get(TYPE) == 'turn_context' and p.get(MODEL): model = p['model']
+            usage = (p.get(INFO) or {}).get(TOTAL_TOKEN_USAGE)
             if usage: last = usage
         if last:
             for key, value in last.items():
@@ -195,9 +210,9 @@ def blocked_wall(sessions: Sequence[tuple[dt.datetime, dt.datetime, list[Interva
 def score_arm(ledger: Path, extra: Iterable[Participant], roots: dict[str, Path], prices: Prices,
               case: Check | None) -> ScoreArm:
     entries = list(cast(Iterator[LedgerEntry], lines(ledger))); agents: dict[Path, tuple[Path, str]] = {}
-    listed = [(agent, e.get('seat') or 'unknown') for e in entries
-              if (agent := e.get('agentId')) and (e.get('event') == 'dispatch' or
-                 (e.get('event') == 'done' and e.get('seat') in ('fo', 'first-officer')))]
+    listed = [(agent, e.get(SEAT) or 'unknown') for e in entries
+              if (agent := e.get(AGENT_ID)) and (e.get(EVENT) == 'dispatch' or
+                 (e.get(EVENT) == 'done' and e.get(SEAT) in ('fo', 'first-officer')))]
     listed.extend((item['agentId'], item['seat']) for item in extra)
     for agent, seat in listed:
         record_path = one(str(roots['paseo'] / '*' / (agent + '*.json')), 'agent')
@@ -226,15 +241,15 @@ def score_arm(ledger: Path, extra: Iterable[Participant], roots: dict[str, Path]
                 with open(path, encoding='utf-8') as stream:
                     try: meta: TranscriptLine = json.loads(next(stream))
                     except (StopIteration, json.JSONDecodeError): continue
-                p: CodexPayload = meta.get('payload') or {}
-                if meta.get('type') == 'session_meta' and p.get('parent_thread_id') == sid and p.get('thread_source') == 'guardian_review': files.append(path)
+                p: CodexPayload = meta.get(PAYLOAD) or {}
+                if meta.get(TYPE) == 'session_meta' and p.get(PARENT_THREAD_ID) == sid and p.get(THREAD_SOURCE) == 'guardian_review': files.append(path)
             # A rollout may be copied between live and archive; count its ID once.
             unique: dict[str, str] = {}
             for path in files:
                 with open(path, encoding='utf-8') as stream:
                     try: meta = json.loads(next(stream))
                     except (StopIteration, json.JSONDecodeError): meta = {}
-                key = (meta.get('payload') or {}).get('id') or Path(path).name
+                key = (meta.get(PAYLOAD) or {}).get(ID) or Path(path).name
                 unique.setdefault(key, path)
             files = list(unique.values())
             models = codex(files) if files else {}
@@ -246,7 +261,7 @@ def score_arm(ledger: Path, extra: Iterable[Participant], roots: dict[str, Path]
             counter = target.setdefault(model, cast(dict[str, float], collections.Counter())); counter.update(counts)
         # Guardian work is accounted for in tokens, not the parent wall-time span.
         primary = [p for p in files if sid in Path(p).name]
-        events_for_agent = [timestamp(t) for e in entries if (t := e.get('t')) and (agent_id := e.get('agentId')) and
+        events_for_agent = [timestamp(t) for e in entries if (t := e.get(LEDGER_TIME)) and (agent_id := e.get(AGENT_ID)) and
                             (agent_id.startswith(agent) or agent.startswith(agent_id)) and waiting_event(e)]
         times, waits = session_time(session_events(primary), provider, events_for_agent)
         all_times.extend(times)
@@ -257,7 +272,7 @@ def score_arm(ledger: Path, extra: Iterable[Participant], roots: dict[str, Path]
     # its whole first-to-last span is not evidence that it was working.
     waits = blocked_wall([session for session in sessions if session[2]])
     wall = (end-start).total_seconds(); wait = sum((b-a).total_seconds() for a, b in waits)
-    returns = {seat: [e.get('note', '') for e in entries if e.get('event') == 'verdict' and e.get('seat') == seat] for seat in ('verify', 'review')}
+    returns = {seat: [e.get(NOTE, '') for e in entries if e.get(EVENT) == 'verdict' and e.get(SEAT) == seat] for seat in ('verify', 'review')}
     return {'tokens': seats, 'claude_usd_without_advisor': total, 'claude_usd_with_advisor': total+advisor,
             'wall_minutes': wall/60, 'blocked_minutes': wait/60, 'net_minutes': (wall-wait)/60,
             'check': case, 'returns': returns, 'review_findings': returns['review'], 'missing': missing,
@@ -265,11 +280,11 @@ def score_arm(ledger: Path, extra: Iterable[Participant], roots: dict[str, Path]
 
 
 def coverage_warnings(arm: ScoreArm) -> list[str]:
-    warnings = list(arm.get('missing', []))
-    if not any(seat in arm.get('tokens', {}) for seat in ('fo', 'first-officer')):
+    warnings = list(arm.get(MISSING, []))
+    if not any(seat in arm.get(TOKENS, {}) for seat in ('fo', 'first-officer')):
         warning = 'first-officer seat missing; Claude total may be partial'
         if warning not in warnings: warnings.append(warning)
-    if arm.get('participants_complete') is not True:
+    if arm.get(PARTICIPANTS_COMPLETE) is not True:
         warning = 'participant list not confirmed complete; totals may be partial'
         if warning not in warnings: warnings.append(warning)
     return warnings
@@ -279,14 +294,14 @@ def score_eval(plugin_root: Path, args: Sequence[str]) -> int:
     if len(args) != 1: raise ValueError('usage: de eval score <run-dir>')
     run = Path(args[0]); config: Manifest = json.loads((run / 'run.json').read_text())
     home = Path.home(); roots = {'paseo': home / '.paseo' / 'agents', 'claude': home / '.claude', 'codex': home / '.codex'}
-    for key, value in config.get('roots', {}).items():
+    for key, value in config.get(ROOTS, {}).items():
         if key not in roots: raise ValueError(f'unknown root {key}')
         roots[key] = Path(value).expanduser()
     prices: Prices = json.loads((plugin_root / 'evals' / 'prices.yaml').read_text())
-    result: Score = {'price_date': prices['date'], 'case': config.get('case'), 'arms': {}}
+    result: Score = {'price_date': prices['date'], 'case': config.get(CASE), 'arms': {}}
     for name, arm in config['arms'].items():
-        check = arm.get('check')
-        if project := arm.get('project'):
+        check = arm.get(CHECK)
+        if project := arm.get(PROJECT):
             import contextlib, io
             from de_eval import check_eval
             output = io.StringIO()
@@ -294,8 +309,8 @@ def score_eval(plugin_root: Path, args: Sequence[str]) -> int:
                 code: int = check_eval(plugin_root, [str(run / cast(str, config['case'])), str(run / project)])
             check = cast(Check, json.loads(output.getvalue()))
             check['exit_code'] = code
-        scored = score_arm(run / arm['ledger'], arm.get('agents', []), roots, prices, check)
-        scored['participants_complete'] = arm.get('participants_complete') is True
+        scored = score_arm(run / arm['ledger'], arm.get(AGENTS, []), roots, prices, check)
+        scored['participants_complete'] = arm.get(PARTICIPANTS_COMPLETE) is True
         scored['missing'] = coverage_warnings(scored)
         result['arms'][name] = scored
     (run / 'score.json').write_text(json.dumps(result, indent=2) + '\n')
@@ -312,7 +327,7 @@ def show_eval(plugin_root: Path, args: Sequence[str]) -> int:
         if warnings: print('  INCOMPLETE: ' + '; '.join(warnings))
         print(f"  Claude without advisor ${arm['claude_usd_without_advisor']:.2f}; with advisor ${arm['claude_usd_with_advisor']:.2f}")
         print(f"  minutes: net estimate {arm['net_minutes']:.1f}, wall {arm['wall_minutes']:.1f}, blocked estimate {arm['blocked_minutes']:.1f}")
-        if arm.get('time_method') == 'ledger-wait-evidence-v1':
+        if arm.get(TIME_METHOD) == 'ledger-wait-evidence-v1':
             print('  Time estimate uses ledger wait evidence and full paired calls; other sessions without observed waits may be working during deducted time.')
         else:
             print('  Time estimate uses earlier assumptions; rerun score to apply the current wait classification. Other sessions may be working during deducted time.')
