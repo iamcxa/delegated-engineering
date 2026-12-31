@@ -1242,6 +1242,13 @@ test('a stuck step counts from the stop and a finished one keeps its estimate', 
   );
 });
 
+test('a question without a ticket or a registered wait makes no claim about work continuing', async () => {
+  const shown = await rowsOf([row]);
+  const bits = shown.page();
+  assert.ok(bits.includes('waited hours 1'));
+  assert.ok(!bits.some(line => /questionStops|blocksNothing/.test(line)), bits.join(' '));
+});
+
 test('an unresolved ticket gives no reason to call the whole piece blocked or clear', async () => {
   const q = { ...row, ticket: 'T1', ticket_title: 'Gate' };
   const shown = await rowsOf([q]);

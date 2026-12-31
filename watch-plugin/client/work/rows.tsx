@@ -159,7 +159,7 @@ function endBelow(screen: ReturnType<typeof useScreen>, lineEnd?: 'below' | 'bes
   if (lineEnd) return lineEnd === 'below';
   return !(screen.timeline || screen.popped || screen.wide || screen.phone);
 }
-function waitingStyle(wide: boolean) {
+export function waitingStyle(wide: boolean) {
   const gap = wide ? 12 : 8;
   return { marginHorizontal: 0, paddingLeft: gap, gap };
 }
@@ -280,7 +280,7 @@ export function Row({
         <Title card={card} act={act} quiet={quiet} lines={titleLines(full, popped)} title={title} />
         {reason}
         <Detail waiting={waiting} action={below && end}>
-          <Lines card={card} bits={bits} sign={sign} under={under} full={waiting || !!reason} extend={!action} />
+          <Lines wrapped={full} bits={bits} sign={sign} under={under} full={waiting || !!reason} extend={!action} />
         </Detail>
         {children}
       </View>
@@ -371,14 +371,14 @@ function Ground({
 }
 // The small lines under the title of a row.
 function Lines({
-  card,
+  wrapped,
   bits,
   sign,
   under,
   full,
   extend,
 }: {
-  card?: boolean;
+  wrapped?: boolean;
   full: boolean;
   extend?: boolean;
   bits: Bit[];
@@ -392,7 +392,7 @@ function Lines({
       <View style={{ flexDirection: 'row', gap: 6, paddingRight: timeline && !extend ? 20 : 0 }}>
         {sign && <View style={{ height: 18, justifyContent: 'center' }}>{sign}</View>}
         <View style={{ flex: 1, minWidth: 0 }}>
-          {card ? <WrappedBits bits={bits} /> : <Small bits={bits} wrap={full} lines={full ? undefined : 2} />}
+          {wrapped ? <WrappedBits bits={bits} /> : <Small bits={bits} wrap={full} lines={full ? undefined : 2} />}
         </View>
       </View>
       {under.map(

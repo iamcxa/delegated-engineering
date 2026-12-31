@@ -1,4 +1,5 @@
-import { parentLines, quietBits, whyOf } from './halts.ts';
+import type { WaitTarget } from './waiting-order.ts';
+import { parentLines, quietBits, whyOf, type Halt } from './halts.ts';
 import { PieceControls, canMove, usePendingPiece } from './piece-controls.tsx';
 import { loadOf } from './record-words.ts';
 import { hasRegister } from './register.ts';
@@ -58,7 +59,7 @@ export function PieceRow({ piece, active, bet }: PieceProps) {
     return (
       <StoppedFor
         piece={piece}
-        question={target}
+        target={target}
         go={() => waiting?.go(target.key)}
         extra={[missed, news, bet]}
         bar={bar}
@@ -84,43 +85,61 @@ export function PieceRow({ piece, active, bet }: PieceProps) {
 
   return <BoardRow piece={piece} bar={bar} bet={bet} news={news} missed={missed} />;
 }
+function stopLabel(target: WaitTarget, say: ReturnType<typeof useScreen>['say']) {
+  return 'stop' in target
+    ? say(target.stop.why === 'permission' ? 'haltPermission' : 'haltError')
+    : say('stoppedFor', { id: target.id });
+}
+
 function StoppedFor({
   piece,
-  question,
+  target,
   go,
   extra,
   bar,
 }: {
   piece: Piece;
-  question: Pick<import('../../shared/work.ts').Question, 'id' | 'key'>;
+  target: WaitTarget;
   go: () => void;
   extra: Bit[];
   bar: ReactNode;
 }) {
-  const { say } = useScreen();
+  const { say, work, wide } = useScreen();
   const { unit, steps } = piece;
-  const step = steps.find(row => row.questions.includes(question.key));
+  const { record } = unit;
+  const pending = usePendingPiece();
+  const message = record && pending(record);
+  const step = !('stop' in target) && steps.find(row => row.questions.includes(target.key));
   const label = step && unit.kind === 'purpose' && stepLine(steps, step, say);
-  const bits: Bit[] = [
-    label && { text: label, short: true, tone: 'muted' },
-    { text: say('stoppedFor', { id: question.id }), tone: 'his' },
-    ...extra,
-  ];
-  if (bar) {
-    return (
-      <Row
-        card
-        id={pieceNumber(unit.row, unit.record) ?? say('whole')}
-        testID={`work-unit-${unit.id}`}
-        title={nameOf(unit.row)}
-        onPress={go}
-        bits={bits}
-      >
-        {bar}
-      </Row>
-    );
-  }
-  return <WaitingLink piece={piece} bits={bits} go={go} />;
+  const bits: Bit[] =
+    'stop' in target
+      ? haltBits(piece, target.stop, work.at, say, !!bar)
+      : [label && { text: label, short: true, tone: 'muted' }, { text: stopLabel(target, say), tone: 'his' }];
+  bits.push(message, ...extra);
+  const card = bar ? (
+    <Row
+      card
+      id={pieceNumber(unit.row, unit.record) ?? say('whole')}
+      testID={`work-unit-${unit.id}`}
+      title={nameOf(unit.row)}
+      onPress={go}
+      bits={bits}
+    >
+      {bar}
+    </Row>
+  ) : (
+    <WaitingLink piece={piece} bits={bits} go={go} />
+  );
+  if (!record || !canMove(work, record)) return card;
+  const beside = wide || !!message;
+  return (
+    <View style={{ flexDirection: beside ? 'row' : 'column', gap: 4 }}>
+      <View style={beside && { flex: 1, minWidth: 0 }}>{card}</View>
+      <View style={{ alignSelf: beside ? 'center' : 'flex-end' }}>
+        <PieceControls row={record} />
+      </View>
+    </View>
+  );
 }
 function WaitingLink({ piece: { unit, steps }, bits, go }: { piece: Piece; bits: Bit[]; go: () => void }) {
   const { colors, phone } = useScreen();
@@ -187,13 +206,28 @@ function BoardRow({ piece, bar, bet, news, missed }: PieceProps & { news: Bit; m
   );
 }
 
+function haltBits(
+  piece: Piece,
+  stop: Halt,
+  now: string,
+  say: ReturnType<typeof useScreen>['say'],
+  card: boolean,
+): Bit[] {
+  const permission = stop.why === 'permission';
+  const when = say('waited', { time: ago(stop.since, now, say) });
+  const label = stop.step && piece.unit.kind === 'purpose' && stepLine(piece.steps, stop.step, say);
+  return [
+    { text: say(permission ? 'haltPermission' : 'haltError'), tone: 'his' },
+    when,
+    label,
+    card && permission && whyOf(stop, say),
+    ...parentLines(piece, now, say),
+  ];
+}
 function Halted({ piece, bar }: { piece: Piece; bar: ReactNode }) {
   const { work, say, phone } = useScreen();
   const stop = useAsked().agents.find(a => a.unit?.id === piece.unit.id);
   if (!stop) return null;
-  const permission = stop.why === 'permission';
-  const when = say('waited', { time: ago(stop.since, work.at, say) });
-  const label = stop.step && piece.unit.kind === 'purpose' && stepLine(piece.steps, stop.step, say);
   return (
     <Row
       testID={`work-unit-${piece.unit.id}`}
@@ -201,13 +235,7 @@ function Halted({ piece, bar }: { piece: Piece; bar: ReactNode }) {
       id={pieceNumber(piece.unit.row, piece.unit.record) ?? say('whole')}
       lead={bar ? undefined : <PieceNumber unit={piece.unit} />}
       title={nameOf(piece.unit.row)}
-      bits={[
-        { text: say(permission ? 'haltPermission' : 'haltError'), tone: 'his' },
-        when,
-        label,
-        !!bar && permission && whyOf(stop, say),
-        ...parentLines(piece, work.at, say),
-      ]}
+      bits={haltBits(piece, stop, work.at, say, !!bar)}
       sign={!phone && signOf('halted')}
       to={phone ? false : 'right'}
       pop={pieceAsPop(piece)}
@@ -370,9 +398,7 @@ function Preview({ piece, line }: { piece: Piece; line: Line }) {
   const goal = useGoal();
   const stands = usePieceStands();
   const target = waiting?.targets.get(piece.unit.id);
-  const reason = target
-    ? say('stoppedFor', { id: target.id })
-    : ['waiting', 'paused'].includes(line) && stands(piece).state;
+  const reason = target ? stopLabel(target, say) : ['waiting', 'paused'].includes(line) && stands(piece).state;
   const unchecked = line === 'today' && goal(piece).untried && say('untried');
   const text = (typeof reason === 'object' ? reason?.text : reason) || unchecked;
   const tone = target ? 'his' : typeof reason === 'object' && reason?.tone === 'danger' ? 'danger' : 'muted';

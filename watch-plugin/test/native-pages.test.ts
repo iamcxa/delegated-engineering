@@ -168,6 +168,12 @@ function setup(screen: object, taken: boolean) {
 }
 const native = {
   Platform: { OS: 'ios' },
+  Animated: {
+    View: 'View',
+    Value: class {
+      interpolate = empty;
+    },
+  },
   View: 'View',
   Pressable: 'Pressable',
   Text: 'Text',
@@ -451,6 +457,7 @@ for (const width of [310, 390, 580]) {
     }
     for (const run of effects) run()?.();
     assert.ok(seen.has('work-waiting'));
+    assert.ok(seen.has('WrappedBits'));
     assert.ok(words.includes('Which red?') && words.includes(chinese ? '回答' : 'Answer'));
     const lines = words.join(' ').replaceAll(' ', ' ');
     assert.ok(lines.includes(chinese ? 'T4 停著，等這題' : 'T4 is waiting for this answer'), lines);
@@ -462,6 +469,61 @@ for (const width of [310, 390, 580]) {
     assert.deepEqual(opened, []);
     presses.get('work-question-Q1')?.();
     assert.deepEqual(opened, [{ kind: 'question', question: q, fromWaiting: true }]);
+  });
+
+  test(`at ${width} a stopped piece can be handed off independently of its question when its owner has left`, t => {
+    t.after(() => {
+      effects.length = 0;
+      for (const cleanup of release.splice(0).reverse()) cleanup();
+    });
+    const q = question();
+    const screen = screenFor({ kind: 'question', question: q });
+    const row = {
+      id: 'P4',
+      title: 'Plant bulbs',
+      owner: 'former',
+      place: 'waiting' as const,
+      order: 1,
+      at: at(4),
+      legacy: false,
+      wait: { question: q.key, asked: q.asked },
+    };
+    screen.work.register = { pieces: [row], events: [], failed: [], cut: false };
+    const actions: string[] = [];
+    const changes = {
+      act: (item: typeof row, act: string) => actions.push(item.id + ' ' + act),
+      undo: () => actions.push('undo'),
+    };
+    const panel = { ...screen, width, wide: width > 440, changes };
+    setup(panel, false);
+    provide('waiting-list', 'RoundCarrier', { ...round, waits: [q] });
+    const { useQueue } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
+    const { PieceRow } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+    const queue = useQueue();
+    const waiting = { targets: queue.targets, go: (key: string) => actions.push(key) };
+    const stopped = queue.items[0].piece;
+    assert.ok(stopped);
+    for (const active of [true, false]) {
+      actions.length = 0;
+      screen.work.boards.agents_read = true;
+      const render = (current?: object) => {
+        provide('parts', 'ScreenProvider', { ...panel, waiting, changes: { ...changes, current } });
+        presses.clear();
+        words.length = 0;
+        mount(PieceRow({ piece: stopped, active }));
+      };
+      render();
+      presses.get('work-unit-' + stopped.unit.id)?.();
+      presses.get('work-request-P4')?.();
+      assert.deepEqual(actions, [q.key, 'P4 request']);
+      render({ id: row.id, act: 'request', until: Date.now() + 5000 });
+      assert.ok(words.join(' ').replaceAll(' ', ' ').includes(screen.say('heldRequest')));
+      presses.get('work-piece-undo')?.();
+      assert.equal(actions.at(-1), 'undo');
+      screen.work.boards.agents_read = false;
+      render();
+      assert.ok(!presses.has('work-request-P4'));
+    }
   });
 }
 
@@ -637,4 +699,62 @@ test('a narrow timeline wraps details and note times with their own separators',
   seen.clear();
   mount(Small({ bits: ['Garden', 'Spade'] }));
   assert.ok(seen.has('WrappedBits'));
+});
+
+for (const why of ['permission', 'error'] as const) {
+  test(`a piece halted by ${why} jumps to the corresponding waiting row`, () => {
+    const screen = screenFor({ kind: 'work', id: board });
+    const stopped = [
+      { id: agent, why, since: at(1), workspaceId: workspace, name: 'Gardener', detail: 'Prepare soil' },
+    ];
+    const jumps: string[] = [];
+    const panel = { ...screen, stopped };
+    setup(panel, false);
+    const { useQueue } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
+    const { PieceRow } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+    const queue = useQueue();
+    const waiting = { targets: queue.targets, go: (key: string) => jumps.push(key) };
+    provide('parts', 'ScreenProvider', { ...panel, waiting });
+    presses.clear();
+    assert.ok(queue.items[0].piece);
+    words.length = 0;
+    mount(PieceRow({ piece: queue.items[0].piece, active: true }));
+    if (why === 'permission') assert.ok(words.includes('Prepare soil'));
+    presses.get('work-unit-garden')?.();
+    assert.deepEqual(jumps, [agent]);
+  });
+}
+
+test('a linked countdown and receipt name the piece without predicting a restart', () => {
+  const q = question({ board });
+  const screen = screenFor({ kind: 'question', question: q });
+  screen.work.boards.purposes = [purposeOf(board, [stepOf('waiting', { questions: [q.key] })], { piece_id: 'P6' })];
+  setup({ ...screen, say: sayIn(true) }, false);
+  provide('waiting-list', 'RoundCarrier', { ...round, waits: [q], counted: new Set([q.key]) });
+  const { useQueue: queueOf, WaitingSection } = load(
+    './waiting-list.tsx',
+  ) as typeof import('../client/work/waiting-list.tsx');
+  function show(state: string) {
+    const given = { ...q, state, kind: 'answer', due: Date.now() + 5000, said: 'Ruby', choice: null };
+    provide('answering', 'AnsweringCarrier', { ...answering, of: () => given, here: [q], leftOf: () => 5000 });
+    words.length = 0;
+    mount(WaitingSection({ queue: queueOf() }));
+    return words.join(' ').replaceAll(' ', ' ');
+  }
+  const held = show('held');
+  const sent = show('sent');
+  assert.ok(held.includes('5 秒後送出') && held.includes('P6'), held);
+  assert.ok(sent.includes('已送出') && sent.includes('P6'), sent);
+  assert.doesNotMatch(held + sent, /接著做/);
+});
+
+test('the countdown uses the same number inset and title gap as the waiting row', () => {
+  const { NumberedLine } = load('./counting.tsx') as typeof import('../client/work/counting.tsx');
+  for (const wide of [false, true]) {
+    setup({ ...screenFor({ kind: 'question', question: picture }), wide }, false);
+    const { style } = NumberedLine({ title: 'Plant', onPress: empty, children: null, waitingRow: true }).props;
+    const gap = wide ? 12 : 8;
+    assert.equal(style.paddingLeft ?? style.paddingHorizontal, gap);
+    assert.equal(style.gap, gap);
+  }
 });

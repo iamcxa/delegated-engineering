@@ -173,7 +173,8 @@ function stepState(work: Work, unit: Unit, asked: Asked): State {
   if (need) return need;
   if (wholeStopped(unit, asked)) return 'halted';
   if (isMoving(open, asked)) return 'moving';
-  const his = behindHim(open, everyKeyOf(asked));
+  const keys = everyKeyOf(asked);
+  const his = behindHim(open, keys);
   const rest = open.filter(step => !his(step));
   const has = (state: Step['state']) => rest.some(step => step.state === state);
   if (standsStill(rest, asked)) return 'halted';
@@ -182,7 +183,7 @@ function stepState(work: Work, unit: Unit, asked: Asked): State {
   if (has('silent')) return 'silent';
   if (has('announced')) return 'announced';
   if (has('paused')) return leftAlone(work, unit, rest) ? 'old' : 'paused';
-  if (!rest.length || waitingBeforeTodo(open, rest, asked.asks)) return byHim(open, asked);
+  if (!rest.length || waitingBeforeTodo(open, rest, keys)) return byHim(open, asked);
   return recent(work, unit) ? 'next' : 'old';
 }
 

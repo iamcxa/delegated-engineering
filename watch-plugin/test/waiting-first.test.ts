@@ -55,6 +55,7 @@ async function scrollFixture() {
   const hooks = paneHooks();
   const { useWaitScroll } = (await compiled('waiting-scroll.ts', {
     react: hooks.react,
+    'react-native': { Platform: { OS: 'ios' } },
     './calm.ts': { useCalm: () => true },
   })) as typeof import('../client/work/waiting-scroll.ts');
   return { hooks, useWaitScroll };
@@ -70,15 +71,25 @@ test('the header follows the bottom of the section and a jump uses the measured 
   const positions: number[] = [];
   Object.assign(view.scroll, { current: { scrollTo: ({ y }: { y: number }) => positions.push(y) } });
   view.section(10, 500);
-  view.locate(late.key, 300);
+  const group = {};
+  Object.assign(view.group, { current: group });
+  let top = 300;
+  view.rows.set(late.key, {
+    measureLayout(parent: object, measured: (x: number, y: number) => void) {
+      assert.equal(parent, group);
+      measured(0, top);
+    },
+  } as unknown as import('react-native').View);
   view.move(509);
   assert.equal(draw().hidden, false);
   view.move(510);
   assert.equal(draw().hidden, true);
   view.go(late.key);
   assert.equal(draw().lit, late.key);
+  top -= 70;
+  view.go(late.key);
   view.go();
-  assert.deepEqual(positions, [258, 0]);
+  assert.deepEqual(positions, [258, 188, 0]);
 });
 
 test('a sent answer gives the next still-open question the piece, and the last receipt gives it back', async () => {
@@ -101,4 +112,56 @@ test('a receipt leaving above the viewport keeps the same line of progress in vi
   view.section(10, 140);
   view.section(10, 0);
   assert.deepEqual(positions, [270, 118]);
+});
+
+test('a later unstarted step keeps the wait through delivery and the receipt lights its piece once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const hooks = paneHooks();
+  const data = workOf({
+    purposes: [
+      purposeOf('garden', [stepOf('waiting', { questions: [early.key] }), stepOf('todo')], { piece_id: 'P6' }),
+    ],
+  });
+  let state = 'held';
+  const counted = new Set([early.key]);
+  const waits = [free, early];
+  const { useQueue } = compiled('waiting-list.tsx', {
+    react: { ...hooks.react, useEffect: (fn: () => void) => fn(), useContext: () => ({ waits, counted }) },
+    './pieces.ts': {
+      usePieces: () => ({
+        blocks: { agents: [] },
+        open: piecesOf(data, { kind: 'all', missing: false }, { asks: new Set(), told: new Set([early.key]) }),
+      }),
+    },
+    './waiting-order.ts': await waiting(),
+    './reach.ts': await import('../client/work/reach.ts'),
+    './answering.tsx': {
+      useReach: () => (q: typeof early) => (q === free ? { reach: 'open' } : { reach: state, given: { state } }),
+    },
+  }) as typeof import('../client/work/waiting-list.tsx');
+  const draw = () => {
+    hooks.begin();
+    return useQueue();
+  };
+  assert.equal(draw().items[0].key, early.key);
+  assert.equal(draw().targets.get('garden')?.key, early.key);
+  state = 'sent';
+  assert.equal(draw().items[0].piece?.unit.id, 'garden');
+  counted.clear();
+  waits.pop();
+  draw();
+  assert.deepEqual([...draw().bright], ['garden']);
+  t.mock.timers.tick(1200);
+  assert.equal(draw().bright.size, 0);
+});
+
+test('only the web scroll opts out of automatic browser anchoring', () => {
+  const style = (OS: string) =>
+    (
+      compiled('waiting-scroll.ts', { 'react-native': { Platform: { OS } } }) as {
+        waitScrollStyle?: { overflowAnchor?: string };
+      }
+    ).waitScrollStyle;
+  assert.equal(style('web')?.overflowAnchor, 'none');
+  assert.equal(style('ios')?.overflowAnchor, undefined);
 });
