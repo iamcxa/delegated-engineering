@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
-import { Pressable, View } from 'react-native';
+import { Platform, Pressable, View } from 'react-native';
 import { Modal } from '@getpaseo/plugin/client/ui';
 import { useState } from 'react';
 import type { Prior } from '../../shared/answer.ts';
@@ -403,15 +403,16 @@ function Sheet({
 }) {
   const { colors, say, wide, phone } = useScreen();
   const panel = useRef<View>(null);
+  const browser = Platform.OS === 'web' && typeof document !== 'undefined' && typeof HTMLElement !== 'undefined';
   useEffect(() => {
-    const before = globalThis.document?.activeElement;
-    const sheet = panel.current as unknown as HTMLElement | null;
-    if (!sheet?.contains?.(globalThis.document?.activeElement)) sheet?.focus?.({ preventScroll: true });
+    const sheet = panel.current;
+    if (!browser || !(sheet instanceof HTMLElement)) return;
+    const before = document.activeElement;
+    if (!sheet.contains(before)) sheet.focus({ preventScroll: true });
     return () => {
-      if (typeof HTMLElement !== 'undefined' && before instanceof HTMLElement && before.isConnected)
-        before.focus({ preventScroll: true });
+      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
     };
-  }, []);
+  }, [browser]);
   return (
     <View
       style={{
@@ -438,7 +439,7 @@ function Sheet({
         role="dialog"
         accessibilityLabel={title}
         accessibilityViewIsModal
-        {...{ onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => sheetKeys(e, close) }}
+        {...(browser && { onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => sheetKeys(e, close) })}
         style={{
           maxHeight: '96%',
           flexShrink: 1,

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
 
 type Box = { x: number; y: number; width: number; height: number };
 // Where a word stands beside its icon, when there is room: below it unless something he may press next lies there.
@@ -25,6 +25,7 @@ export function HintSurface({
   free?: boolean;
 }) {
   const { width, height } = useWindowDimensions();
+  const fixed = free && Platform.OS === 'web';
   const surface = useRef<View>(null);
   const shown = useRef<View | null>(null);
   const [told, setTold] = useState<Told>();
@@ -53,9 +54,8 @@ export function HintSurface({
             pointerEvents="none"
             onLayout={event => setSize(event.nativeEvent.layout)}
             style={{
-              ...placeOf(free ? { ...told, room: { x: 0, y: 0, width, height } } : told, size),
-              // Only a browser hovers, and it knows this place.
-              position: (free ? 'fixed' : 'absolute') as 'absolute',
+              ...placeOf(fixed ? { ...told, room: { x: 0, y: 0, width, height } } : told, size),
+              position: (fixed ? 'fixed' : 'absolute') as 'absolute',
               ...{ zIndex: 9, maxWidth: Math.min(300, told.room.width - 2 * gap) },
               ...{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 7, backgroundColor: '#3b3f3e' },
               ...{ boxShadow: '0 4px 14px rgba(0,0,0,0.35)', opacity: size.width ? 1 : 0 },

@@ -22,7 +22,7 @@ function Handle({ count, rest, turn }: { count: number; rest: Rest; turn: (direc
     onPointerDown: (e: Pull) => {
       start.current = e.clientY;
       pulled.current = false;
-      e.currentTarget.setPointerCapture?.(e.pointerId);
+      if (typeof e.pointerId === 'number') e.currentTarget.setPointerCapture?.(e.pointerId);
     },
     onPointerUp: (e: Pull) => {
       const dy = (start.current ?? e.clientY) - e.clientY;
