@@ -53,7 +53,9 @@ else:
 pid_file, socket = root / f"{session}.pid", root / f"{session}.sock"
 activity = root / "activity"
 if sys.argv[1] == "daemon":
-    browser = spawn("browser")
+    override = os.environ.get("TEST_BROWSER_EXECUTABLE")
+    browser = subprocess.Popen([override], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               start_new_session=True) if override else spawn("browser")
     pid_file.write_text(str(os.getpid()))
     socket.touch()
     limit = int(os.environ.get("AGENT_BROWSER_IDLE_TIMEOUT_MS", "3600000")) / 1000
@@ -104,6 +106,21 @@ elif sys.argv[2] == "long":
     if child.poll() is not None:
         sys.exit(5)
 sys.exit(17 if sys.argv[2] == "failure" else 0)
+"""
+
+RESTRICTED_BROWSER = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+int main(void) {
+    FILE *report = fopen(getenv("TEST_BROWSER_PID_FILE"), "w");
+    if (!report) return 1;
+    fprintf(report, "%d\n", getpid());
+    fclose(report);
+    sleep(60);
+    return 0;
+}
 """
 
 
@@ -162,6 +179,87 @@ class BrowserTests(unittest.TestCase):
     def signal_identity(self, key, sig):
         self.assertEqual(self.process.start(key[0]), key[1])
         os.kill(key[0], sig)
+
+    def restricted_browser(self):
+        source = self.root / "browser.c"
+        source.write_text(RESTRICTED_BROWSER)
+        browser = self.root / "browser"
+        subprocess.run(["cc", "-o", str(browser), str(source)], check=True, capture_output=True)
+        subprocess.run(["codesign", "--force", "-o", "restrict", "-s", "-", str(browser)],
+                       check=True, capture_output=True)
+        return browser
+
+    def reported_browser(self, report):
+        def identity():
+            if report.exists() and (pid := report.read_text().strip()):
+                start = self.process.start(int(pid))
+                if start is not None:
+                    return int(pid), start
+            return None
+
+        key = self.wait_until(identity)
+
+        def cleanup():
+            if de_browser.status(self.process, key):
+                self.signal_identity(key, signal.SIGKILL)
+
+        self.addCleanup(cleanup)
+        return key
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS code signing")
+    def test_design_look_stops_its_restricted_browser(self):
+        browser = self.restricted_browser()
+        page = self.root / "page.html"
+        page.write_text("<p>Screenshot</p>")
+        script = (
+            "from pathlib import Path\n"
+            "import sys, de_design\n"
+            "chrome, page, picture = sys.argv[1:]\n"
+            "result = de_design.take(chrome, Path(page), [(Path(picture), '#1', 100, 100)], "
+            "Path(page).parent, [])\n"
+            "sys.exit(result is not None)\n"
+        )
+        for kill in (False, True):
+            with self.subTest(kill=kill):
+                picture = self.root / f"picture-{kill}.png"
+                report = self.root / f"browser-{kill}.pid"
+                with subprocess.Popen([sys.executable, "-B", "-c", script, str(browser),
+                                       str(page), str(picture)],
+                                      env={**self.env, "PYTHONPATH": str(BIN),
+                                           "TEST_BROWSER_PID_FILE": str(report)}) as owner:
+                    owner_start = self.process.start(owner.pid)
+                    try:
+                        key = self.reported_browser(report)
+                        if kill:
+                            self.signal_identity((owner.pid, owner_start), signal.SIGKILL)
+                        else:
+                            picture.write_bytes(b"IEND\xaeB`\x82")
+                        self.assertEqual(owner.wait(8), -signal.SIGKILL if kill else 0)
+                        self.wait_until(lambda: not de_browser.status(self.process, key))
+                    finally:
+                        if owner.poll() is None:
+                            self.signal_identity((owner.pid, owner_start), signal.SIGKILL)
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS code signing")
+    def test_session_ends_its_restricted_browser_after_daemon_dies(self):
+        browser = self.restricted_browser()
+        report = self.root / "session.pid"
+        outsider_report = self.root / "outsider.pid"
+        outsider = subprocess.Popen([str(browser)],
+                                    env={**self.env, "TEST_BROWSER_PID_FILE": str(outsider_report)})
+        self.addCleanup(self.stop_child, outsider)
+        outside = self.reported_browser(outsider_report)
+        result = self.run_de("open", TEST_BROWSER_EXECUTABLE=str(browser),
+                             TEST_BROWSER_PID_FILE=str(report))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        key = self.reported_browser(report)
+        record, = self.records()
+        self.assertFalse(self.process.marked(key[0], record["token"]))
+        self.signal_identity(record["daemon"], signal.SIGKILL)
+        result = self.run_de("close")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.wait_until(lambda: not de_browser.status(self.process, key))
+        self.assertTrue(de_browser.status(self.process, outside))
 
     def test_idle_lost_socket_and_pid_and_stdout(self):
         result = self.open_session(TEST_BROWSER_VERSION="0.32.0")

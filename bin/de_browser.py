@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import ctypes as c
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import errno
 import fcntl
 import hashlib
@@ -228,6 +228,7 @@ class Record:
     closed: bool = False
     uncertain: bool = False
     socket: str = "s"
+    unmarked_children: list[Identity] = field(default_factory=list)
 
 
 def identity(value: Any) -> Optional[Identity]:
@@ -256,9 +257,13 @@ def read_record(folder: Path) -> Optional[Record]:
             or not isinstance(socket, str) or not re.fullmatch(r"s[0-9a-f]{0,6}", socket)
             or type(data["closed"]) is not bool or type(data["uncertain"]) is not bool):
         raise ValueError("invalid browser record")
+    children = data.get("unmarked_children", [])
+    if not isinstance(children, list) or any(child is None for child in children):
+        raise ValueError("bad browser child identities")
     return Record(token, data["idle_ms"], data["deadline"], data["created"], identity(data["daemon"]),
                   identity(data["browser"]), identity(data["client"]), identity(data["guard"]),
-                  data["closed"], data["uncertain"], socket)
+                  data["closed"], data["uncertain"], socket,
+                  [child for value in children if (child := identity(value)) is not None])
 
 
 def write_record(folder: Path, record: Record) -> None:
@@ -475,26 +480,74 @@ def status(process: Processes, key: Optional[Identity]) -> bool:
     return key is not None and process.start(key[0]) == key[1]
 
 
+def stop_children(process: Processes, children: list[Identity]) -> list[Identity]:
+    """Stop children whose identities were captured while their parent owned them."""
+    remaining = children
+    for sig, grace in ((signal.SIGTERM, 2.0), (signal.SIGKILL, 0.2)):
+        for key in remaining:
+            try:
+                if status(process, key):
+                    os.kill(key[0], sig)
+            except (ProcessLookupError, FileNotFoundError):
+                pass
+            except OSError:
+                # Keep the identity until we can confirm it has gone.
+                continue
+        deadline = time.monotonic() + grace
+        while remaining:
+            live = []
+            for key in remaining:
+                try:
+                    if status(process, key):
+                        live.append(key)
+                except OSError:
+                    live.append(key)
+            remaining = live
+            if not remaining or time.monotonic() >= deadline:
+                break
+            time.sleep(0.025)
+    return remaining
+
+
 def record_browser(process: Processes, record: Record) -> None:
-    if record.daemon is None or not status(process, record.daemon) or status(process, record.browser):
+    daemon = record.daemon
+    if daemon is None or not status(process, daemon):
         return
-    # The daemon launches the main browser as a child. Require the same mark
-    # as well as its live parent so a stale daemon PID cannot confer ownership.
+    if sys.platform != "darwin" and status(process, record.browser):
+        return
+    children = []
+    marked = None
+    # read_daemon verified the daemon's mark. On macOS a child can hide its
+    # environment, so save its identity while that same daemon is its parent.
     for pid in process.pids():
         try:
             info = process.info(pid)
-            if info is not None and info[1] == record.daemon[0]:
+            if info is not None and info[1] == daemon[0]:
                 candidate = (pid, info[0])
-                if process.matches(candidate, record.token) and status(process, record.daemon):
-                    record.browser = candidate
-                    return
+                if process.matches(candidate, record.token):
+                    marked = candidate
+                    if sys.platform != "darwin":
+                        break
+                elif sys.platform == "darwin" and process.info(pid) == info:
+                    children.append(candidate)
         except (FileNotFoundError, ProcessLookupError):
             continue
+    if status(process, daemon):
+        record.unmarked_children = list(dict.fromkeys(
+            [key for key in record.unmarked_children if status(process, key)] + children))
+        record.browser = marked or next(iter(record.unmarked_children), None) or record.browser
 
 
 def finish_session(folder: Path, record: Record, process: Processes) -> None:
+    if sys.platform == "darwin":
+        try:
+            record.daemon = record.daemon or read_daemon(folder, process, record)
+            record_browser(process, record)
+        except OSError:
+            pass  # Cleanup can still use the previously recorded identities and the mark.
+    children = stop_children(process, record.unmarked_children)
     unreadable = set()
-    if record.browser is not None:
+    if record.browser is not None and record.browser not in record.unmarked_children:
         try:
             signal_marked(process, record.browser, record.token, signal.SIGTERM)
         except OSError:
@@ -502,8 +555,8 @@ def finish_session(folder: Path, record: Record, process: Processes) -> None:
     remaining, unknown = stop_marked(process, record.token, record.created)
     unreadable.update(unknown)
     known = (record.daemon, record.browser, record.client)
-    record.uncertain = bool(remaining or unreadable)
-    record.closed = not remaining and not any(key and key[0] in unreadable for key in known)
+    record.uncertain = bool(remaining or unreadable or children)
+    record.closed = not remaining and not children and not any(key and key[0] in unreadable for key in known)
     if not record.uncertain:
         try:
             shutil.rmtree(folder / record.socket)
@@ -735,12 +788,14 @@ def watch_design(args: list[str]) -> int:
     token = secrets.token_hex(16)
     child = subprocess.Popen(args, env={**os.environ, MARK: token}, stdin=subprocess.DEVNULL,
                              start_new_session=True)
+    child_start = process.start(child.pid)
     try:
         while child.poll() is None and not select.select([sys.stdin], [], [], 0.05)[0]:
             pass
     finally:
+        children = stop_children(process, [(child.pid, child_start)]) if child_start is not None else []
         remaining, unknown = stop_marked(process, token, started)
-        if remaining or unknown:
+        if children or remaining or unknown:
             notice("cannot tell whether every screenshot process ended. Left unreadable processes alone.")
     return exit_status(child.poll() or 0)
 
