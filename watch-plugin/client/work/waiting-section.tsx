@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useCallback, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { faded, his, isDark, useScreen, Words } from './parts.tsx';
 
@@ -7,6 +7,8 @@ export function WaitingGroup({ count, children }: { count: number; children: Rea
   return (
     <View
       testID="work-waiting"
+      ref={waiting?.group}
+      collapsable={false}
       onLayout={({ nativeEvent: { layout } }) => waiting?.section(layout.y, layout.height)}
       style={{
         backgroundColor: isDark(colors.surface0) ? colors.surface1 : colors.surface0,
@@ -40,10 +42,17 @@ export function WaitingItem({ id, children }: { id: string; children: ReactNode 
   const { colors, waiting } = useScreen();
   const lit = waiting?.lit === id;
   const positions = waiting?.rows;
-  useEffect(() => () => void positions?.delete(id), [positions, id]);
+  const locate = useCallback(
+    (node: View | null) => {
+      if (node) positions?.set(id, node);
+      else positions?.delete(id);
+    },
+    [positions, id],
+  );
   return (
     <View
-      onLayout={event => waiting?.locate(id, event.nativeEvent.layout.y)}
+      ref={locate}
+      collapsable={false}
       style={{
         borderRadius: 8,
         overflow: 'hidden',

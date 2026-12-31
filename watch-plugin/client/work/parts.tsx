@@ -71,7 +71,7 @@ export type Screen = {
   wide: boolean;
   width?: number;
   waiting?: ReturnType<typeof import('./waiting-scroll.ts').useWaitScroll> & {
-    targets: Map<string, Question>;
+    targets: Map<string, import('./waiting-order.ts').WaitTarget>;
     bright: Set<string>;
   };
   timeline?: boolean;

@@ -25,7 +25,7 @@ import { useTalks } from './talks.tsx';
 import { TimelinePart } from './timeline.tsx';
 import { AwayButton } from './away.tsx';
 import { namedOf, placeOf } from './view.ts';
-import { useWaitScroll } from './waiting-scroll.ts';
+import { useWaitScroll, waitScrollStyle } from './waiting-scroll.ts';
 import { WaitingSection, useQueue } from './waiting-list.tsx';
 import { isChinese, sayIn, words } from './words.ts';
 import { lineOf, whoseOf } from './whose.ts';
@@ -236,7 +236,7 @@ function Pages({
             role="region"
             accessibilityLabel={say('progress')}
             tabIndex={0}
-            style={{ flex: 1 }}
+            style={{ flex: 1, ...waitScrollStyle }}
             contentContainerStyle={{
               paddingHorizontal: wide ? 28 : 20,
               paddingTop: 10,

@@ -437,6 +437,7 @@ for (const width of [310, 390, 580]) {
     mount(PieceRow({ piece: queue.items[0].piece, active: true }));
     for (const run of effects) run()?.();
     assert.ok(seen.has('work-waiting'));
+    assert.ok(seen.has('WrappedBits'));
     assert.ok(words.includes('Which red?') && words.includes(chinese ? '回答' : 'Answer'));
     const lines = words.join(' ').replaceAll(' ', ' ');
     assert.ok(lines.includes(chinese ? 'T4 停著，等這題' : 'T4 is waiting for this answer'), lines);
@@ -571,3 +572,57 @@ for (const chinese of [true, false]) {
     assert.deepEqual(bits.slice(at, at + 3), [waiting, say('waited', { time: minutes(40) }), 'Greenhouse']);
   });
 }
+
+for (const why of ['permission', 'error'] as const) {
+  test(`a piece halted by ${why} jumps to the corresponding waiting row`, () => {
+    const screen = screenFor({ kind: 'work', id: board });
+    const stopped = [{ id: agent, why, since: at(1), workspaceId: workspace, name: 'Gardener' }];
+    const jumps: string[] = [];
+    const panel = { ...screen, stopped };
+    setup(panel, false);
+    const { useQueue } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
+    const { PieceRow } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+    const queue = useQueue();
+    const waiting = { targets: queue.targets, go: (key: string) => jumps.push(key) };
+    provide('parts', 'ScreenProvider', { ...panel, waiting });
+    presses.clear();
+    assert.ok(queue.items[0].piece);
+    mount(PieceRow({ piece: queue.items[0].piece, active: true }));
+    presses.get('work-unit-garden')?.();
+    assert.deepEqual(jumps, [agent]);
+  });
+}
+
+test('a linked countdown and receipt name the piece without predicting a restart', () => {
+  const q = question({ board });
+  const screen = screenFor({ kind: 'question', question: q });
+  screen.work.boards.purposes = [purposeOf(board, [stepOf('waiting', { questions: [q.key] })], { piece_id: 'P6' })];
+  setup({ ...screen, say: sayIn(true) }, false);
+  provide('waiting-list', 'RoundCarrier', { ...round, waits: [q], counted: new Set([q.key]) });
+  const { useQueue: queueOf, WaitingSection } = load(
+    './waiting-list.tsx',
+  ) as typeof import('../client/work/waiting-list.tsx');
+  function show(state: string) {
+    const given = { ...q, state, kind: 'answer', due: Date.now() + 5000, said: 'Ruby', choice: null };
+    provide('answering', 'AnsweringCarrier', { ...answering, of: () => given, here: [q], leftOf: () => 5000 });
+    words.length = 0;
+    mount(WaitingSection({ queue: queueOf() }));
+    return words.join(' ').replaceAll(' ', ' ');
+  }
+  const held = show('held');
+  const sent = show('sent');
+  assert.ok(held.includes('5 秒後送出') && held.includes('P6'), held);
+  assert.ok(sent.includes('已送出') && sent.includes('P6'), sent);
+  assert.doesNotMatch(held + sent, /接著做/);
+});
+
+test('the countdown uses the same number inset and title gap as the waiting row', () => {
+  const { NumberedLine } = load('./counting.tsx') as typeof import('../client/work/counting.tsx');
+  for (const wide of [false, true]) {
+    setup({ ...screenFor({ kind: 'question', question: picture }), wide }, false);
+    const { style } = NumberedLine({ title: 'Plant', onPress: empty, children: null, waitingRow: true }).props;
+    const gap = wide ? 12 : 8;
+    assert.equal(style.paddingLeft ?? style.paddingHorizontal, gap);
+    assert.equal(style.gap, gap);
+  }
+});

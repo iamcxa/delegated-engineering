@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ScrollView } from 'react-native';
+import { Platform, type View, type ScrollView } from 'react-native';
 import { useCalm } from './calm.ts';
+
+// Keep one scroll correction when a receipt above the viewport leaves.
+export const waitScrollStyle = Platform.OS === 'web' ? { overflowAnchor: 'none' } : {};
 
 export function useWaitScroll() {
   const calm = useCalm();
   const scroll = useRef<ScrollView>(null);
-  const view = useRef({ y: 0, top: 0, bottom: 0, rows: new Map<string, number>() }).current;
+  const group = useRef<View>(null);
+  const view = useRef({ y: 0, top: 0, bottom: 0, rows: new Map<string, View>() }).current;
   const [hidden, hide] = useState(false);
   const [light, set] = useState<{ key: string }>();
   useEffect(() => {
@@ -18,6 +22,7 @@ export function useWaitScroll() {
     hide(view.bottom > 0 && y >= view.bottom);
   }
   return {
+    group,
     rows: view.rows,
     scroll,
     hidden,
@@ -35,13 +40,16 @@ export function useWaitScroll() {
         scroll.current?.scrollTo({ y: view.y, animated: false });
       } else move(view.y);
     },
-    locate: (key: string, y: number) => {
-      view.rows.set(key, y);
-    },
     go: (key?: string) => {
-      const y = key ? view.top + (view.rows.get(key) ?? 0) - 52 : 0;
-      scroll.current?.scrollTo({ y: Math.max(0, y), animated: !calm });
-      if (key) set({ key });
+      const jump = (y: number) => scroll.current?.scrollTo({ y: Math.max(0, y), animated: !calm });
+      const row = key && view.rows.get(key);
+      if (!row || !group.current) return jump(0);
+      // A preceding row can disappear without changing the size of this one.
+      row.measureLayout(group.current, (_x, y) => {
+        if (view.rows.get(key) !== row) return;
+        jump(view.top + y - 52);
+        set({ key });
+      });
     },
   };
 }

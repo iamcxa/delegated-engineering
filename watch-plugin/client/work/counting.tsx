@@ -8,7 +8,7 @@ import { Folds } from './drain.tsx';
 import { useShow } from './frame.tsx';
 import { calledOf, recordIn } from './model.ts';
 import { Press, Words, useScreen } from './parts.tsx';
-import { Name, Numeral, Small, rowStyle, type Bit } from './rows.tsx';
+import { Name, Numeral, Small, WrappedBits, rowStyle, waitingStyle, type Bit } from './rows.tsx';
 import { useStand } from './sight.tsx';
 import { asItIs } from './whose.ts';
 
@@ -165,9 +165,11 @@ function useTold() {
 export function AnswerRow({
   question,
   alone,
+  piece,
   waitingRow,
 }: {
   question: Question;
+  piece?: string;
   waitingRow?: boolean;
   alone?: boolean;
 }) {
@@ -187,6 +189,7 @@ export function AnswerRow({
     ways.includes('taking') && say('taking'),
     ways.includes('unheard') && say('unheard'),
     soon && waitingRow ? say('answerSoon', { count: holdFor / 1000 }) : soon,
+    soon && waitingRow && piece,
     !alone && !waitingRow && calledOf(work, question.by, say),
     !waitingRow && held && told(held),
   ];
@@ -196,9 +199,8 @@ export function AnswerRow({
     if (!waitingRow) go();
   };
   const back = { word: say('takeBackOne', { id }), press };
-  const subtitle = (soon: Bit) => (
-    <Small bits={bits(soon)} wrap={waitingRow} lines={waitingRow ? undefined : popped || over ? 2 : 1} />
-  );
+  const subtitle = (soon: Bit) =>
+    waitingRow ? <WrappedBits bits={bits(soon)} /> : <Small bits={bits(soon)} lines={popped || over ? 2 : 1} />;
   const lines = waitingRow || popped ? undefined : 3;
   return (
     <Counting
@@ -263,8 +265,10 @@ export function NumberedLine({
   onPress: () => void;
   children: ReactNode;
 }) {
+  const { wide } = useScreen();
+  const inset = waitingRow ? waitingStyle(wide) : { marginHorizontal: 0 };
   return (
-    <Press onPress={onPress} hover="transparent" style={{ ...rowStyle, flex: 1, minWidth: 0, marginHorizontal: 0 }}>
+    <Press onPress={onPress} hover="transparent" style={{ ...rowStyle, flex: 1, minWidth: 0, ...inset }}>
       {id && <Numeral waiting={waitingRow} id={id} tone={waits ? 'his' : 'muted'} />}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Name quiet={!waits} lines={lines}>

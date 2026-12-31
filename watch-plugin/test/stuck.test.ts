@@ -182,10 +182,10 @@ test('permission, error, silence and both reports have matching card and page se
     const rows = pieces.filter(piece => piece.unit.kind === 'lone').map(piece => JSON.stringify(stands(piece)));
     const expected =
       say === zh
-        ? ['在等你允許它動手', '代理出錯，停下來了', '「Late flour」', '代理說卡住，沒有寫原因', '3 小時沒消息']
+        ? ['在等你允許它動手', '出錯停了', '「Late flour」', '代理說卡住，沒有寫原因', '3 小時沒消息']
         : [
             'Waiting for your permission to proceed',
-            'The agent stopped after an error',
+            'Stopped with an error',
             '“Late flour”',
             'The agent reported a block without a reason',
             'no news for 3 hours',

@@ -311,6 +311,10 @@ export function useAsker() {
   };
 }
 
+function stoppedNumber(piece?: Piece) {
+  return piece && pieceNumber(piece.unit.row, piece.unit.record);
+}
+
 function waited(time: string, say: Say) {
   return time === say('now') ? say('justNow') : say('waited', { time });
 }
@@ -336,7 +340,7 @@ function useWaitingBits(
       ...(returned ? states : []),
     ];
   const unit = first?.piece?.unit;
-  const number = unit && (pieceNumber(unit.row, unit.record) ?? say('whole'));
+  const number = unit && (stoppedNumber(first?.piece) ?? say('whole'));
   if (over) return states;
   return [
     number && { text: say('questionStops', { id: number }), tone: 'plain' },
@@ -368,14 +372,15 @@ export function WaitingRow({
   const going = useTaking().of(questionThing(question));
   if (going?.state === 'held') return <AwayCount last={going} id={question.id} out="away" />;
   if (standing === 'putOff' && read.rest) return <RestCount question={question} rest={read.rest} />;
-  if (counts) return <AnswerRow question={question} waitingRow={!!first} />;
+  const piece = stoppedNumber(first?.piece);
+  if (counts) return <AnswerRow question={question} waitingRow={!!first} piece={piece} />;
   return (
     <QuestionRow
       question={question}
       tone={over ? 'muted' : 'his'}
       quiet={over}
       waiting={!!first}
-      bits={first?.sent ? [say('answerSent'), ...(!question.waits ? states : [])] : bits}
+      bits={first?.sent ? [say('answerSent'), piece, ...(!question.waits ? states : [])] : bits}
       under={[under]}
       act={
         (standing === 'open' || standing === 'rests') && (

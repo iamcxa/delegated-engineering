@@ -142,7 +142,7 @@ function endBelow(screen: ReturnType<typeof useScreen>, lineEnd?: 'below' | 'bes
   if (lineEnd) return lineEnd === 'below';
   return !(screen.timeline || screen.popped || screen.wide || screen.phone);
 }
-function waitingStyle(wide: boolean) {
+export function waitingStyle(wide: boolean) {
   const gap = wide ? 12 : 8;
   return { marginHorizontal: 0, paddingLeft: gap, gap };
 }
@@ -242,7 +242,7 @@ export function Row({
         </Name>
         {reason}
         <Detail waiting={waiting} action={below && end}>
-          <Lines bits={bits} sign={sign} under={under} full={waiting || !!reason} extend={!action} />
+          <Lines waiting={waiting} bits={bits} sign={sign} under={under} full={waiting || !!reason} extend={!action} />
         </Detail>
       </View>
       {!below && end && <End reason={reason}>{end}</End>}
@@ -316,12 +316,14 @@ function Ground({
 }
 // The small lines under the title of a row.
 function Lines({
+  waiting,
   bits,
   sign,
   under,
   full,
   extend,
 }: {
+  waiting?: boolean;
   full: boolean;
   extend?: boolean;
   bits: Bit[];
@@ -335,7 +337,7 @@ function Lines({
       <View style={{ flexDirection: 'row', gap: 6, paddingRight: timeline && !extend ? 20 : 0 }}>
         {sign && <View style={{ height: 18, justifyContent: 'center' }}>{sign}</View>}
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Small bits={bits} wrap={full} lines={full ? undefined : 2} />
+          {waiting ? <WrappedBits bits={bits} /> : <Small bits={bits} wrap={full} lines={full ? undefined : 2} />}
         </View>
       </View>
       {under.map(
