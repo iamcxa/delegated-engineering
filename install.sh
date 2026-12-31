@@ -428,7 +428,7 @@ ref=(); [ -n "${DE_REF:-}" ] && ref=(--ref "$DE_REF")
 # Do not start Watch alongside an older pane or remove one we cannot restore.
 plugins=$(paseo plugin ls --json) || { echo "Cannot list Paseo plugins. Watch was not installed." >&2; exit 1; }
 legacy=$(printf '%s\n' "$plugins" | python3 -I -c '
-import json, re, sys
+import json, os, re, sys
 try:
     entries = json.load(sys.stdin)
 except ValueError:
@@ -436,7 +436,18 @@ except ValueError:
 if not isinstance(entries, list) or not all(isinstance(item, dict) for item in entries):
     sys.exit("Cannot read the Paseo plugin list.")
 old = [item for item in entries if item.get("id") == "watcher-activity"]
-if not old:
+
+def editor_only(item):
+    # Both versions share an ID. Only a readable folder can rule out the old pane.
+    path = item.get("path")
+    if not isinstance(path, str) or not os.path.isabs(path):
+        return False
+    try:
+        return "client" not in os.listdir(path) or "panel.tsx" not in os.listdir(os.path.join(path, "client"))
+    except (OSError, ValueError):
+        return False
+
+if all(editor_only(item) for item in old):
     sys.exit(0)
 item = old[0]
 install = item.get("installation") or {}

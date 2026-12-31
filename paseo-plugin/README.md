@@ -1,6 +1,8 @@
 # Workflow editor (Paseo plugin)
 
-The `watcher-activity` plugin contributes the workflow editor (`flow`) and its Command Center entry. The [Watch side pane](../watch-plugin/README.md) is a separate plugin.
+The `watcher-activity` plugin contributes the workflow editor (`flow`) and its Command Center entry. The [Watch side pane](../watch-plugin/README.md) is a separate plugin. Watch and the editor can run together. The [installer](../docs/reference/adoption.md) keeps the editor from any source when the plugin folder is readable and contains no `client/panel.tsx`. If that file exists or the folder cannot be read, the old side pane safeguards apply.
+
+The Fleet explorer and its header button have been removed. Its patrol health warnings, stalled cards and conversation links, ledger, council records and schedules no longer appear here. Use `de fleet status` for the underlying reports.
 
 Open the **流程編輯器 (workflow editor)** workspace panel from the Command Center or as a new tab. Select a workflow under `docs/`, then a step to edit its instructions, skills, gate, results, return limit or hand-off. The editor shows invalid return limits as written, with a problem to correct. Add a step between steps, delete one and redirect its incoming results, or connect workflows. Changes stay in a draft until you save.
 

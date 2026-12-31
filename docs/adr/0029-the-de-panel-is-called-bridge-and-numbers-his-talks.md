@@ -6,6 +6,8 @@ Date: 2026-12-29
 
 Accepted
 
+**2026-12-31.** The Fleet explorer and `client/bridge.tsx` have been removed. The workflow editor remains under `watcher-activity` as decided in [ADR 0037](0037-watch-is-a-separate-paseo-plugin.md).
+
 ## Context
 
 The panel beside the Fleet panel was called DE, as the whole package is, so nobody could name it in a sentence. The name Bridge was free: it had belonged to a tab of the Fleet panel, which ADR 0010 made a view of `de fleet` and which shows as Fleet since; only `client/bridge.tsx` and older records still carry it.

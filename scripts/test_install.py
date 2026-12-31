@@ -18,6 +18,7 @@ FAKE_PASEO = textwrap.dedent("""\
     echo "paseo $*" >> "$CALLS"
     case "$1 $2" in
       "plugin ls") [ -f "$LS_JSON" ] && cat "$LS_JSON" && exit 0; echo '[]'; exit 0 ;;
+      "plugin update") [ -n "${FAIL_UPDATE:-}" ] && exit 1 ;;
       "plugin remove") if [ "$3" = watcher-activity ]; then rm -f "$CALLS.enabled"; fi ;;
       "plugin disable") if [ "$3" = watcher-activity ] && [ -f "$CALLS.enabled" ]; then echo false > "$CALLS.enabled"; fi ;;
       "plugin install") case "$3" in git:*:paseo-plugin) echo true > "$CALLS.enabled"; exit 0 ;; git:*) [ -n "${FAIL_GIT:-}" ] && exit 1 ;; *) [ -d "$3" ] || exit 1 ;; esac ;;
@@ -316,10 +317,47 @@ class Install(unittest.TestCase):
 
     def former_panel(self, remote="https://github.com/iamcxa/delegated-engineering.git", revision="a" * 40):
         identity = {"kind": "git", "remote": remote, "pluginPath": "paseo-plugin"}
-        old = json.loads(listing(identity, "/demo/old"))[0]
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        client = Path(folder.name) / "client"
+        client.mkdir()
+        (client / "panel.tsx").touch()
+        old = json.loads(listing(identity, folder.name))[0]
         old["id"] = "watcher-activity"
         old["installation"]["currentRevision"] = revision
         return old
+
+    def test_editor_only_survives_install_update_and_failed_update(self):
+        for source in ("git", "directory"):
+            editor = self.former_panel()
+            client = Path(editor["path"]) / "client"
+            (client / "panel.tsx").unlink()
+            (client / "flow.tsx").touch()
+            if source == "directory":
+                editor = json.loads(listing({"kind": source, "path": editor["path"]}, editor["path"]))[0]
+                editor["id"] = "watcher-activity"
+            watch = json.loads(listing({"kind": "git", "remote": "https://github.com/iamcxa/delegated-engineering.git",
+                                        "pluginPath": "watch-plugin"}, "/demo/watch"))[0]
+            for action in ("install", "update", "failed update"):
+                with self.subTest(source=source, action=action):
+                    first = action == "install"
+                    fail = action == "failed update"
+                    rows = [editor] if first else [editor, watch]
+                    run, calls = self.run_script(json.dumps(rows), extra={"FAIL_UPDATE": "1"} if fail else {})
+                    expected = ["install", "git:iamcxa/delegated-engineering:watch-plugin"] if first else ["update", "watch", "--yes"]
+                    self.assertEqual([shlex.split(call) for call in calls], [["paseo", "plugin", *expected]])
+                    self.assertEqual(run.returncode, int(fail), run.stderr)
+
+    def test_unreadable_plugin_path_keeps_the_old_source_checks(self):
+        old = self.former_panel()
+        old["path"] = str(Path(old["path"]) / "missing")
+        run, calls = self.run_script(json.dumps([old]))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(shlex.split(calls[0]), ["paseo", "plugin", "remove", old["id"]])
+        old["installation"]["identity"]["kind"] = "directory"
+        run, calls = self.run_script(json.dumps([old]))
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(calls, [])
 
     def test_old_panel_is_removed_before_watch_is_installed(self):
         run, calls = self.run_script(json.dumps([self.former_panel()]), extra={"DE_REF": "trial"})

@@ -9,6 +9,7 @@ import { PluginTranslationRuntime } from '@getpaseo/plugin/client/host';
 
 test('only the workflow editor and its command register and both clean up', async () => {
   const filename = fileURLToPath(new URL('../index.client.tsx', import.meta.url));
+  const manifest = JSON.parse(await readFile(new URL('../paseo-plugin.json', import.meta.url), 'utf8'));
   const { outputText } = ts.transpileModule(await readFile(filename, 'utf8'), {
     fileName: filename,
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -17,6 +18,7 @@ test('only the workflow editor and its command register and both clean up', asyn
     ['zh-TW', '流程編輯器', '開啟流程編輯器'],
     ['en-US', 'Workflow editor', 'Open workflow editor'],
   ]) {
+    if (language === 'zh-TW') assert.equal(manifest.name, tab);
     let removed = 0;
     const modules: Record<string, object> = {
       './client/flow.tsx': { FlowPanel: () => null },

@@ -1,5 +1,5 @@
 {
   "id": "watcher-activity",
-  "name": "看守活動",
+  "name": "流程編輯器",
   "requirements": { "paseo": ">=0.19.1" }
 }

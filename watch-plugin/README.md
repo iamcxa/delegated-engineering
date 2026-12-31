@@ -1,6 +1,6 @@
 # Watch (Paseo plugin)
 
-When replacing an older pane, use the [repository installer](../README.md) so the two panes never run together. For a fresh install use the repository’s `install.sh` or `paseo plugin install git:iamcxa/delegated-engineering:watch-plugin`. Check `paseo plugin logs watch` for `Plugin ready`.
+When replacing an older pane, use the [repository installer](../README.md) so the two panes never run together. The [workflow editor](../paseo-plugin/README.md) can stay installed alongside Watch. For a fresh install use the repository’s `install.sh` or `paseo plugin install git:iamcxa/delegated-engineering:watch-plugin`. Check `paseo plugin logs watch` for `Plugin ready`.
 
 The **Watch** plugin opens from the button with the exclamation mark in a circle. It shows how far the work of a project is, from what `de fleet progress --json` prints. The open conversation selects the agent by default. Clear the filter in the header to see all agents. Opening a piece keeps the filter in place. See [ADR 0040](../docs/adr/0040-the-pane-follows-the-conversation.md).
 
