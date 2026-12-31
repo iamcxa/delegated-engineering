@@ -6,6 +6,8 @@ import datetime as dt
 import glob
 import json
 import os
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Iterable, Iterator, Literal, Optional, Sequence, TypedDict, Union, cast
 
@@ -32,6 +34,7 @@ LedgerEntry = TypedDict("LedgerEntry", {"event": str, "agentId": Optional[str], 
 Participant = TypedDict("Participant", {"agentId": str, "seat": str})
 AgentPersistence = TypedDict("AgentPersistence", {"sessionId": str})
 AgentRecord = TypedDict("AgentRecord", {"provider": str, "persistence": Optional[AgentPersistence]})
+AgentSource = Union[Path, tuple[str, str]]
 Check = TypedDict("Check", {"case": str, "detail": str, "pass": bool, "exit_code": int}, total=False)
 ManifestArm = TypedDict("ManifestArm", {"ledger": str, "project": str, "arm": str, "agents": list[Participant],
                                        "check": Optional[Check], "participants_complete": bool}, total=False)
@@ -207,29 +210,59 @@ def blocked_wall(sessions: Sequence[tuple[dt.datetime, dt.datetime, list[Interva
     return merge_intervals(result)
 
 
+def database_agent(root: Path, agent: str) -> tuple[str, str]:
+    root = root.resolve()
+    uri = root.as_uri() + '?mode=ro'
+    # A closed WAL database can be read without creating SQLite sidecars.
+    if not root.with_name(root.name + '-wal').exists():
+        uri += '&immutable=1'
+    try:
+        with closing(sqlite3.connect(uri, uri=True, timeout=0)) as db:
+            matches: list[tuple[str, str]] = db.execute(
+                'SELECT id, record_json FROM agents WHERE id GLOB ?', (glob.escape(agent) + '*',)
+            ).fetchall()
+    except sqlite3.Error as error:
+        raise ValueError(f'Paseo database: {error}') from error
+    if len(matches) != 1:
+        raise ValueError(f'agent: expected one record, found {len(matches)}')
+    return matches[0]
+
+
+def agent_source(root: Path, agent: str) -> tuple[Path | str, AgentSource]:
+    if root.is_file():
+        row = database_agent(root, agent)
+        return row[0], row
+    path = one(str(root / '*' / (agent + '*.json')), 'agent')
+    return path.resolve(), path
+
+
+def read_agent(source: AgentSource) -> tuple[str, AgentRecord]:
+    name, text = (source.stem, source.read_text()) if isinstance(source, Path) else source
+    return name, cast(AgentRecord, json.loads(text))
+
+
 def agent_session_id(persistence: AgentPersistence | None) -> str:
     if persistence is None: raise ValueError('agent has no session')
     return persistence['sessionId']
 
 def score_arm(ledger: Path, extra: Iterable[Participant], roots: dict[str, Path], prices: Prices,
               case: Check | None) -> ScoreArm:
-    entries = list(cast(Iterator[LedgerEntry], lines(ledger))); agents: dict[Path, tuple[Path, str]] = {}
+    entries = list(cast(Iterator[LedgerEntry], lines(ledger)))
+    agents: dict[Path | str, tuple[AgentSource, str]] = {}
     listed = [(agent, e.get(SEAT) or 'unknown') for e in entries
               if (agent := e.get(AGENT_ID)) and (e.get(EVENT) == 'dispatch' or
                  (e.get(EVENT) == 'done' and e.get(SEAT) in ('fo', 'first-officer')))]
     listed.extend((item['agentId'], item['seat']) for item in extra)
     for agent, seat in listed:
-        record_path = one(str(roots['paseo'] / '*' / (agent + '*.json')), 'agent')
-        identity = record_path.resolve()
+        identity, source = agent_source(roots['paseo'], agent)
         if identity in agents and agents[identity][1] != seat:
             raise ValueError('agent has conflicting seats')
-        agents.setdefault(identity, (record_path, seat))
+        agents.setdefault(identity, (source, seat))
     if not agents: raise ValueError(f'{ledger}: no agents')
     seats: dict[str, ModelCounts] = {}; total = advisor = 0.0; all_times = []; sessions = []; missing = []
-    for record_path, seat in agents.values():
+    for source, seat in agents.values():
         # Resolve all spellings to the record before counting or matching waits.
-        agent = record_path.stem
-        record: AgentRecord = json.loads(record_path.read_text())
+        agent, record = read_agent(source)
         provider = record['provider']; sid = agent_session_id(record['persistence'])
         if provider == 'claude':
             files = sorted(glob.glob(str(roots['claude'] / 'projects' / '*' / (sid + '.jsonl'))))
@@ -297,7 +330,10 @@ def coverage_warnings(arm: ScoreArm) -> list[str]:
 def score_eval(plugin_root: Path, args: Sequence[str]) -> int:
     if len(args) != 1: raise ValueError('usage: de eval score <run-dir>')
     run = Path(args[0]); config: Manifest = json.loads((run / 'run.json').read_text())
-    home = Path.home(); roots = {'paseo': home / '.paseo' / 'agents', 'claude': home / '.claude', 'codex': home / '.codex'}
+    home = Path.home()
+    database = home / '.paseo' / 'paseo.db'
+    roots = {'paseo': database if database.exists() else database.with_name('agents'),
+             'claude': home / '.claude', 'codex': home / '.codex'}
     for key, value in config.get(ROOTS, {}).items():
         if key not in roots: raise ValueError(f'unknown root {key}')
         roots[key] = Path(value).expanduser()
