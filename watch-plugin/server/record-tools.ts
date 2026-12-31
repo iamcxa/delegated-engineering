@@ -336,7 +336,12 @@ function invoke(
         const text = (stdout + stderr).replace(/\r?\n$/, '');
         if (!error) return resolve({ text, isError: false });
         // Node's error message can contain the entire argument list.
-        const reason = signal.aborted ? 'canceled' : error.killed ? 'timed out' : 'failed';
+        if (error.killed && !signal.aborted) {
+          const warning =
+            'Progress command timed out. The write may have been recorded. Check progress_show before trying again.';
+          return resolve({ isError: true, text: text ? `${text}\n${warning}` : warning });
+        }
+        const reason = signal.aborted ? 'canceled' : 'failed';
         resolve({ isError: true, text: text || `Progress command ${reason}.` });
       },
     );

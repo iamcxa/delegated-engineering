@@ -44,6 +44,10 @@ Answers to agents’ questions, follow-ups on the Discussion tab and their draft
 
 Keep Progress installed. When Paseo opens an agent with the `progress` plugin disabled, Watch offers the same eleven record tools and the same instructions as Progress 1.24.1. The instructions follow Progress’s rules for interactive agents and Paseo’s tool setting. If Progress is enabled, missing or its state cannot be confirmed, Watch leaves the agent’s tools and instructions alone.
 
-Watch runs the installed Progress command on the host with the calling agent’s identity, workspace and working directory. Existing records stay in place. The command has 30 seconds to finish. After a timeout, check the record before trying again because a write may already have landed. Watch never retries a write automatically.
+On Paseo 0.23.2 each plugin's open hook starts with an empty tool list. Watch checks for `enabled: false` to avoid offering the same tools as Progress. If an agent fails to open because both plugins offered the same names during the switch, open it again once the switch finishes.
+
+Open interactive agents with Progress instructions get Watch's tools immediately. Background and zcode agents have no record tools until Paseo reopens them once idle, before their next prompt. **While Progress is off, its command uses Work around for questions**, whatever mode you selected.
+
+Watch runs the installed Progress command on the host with the calling agent’s identity, workspace and working directory. Existing records stay in place. The command has 30 seconds to finish. After a timeout, check `progress_show` before trying again because the write may already be recorded. Watch never retries a write automatically.
 
 Run `paseo plugin enable progress` to return the tools to Progress when agents next open. See [ADR 0043](../docs/adr/0043-watch-supplies-progress-tools.md) and the [Progress licence](PROGRESS-LICENSE).

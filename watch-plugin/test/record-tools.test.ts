@@ -31,7 +31,10 @@ const args = process.argv.slice(2);
 const env = process.env;
 require('node:fs').appendFileSync('calls', JSON.stringify({ args, cwd: process.cwd(), id: env.PASEO_AGENT_ID,
   folder: env.PASEO_AGENT_CWD, workspace: env.PASEO_WORKSPACE_ID }) + '\\n');
-if (args.includes('slow')) setTimeout(() => {}, 30000);
+if (args.includes('slow') || args.includes('partial')) {
+  if (args.includes('partial')) process.stdout.write('Writing');
+  setTimeout(() => {}, 30000);
+}
 else if (args.includes('fail')) { console.error('Record unavailable'); process.exitCode = 1; }
 else console.log('Recorded');
 `;
@@ -124,7 +127,7 @@ cat reply
   return { config, progress, request, open, call, agent, calls, errors, dir, parents, reply, lookup, de };
 }
 
-test('only an explicitly disabled installation supplies tools and the interactive note once', async t => {
+test('only an explicitly disabled installation supplies tools and the interactive note', async t => {
   const { open, config, progress, request, dir } = await fixture(t);
   for (const entry of [
     undefined,
@@ -142,12 +145,9 @@ test('only an explicitly disabled installation supplies tools and the interactiv
   );
   assert.equal(first.appendSystemPrompt?.length, 2);
   assert.ok(first.appendSystemPrompt?.[1].includes('progress_start'));
-  const again = await open(config, first);
-  assert.deepEqual(
-    again.tools.map(tool => tool.name),
-    names,
-  );
-  assert.deepEqual(again.appendSystemPrompt, first.appendSystemPrompt);
+  const raw = first.tools.find(tool => tool.name === 'paseo_progress');
+  assert.ok(raw);
+  assert.equal(raw.input.safeParse({ args: [] }).success, false);
   for (const change of [{ background: true }, { provider: 'zcode' }, { purpose: 'history' as const }])
     assert.deepEqual((await open(config, change)).appendSystemPrompt, ['base']);
   assert.deepEqual((await open({ ...config, mcp: { enabled: false, injectIntoAgents: true } })).appendSystemPrompt, [
@@ -212,16 +212,19 @@ test('a refused command returns its own words once and keeps question text out o
   assert.ok(!errors.flat().join(' ').includes('fern'));
 });
 
-test('the server stops a slow write without trying a second time', async t => {
-  const { attachRecordTools } = await import('../server/record-tools.ts');
-  const { call, calls } = await fixture(t, server =>
-    attachRecordTools(server, { command: new DeTool(), parentOf: () => undefined }, 2000),
-  );
-  const result = await call('progress_start', { title: 'slow' });
-  assert.equal(result.isError, true);
-  assert.match(result.text ?? '', /timed out/);
-  assert.equal((await calls()).length, 1);
-});
+for (const title of ['slow', 'partial']) {
+  test(`a ${title} write that times out warns to check the record before retrying`, async t => {
+    const { attachRecordTools } = await import('../server/record-tools.ts');
+    const { call, calls } = await fixture(t, server =>
+      attachRecordTools(server, { command: new DeTool(), parentOf: () => undefined }, 2000),
+    );
+    const result = await call('progress_start', { title });
+    assert.equal(result.isError, true);
+    assert.equal((await calls()).length, 1);
+    if (title === 'partial') assert.ok(result.text?.startsWith('Writing\n'));
+    assert.match(result.text ?? '', /timed out.*may have been recorded.*progress_show.*before/i);
+  });
+}
 
 test('an unresponsive host cannot hold up opening an agent until the hook deadline', async t => {
   const { open, request, errors } = await fixture(t);
