@@ -31,7 +31,7 @@ LedgerEntry = TypedDict("LedgerEntry", {"event": str, "agentId": Optional[str], 
                                        "t": Optional[str], "note": object, "effective": object}, total=False)
 Participant = TypedDict("Participant", {"agentId": str, "seat": str})
 AgentPersistence = TypedDict("AgentPersistence", {"sessionId": str})
-AgentRecord = TypedDict("AgentRecord", {"provider": str, "persistence": AgentPersistence})
+AgentRecord = TypedDict("AgentRecord", {"provider": str, "persistence": Optional[AgentPersistence]})
 Check = TypedDict("Check", {"case": str, "detail": str, "pass": bool, "exit_code": int}, total=False)
 ManifestArm = TypedDict("ManifestArm", {"ledger": str, "project": str, "arm": str, "agents": list[Participant],
                                        "check": Optional[Check], "participants_complete": bool}, total=False)
@@ -226,7 +226,10 @@ def score_arm(ledger: Path, extra: Iterable[Participant], roots: dict[str, Path]
         # Resolve all spellings to the record before counting or matching waits.
         agent = record_path.stem
         record: AgentRecord = json.loads(record_path.read_text())
-        provider = record['provider']; sid = record['persistence']['sessionId']
+        provider = record['provider']; persistence = record['persistence']
+        if persistence is None:
+            raise ValueError('agent has no session')
+        sid = persistence['sessionId']
         if provider == 'claude':
             files = sorted(glob.glob(str(roots['claude'] / 'projects' / '*' / (sid + '.jsonl'))))
             if not files: raise ValueError('Claude transcript missing')
@@ -302,11 +305,13 @@ def score_eval(plugin_root: Path, args: Sequence[str]) -> int:
     for name, arm in config['arms'].items():
         check = arm.get(CHECK)
         if project := arm.get(PROJECT):
+            if (case_path := config['case']) is None:
+                raise ValueError('run.json names no case')
             import contextlib, io
             from de_eval import check_eval
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
-                code: int = check_eval(plugin_root, [str(run / cast(str, config['case'])), str(run / project)])
+                code: int = check_eval(plugin_root, [str(run / case_path), str(run / project)])
             check = cast(Check, json.loads(output.getvalue()))
             check['exit_code'] = code
         scored = score_arm(run / arm['ledger'], arm.get(AGENTS, []), roots, prices, check)
