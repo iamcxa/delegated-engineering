@@ -49,6 +49,10 @@ class CommonArgs(Protocol):
     command: Literal["check", "reserve"]
 
 
+class ParsedArgs(CommonArgs, Protocol):
+    task: Optional[str]
+
+
 class CheckArgs(CommonArgs, Protocol):
     task: Optional[str]
     head: str
@@ -338,7 +342,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     sub.choices["reserve"].add_argument("--kind", choices=KINDS, required=True)
     sub.choices["reserve"].add_argument("--state-dir")
     args = parser.parse_args(argv)
-    if args.command == "reserve" and not args.task:
+    parsed = cast(ParsedArgs, args)
+    if parsed.command == "reserve" and not parsed.task:
         parser.error("reserve needs --task")
     try:
         return cast(Callable[[argparse.Namespace], int], args.handler)(args)
