@@ -10,6 +10,23 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from typing import Iterator, Literal, Optional, TypedDict, Union
+
+Notice = TypedDict("Notice", {"session": str, "line": str, "shown": list[str]}, total=False)
+Job = TypedDict("Job", {"cwd": str, "transcript_path": str, "transcript_size": int, "prompt": str, "session_id": str})
+HookEvent = TypedDict("HookEvent", {"cwd": str, "prompt": object, "transcript_path": str, "session_id": str}, total=False)
+TextBlock = TypedDict("TextBlock", {"type": str, "text": object}, total=False)
+Message = TypedDict("Message", {"content": Union[str, list[Union[TextBlock, str, int, float, list[object], None]]]}, total=False)
+TranscriptRow = TypedDict("TranscriptRow", {"isSidechain": bool, "isMeta": bool, "type": str, "message": Message}, total=False)
+PaseoReply = TypedDict("PaseoReply", {"ParentAgentId": object}, total=False)
+JudgeReply = TypedDict("JudgeReply", {"is_error": bool, "subtype": str, "result": str}, total=False)
+TEXT: Literal["text"] = "text"
+TYPE: Literal["type"] = "type"
+SHOWN: Literal["shown"] = "shown"
+SIDECHAIN: Literal["isSidechain"] = "isSidechain"
+META: Literal["isMeta"] = "isMeta"
+IS_ERROR: Literal["is_error"] = "is_error"
+SUBTYPE: Literal["subtype"] = "subtype"
 
 WORKER = "DE_PRACTICE_WORKER"
 TAGS = ("<paseo-message", "<task-notification>", "<paseo-system")
@@ -32,7 +49,7 @@ Return exactly NONE or one short English sentence in your own words, with no
 quotes, names, paths, secrets, markup, explanation or other text."""
 
 
-def common_directory(cwd):
+def common_directory(cwd: Union[str, Path]) -> Path:
     result = subprocess.run(
         ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
         cwd=cwd, capture_output=True, text=True, check=True, timeout=2,
@@ -40,7 +57,7 @@ def common_directory(cwd):
     return Path(result.stdout.strip()) / "de-practice"
 
 
-def record(directory, code):
+def record(directory: Optional[Path], code: str) -> None:
     if directory is None:
         return
     try:
@@ -52,21 +69,21 @@ def record(directory, code):
 
 
 @contextlib.contextmanager
-def locked(directory):
+def locked(directory: Path) -> Iterator[None]:
     directory.mkdir(mode=0o700, exist_ok=True)
     with (directory / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
 
 
-def read(path, default=""):
+def read(path: Path, default: str = "") -> str:
     try:
         return path.read_text()
     except FileNotFoundError:
         return default
 
 
-def replace(path, content):
+def replace(path: Path, content: str) -> None:
     with tempfile.NamedTemporaryFile(
         mode="w", dir=path.parent, delete=False, encoding="utf-8"
     ) as temporary:
@@ -78,11 +95,12 @@ def replace(path, content):
         temporary_path.unlink(missing_ok=True)
 
 
-def pending(directory):
-    return json.loads(read(directory / "pending.json", "[]"))
+def pending(directory: Path) -> list[Notice]:
+    notices: list[Notice] = json.loads(read(directory / "pending.json", "[]"))
+    return notices
 
 
-def append_line(directory, session, line, *, from_close=False):
+def append_line(directory: Path, session: str, line: str, *, from_close: bool = False) -> bool:
     # see docs/adr/0017-a-correction-takes-effect-in-its-project-at-once.md
     with locked(directory):
         lines = read(directory / "lines.md")
@@ -96,26 +114,26 @@ def append_line(directory, session, line, *, from_close=False):
         return True
 
 
-def undo(directory, line=None):
+def undo(directory: Path, line: Optional[str] = None) -> None:
     with locked(directory):
         if line is not None:
-            current = read(directory / "lines.md").splitlines()
-            if line not in current:
+            current_lines = read(directory / "lines.md").splitlines()
+            if line not in current_lines:
                 print("That project practice line is not in force.")
                 return
-            current.remove(line)
+            current_lines.remove(line)
             previous = directory / "previous.md"
             if previous.exists():
-                before = read(previous).splitlines()
-                if line in before:
-                    before.remove(line)
-                    replace(previous, "".join(item + "\n" for item in before))
+                previous_lines = read(previous).splitlines()
+                if line in previous_lines:
+                    previous_lines.remove(line)
+                    replace(previous, "".join(item + "\n" for item in previous_lines))
                 else:
                     previous.unlink()
             undone = set(read(directory / "undone.md").splitlines())
             undone.add(line)
             replace(directory / "undone.md", "".join(item + "\n" for item in sorted(undone)))
-            replace(directory / "lines.md", "".join(item + "\n" for item in current))
+            replace(directory / "lines.md", "".join(item + "\n" for item in current_lines))
             replace(directory / "pending.json", json.dumps([notice for notice in pending(directory) if notice["line"] != line]))
             print("Removed the project practice line.")
             return
@@ -136,22 +154,22 @@ def undo(directory, line=None):
         print("Undid the latest project practice addition.")
 
 
-def undo_command(directory, line=None):
+def undo_command(directory: Path, line: Optional[str] = None) -> str:
     args = [sys.executable, "-B", str(Path(__file__).resolve()), "undo", str(directory.resolve())]
     if line is not None:
         args.append(line)
     return shlex.join(args)
 
 
-def notice(directory, session):
+def notice(directory: Path, session: str) -> None:
     if not directory.exists():
         return
     with locked(directory):
         notices = pending(directory)
-        own = [item["line"] for item in notices if session not in item.get("shown", [])]
-        notices = [item for item in notices if session not in item.get("shown", [])]
+        own = [item["line"] for item in notices if session not in item.get(SHOWN, [])]
+        notices = [item for item in notices if session not in item.get(SHOWN, [])]
         for item in notices:
-            item.setdefault("shown", []).append(session)
+            item.setdefault(SHOWN, []).append(session)
         replace(directory / "pending.json", json.dumps(notices))
         if own:
             command = undo_command(directory)
@@ -160,7 +178,7 @@ def notice(directory, session):
             print("Undo the most recent project practice addition by running: " + command)
 
 
-def last_assistant(path, size, prompt):
+def last_assistant(path: Union[str, Path], size: int, prompt: str) -> str:
     """Read only the transcript prefix present when the message was submitted."""
     turns = []
     with open(path, "rb") as transcript:
@@ -171,34 +189,34 @@ def last_assistant(path, size, prompt):
             if not raw:
                 break
             try:
-                item = json.loads(raw)
+                item: TranscriptRow = json.loads(raw)
             except (ValueError, UnicodeError):
                 continue
-            if item.get("isSidechain") or item.get("isMeta"):
+            if item.get(SIDECHAIN) or item.get(META):
                 continue
             message = item.get("message", {})
-            role = item.get("type")
+            role = item.get(TYPE)
             content = message.get("content", [])
             if isinstance(content, str):
                 content = [{"type": "text", "text": content}]
-            texts = [block["text"] for block in content
-                     if isinstance(block, dict) and block.get("type") == "text"
-                     and isinstance(block.get("text"), str)]
+            texts = [value for block in content
+                     if isinstance(block, dict) and block.get(TYPE) == "text"
+                     and isinstance(value := block.get(TEXT), str)]
             if texts and role in ("user", "assistant"):
                 turns.append((role, "\n".join(texts)))
     if turns and turns[-1] == ("user", prompt):
         turns.pop()
-    assistant = []
-    for role, message in reversed(turns):
+    assistant: list[str] = []
+    for role, reply in reversed(turns):
         if role == "user":
             if assistant:
                 break
             continue
-        assistant.append(message)
+        assistant.append(reply)
     return "\n".join(reversed(assistant))
 
 
-def has_parent():
+def has_parent() -> bool:
     agent = os.environ.get("PASEO_AGENT_ID")
     if not agent:
         return False
@@ -207,13 +225,14 @@ def has_parent():
         capture_output=True, text=True, check=True, timeout=10,
     )
     # A missing field means the lookup is inconclusive; fail closed.
-    parent = json.loads(result.stdout)["ParentAgentId"]
+    reply: PaseoReply = json.loads(result.stdout)
+    parent = reply["ParentAgentId"]
     if parent is not None and not isinstance(parent, str):
         raise ValueError("invalid parent")
     return bool(parent)
 
 
-def judge(prompt, assistant):
+def judge(prompt: str, assistant: str) -> Optional[str]:
     environment = dict(os.environ, **{WORKER: "1"})
     environment.pop("CLAUDECODE", None)
     result = subprocess.run(
@@ -224,8 +243,8 @@ def judge(prompt, assistant):
         input=json.dumps({"person": prompt, "assistant": assistant}),
         capture_output=True, text=True, check=True, timeout=90, env=environment,
     )
-    response = json.loads(result.stdout)
-    if response.get("is_error") or response.get("subtype") != "success":
+    response: JudgeReply = json.loads(result.stdout)
+    if response.get(IS_ERROR) or response.get(SUBTYPE) != "success":
         raise ValueError("judge failed")
     line = response["result"].strip()
     if line == "NONE":
@@ -239,7 +258,7 @@ def judge(prompt, assistant):
     return line
 
 
-def worker(job):
+def worker(job: Job) -> None:
     directory = None
     try:
         directory = common_directory(job["cwd"])
@@ -258,7 +277,7 @@ def worker(job):
         record(directory, "error: " + type(error).__name__)
 
 
-def start_worker(job):
+def start_worker(job: Job) -> None:
     # Anonymous temporary file: do not put the conversation in argv or a log.
     with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as payload:
         json.dump(job, payload)
@@ -270,7 +289,7 @@ def start_worker(job):
         )
 
 
-def hook(action, event):
+def hook(action: str, event: HookEvent) -> None:
     directory = None
     try:
         if os.environ.get(WORKER) or not os.environ.get("CLAUDE_PLUGIN_ROOT"):
@@ -302,7 +321,7 @@ def hook(action, event):
         record(directory, "error: " + type(error).__name__)
 
 
-def main():
+def main() -> int:
     action = sys.argv[1]
     if action == "undo":
         try:
@@ -311,10 +330,12 @@ def main():
             print("Could not undo project practice.", file=sys.stderr)
             return 1
     elif action == "worker":
-        worker(json.load(sys.stdin))
+        job: Job = json.load(sys.stdin)
+        worker(job)
     else:
         try:
-            hook(action, json.load(sys.stdin))
+            event: HookEvent = json.load(sys.stdin)
+            hook(action, event)
         except Exception:
             # A malformed hook payload cannot identify a project's log.
             pass
