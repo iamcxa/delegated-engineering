@@ -1,6 +1,6 @@
 import { listService } from './list-service.mjs'
 
-// Usage: HOME=<temp dir> node checks/ask-mark-touch.mjs NEW_RUN_DIR
+// Usage: HOME=<temp dir> PRODUCT_MAP_CHROMIUM=<test Chromium> node checks/ask-mark-touch.mjs NEW_RUN_DIR
 // On a phone the mark of a new answer can be read where the board opens, covers no other words, and a tap on its words opens the answer. The questions are the page's own: nothing is asked.
 const [runDir] = process.argv.slice(2)
 if (!runDir) throw new Error('Usage: node checks/ask-mark-touch.mjs NEW_RUN_DIR')

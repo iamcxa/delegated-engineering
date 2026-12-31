@@ -5,7 +5,7 @@ import { prerequisites } from '../lib/tech-tree.mjs'
 import { cardChips } from '../lib/tech-tree.mjs'
 import { listService } from './list-service.mjs'
 
-// Usage: HOME=<temp dir> node checks/list-browser.mjs NEW_RUN_DIR
+// Usage: HOME=<temp dir> PRODUCT_MAP_CHROMIUM=<test Chromium> node checks/list-browser.mjs NEW_RUN_DIR
 // Opens the Blueprint list on a generated 335-card map in NEW_RUN_DIR; nothing outside it is written.
 const [runDir] = process.argv.slice(2)
 if (!runDir) throw new Error('Usage: node checks/list-browser.mjs NEW_RUN_DIR')

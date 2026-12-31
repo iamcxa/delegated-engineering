@@ -1,6 +1,6 @@
 import { listService } from './list-service.mjs'
 
-// Usage: HOME=<temp dir> node checks/take-away-browser.mjs NEW_RUN_DIR
+// Usage: HOME=<temp dir> PRODUCT_MAP_CHROMIUM=<test Chromium> node checks/take-away-browser.mjs NEW_RUN_DIR
 // Presses 復原 and 拿掉 on the whiteboard at the moments when his words, or an agent's, are at stake. Every case runs; one that fails exits 1.
 const [runDir] = process.argv.slice(2)
 if (!runDir) throw new Error('Usage: node checks/take-away-browser.mjs NEW_RUN_DIR')
