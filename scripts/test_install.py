@@ -6,6 +6,7 @@ import resource
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -332,6 +333,41 @@ class Install(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertIn(restore, run.stderr.splitlines())
         self.assertEqual(calls[-1], restore)
+
+    def test_failed_watch_install_restores_both_previous_plugins(self):
+        with tempfile.TemporaryDirectory() as folder:
+            local = json.loads(listing({"kind": "directory", "path": folder}, folder))[0]
+            old = self.former_panel()
+            run, calls = self.run_script(json.dumps([old, local]), fail_git=True)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertCountEqual(calls[-2:], [
+                "paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin --ref " + "a" * 40,
+                f"paseo plugin install {folder}"])
+
+    def test_missing_watch_folder_leaves_both_plugins_alone(self):
+        local = {"id": "watch", "source": "directory"}
+        run, calls = self.run_script(json.dumps([self.former_panel(), local]))
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(calls, [])
+        words = run.stderr.split()
+        start = words.index("paseo")
+        self.assertEqual(words[start:start + 4], ["paseo", "plugin", "remove", local["id"]])
+
+    def test_failed_watch_install_disables_the_restored_disabled_plugin(self):
+        old = dict(self.former_panel(), enabled=False)
+        run, calls = self.run_script(json.dumps([old]), fail_git=True)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(calls[-1], "paseo plugin disable watcher-activity")
+        self.assertIn(calls[-1], run.stderr.splitlines())
+
+    def test_non_json_plugin_list_stops_in_one_line(self):
+        # Use the test interpreter directly. The system launcher can add sandbox warnings to stderr.
+        with tempfile.TemporaryDirectory() as tools:
+            (Path(tools) / "python3").symlink_to(sys.executable)
+            run, calls = self.run_script("unavailable", path=tools)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(calls, [])
+        self.assertEqual(len(run.stderr.strip().splitlines()), 1)
 
     def test_foreign_panel_is_left_alone_without_installing_a_second_pane(self):
         for old in [self.former_panel("https://example.org/another.git"), {"id": "watcher-activity", "path": "/demo"}]:

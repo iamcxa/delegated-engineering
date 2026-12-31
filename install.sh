@@ -429,8 +429,11 @@ ref=(); [ -n "${DE_REF:-}" ] && ref=(--ref "$DE_REF")
 plugins=$(paseo plugin ls --json) || { echo "Cannot list Paseo plugins. Watch was not installed." >&2; exit 1; }
 legacy=$(printf '%s\n' "$plugins" | python3 -I -c '
 import json, re, sys
-entries = json.load(sys.stdin)
-if not isinstance(entries, list):
+try:
+    entries = json.load(sys.stdin)
+except ValueError:
+    sys.exit("Cannot read the Paseo plugin list.")
+if not isinstance(entries, list) or not all(isinstance(item, dict) for item in entries):
     sys.exit("Cannot read the Paseo plugin list.")
 old = [item for item in entries if item.get("id") == "watcher-activity"]
 if not old:
@@ -448,49 +451,56 @@ if (len(old) != 1 or identity.get("kind", item.get("source")) != "git"
 revision = item.get("commit") or install.get("currentRevision")
 if not isinstance(revision, str) or not re.fullmatch("[a-fA-F0-9]{40}", revision):
     sys.exit("No recorded commit for watcher-activity. Left it in place and skipped Watch.")
-print(revision)
+print(revision + (":disabled" if item.get("enabled") is False else ""))
 ' "$repo")
 current=$(printf '%s\n' "$plugins" | python3 -I -c '
-import json, sys
-entries = json.load(sys.stdin)
-watch = [item for item in entries if item.get("id") == sys.argv[1]]
-if watch:
-    print(json.dumps(watch, ensure_ascii=False, indent=2))
-' "$panel")
-has() { printf '%s\n' "$current" | grep -Eq "$1"; }
+import json, os, sys
+watch = [item for item in json.load(sys.stdin) if item.get("id") == sys.argv[1]]
+if not watch:
+    sys.exit(0)
+if len(watch) != 1:
+    sys.exit("More than one Watch installation. Check paseo plugin ls before retrying.")
+item = watch[0]
+identity = (item.get("installation") or {}).get("identity") or {}
+if identity.get("kind") == "directory" or item.get("source") == "directory":
+    path = item.get("path")
+    if not isinstance(path, str) or not path.isprintable() or not os.path.isabs(path) or not os.path.isdir(path):
+        sys.exit("Cannot restore Watch from its folder. No plugin was removed.\n"
+                 "Restore the folder or run paseo plugin remove watch and rerun the installer.")
+    print(path)
+elif item.get("source") == "git" and item.get("remote") in (sys.argv[2], sys.argv[2] + ".git"):
+    print("update")
+else:
+    print("replace")
+' "$panel" "https://github.com/$repo")
 remove_former_pane() {
   if [ -n "$legacy" ]; then paseo plugin remove watcher-activity; fi
 }
-if has '^    "remote": "https://github\.com/iamcxa/delegated-engineering(\.git)?",?$' && has '^    "source": "git",?$'; then
+if [ "$current" = update ]; then
   remove_former_pane
   if [ ${#ref[@]} -gt 0 ]; then paseo plugin update "$panel" "${ref[@]}"; else paseo plugin update "$panel" --yes; fi
 else
-  previous=
-  aside=$(printf '\001')
-  if has '^        "kind": "directory",?$'; then
-    raw=$(printf '%s\n' "$current" | sed -n 's/^    "path": "\(.*\)",$/\1/p' | head -n 1)
-    # JSON escapes: an escaped backslash pair is set aside first, so "\\t" is a backslash and a t, never a tab.
-    held=$(printf '%s' "$raw" | sed "s/\\\\\\\\/$aside/g")
-    printf '%s' "$held" | grep -q '\\[^"/]' || previous=$(printf '%s' "$held" | sed -e 's/\\\(["/]\)/\1/g' -e "s/$aside/\\\\/g")
-  fi
   if [ -n "$current" ]; then
-    if has '^        "kind": "directory",?$' && [ ! -d "$previous" ]; then
-      echo "The installed panel's folder could not be read back from Paseo, so it was left in place." >&2
-      echo "Replace it by hand: paseo plugin remove $panel && paseo plugin install $source" >&2
-      exit 1
-    fi
     paseo plugin remove "$panel"
   fi
   remove_former_pane
   if ! paseo plugin install "$source" ${ref[@]+"${ref[@]}"}; then
     if [ -n "$legacy" ]; then
-      restore=(paseo plugin install "git:$repo:paseo-plugin" --ref "$legacy")
+      restore=(paseo plugin install "git:$repo:paseo-plugin" --ref "${legacy%:disabled}")
       echo "Watch install failed. Restoring watcher-activity with this command:" >&2
       echo "${restore[*]}" >&2
-      "${restore[@]}" || echo "Restore failed. Retry the command above." >&2
-    elif [ -n "$previous" ]; then
-      echo "The GitHub install failed; putting back the panel from $previous" >&2
-      paseo plugin install "$previous"
+      if [[ "$legacy" == *:disabled ]]; then echo "paseo plugin disable watcher-activity" >&2; fi
+      if "${restore[@]}"; then
+        if [[ "$legacy" == *:disabled ]]; then
+          paseo plugin disable watcher-activity || echo "Could not disable the restored plugin. Retry the disable command above." >&2
+        fi
+      else
+        echo "Restore failed. Retry the commands above." >&2
+      fi
+    fi
+    if [[ "$current" == /* ]]; then
+      printf 'The Watch install failed. Restoring the local folder with this command:\npaseo plugin install %q\n' "$current" >&2
+      paseo plugin install "$current" || echo "Restore failed. Retry the command above." >&2
     fi
     exit 1
   fi

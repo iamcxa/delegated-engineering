@@ -2,7 +2,7 @@ import { type ReactNode, useState, useLayoutEffect, useSyncExternalStore } from 
 import { View, useWindowDimensions } from 'react-native';
 import { ScrollView, Icon } from '@getpaseo/plugin/client/ui';
 import { useRpc, useAgent } from '@getpaseo/plugin/client';
-import { currentAnswer, spokeAfter, boxOf, holdFor, type Given, type Prior } from '../../shared/answer.ts';
+import { spokeAfter, boxOf, holdFor, type Given, type Prior } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { IconButton, IconSign } from './acts.tsx';
 import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
@@ -14,10 +14,10 @@ import { Words, Press, ScreenProvider, useScreen, his, type Screen } from './par
 import { ChangeButton, QuestionTalk } from './question-talk.tsx';
 import { isListed, isHis, standingOf } from './reach.ts';
 import { watch } from './stopped.ts';
-import { Ask, useSending, useCancelChange } from './waiting.tsx';
+import { Ask, CopyGiven, useSending, useCancelChange, useRefusedChange, useSuperseded } from './waiting.tsx';
 import { Small } from './rows.tsx';
 import { useRound, useWaitBit } from './waiting-list.tsx';
-import { asItIs, isGone, ownerOf, workersOf } from './whose.ts';
+import { isGone, ownerOf, workersOf } from './whose.ts';
 
 // The footer and composer are separate React trees. Only the composer reads the host.
 type Source = { screen: Screen; answering: ReturnType<typeof useAnswering>; rows: Question[] };
@@ -469,6 +469,7 @@ function Quiet({
 }) {
   const { say, open, work } = useScreen();
   const given = useAnswering().of(question);
+  const superseded = useSuperseded(question, given);
   if (!given) return null;
   const letter = given.choice ?? say('wordsAnswer');
   const label = given.choice ? say('youChose', { letter }) : say('answeredOwn');
@@ -515,17 +516,15 @@ function Quiet({
               · {dayTime(given.at, work.at, say)}
             </Words>
           </View>
+          {(answered || superseded) && <BoardRecord question={question} />}
           {answered && (
-            <>
-              <BoardRecord question={question} />
-              <Words as="small" tone="soft" lines={3}>
-                {answered.answer}
-              </Words>
-            </>
+            <Words as="small" tone="soft" lines={3}>
+              {answered.answer}
+            </Words>
           )}
         </View>
       </Press>
-      <ChangeButton question={question} change={change} />
+      {superseded ? <CopyGiven given={given} /> : <ChangeButton question={question} change={change} />}
     </View>
   );
 }
@@ -628,16 +627,9 @@ function usePlacement(rows: Question[], visible?: Question, held?: Question) {
   return { above, below, count: remaining - inline, inline };
 }
 function useCard(agentId: string, rows: Question[]) {
-  const { open, work } = useScreen();
-  const { changedOf, of } = useAnswering();
+  const { open } = useScreen();
   const [edit, setEdit] = useState<Edit>();
-  // Only a refusal can advance an open editor. Leave the pick and draft in their existing boxes.
-  useLayoutEffect(() => {
-    if (!edit || changedOf(edit.question) !== edit.prior.at) return;
-    const question = asItIs(work, edit.question);
-    const prior = currentAnswer(question, of(question));
-    if (prior && Date.parse(prior.at) > Date.parse(edit.prior.at)) setEdit({ question, prior });
-  }, [edit, work, changedOf, of]);
+  useRefusedChange(edit?.question, edit?.prior, (prior, question) => setEdit({ question, prior }));
   const { held, given, newest } = useLast(rows, agentId);
   const ask = given?.kind === 'ask';
   const { focus, select, allow } = useFocus(rows, agentId);
