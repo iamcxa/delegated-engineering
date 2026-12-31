@@ -304,7 +304,7 @@ VALUE_FLAGS = frozenset("""
     --restore-save --restore-check-url --restore-check-text --restore-check-fn
     --session-name --state
 """.split())
-# 0.32.0 does not recognise these flags and can parse their next token as an option.
+# The two versions can disagree on whether the next option is a value for these flags.
 NEWER_VALUE_FLAGS = frozenset((
     "--capture", "--input-mode", "--max-sessions", "--ca-cert", "--cdp-headers", "--capabilities",
 ))
@@ -338,9 +338,11 @@ def value_option(args: list[str], index: int, tail: Any, name: str, separator: s
             (name == "--capabilities" and command in ("plugin", "plugins")
              and plugin_subcommand in ("add", "install"))):
         return
-    if (not separator and index + 1 < len(args)
-            and not (name in NEWER_VALUE_FLAGS and args[index + 1].startswith("-"))):
-        value = args[next(tail)]
+    if not separator and index + 1 < len(args):
+        value = args[index + 1]
+        if name in NEWER_VALUE_FLAGS and value.startswith("-"):
+            raise ValueError(f"{name} cannot take an option as its value ({value})")
+        next(tail)
     if name == "--args" and "--user-data-dir" in value:
         raise ValueError("use a temporary browser profile")
     # A trailing "-p" in a text operand has no provider value.

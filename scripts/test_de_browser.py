@@ -435,6 +435,18 @@ class BrowserTests(unittest.TestCase):
                             with self.assertRaises(ValueError):
                                 de_browser.browser_settings(args)
 
+    def test_newer_value_flags_refuse_option_like_values(self):
+        for flag in ("--capture", "--input-mode", "--max-sessions", "--ca-cert",
+                     "--cdp-headers", "--capabilities"):
+            for args in (
+                    ["open", "about:blank", flag, "--user-agent", "--cdp", "9222"],
+                    [flag, "--user-agent", "--cdp", "9222", "open", "about:blank"],
+                    [flag, "--session", "connect", "9222"],
+                    ["open", "about:blank", flag, "-"]):
+                with self.subTest(args=args):
+                    with self.assertRaises(ValueError):
+                        de_browser.cli_options(args)
+
     def test_all_global_flags_cannot_hide_connect(self):
         for flag in de_browser.VALUE_FLAGS | de_browser.BOOL_FLAGS:
             for value in ("true", "false"):
