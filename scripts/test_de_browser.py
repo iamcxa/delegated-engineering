@@ -858,16 +858,18 @@ class BrowserTests(unittest.TestCase):
             self.skipTest("GNU timeout is unavailable")
         report = self.root / "timeout"
         runner = self.start_signal_case("run", "--", sys.executable, "-c", WRAPPED,
-                                        str(report), "block", "empty-env",
-                                        prefix=(timeout, "--preserve-status", "0"))
+                                        str(report), "normal", "empty-env",
+                                        prefix=(timeout, "--preserve-status", "30"))
         try:
             child = self.reported_browser(report)
             script = self.reported_browser(report.with_suffix(".script"))
             self.assertEqual(os.getpgid(script[0]), runner.pid)
-            runner.terminate()
+            # Deliver the timer's signal once the command is ready.
+            runner.send_signal(signal.SIGALRM)
             self.assert_signal_status(runner, signal.SIGTERM)
             self.assertFalse(de_browser.status(self.process, child))
         finally:
+            report.with_suffix(".release").touch()
             self.stop_child(runner)
 
     def test_managed_browser_in_a_killed_run_still_has_its_idle_limit(self):
