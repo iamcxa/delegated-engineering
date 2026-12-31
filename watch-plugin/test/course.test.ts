@@ -81,6 +81,7 @@ test('the course says of each step who has it, and moves only while an agent is 
       './waiting-list.tsx': {
         useAsked: () => ({
           ...{ halted: stands.halted, isTold: () => !!stands.told, isDropped: () => !!stands.dropped },
+          awaitsAnswer: () => false,
           restIn: () => stands.later,
           notedIn: () => stands.noted,
         }),
