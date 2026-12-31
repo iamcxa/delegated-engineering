@@ -21,8 +21,8 @@ def location():
 
 
 @contextmanager
-def locked(write):
-    path = location()
+def locked(write, path=None):
+    path = path or location()
     if write:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     flags = os.O_RDWR | os.O_APPEND | os.O_CREAT if write else os.O_RDONLY
@@ -41,14 +41,33 @@ def locked(write):
         yield stream
 
 
-def append(stream, act):
+def append(stream, act, check="de piece list"):
     line = (json.dumps(act, allow_nan=False) + "\n").encode()
     try:
         if stream.write(line) != len(line):
             raise OSError("incomplete write")
         os.fsync(stream.fileno())
     except OSError as error:
-        raise OSError(f"Write uncertain ({error}). Check de piece list before retrying to avoid a duplicate. {RECOVERY}")
+        raise OSError(f"Write uncertain ({error}). Check {check} before retrying to avoid a duplicate. {RECOVERY}")
+
+
+def replay(stream, path, accept, errors, *, skip_damage=False):
+    """Dependent acts must stop at damage. Independent links can still be read beyond it."""
+    for index, line in enumerate(stream, 1):
+        reason = "invalid record"
+        try:
+            if not line.endswith(b"\n"):
+                reason = "cut-off last line"
+                raise ValueError
+            act = json.loads(line)
+            if act["v"] != 1:
+                reason = "unsupported version"
+                raise ValueError
+            accept(act)
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            errors.append(f"{path} line {index}: {reason}. {RECOVERY}")
+            if not skip_damage:
+                break
 
 
 def piece(**values):
@@ -79,22 +98,12 @@ class Record:
         self.front, self.used = {}, set()
 
     def read(self, stream):
-        for index, line in enumerate(stream, 1):
-            reason = "invalid record"
-            try:
-                if not line.endswith(b"\n"):
-                    reason = "cut-off last line"
-                    raise ValueError
-                act = json.loads(line)
-                if act["v"] != 1:
-                    reason = "unsupported version"
-                    raise ValueError
-                if act["kind"] in KINDS:
-                    self.validate(act)
-                    self.apply(act)
-            except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
-                self.errors.append(f"{location()} line {index}: {reason}. {RECOVERY}")
-                break
+        def accept(act):
+            if act["kind"] in KINDS:
+                self.validate(act)
+                self.apply(act)
+
+        replay(stream, location(), accept, self.errors)
 
     def validate(self, act):
         """Stop at damage before it can change a row or break a later read."""

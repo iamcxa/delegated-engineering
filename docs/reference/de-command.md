@@ -298,6 +298,16 @@ Writes `<project>/docs/<w>/README.md` for `plan`, `dev`, `review`, `council` and
 
 Holds (`scripts.test_de_pages`): the settings written from the pages, a second run changes nothing, a hand edit or an older release's page is overwritten, backed up byte for byte and named with its first differing line, an unchanged page makes no backup, a backup stays out of `git status` and `git add -A` while the pages show as modified, the commit line ends a run that wrote and not one that did not, a new release replaces a page and keeps the settings, unreadable input writes nothing, a link out of the project and a backup folder or `.gitignore` that is a link are not followed, and `spacedock status` reads each generated page (skipped where `spacedock` is not installed).
 
+### `de bet work <card>`, `de bet leave`, `de bet show [--json] [--agent <id>]`
+
+Run in the project or one of its worktrees. `work` links the calling conversation (`PASEO_AGENT_ID`) to a bet card on the main checkout's Blueprint map, replacing its previous choice. `leave` ends that link even if the map is gone. Both need the caller's id. Anyone can read a link with `show --agent <id>`. Without that option, `show` reads the caller's link. Repeat `--agent` to use the first linked conversation in the given order.
+
+`show` reads the first line of the card and its current `plan.start` and `plan.target_day` from `docs/plan/.spacedock-state/blueprint/map.json`. The day count includes both dates and uses the computer's local day. JSON gives `card`, `name`, `day`, `days`, `end` and the timing `line`. Unavailable values are null. A `message` explains a missing link, unreadable map, missing dates or future start.
+
+Only the link and its act metadata go into `~/.local/state/delegated-engineering/bets.jsonl` (0600). The key is the main checkout's folder name and the conversation id. A damaged or unknown line is reported on stderr. Reads continue, but changes stop until the file is repaired. See [ADR 0044](../adr/0044-link-a-conversation-to-a-bet.md).
+
+Holds: `python3 -B -m unittest scripts.test_de_bet` exercises worktrees, replacement, local dates and recovery in temporary homes.
+
 ### `de piece <verb> ... [--json]`
 
 Run `de piece --help` for examples. Every operation except help needs the caller's full `PASEO_AGENT_ID`. Reads and changes use `paseo ls -g --background -a --json` to trace parent links, including those of archived workers. A child works under the owner until given a piece by hand-over. Background jobs and workers occupy the owner's existing place.

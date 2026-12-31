@@ -39,3 +39,15 @@ Watch calls [`de practice`](../docs/reference/de-command.md#de-practice) for the
 Answers to agents’ questions, follow-ups on the Discussion tab and their drafts are kept word for word in `answers.json` and `follow-ups.json` in `~/.local/state/delegated-engineering/pane/` on the host. Beside them stand the numbers of the talks in `talk-numbers.json` (`docs/adr/0029-the-de-panel-is-called-bridge-and-numbers-his-talks.md`), and `told-to-ask.json` and `taken-away.json` (`docs/adr/0031-the-de-panel-asks-to-be-asked-and-takes-things-away.md`). The deadline for a question he put off stays in `resting.json` there, also after it comes back until he answers (`docs/adr/0034-the-de-panel-asks-him-again-later.md`). One home is for one running Paseo: two that share it can send a thing twice and write over each other's files. Whoever can open the panel can do all this as the Captain (`docs/adr/0028-the-de-panel-may-send-answers-and-keep-words.md`). The plugin needs Paseo 0.19.1 or newer.
 
 - **Check:** `npm ci && npm run check`, as CI runs it. Node 24. It checks format, lint, import rules, complexity, duplication and types, then runs the tests; the first failure stops it. `node_modules/.bin/biome check --write` repairs the format and what is safe to repair. An old fault is marked where it stands with a `biome-ignore` comment (a copy with `jscpd:ignore-start`) and its reason; new code gets none. While you work, `npm test` and `npm run typecheck` run alone.
+
+## Recording work with Progress disabled
+
+Keep Progress installed. When Paseo opens an agent with the `progress` plugin disabled, Watch offers the same eleven record tools and the same instructions as Progress 1.24.1. The instructions follow Progress’s rules for interactive agents and Paseo’s tool setting. If Progress is enabled, missing or its state cannot be confirmed, Watch leaves the agent’s tools and instructions alone.
+
+On Paseo 0.23.2 each plugin's open hook starts with an empty tool list. Watch checks for `enabled: false` to avoid offering the same tools as Progress. If an agent fails to open because both plugins offered the same names during the switch, open it again once the switch finishes.
+
+Open interactive agents with Progress instructions get Watch's tools immediately. Background and zcode agents have no record tools until Paseo reopens them once idle, before their next prompt. **While Progress is off, its command uses Work around for questions**, whatever mode you selected.
+
+Watch runs the installed Progress command on the host with the calling agent’s identity, workspace and working directory. Existing records stay in place. The command has 30 seconds to finish. After a timeout, check `progress_show` before trying again because the write may already be recorded. Watch never retries a write automatically.
+
+Run `paseo plugin enable progress` to return the tools to Progress when agents next open. See [ADR 0043](../docs/adr/0043-watch-supplies-progress-tools.md) and the [Progress licence](PROGRESS-LICENSE).
