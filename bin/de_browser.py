@@ -734,12 +734,96 @@ def process_start(process: Processes) -> int:
     return started
 
 
-def adopt_orphans() -> None:
-    # PR_SET_CHILD_SUBREAPER: detached grandchildren come back to this wrapper.
-    one, zero = c.c_ulong(1), c.c_ulong(0)
-    if c.CDLL(None, use_errno=True).prctl(36, one, zero, zero, zero) == -1:
+def process_control(option: int, value: int, action: str) -> None:
+    zero = c.c_ulong(0)
+    if c.CDLL(None, use_errno=True).prctl(option, c.c_ulong(value), zero, zero, zero) == -1:
         error = c.get_errno()
-        raise OSError(error, f"cannot adopt browser processes: {os.strerror(error)}")
+        raise OSError(error, f"cannot {action}: {os.strerror(error)}")
+
+
+def adopt_orphans() -> None:
+    # PR_SET_CHILD_SUBREAPER: detached grandchildren come back to the worker.
+    process_control(36, 1, "adopt browser processes")
+
+
+def remember_signal(pending: list[int]) -> Callable[[int, Any], None]:
+    def remember(signum: int, _frame: Any) -> None:
+        pending.append(signum)
+
+    return remember
+
+
+def linux_worker(args: list[str]) -> int:
+    # An exec can inherit the caller's children. A fork starts with none, so
+    # only the worker adopts or signals descendants of the command it starts.
+    supervisor = os.getpid()
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+    previous: dict[signal.Signals, Any] = {}
+    try:
+        worker = os.fork()
+        if worker == 0:
+            pending: list[int] = []
+            defer = remember_signal(pending)
+            for sig in SIGNALS:
+                previous[sig] = signal.signal(sig, defer)
+            # PR_SET_PDEATHSIG. A managed call finishes cleanup if its outer
+            # process dies. A killed run leaves its managed guards on duty.
+            on_death = signal.SIGKILL if args[:1] == ["run"] else signal.SIGTERM
+            process_control(1, on_death, "watch the browser wrapper")
+            if os.getppid() != supervisor:
+                return 128 + on_death
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+            return browser_command(args, pending, supervisor)
+
+        def forward(signum: int, _frame: Any) -> None:
+            try:
+                os.kill(worker, signum)
+            except ProcessLookupError:
+                pass
+
+        for sig in SIGNALS:
+            previous[sig] = signal.signal(sig, forward)
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        # Keep the PID reserved until signal forwarding has been blocked.
+        os.waitid(os.P_PID, worker, os.WEXITED | os.WNOWAIT)
+        signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+        return exit_status(os.waitstatus_to_exitcode(os.waitpid(worker, 0)[1]))
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
+def is_session_guard(process: Processes, pid: int) -> bool:
+    try:
+        return process.marked(pid, "1", SESSION_GUARD)
+    except OSError:
+        # Adoption establishes ownership without reading the environment.
+        # The guard mark is only a positive exemption.
+        return False
+
+
+def adopted_targets(process: Processes, owner: int, guard: Optional[Identity],
+                    skip_guards: bool) -> tuple[list[Identity], bool]:
+    targets = []
+    uncertain = False
+    try:
+        pids = Path(f"/proc/self/task/{owner}/children").read_text().split()
+    except OSError:
+        return [], True
+    for candidate in pids:
+        pid = int(candidate)
+        try:
+            info = process.info(pid)
+            if info is None or info[1] != owner:
+                continue
+            key = (pid, info[0])
+            if key == guard or (skip_guards and is_session_guard(process, pid)):
+                continue
+            targets.append(key)
+        except OSError:
+            uncertain = True
+    return targets, uncertain
 
 
 def stop_adopted(process: Processes, child: subprocess.Popen[Any], *,
@@ -748,7 +832,6 @@ def stop_adopted(process: Processes, child: subprocess.Popen[Any], *,
     term_deadline = time.monotonic() + 2
     kill_deadline = term_deadline + 2
     sent: set[Identity] = set()
-    uncertain = False
     empty = False
     owner = os.getpid()
     while True:
@@ -761,33 +844,24 @@ def stop_adopted(process: Processes, child: subprocess.Popen[Any], *,
                 pass
         now = time.monotonic()
         sig = signal.SIGTERM if now < term_deadline else signal.SIGKILL
-        live = False
-        for pid in process.pids():
+        targets, uncertain = adopted_targets(process, owner, guard, skip_guards)
+        incomplete = uncertain or bool(targets)
+        if (empty and not incomplete) or now >= kill_deadline:
+            return incomplete
+        for pid, started in targets:
             try:
-                info = process.info(pid)
-                if info is None or info[1] != owner:
-                    continue
-                key = (pid, info[0])
-                if key == guard or (skip_guards and process.marked(pid, "1", SESSION_GUARD)):
-                    continue
-                if process.info(pid) != info:
-                    continue
-                live = True
-                if sig == signal.SIGKILL or key not in sent:
+                key = (pid, started)
+                if (sig == signal.SIGKILL or key not in sent) and process.info(pid) == (started, owner):
                     os.kill(pid, sig)
                     sent.add(key)
-            except (FileNotFoundError, ProcessLookupError):
-                continue
             except OSError:
-                uncertain = True
-        if (empty and not live) or now >= kill_deadline:
-            return uncertain or live
+                continue  # Recheck the process in the next snapshot.
         # A child can be reparented while /proc is being scanned.
-        empty = not live
+        empty = not incomplete
         time.sleep(0.025)
 
 
-def run_wrapped(args: list[str]) -> int:
+def run_wrapped(args: list[str], pending: Optional[list[int]] = None) -> int:
     if args[:1] != ["--"] or len(args) < 2:
         raise ValueError("usage: de browser run -- <command> [args ...]")
     process = Processes()
@@ -798,16 +872,17 @@ def run_wrapped(args: list[str]) -> int:
     folder = Path(tempfile.mkdtemp(prefix="run-", dir=runtime_directory()))
     env = {**os.environ, MARK: token, RUN_MARK: token, SOCKET_DIR: str(folder)}
     children: list[Identity] = []
-    pending: list[int] = []
-
-    def defer(signum: int, _frame: Any) -> None:
-        pending.append(signum)
+    if pending is None:
+        pending = []
 
     def cleanup() -> None:
-        survivors = stop_children(process, children) if children else []
-        adopted = sys.platform == "linux" and stop_adopted(process, child, skip_guards=True)
-        remaining, unknown = stop_marked(process, token, started, RUN_MARK)
-        if remaining or unknown or survivors or adopted:
+        if sys.platform == "linux":
+            incomplete = stop_adopted(process, child, skip_guards=True)
+        else:
+            survivors = stop_children(process, children) if children else []
+            remaining, unknown = stop_marked(process, token, started, RUN_MARK)
+            incomplete = bool(remaining or unknown or survivors)
+        if incomplete:
             notice(f"cannot tell whether all wrapped browser processes ended in {folder}; left them alone")
         else:
             shutil.rmtree(folder)
@@ -821,6 +896,7 @@ def run_wrapped(args: list[str]) -> int:
 
     # The command can start descendants before Popen returns. Defer signals
     # during launch so cleanup can still run once we have the Popen handle.
+    defer = remember_signal(pending)
     previous = {sig: signal.signal(sig, defer) for sig in SIGNALS} if sys.platform == "linux" else {}
     try:
         try:
@@ -924,23 +1000,27 @@ def mac_close_options(args: list[str], env: dict[str, str], folder: Path,
 
 
 def cleanup_direct_orphans(folder: Path, process: Processes, record: Record,
-                           child: subprocess.Popen[Any]) -> None:
+                           child: subprocess.Popen[Any], supervisor: Optional[int]) -> None:
     # A local command can launch its own helper without opening a managed
     # session. Leave it alone when there is no daemon evidence.
     try:
-        if record.daemon is None and not daemon_pid_files(folder, record):
+        lost_owner = supervisor is not None and os.getppid() != supervisor
+        if not lost_owner and record.daemon is None and not daemon_pid_files(folder, record):
             record.closed = True
             return
-        if read_daemon(folder, process, record) or status(process, record.daemon):
+        if not lost_owner and (read_daemon(folder, process, record) or status(process, record.daemon)):
             return
         uncertain = stop_adopted(process, child, guard=record.guard)
+        if lost_owner:
+            finish_session(folder, record, process)
     except OSError:
         uncertain = True
     if uncertain:
         notice("cannot tell whether all adopted browser processes ended; left them alone")
 
 
-def direct(args: list[str], minutes: float) -> int:
+def direct(args: list[str], minutes: float, pending: Optional[list[int]] = None,
+           supervisor: Optional[int] = None) -> int:
     tool = shutil.which("agent-browser")
     if not tool:
         raise ValueError("agent-browser is missing; install it with npm install -g agent-browser")
@@ -981,7 +1061,7 @@ def direct(args: list[str], minutes: float) -> int:
         env["AGENT_BROWSER_HEADED"] = "1" if record.idle_ms == 0 else "0"
 
         def cleanup_adopted() -> None:
-            cleanup_direct_orphans(folder, process, record, child)
+            cleanup_direct_orphans(folder, process, record, child, supervisor)
 
         cleanup: Optional[Callable[[], None]] = None
         if closing:
@@ -999,7 +1079,7 @@ def direct(args: list[str], minutes: float) -> int:
         record.client = (child.pid, started) if started is not None else None
         write_record(folder, record)
 
-        result_code = wait_child(child, cleanup)
+        result_code = wait_child(child, cleanup, pending=pending)
         record.client = None
         # Give the browser's own shutdown a chance to remove its sockets and profile.
         record.deadline = time.monotonic() + record.idle_ms / 1000 + 0.5
@@ -1013,19 +1093,26 @@ def direct(args: list[str], minutes: float) -> int:
         return result_code
 
 
+def browser_command(args: list[str], pending: Optional[list[int]] = None,
+                    supervisor: Optional[int] = None) -> int:
+    if pending:
+        return 128 + pending[0]
+    if args[:1] == ["run"]:
+        return run_wrapped(args[1:], pending)
+    minutes = float(IDLE_MINUTES)
+    if args[:1] == ["--idle"]:
+        if len(args) < 3:
+            raise ValueError("usage: de browser [--idle <minutes>] <agent-browser arguments>")
+        minutes = float(args[1])
+        if not math.isfinite(minutes) or not 0 < minutes <= (2**32 - 1) / 60_000:
+            raise ValueError("idle minutes must be positive and fit in milliseconds")
+        args = args[2:]
+    return direct(args, minutes, pending, supervisor)
+
+
 def command(_plugin_root: Path, args: list[str]) -> int:
     try:
-        if args[:1] == ["run"]:
-            return run_wrapped(args[1:])
-        minutes = float(IDLE_MINUTES)
-        if args[:1] == ["--idle"]:
-            if len(args) < 3:
-                raise ValueError("usage: de browser [--idle <minutes>] <agent-browser arguments>")
-            minutes = float(args[1])
-            if not math.isfinite(minutes) or not 0 < minutes <= (2**32 - 1) / 60_000:
-                raise ValueError("idle minutes must be positive and fit in milliseconds")
-            args = args[2:]
-        return direct(args, minutes)
+        return linux_worker(args) if sys.platform == "linux" else browser_command(args)
     except (OSError, ValueError, KeyError, TypeError, IndexError, subprocess.SubprocessError) as error:
         notice(f"cannot tell or run: {error}")
         return 1

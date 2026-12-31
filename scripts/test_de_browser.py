@@ -464,10 +464,12 @@ class BrowserTests(unittest.TestCase):
             self.signal_identity(key, signal.SIGKILL)
             self.assertEqual(owner.wait(timeout=4), -signal.SIGKILL)
             record, = self.records()
-            self.assertEqual(record["client"], client)
-            self.wait_until(lambda: self.daemon_gone(record))
+            if not linux:
+                self.assertEqual(record["client"], client)
+            self.wait_until(lambda: self.daemon_gone(record), timeout=8)
             if browser is not None:
                 self.assertFalse(de_browser.status(self.process, browser))
+                self.wait_until(lambda: self.records()[0]["closed"])
         finally:
             self.stop_child(owner)
 
@@ -738,7 +740,10 @@ class BrowserTests(unittest.TestCase):
             daemon = record["daemon"]
             self.assertEqual(self.process.start(daemon[0]), daemon[1])
             script_pid = int(opened.read_text())
-            self.assertEqual(self.process.info(script_pid)[1], wrapper.pid)
+            parent = self.process.info(script_pid)[1]
+            if sys.platform == "linux":
+                parent = self.process.info(parent)[1]
+            self.assertEqual(parent, wrapper.pid)
             script_start = self.process.start(script_pid)
             self.signal_identity((wrapper.pid, self.process.start(wrapper.pid)), signal.SIGKILL)
             self.assertEqual(wrapper.wait(4), -signal.SIGKILL)
@@ -946,12 +951,13 @@ class BrowserTests(unittest.TestCase):
         script = (
             "import os, signal, sys\n"
             "import de_browser\n"
-            "stop = de_browser.stop_marked\n"
-            "def interrupt(*args):\n"
+            "name = 'stop_adopted' if sys.platform == 'linux' else 'stop_marked'\n"
+            "stop = getattr(de_browser, name)\n"
+            "def interrupt(*args, **kwargs):\n"
             "    os.kill(os.getpid(), signal.SIGTERM)\n"
             "    os.kill(os.getpid(), signal.SIGINT)\n"
-            "    return stop(*args)\n"
-            "de_browser.stop_marked = interrupt\n"
+            "    return stop(*args, **kwargs)\n"
+            "setattr(de_browser, name, interrupt)\n"
             "sys.exit(de_browser.run_wrapped(sys.argv[1:]))\n"
         )
         file = self.root / "child"
