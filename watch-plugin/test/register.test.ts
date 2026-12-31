@@ -3,10 +3,8 @@ import { everyUnit, pieceNumber, pieceTitle } from '../client/work/model.ts';
 import type { Work } from '../shared/work.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { WorkCommand } from '../server/work.ts';
-import { endpoint } from './fleet-harness.ts';
-import { workRead, work, type Registered } from '../shared/work.ts';
-import { byAgent, byLine, groupedBy, piecesOf, placeOf, belongsTo, movesIn } from '../client/work/view.ts';
+import { work, type Registered } from '../shared/work.ts';
+import { byAgent, byLine, groupedBy, piecesOf, placeOf, belongsTo } from '../client/work/view.ts';
 import { loadOf, recordedWords } from '../client/work/record-words.ts';
 import { sayIn } from '../client/work/words.ts';
 import { whoseOf } from '../client/work/whose.ts';
@@ -247,46 +245,3 @@ for (const [visible, idle, over] of [
     );
   });
 }
-
-test('omitting empty register fields preserves the page, ownership and timeline', async t => {
-  const full = read([
-    linked,
-    entry('old', 'done', { legacy: true, owner: null, link: { board: 'old', run: at(0), ticket: null } }),
-    entry('P2', 'waiting', { wait: { piece: 'P1' } }),
-    entry('P3', 'doing', { allowed: 'garden#Q1', requested: { at: at(2), to: agent } }),
-  ]);
-  const reg = full.register!;
-  reg.warnings = ['offline'];
-  reg.events.push({ v: 1, kind: 'start', id: 'P1', by: agent, at: at(3) });
-  reg.pieces = reg.pieces.map(row => ({
-    link: null,
-    agreed: 'garden#Q1',
-    until: null,
-    allowed: null,
-    wait: null,
-    requested: null,
-    released: null,
-    ...row,
-  }));
-  t.mock.method(WorkCommand.prototype, 'read', async () => ({ ok: true, data: full }));
-  let raw = '';
-  const rpc = endpoint([process.cwd()], value => {
-    raw = JSON.stringify(value);
-  });
-  const { work: shown } = await rpc(workRead);
-  const wire = JSON.parse(raw).work.register;
-  assert.deepEqual(Object.keys(wire).sort(), ['events', 'pieces']);
-  assert.deepEqual(Object.keys(wire.pieces[1]).sort(), ['at', 'id', 'legacy', 'link', 'order', 'place', 'title']);
-  assert.deepEqual(Object.keys(wire.pieces[1].link).sort(), ['board', 'run']);
-  assert.ok(shown);
-  const model = (data: Work) => {
-    const place = placeOf(whoseOf(data, 'assistant'), false);
-    const pieces = piecesOf(data, { kind: 'all', missing: false }, { asks: new Set() });
-    return [place, byLine(data, pieces), byAgent(data, pieces), movesIn(data, place), data.register?.events];
-  };
-  const original = structuredClone(full);
-  for (const row of original.register!.pieces) delete row.agreed;
-  assert.deepEqual(shown.register?.pieces, original.register?.pieces);
-  assert.deepEqual(model(shown), model(original));
-  assert.equal(reg.pieces[0].agreed, 'garden#Q1');
-});

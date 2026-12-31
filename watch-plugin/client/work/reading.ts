@@ -17,7 +17,7 @@ const wanted = new Map<object, { hostId: string; workspaceId: string; open: stri
 export function useWork(hostId: string, workspaceId: string, rests = false) {
   const read = useRpc(workRead);
   type Reply = Awaited<ReturnType<typeof read>>;
-  type Copy = Omit<Exclude<Reply, { checkedAt: string }>, 'work'> & { work: Work | null };
+  type Copy = Exclude<Reply, { checkedAt: string }>;
   const checked = (result: Reply, previous?: Copy): Copy => {
     if ('checkedAt' in result) {
       if (!previous?.work || previous.token !== result.token) throw new Error('Missing work copy');
