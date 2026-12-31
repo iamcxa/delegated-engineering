@@ -35,11 +35,6 @@ class LineComment(ConversationComment, LineFields):
 
 Row = NamedTuple("Row", [("at", str), ("who", str), ("ref", str), ("where", str),
                          ("on_head", Literal["unknown", "yes", "no"]), ("body", str), ("standing", str)])
-COMMIT: Literal["commit_id"] = "commit_id"
-PATH: Literal["path"] = "path"
-LINE: Literal["line"] = "line"
-ORIGINAL: Literal["original_line"] = "original_line"
-
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 MARKUP = re.compile(r"<!--.*?-->|</?(?:details|summary|sub|sup|br)[^>]*>", re.S)
 
@@ -66,14 +61,18 @@ def main(argv: list[str]) -> int:
                         on_head="unknown", body=item.get("body") or "", standing=item.get("author_association") or "NONE"))
     reviews: list[ReviewComment] = gh(f"repos/{repo}/pulls/{number}/reviews", ".[] | tojson")
     for review in reviews:
+        commit: Optional[str] = review.get("commit_id")
         rows.append(Row(at=review.get("submitted_at") or "", who=review["user"]["login"], ref=f"review:{review['id']}",
-                        where="none", on_head="yes" if review.get(COMMIT) == head else "no",
+                        where="none", on_head="yes" if commit == head else "no",
                         body=review.get("body") or "", standing=review.get("author_association") or "NONE"))
     line_comments: list[LineComment] = gh(f"repos/{repo}/pulls/{number}/comments", ".[] | tojson")
     for comment in line_comments:
-        where = f"{comment.get(PATH)}:{comment.get(LINE) or comment.get(ORIGINAL) or '?'}"
+        path: Optional[str] = comment.get("path")
+        line: Optional[int] = comment.get("line") or comment.get("original_line")
+        where = f"{path}:{line or '?'}"
+        commit = comment.get("commit_id")
         rows.append(Row(at=comment["created_at"], who=comment["user"]["login"], ref=f"line:{comment['id']}", where=where,
-                        on_head="yes" if comment.get(COMMIT) == head else "no", body=comment.get("body") or "",
+                        on_head="yes" if commit == head else "no", body=comment.get("body") or "",
                         standing=comment.get("author_association") or "NONE"))
     kept = sorted(row for row in rows if row.who != author and row.body.strip())
     print(f"head {head}; {len(kept)} comment(s) by others, {len(rows) - len(kept)} left out (the author's own, or empty)")
