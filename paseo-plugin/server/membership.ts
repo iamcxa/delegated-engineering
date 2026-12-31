@@ -1,18 +1,13 @@
 import type { PluginHandlerContext } from '@getpaseo/plugin/server';
 
 export class Membership {
-  private paseo: PluginHandlerContext['paseo'];
-
-  constructor(paseo: PluginHandlerContext['paseo']) {
-    this.paseo = paseo;
-  }
-
   private projects = new Map<string, { until: number; result: Promise<string[]> }>();
 
-  projectRoots(workspaceId: string) {
+  projectRoots(workspaceId: string, paseo: PluginHandlerContext['paseo']) {
     const cached = this.projects.get(workspaceId);
     if (cached && cached.until > Date.now()) return cached.result;
-    const result = this.loadProjects(workspaceId).catch(error => {
+    // Both handlers await all pages before either returns. Only paths outlive the caller.
+    const result = this.loadProjects(workspaceId, paseo).catch(error => {
       this.projects.delete(workspaceId);
       throw error;
     });
@@ -20,11 +15,11 @@ export class Membership {
     return result;
   }
 
-  private async loadProjects(workspaceId: string) {
+  private async loadProjects(workspaceId: string, paseo: PluginHandlerContext['paseo']) {
     const roots = new Set<string>();
     let cursor: string | undefined;
     do {
-      const list = await this.paseo.workspaces.list({
+      const list = await paseo.workspaces.list({
         filter: { idPrefix: workspaceId },
         includeBackground: true,
         page: { limit: 200, cursor },

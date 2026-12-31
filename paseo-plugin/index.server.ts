@@ -12,12 +12,11 @@ export default function contribute(server: PluginServerContext) {
   return register(server, skillCatalog);
 }
 export function register(server: PluginServerContext, loadSkills: typeof skillCatalog) {
-  let membership: Membership | undefined;
+  const membership = new Membership();
   const flow = new FlowTool();
   const fleet = new FleetCommand(() => flow.tool());
   const flowRoot = async (workspaceId: string, paseo: PluginHandlerContext['paseo']) =>
-    // biome-ignore lint/suspicious/noAssignInExpressions: makes one Membership, at the first call
-    (await (membership ??= new Membership(paseo)).projectRoots(workspaceId))[0];
+    (await membership.projectRoots(workspaceId, paseo))[0];
   server.handle(bridgeCards, async ({ workspaceId }, context) => {
     const root = await flowRoot(workspaceId, context.paseo);
     return { cards: root ? await fleet.read(root) : [] };
@@ -59,4 +58,6 @@ export function register(server: PluginServerContext, loadSkills: typeof skillCa
     if (!root) throw new Error('No project for this workspace');
     return flow.save(root, changes, digests);
   });
+  // Paseo owns the RPC handlers. The editor starts no background work on registration.
+  return () => {};
 }
