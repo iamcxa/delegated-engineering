@@ -25,18 +25,22 @@ const separator = 14;
 export function WrappedBits({ bits }: { bits: Bit[] }) {
   const parts = partsOf(bits, 'muted');
   if (!parts.length) return null;
+  const counts = new Map<string, number>();
+  function key(text: string) {
+    const count = (counts.get(text) ?? 0) + 1;
+    counts.set(text, count);
+    return `${count}:${text}`;
+  }
   return (
     <View style={{ overflow: 'hidden' }}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginLeft: -separator }}>
         {parts.map(({ text, tone, bold }) => (
-          <View key={text} style={{ paddingLeft: separator, maxWidth: '100%' }}>
-            <Words
-              as="small"
-              tone="muted"
-              style={{ position: 'absolute', left: 0, width: separator, textAlign: 'center' }}
-            >
-              ·
-            </Words>
+          <View key={key(text)} style={{ paddingLeft: separator, maxWidth: '100%' }}>
+            <View aria-hidden style={{ position: 'absolute', left: 0, width: separator }}>
+              <Words as="small" tone="muted" style={{ textAlign: 'center' }}>
+                ·
+              </Words>
+            </View>
             <Words as="small" tone={tone} bold={bold}>
               {text}
             </Words>

@@ -245,13 +245,17 @@ for (const chinese of [true, false]) {
       'react-native': { ...native, View: 'View' },
       './parts.tsx': { Words: 'Words' },
     }) as { WrappedBits: (props: object) => jsx.JSX.Element };
-    const bits = [say('waiting'), null, say('working')];
+    const bits = [say('waiting'), null, say('working'), say('waiting')];
     const clip = WrappedBits({ bits }).props as { style: { overflow: string }; children: jsx.JSX.Element };
     assert.equal(clip.style.overflow, 'hidden');
     type Part = {
+      key: string;
       props: {
         style: { paddingLeft: number };
-        children: { props: { children: string; style: { width: number; position: string } } }[];
+        children: [
+          { props: { 'aria-hidden': boolean; style: { width: number; position: string }; children: jsx.JSX.Element } },
+          { props: { children: string } },
+        ];
       };
     };
     const row = clip.children.props as {
@@ -266,9 +270,11 @@ for (const chinese of [true, false]) {
       row.children.map(part => part.props.children[1].props.children),
       bits.filter(Boolean),
     );
+    assert.equal(new Set(row.children.map(part => part.key)).size, 3);
     for (const part of row.children) {
       const dot = part.props.children[0].props;
-      assert.equal(dot.children, '·');
+      assert.equal(dot['aria-hidden'], true);
+      assert.equal((dot.children.props as { children: string }).children, '·');
       assert.equal(dot.style.position, 'absolute');
       assert.equal(dot.style.width, gap);
       assert.equal(part.props.style.paddingLeft, gap);
