@@ -225,6 +225,9 @@ class Sweep(Stand):
     def test_exactly_the_due_folders_go(self):
         made, now = self.build()
         before = manifest(self.base)
+        # A sweep would move it and move it straight back, so `list` is where this shows.
+        listed = self.rows(de_temp.listing(self.settings(now)))
+        self.assertEqual(listed[made["now-another"].name], "another-folder")
 
         rows = de_temp.sweep(self.settings(now), self.other_device(made["other-device"]))
 
