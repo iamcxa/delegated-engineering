@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 
 
-def matches(path, pattern):
+def matches(path: str, pattern: str) -> bool:
     if path == pattern or path.startswith(pattern.rstrip('/') + '/'):
         return True
     parts = path.split('/')
@@ -14,7 +14,7 @@ def matches(path, pattern):
     return all(fnmatch.fnmatchcase(part, glob) for part, glob in zip(parts, patterns))
 
 
-def check_docs(plugin_root, args):
+def check_docs(plugin_root: Path, args: list[str]) -> int:
     if len(args) != 1 or args[0].startswith('-') or args[0].count('..') != 1 or any(not side for side in args[0].split('..')):
         raise ValueError('expected a range')
     root = Path(subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=True).stdout.rstrip('\n'))
