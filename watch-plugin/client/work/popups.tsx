@@ -3,7 +3,7 @@ import { Pressable, View } from 'react-native';
 import { Modal } from '@getpaseo/plugin/client/ui';
 import { useState } from 'react';
 import type { Prior } from '../../shared/answer.ts';
-import { ChangePage } from './waiting.tsx';
+import { ChangePage, useRefusedChange } from './waiting.tsx';
 import type { Question } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
 import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
@@ -138,6 +138,7 @@ function useSeen(question: Question) {
 function QuestionView({ question, among }: { question: Question; among?: AskedOf }) {
   const { row, turn, open } = useFound().question(question);
   const [prior, change] = useState<Prior>();
+  useRefusedChange(row, prior, change);
   const { given } = useReach()(row);
   useSeen(row);
   const taken = useIsTaken()(row);

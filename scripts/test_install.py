@@ -6,6 +6,7 @@ import resource
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -17,7 +18,9 @@ FAKE_PASEO = textwrap.dedent("""\
     echo "paseo $*" >> "$CALLS"
     case "$1 $2" in
       "plugin ls") [ -f "$LS_JSON" ] && cat "$LS_JSON" && exit 0; echo '[]'; exit 0 ;;
-      "plugin install") case "$3" in git:*:paseo-plugin) exit 0 ;; git:*) [ -n "${FAIL_GIT:-}" ] && exit 1 ;; *) [ -d "$3" ] || exit 1 ;; esac ;;
+      "plugin remove") if [ "$3" = watcher-activity ]; then rm -f "$CALLS.enabled"; fi ;;
+      "plugin disable") if [ "$3" = watcher-activity ] && [ -f "$CALLS.enabled" ]; then echo false > "$CALLS.enabled"; fi ;;
+      "plugin install") case "$3" in git:*:paseo-plugin) echo true > "$CALLS.enabled"; exit 0 ;; git:*) [ -n "${FAIL_GIT:-}" ] && exit 1 ;; *) [ -d "$3" ] || exit 1 ;; esac ;;
     esac
     exit 0
     """)
@@ -332,6 +335,45 @@ class Install(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0)
         self.assertIn(restore, run.stderr.splitlines())
         self.assertEqual(calls[-1], restore)
+
+    def test_failed_watch_install_restores_both_previous_plugins(self):
+        with tempfile.TemporaryDirectory() as folder:
+            local = json.loads(listing({"kind": "directory", "path": folder}, folder))[0]
+            old = self.former_panel()
+            run, calls = self.run_script(json.dumps([old, local]), fail_git=True)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertCountEqual(calls[-2:], [
+                "paseo plugin install git:iamcxa/delegated-engineering:paseo-plugin --ref " + "a" * 40,
+                f"paseo plugin install {folder}"])
+
+    def test_missing_watch_folder_leaves_both_plugins_alone(self):
+        local = {"id": "watch", "source": "directory"}
+        run, calls = self.run_script(json.dumps([self.former_panel(), local]))
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(calls, [])
+        words = run.stderr.split()
+        start = words.index("paseo")
+        self.assertEqual(words[start:start + 4], ["paseo", "plugin", "remove", local["id"]])
+
+    def test_failed_watch_install_disables_the_restored_disabled_plugin(self):
+        old = dict(self.former_panel(), enabled=False)
+        run, calls = self.run_script(json.dumps([old]), fail_git=True)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(shlex.split(calls[-2]), ["paseo", "plugin", "install",
+                                                 "git:iamcxa/delegated-engineering:paseo-plugin",
+                                                 "--ref", old["installation"]["currentRevision"]])
+        self.assertEqual(shlex.split(calls[-1]), ["paseo", "plugin", "disable", old["id"]])
+        self.assertIn(calls[-1], run.stderr.splitlines())
+        self.assertIs(json.loads(Path(self.env["CALLS"] + ".enabled").read_text()), False)
+
+    def test_non_json_plugin_list_stops_in_one_line(self):
+        # Use the test interpreter directly. The system launcher can add sandbox warnings to stderr.
+        with tempfile.TemporaryDirectory() as tools:
+            (Path(tools) / "python3").symlink_to(sys.executable)
+            run, calls = self.run_script("unavailable", path=tools)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertEqual(calls, [])
+        self.assertEqual(len(run.stderr.strip().splitlines()), 1)
 
     def test_foreign_panel_is_left_alone_without_installing_a_second_pane(self):
         for old in [self.former_panel("https://example.org/another.git"), {"id": "watcher-activity", "path": "/demo"}]:

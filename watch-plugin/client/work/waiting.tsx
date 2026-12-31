@@ -1,10 +1,10 @@
 import { useProjectWorkspaces } from './stopped.ts';
 import { ChatButton } from './who.tsx';
 import { LaterNote } from './later.tsx';
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { ChangeButton, ChangeNote, QuestionTalk } from './question-talk.tsx';
-import { recordedSince, type Given, type Prior } from '../../shared/answer.ts';
+import { currentAnswer, recordedSince, type Given, type Prior } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { CopyButton, IconButton } from './acts.tsx';
 import { useAnswering, useReach } from './answering.tsx';
@@ -23,7 +23,7 @@ import { useKept } from './stack.tsx';
 import { useRound } from './waiting-list.tsx';
 import { questionThing } from '../../shared/away.ts';
 import { useAwayTool } from './away.tsx';
-import { isGone, nextIn, othersIn, turnIn } from './whose.ts';
+import { asItIs, isGone, nextIn, othersIn, turnIn } from './whose.ts';
 import type { Word } from './words.ts';
 import { NotSaved, OwnBox } from './writing.tsx';
 
@@ -65,6 +65,10 @@ function Copy({ text }: { text: string }) {
 }
 
 const textIn = ({ said, words }: Given) => [said, words].filter(Boolean).join('\n');
+
+export function CopyGiven({ given }: { given: Given }) {
+  return <Copy text={textIn(given)} />;
+}
 
 // What he wrote for a question that stopped waiting before he sent it, or before it went out (`held`). The host keeps
 // the draft of a press until it has the answer, so while that is not known the draft tells nothing.
@@ -126,7 +130,7 @@ export function Nobody({ question, given, text }: { question: Question; given: G
   return (
     <>
       <Status text={text} loud>
-        <Copy text={textIn(given)} />
+        <CopyGiven given={given} />
         {hand && (
           <IconButton
             act="fold"
@@ -200,7 +204,7 @@ function Before({ question, given }: { question: Question; given: Given }) {
   return (
     <>
       <Status text={say(question.answer ? 'before' : 'beforeEnded')} loud>
-        <Copy text={textIn(given)} />
+        <CopyGiven given={given} />
         <ChatButton by={by} testID="work-go-there" word={there} />
       </Status>
       <Recorded question={question} />
@@ -213,7 +217,7 @@ export function Unsure({ given }: { given: Given }) {
   const { say } = useScreen();
   return (
     <Status text={say('unsure')} loud>
-      <Copy text={textIn(given)} />
+      <CopyGiven given={given} />
     </Status>
   );
 }
@@ -231,7 +235,7 @@ const goneWord = ({ waits }: Question, { state }: Given): Word =>
 // He wrote back, and the question still waits for his answer.
 function Again({ question, given }: { question: Question; given: Given }) {
   const { say, work } = useScreen();
-  if (given.state === 'closed') return <Copy text={textIn(given)} />;
+  if (given.state === 'closed') return <CopyGiven given={given} />;
   if (given.state === 'gone') return <Nobody question={question} given={given} text={say('nobody')} />;
   if (!isHeard(work, question, given)) return <Nobody question={question} given={given} text={say('backGone')} />;
   return <Status text={say('backAgain')} />;
@@ -450,6 +454,22 @@ export function useSending(question: Question, shut: boolean, after?: () => void
     button
   );
   return { buttons, both: !!both, enter: disabled || both ? undefined : send };
+}
+
+// Advance only the answer the board refused. The pick and draft stay in their own boxes.
+export function useRefusedChange(
+  question: Question | undefined,
+  prior: Prior | undefined,
+  advance: (answer: Prior, row: Question) => void,
+) {
+  const { work } = useScreen();
+  const { changedOf, of } = useAnswering();
+  useLayoutEffect(() => {
+    if (!question || !prior || changedOf(question) !== prior.at) return;
+    const row = asItIs(work, question);
+    const answer = currentAnswer(row, of(row));
+    if (answer && Date.parse(answer.at) > Date.parse(prior.at)) advance(answer, row);
+  }, [question, prior, work, changedOf, of, advance]);
 }
 
 export function useCancelChange(question: Question, close: () => void) {

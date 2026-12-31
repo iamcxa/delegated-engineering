@@ -32,6 +32,7 @@ async function onScreen(
   board = mine,
   phone = true,
   agentId = agent,
+  history: answers.Given[] = [],
 ) {
   const hooks = paneHooks();
   const { begin, react } = hooks;
@@ -59,10 +60,19 @@ async function onScreen(
     changedOf: () => changed,
     leftOf: () => 3000,
     lostOf: () => !!changed,
-    historyOf: () => [],
+    historyOf: () => history,
   };
   const say = sayIn(true);
   const read = textReader(['children', 'line']);
+  const waiting = await compiled('waiting.tsx', {
+    'react/jsx-runtime': jsx,
+    react: { useLayoutEffect: (effect: () => void) => effect() },
+    './answering.tsx': { useAnswering: () => answering },
+    './parts.tsx': { useScreen: () => ({ work }) },
+    './acts.tsx': { CopyButton: ({ text }: { text: string }) => ['copy', text] },
+    '../../shared/answer.ts': answers,
+    './whose.ts': whose,
+  });
   const { ForCard, Footer } = (await compiled('question-card.tsx', {
     'react/jsx-runtime': jsx,
     react: {
@@ -113,6 +123,7 @@ async function onScreen(
       },
     },
     './waiting.tsx': {
+      ...waiting,
       useCancelChange: () => () => {},
       useSending: (_q: Question, _shut: boolean, _after: unknown, prior?: answers.Prior) => ({
         buttons: prior ? [prior.at, prior.choice, answering.draftOf(), answering.pickOf()] : 'controls',
@@ -223,6 +234,26 @@ test('the worker card shares the owner questions and excludes other teams', asyn
   assert.ok(page.includes(mine.title!));
   assert.ok(!page.includes(other.title!));
 });
+test('the chat receipt shows the board and copies a superseded change but distinguishes a late record', async () => {
+  const first = { ...given, state: 'sent' as const, said: 'Dark red' };
+  const gone = {
+    ...given,
+    state: 'gone' as const,
+    choice: 'B',
+    said: 'Light red',
+    words: 'Try plum',
+    from: answers.currentAnswer(mine, first),
+  };
+  const late = question({ waits: false, answer: { by: agent, at: at(4), choice: 'A', words: null } });
+  const draw = await onScreen({}, undefined, late, true, agent, [first]);
+  const waits: Question[] = [];
+  assert.ok(!draw({ waits, sent: gone }).includes('copy'));
+  const fresh = { ...late, answer: { by: agent, at: at(5), choice: null, words: 'Ochre' } };
+  const page = draw({ waits, sent: gone, fresh });
+  assert.ok(page.includes(sayIn(true)('boardStill', { answer: 'Ochre' })), page.join(' '));
+  assert.ok(page.includes('copy') && page.includes('Light red\nTry plum'));
+});
+
 test('a reopened question shows its failed change only in the open row', async () => {
   const actions: Record<string, () => void> = {};
   const draw = await onScreen(actions, undefined, mine, false);
