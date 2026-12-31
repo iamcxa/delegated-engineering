@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bin"))
@@ -257,6 +258,13 @@ class Sweep(Stand):
             if folder.is_symlink():
                 folder.unlink()
 
+    def test_a_recorded_use_keeps_the_folder(self):
+        folder = self.make("used")
+        now = time.time()
+        self.edit(folder, last_used=de_temp.stamp(now + 40 * HOUR))
+        self.assertEqual([row.code for row in de_temp.sweep(self.settings(now + 48 * HOUR))], ["changed"])
+        self.assertTrue(folder.is_dir())
+
     def test_two_sweeps_at_once(self):
         folders = [self.make(f"task{index}") for index in range(6)]
         later = time.time() + 48 * HOUR
@@ -351,6 +359,14 @@ class Commands(Stand):
                 time.sleep(0.05)
         self.assertFalse(folder.exists())
         self.assertTrue(young.is_dir())
+
+    def test_the_hook_call_leaves_the_removing_to_another_process(self):
+        folder = self.make("dead-session")
+        with mock.patch.dict(os.environ, self.environment(time.time() + 48 * HOUR)):
+            with mock.patch.object(de_temp.subprocess, "Popen") as started:
+                self.assertEqual(de_temp.main(["sweep"]), 0)
+        self.assertEqual(started.call_count, 1)
+        self.assertTrue(folder.is_dir())
 
 
 if __name__ == "__main__":
