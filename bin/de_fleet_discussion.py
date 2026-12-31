@@ -9,7 +9,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from de_fleet_boards import check, each, left_out, read_agents, when
+from de_fleet_boards import check, each, kinds, left_out, read_agents, when
 
 USAGE = "usage: de fleet discussion [--json] [--root <absolute repo path>]"
 FILE = Path("plugin-data/follow-up/context.json")
@@ -22,11 +22,12 @@ KEPT = 200
 # Its name for each part of an entry; all have to be there, and those of NEEDED may not be empty.
 PARTS = {"id": "id", "agent": "askedOf", "workspace": "workspaceId", "asked": "askedAt", "sent": "deliveredAt", "settled": "settledAt", "by": "by", "said": "ask",
          "answer": "answer", "state": "state", "via": "via", "about": "card", "before": "parentId", "error": "error"}
+FIELDS = kinds({str: PARTS.values()})
 NEEDED = ("id", "askedAt", "by", "ask", "state", "via", "card")
 
 
 def entry(row):
-    check(row, {str: PARTS.values()}, *NEEDED)
+    check(row, FIELDS, *NEEDED)
     found = {ours: row[theirs] for ours, theirs in PARTS.items()}
     if found["state"] not in STATES:
         raise ValueError("an unknown state")

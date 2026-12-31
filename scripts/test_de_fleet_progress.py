@@ -570,6 +570,16 @@ class FleetProgress(unittest.TestCase):
         self.board(*good, tail='{"v": 1, "type": "ticket.a')
         self.assertEqual(self.read("--only", "boards")["failed"], [], "still being written")
 
+    def test_broken_fields_keep_the_reader_order_and_nested_error(self):
+        for fields, reason in [
+            ({"status": 4, "title": []}, "ValueError: no usable `title`"),
+            ({"options": [1]}, "AttributeError: 'int' object has no attribute 'get'"),
+            ({"files": [1]}, "AttributeError: 'int' object has no attribute 'get'"),
+        ]:
+            with self.subTest(fields=fields):
+                self.board(event("run.start", 4), event("question.ask", id="Q1", **fields))
+                self.assertTrue(self.read("--only", "boards")["failed"][0].endswith(reason))
+
     def test_a_question_whose_line_cannot_be_used_is_named_until_the_record_settles_it(self):
         start, step = event("run.start", 90, title="Paint the shed"), ticket("T01", 80)
         asks, broken = event("question.ask", 60, id="Q1", question="Which red?"), event("question.ask", 60, id="Q1", options="red")

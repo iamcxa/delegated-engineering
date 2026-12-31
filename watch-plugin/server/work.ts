@@ -57,8 +57,9 @@ export class WorkCommand {
   private start(root: string, agents?: string) {
     const start = Date.now();
     const timed = async (part: Part) => {
-      const read = await this.part(root, part, part === 'boards' ? agents : undefined, true);
-      return { read, ms: Date.now() - start };
+      const result = this.part(root, part, part === 'boards' ? agents : undefined, true);
+      const current = () => this.kept.get(`${root}\n${part}`)?.read === result;
+      return { read: await result, ms: Date.now() - start, current };
     };
     const boards = timed('boards');
     const history = timed('work');
@@ -67,7 +68,14 @@ export class WorkCommand {
       if (!left.read.ok) return left.read;
       if (!right.read.ok) return right.read;
       const data = joined(left.read.data, right.read.data);
-      if (!data.failed.length && data.boards.agents_read && !data.register?.failed.length) this.settled.set(root, data);
+      if (
+        left.current() &&
+        right.current() &&
+        !data.failed.length &&
+        data.boards.agents_read &&
+        !data.register?.failed.length
+      )
+        this.settled.set(root, data);
       return { ok: true, data };
     });
     return { boards, history, full };
@@ -111,6 +119,7 @@ export class WorkCommand {
     try {
       return { why: await movePiece(tool.de, root, input) };
     } finally {
+      this.settled.clear();
       for (const key of this.kept.keys()) if (key.endsWith('\nboards')) this.kept.delete(key);
     }
   }
@@ -178,6 +187,7 @@ export class WorkCommand {
     this.running.set(key, entry.read);
     void entry.read.then(read => {
       this.running.delete(key);
+      if (!read.ok || !keeps || (part === 'boards' && !read.data.boards.agents_read)) this.settled.delete(root);
       if (part === 'boards' && read.ok) this.lastQuestions.set(root, read.data.boards.questions);
       entry.until = read.ok && keeps ? Math.min(entry.until, Date.now() + keep[part]) : 0;
     });

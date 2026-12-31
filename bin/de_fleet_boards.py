@@ -89,23 +89,19 @@ def left_out(where, what, wrong):
 
 def check(part, takes, *needed):
     """Raises unless what is taken of a record is of its kind, in its parts too, and what is `needed` is there."""
-    for name in needed:
-        if part.get(name) is None:
-            raise ValueError("no usable `%s`" % name)
-    for name, value in part.items():
-        if value is None:
+    for name, kind in takes.items():
+        value = part.get(name)
+        if value is None and name not in needed:
             continue
-        kind = takes.get(name)
-        if kind:
-            if value is True or value is False or not isinstance(value, kind):
-                raise ValueError("no usable `%s`" % name)
-            if kind is dict:
-                check(value, takes)
-            elif kind is list:
-                for inner in value:
-                    check(inner, takes)
-        if isinstance(value, (int, float)) and not math.isfinite(value):
-            raise ValueError("a number without an end")
+        if value is True or value is False or not isinstance(value, kind):
+            raise ValueError("no usable `%s`" % name)
+        if kind is dict:
+            check(value, takes)
+        elif kind is list:
+            for inner in value:
+                check(inner, takes)
+    if not all(math.isfinite(value) for value in part.values() if isinstance(value, (int, float))):
+        raise ValueError("a number without an end")
 
 
 def usable(line):
