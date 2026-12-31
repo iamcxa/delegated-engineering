@@ -154,12 +154,12 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 
 The session-start learning check reports missing learning evidence. Proposal decisions run through `de learn next`.
 
-`hooks/hooks.json` registers seven commands with `CLAUDE_PLUGIN_ROOT` set.
+`hooks/hooks.json` registers eight commands with `CLAUDE_PLUGIN_ROOT` set.
 
 | Event | Matcher | Command |
 | --- | --- | --- |
 | PreToolUse | `Edit\|Write\|MultiEdit` | `scripts/learn.py guard` |
-| SessionStart | all | `scripts/learn.py check --hook` and `scripts/practice.py start` |
+| SessionStart | all | `scripts/learn.py check --hook`, `scripts/practice.py start` and `bin/de_temp.py sweep` |
 | UserPromptSubmit | all | `scripts/practice.py submit` |
 | SessionStart | `compact` | `cat PROTOCOL.md`, so the protocol text is in context again after a compaction |
 | PostToolUse | `Bash` | `extensions/progress/sync.py` and `scripts/learn.py guard --after` |
@@ -169,7 +169,7 @@ The session-start learning check reports missing learning evidence. Proposal dec
 ## Who calls whom
 
 - Workflow pages and skills run `bin/de` (`merge`, `check version`, `check title`, `check walk`, `check handoff`, `check ia`, `check blueprint`, `check docs`, `progress`, `dispatch model`, `flow route`, `design story`, `design draw`, `design look`), the scripts named in the entries below, `spacedock`, `gh` (the review skill's `gh pr view`) and `paseo-progress` (`question ask`).
-- Hooks run `scripts/learn.py`, `scripts/practice.py` and `extensions/progress/sync.py`, plus `cat` of `PROTOCOL.md` on compaction (see Hooks).
+- Hooks run `scripts/learn.py`, `scripts/practice.py`, `bin/de_temp.py` ([de-command.md](de-command.md#de-temp-list)) and `extensions/progress/sync.py`, plus `cat` of `PROTOCOL.md` on compaction (see Hooks).
 - Scripts import each other (`scope_check.py` imports `learn` and `past_failures`; `past_failures.py` imports `learn` and `deferred`; `learn.py` imports `bin/de_pages.py` for the settings file; `council.py` imports `workflow_check` and `de_dispatch`; `learn.py`, `scope_check.py`, `close_cleanup.py`, `deferred.py`, `past_failures.py` and `sync.py` import `state_root`), call `spacedock` through `state_root.py` and call `gh` (`pr_comments.py`, `repo_settings.py`, `learn.py`).
 - `sync.py` also runs `paseo-progress`.
 - `de eval run <case> --arm <arm> [--arm <arm> ...]` calls the case's setup with bash, `de dispatch model` for default first-officer seats, and `paseo provider models` plus `paseo run` for overrides and launches. Arms are `normal` or `low`, optionally `,fo=<model>-<reasoning>`; the Claude aliases `sonnet`, `opus`, and `haiku` resolve to the latest numbered listed model. It writes `run.json`, `case/`, and per-arm `project/`, `brief.md`, and `ledger.jsonl` in a new run folder. Exit 0 means launches succeeded; exit 2 means input, listing, setup or launch failed, possibly leaving a partial run.

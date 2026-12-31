@@ -3,8 +3,6 @@
 
 `de temp new <task>` and `de temp list` come in through `bin/de`; the
 session-start hook runs this file with `sweep`, which starts `sweep-now` detached.
-
-see docs/adr/0041-remove-only-recorded-scratch.md
 """
 import contextlib
 import errno
@@ -186,6 +184,7 @@ def identity_of(record: Dict[str, object]) -> Tuple[str, int, int]:
     return path, device, inode
 
 
+# see docs/adr/0041-remove-only-recorded-scratch.md
 def judge(record: Dict[str, object], settings: Settings, lstat: Lstat = os.lstat) -> Row:
     """`due`, `gone`, or the reason the recorded folder is kept."""
     path, device, inode = identity_of(record)
