@@ -358,9 +358,9 @@ function useGoal() {
   return (piece: Piece) => goalOf(work, piece);
 }
 function Reason({ piece, count }: { piece: Piece; count: number }) {
-  const { say, open, colors, phone, pending } = useScreen();
+  const { say, open, colors, phone, pending, historyFailed } = useScreen();
   const { outcome, bet } = useGoal()(piece);
-  if (pending === 'work') return null;
+  if (pending === 'work' || historyFailed !== undefined) return null;
   if (!outcome || !bet)
     return (
       <View style={{ marginVertical: 6, paddingHorizontal: 4 }}>

@@ -45,8 +45,8 @@ function Retry({ retry }: { retry: () => void }) {
   );
 }
 export function Notice({ retry, talks }: { retry: () => void; talks?: Talks }) {
-  const { work, say, colors, old } = useScreen();
-  const problem = noticeOf(work, say, !!old);
+  const { work, say, colors, old, historyFailed } = useScreen();
+  const problem = noticeOf(work, say, !!old, historyFailed);
   const message = problem || (talks && (talks.why !== null || talks.failed.length) && say('talksUnread'));
   if (!message) return null;
   return (
@@ -61,7 +61,7 @@ export function Notice({ retry, talks }: { retry: () => void; talks?: Talks }) {
       }}
     >
       <Icon name="TriangleAlert" size={16} color={colors.statusWarning} />
-      <Words style={{ flex: 1 }} as="note" lines={1}>
+      <Words style={{ flex: 1 }} as="note" lines={historyFailed === undefined ? 1 : undefined}>
         {message}
       </Words>
       {!!problem && <Retry retry={retry} />}
@@ -266,7 +266,7 @@ function Pages({
               <>
                 <ProgressPart />
                 <TimelinePart place={place} />
-                {place.kind === 'all' && pending !== 'work' && <MapLine />}
+                {place.kind === 'all' && pending !== 'work' && screen.historyFailed === undefined && <MapLine />}
               </>
             )}
           </ScrollView>
@@ -342,6 +342,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
   const wide = width > 440;
   const told = {
     old: old ?? (query.isError ? work?.at : undefined),
+    historyFailed: query.data?.historyFailed,
     colors,
     say,
     chinese,

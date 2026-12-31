@@ -100,7 +100,7 @@ function emptyLine(total: number | undefined, find: string) {
   return total === undefined ? 'reading' : find ? 'nothingFound' : 'lineNone';
 }
 export function TimelinePart(of: Of) {
-  const { say, work, incomplete } = useScreen();
+  const { say, work, incomplete, historyFailed } = useScreen();
   const [kind, setKind] = useStays<Shown>('kind', 'all');
   const [count, setCount] = useStays('line', few);
   const [find, setFind] = useStays('find', '');
@@ -112,7 +112,7 @@ export function TimelinePart(of: Of) {
   );
   const { all, total, rows, left, open } = filtered(entries, counts, kind, count);
   const more = say(entries.some(e => daysBetween(e.at, work.at) > 1) ? 'olderEntries' : 'moreEntries', { count: left });
-  const empty = !rows.length && !incomplete && !unread;
+  const empty = !rows.length && !incomplete && !unread && historyFailed === undefined;
   const show = () => setCount(open ? count + page : page);
   return (
     <Section

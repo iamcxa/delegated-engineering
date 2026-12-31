@@ -16,9 +16,16 @@ const wanted = new Map<object, { hostId: string; workspaceId: string; open: stri
 // only now and then.
 export function useWork(hostId: string, workspaceId: string, rests = false) {
   const read = useRpc(workRead);
-  const checked = (result: Awaited<ReturnType<typeof read>>) => {
+  type Reply = Awaited<ReturnType<typeof read>>;
+  const checked = (result: Reply) => {
     if (result.why !== null) throw new Error(result.why);
     return result;
+  };
+  const complete = (pending: NonNullable<Reply['pending']>, work: Work, next: Reply): Reply => {
+    if (pending === 'work' && next.historyFailed !== undefined) return { ...next, why: null, work };
+    checked(next);
+    if (!next.work || pending === 'refresh') return next;
+    return { ...next, work: pending === 'boards' ? joined(next.work, work) : joined(work, next.work) };
   };
   const mine = useRef({}).current;
   useEffect(() => () => void wanted.delete(mine), [mine]);
@@ -30,15 +37,13 @@ export function useWork(hostId: string, workspaceId: string, rests = false) {
         row.hostId === hostId && row.workspaceId === workspaceId ? row.open : [],
       );
       const input = { workspaceId, open, agents: watch.stand() };
-      const previous = client.getQueryData<Awaited<ReturnType<typeof read>>>(queryKey);
+      const previous = client.getQueryData<Reply>(queryKey);
       const first = await read(previous?.work ? input : { ...input, phase: 'open' }).then(checked);
       const { pending, work } = first;
       if (!pending || !work || signal.aborted) return first;
       if (pending !== 'refresh') client.setQueryData(queryKey, first);
       else if (!client.getQueryData(queryKey)) client.setQueryData(queryKey, first, { updatedAt: Date.parse(work.at) });
-      const next = await read({ ...input, phase: pending }).then(checked);
-      if (!next.work || pending === 'refresh') return next;
-      return { ...next, work: pending === 'boards' ? joined(next.work, work) : joined(work, next.work) };
+      return complete(pending, work, await read({ ...input, phase: pending }));
     },
     retry: false,
     staleTime: rests ? every / 2 : 0,

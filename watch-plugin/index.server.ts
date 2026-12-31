@@ -276,13 +276,13 @@ export default function contribute(server: PluginServerContext) {
     )
       work.lookAgain(project.root);
     const read = await work.read(project.root, agents, phase);
-    if (!read.ok) return { work: null, why: read.why };
-    const { pending } = read;
+    const { pending, historyFailed } = read;
+    if (!read.ok) return { work: null, why: read.why, historyFailed };
     if (phase === 'work' || pending === 'boards') return { work: read.data, why: null, pending };
     if (!stopped && pending !== 'refresh') rests.settle(read.data.boards);
     const data = forScreen(read.data, [...open, ...given.map(row => row.key)]);
     const questions = await withPictures(data.boards.questions);
-    return { work: { ...data, boards: { ...data.boards, questions } }, why: null, pending };
+    return { work: { ...data, boards: { ...data.boards, questions } }, why: null, pending, historyFailed };
   });
   server.handle(askedRead, async ({ workspaceId, of, by, find, limit }, context) => {
     const [project] = await rootsOf(context, workspaceId);
