@@ -24,18 +24,27 @@ const workspace = row.pick({ serverId: true, workspaceId: true, workspace: true,
   project: z.string().nullable(),
   repository: z.string().nullable(),
   repositoryUnread: z.boolean(),
-  state: z.enum(workspaceStates),
+  state: z.enum(workspaceStates).nullable(),
   stateIncomplete: z.boolean(),
+});
+
+const machine = row.pick({ serverId: true, machine: true });
+const readScope = z.object({ scope: z.enum(['all', 'local', 'connected']).default('all'), serverId: z.string().optional() });
+
+export const machines = defineRpc({
+  name: 'fleet.machines', permissions: 'workspace.read', input: z.object({}),
+  output: z.object({ hosts: z.array(machine), unread: z.array(z.string()) }),
 });
 
 export const inventory = defineRpc({
   name: 'fleet.inventory',
   permissions: 'workspace.read',
-  input: z.object({ scope: z.enum(['all', 'local', 'connected']).default('all') }),
+  input: readScope,
   output: z.object({
     rows: z.array(row), workspaces: z.array(workspace), unread: z.array(z.string()),
     answers: z.object({ total: z.number(), median: z.number(), p90: z.number() }).nullable(),
     answersUnread: z.boolean(),
+    progressUnread: z.boolean(),
     events: z.array(fleetEvent),
   }),
 });
@@ -50,7 +59,7 @@ const project = z.object({
 export const projects = defineRpc({
   name: 'fleet.projects',
   permissions: 'workspace.read',
-  input: z.object({}),
+  input: readScope,
   output: z.object({ projects: z.array(project), unread: z.array(z.string()) }),
 });
 export type Project = z.infer<typeof project>;

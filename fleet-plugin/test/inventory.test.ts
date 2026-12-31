@@ -5,16 +5,16 @@ import { join } from 'node:path';
 import test from 'node:test';
 import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server';
 import contribute, { readMachine } from '../index.server.ts';
-import { inventory } from '../shared/inventory.ts';
+import { inventory, machines } from '../shared/inventory.ts';
 
 const at = '2025-01-01T00:00:00Z';
-const parent = { id: 'parent', workspaceId: 'sample', status: 'idle', updatedAt: at };
+const parent = { id: 'parent', workspaceId: 'sample', status: 'idle', updatedAt: at, title: null };
 const worker = {
   id: 'worker', workspaceId: 'sample', status: 'idle', updatedAt: at,
-  labels: { 'paseo.parent-agent-id': parent.id }, pendingPermissions: [{ id: 'request' }],
+  labels: { 'paseo.parent-agent-id': parent.id }, pendingPermissions: [{ id: 'request' }], title: null,
 };
 const machine = { serverId: 'remote', machine: 'Fixture', remote: true };
-const workspace = { id: 'sample', name: 'Sample', status: 'done', statusEnteredAt: '2025-01-01T01:00:00Z' };
+const workspace = { id: 'sample', name: 'Sample', status: 'done', statusEnteredAt: '2025-01-01T01:00:00Z', projectId: null };
 
 function api(first: unknown, later?: unknown, status = 'done') {
   return {
@@ -72,6 +72,57 @@ test('a stuck row keeps its place without an age when no trustworthy error time 
     assert.equal(result.rows[0].target.kind, 'stuck');
     assert.equal(result.rows[0].since, null);
   }
+});
+
+test('remote inventory completes per machine and marks missing Progress states and events unread', async () => {
+  const handlers = new Map<string, (input: unknown, context: unknown) => Promise<unknown>>();
+  contribute({
+    host: { id: 'local' },
+    handle: (contract: { name: string }, handler: (input: unknown, context: unknown) => Promise<unknown>) => {
+      handlers.set(contract.name, handler);
+    },
+  } as unknown as PluginServerContext);
+  const disposed: string[] = [];
+  const fast = {
+    ...api(parent, undefined, 'running'), dispose: async () => { disposed.push('fast'); },
+  };
+  let releaseSlow!: (remote: typeof fast) => void;
+  const slowRemote = new Promise<typeof fast>(resolve => { releaseSlow = resolve; });
+  const paseo = { hosts: {
+    list: async () => ({ hosts: [
+      { serverId: 'slow', label: 'Slow fixture', status: 'online' },
+      { serverId: 'fast', label: 'Fast fixture', status: 'online' },
+      { serverId: 'offline', label: 'Offline fixture', status: 'offline' },
+    ] }),
+    client: (serverId: string) => serverId === 'fast' ? Promise.resolve(fast) : slowRemote,
+  } };
+  const context = { paseo };
+  const directory = machines.output.parse(await handlers.get(machines.name)!({}, context));
+  assert.deepEqual(directory.hosts.map(host => host.serverId), ['slow', 'fast']);
+  assert.deepEqual(directory.unread, ['Offline fixture']);
+  const read = (serverId: string) => handlers.get(inventory.name)!({ scope: 'connected', serverId }, context)
+    .then(value => inventory.output.parse(value));
+  let slowDone = false;
+  const slow = read('slow').then(value => { slowDone = true; return value; });
+  try {
+    const result = await read('fast');
+    assert.equal(slowDone, false);
+    assert.equal(result.workspaces[0].serverId, 'fast');
+    assert.equal(result.workspaces[0].state, null);
+    assert.equal(result.workspaces[0].stateIncomplete, true);
+    assert.deepEqual(result.events, []);
+    // An empty event list cannot be presented as complete without the remote log.
+    assert.equal(result.progressUnread, true);
+    assert.deepEqual(disposed, ['fast']);
+  } finally {
+    releaseSlow({ ...api(worker), dispose: async () => { disposed.push('slow'); } });
+    await slow;
+  }
+  const result = await slow;
+  assert.equal(result.workspaces[0].state, 'waiting');
+  assert.equal(result.rows[0].target.kind, 'permission');
+  assert.equal(result.progressUnread, true);
+  assert.deepEqual(disposed, ['fast', 'slow']);
 });
 
 test('the inventory RPC renders a synthetic waiting workspace without calling GitHub', async t => {

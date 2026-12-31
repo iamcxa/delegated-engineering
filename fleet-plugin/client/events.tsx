@@ -51,12 +51,13 @@ function EventList({ events, ui, now }: { events: FleetEvent[]; ui: Presentation
   </>;
 }
 
-export function Events({ ui, internal, products, reads, pending, workspaceUnread, catalogUnread }: {
+export function Events({ ui, internal, products, reads, pending, internalPending, workspaceUnread, catalogUnread }: {
   ui: Presentation;
   internal: FleetEvent[];
   products: Product[];
   reads: ProductReads;
   pending: boolean;
+  internalPending: boolean;
   workspaceUnread: boolean;
   catalogUnread: boolean;
 }) {
@@ -84,7 +85,7 @@ export function Events({ ui, internal, products, reads, pending, workspaceUnread
         borderTopWidth: 1, borderTopColor: ui.border, minHeight: 44 }}>
       <Text style={[ui.text, { fontWeight: '600' }]}>對內</Text>
       <Text style={[ui.small, { flex: 1 }]}>
-        {inside.length > 0 ? `${inside.length} 筆${pending || workspaceUnread ? '（暫計）' : ''} · ` : ''}
+        {inside.length > 0 ? `${inside.length} 筆${internalPending || workspaceUnread ? '（暫計）' : ''} · ` : ''}
         問你、你答了、做完了、產出（昨天起）
       </Text>
       <Text style={ui.small}>{showInternal ? '⌃' : '⌄'}</Text>
@@ -92,7 +93,7 @@ export function Events({ ui, internal, products, reads, pending, workspaceUnread
     {showInternal && <>
       {workspaceUnread && <Text style={ui.small}>部分工作區或 Progress 事件未讀取。</Text>}
       {inside.length ? <EventList events={inside} ui={ui} now={now} />
-        : <Text style={ui.small}>{pending ? '讀取中…' : workspaceUnread ? notRead : '昨天起沒有對內事件'}</Text>}
+        : <Text style={ui.small}>{internalPending ? '讀取中…' : workspaceUnread ? notRead : '昨天起沒有對內事件'}</Text>}
     </>}
     <View style={{ borderTopWidth: 1, borderTopColor: ui.border, paddingTop: 8, gap: 8 }}>
       <Text accessibilityRole="header" style={[ui.text, { fontWeight: '600' }]}>對外</Text>

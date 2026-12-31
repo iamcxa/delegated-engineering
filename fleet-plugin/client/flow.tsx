@@ -45,7 +45,7 @@ export function Flow({ ui, reads, stacked, pending, incomplete, empty, answers, 
   const open = sameDay.flatMap(read => read.openPRs ?? []);
   const fallback = pending || sources.some(source => source.pending) ? '讀取中…' :
     sources.length || incomplete ? notRead : noRecord;
-  const partial = incomplete || sources.length !== sameDay.length ||
+  const partial = incomplete || sources.some(source => source.unread) || sources.length !== sameDay.length ||
     sameDay.some(read => !read.issues || !read.openedPRs || !read.merges || !read.releases || !read.openPRs || read.failedRuns === null);
   const show = (value: number | string | null | undefined) => value ?? fallback;
   const stat = (label: string, value: number | null | undefined, points?: number[] | null) =>

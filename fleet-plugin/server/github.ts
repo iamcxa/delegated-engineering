@@ -2,10 +2,11 @@ import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { z } from 'zod';
 import { inTimeline, type FleetEvent } from '../shared/events.ts';
-import { dayKey, daysThrough, type Metrics } from '../shared/github.ts';
+import { dayKey, daysThrough, githubRefreshMs, type Metrics } from '../shared/github.ts';
 
 type List = (args: string[]) => Promise<unknown>;
 const limit = 1000;
+const repositoryInfo = z.object({ nameWithOwner: z.string().min(1) });
 const stamp = z.iso.datetime({ offset: true });
 const merge = z.object({ number: z.number(), title: z.string(), mergedAt: stamp });
 const release = z.object({ name: z.string().nullable(), tagName: z.string(), publishedAt: stamp });
@@ -58,6 +59,13 @@ const isReleaseBot = (login?: string) => /^(?:app\/)?release-?(?:please|drafter|
 export async function readMetrics(repository: string, now: Date, read: List): Promise<Metrics> {
   const padded = daysThrough(now, 15);
   const days = padded.slice(1);
+  // GitHub search can return an empty success for a repository this account cannot read.
+  try {
+    repositoryInfo.parse(await read(['repo', 'view', 'github.com/' + repository, '--json', 'nameWithOwner']));
+  } catch {
+    return { repository, readAt: null, days, merges: null, lastMerge: null, lastMergeUnread: true,
+      releases: null, issues: null, openedPRs: null, releaseBotIssues: null, openPRs: null, failedRuns: null, events: [] };
+  }
   const start = days[0];
   // GitHub date filters are UTC. Pad the query, then count days in the daemon's time zone.
   const before = '>=' + padded[0];
@@ -89,7 +97,7 @@ export async function readMetrics(repository: string, now: Date, read: List): Pr
     })),
   ];
   return {
-    repository, readAt: [merged, releases, issues, open, failures, opened].some(result => result !== null) ? new Date().toISOString() : null, days,
+    repository, readAt: now.toISOString(), days,
     merges: counts(days, merged?.map(pr => pr.mergedAt) ?? null),
     lastMerge: past ? latest(past.map(pr => pr.mergedAt)) : null,
     lastMergeUnread: past === null,
@@ -105,7 +113,7 @@ export async function readMetrics(repository: string, now: Date, read: List): Pr
 }
 
 export class GitHubReader {
-  private cache = new Map<string, { day: string; until: number; pending: Promise<Metrics> }>();
+  private cache = new Map<string, { until: number; pending: Promise<Metrics> }>();
   private read: List;
   private clock: () => Date;
 
@@ -114,14 +122,14 @@ export class GitHubReader {
     this.clock = clock;
   }
 
-  get(repository: string) {
+  get(repository: string, force = false) {
     const now = this.clock();
-    const day = dayKey(now);
     const existing = this.cache.get(repository);
-    if (existing && existing.day === day && existing.until > now.getTime()) return existing.pending;
+    if (existing && (existing.until === Infinity || (!force && existing.until > now.getTime()))) return existing.pending;
     for (const [name, entry] of this.cache) if (entry.until <= now.getTime()) this.cache.delete(name);
-    const entry = { day, until: now.getTime() + 120_000, pending: readMetrics(repository, now, this.read) };
+    const entry = { until: Infinity, pending: readMetrics(repository, now, this.read) };
     this.cache.set(repository, entry);
+    entry.pending = entry.pending.finally(() => { entry.until = this.clock().getTime() + githubRefreshMs; });
     return entry.pending;
   }
 }

@@ -31,12 +31,13 @@ const metrics = z.object({
 });
 
 export type Metrics = z.infer<typeof metrics>;
+export const githubRefreshMs = 15 * 60_000;
 export const github = defineRpc({
   name: 'fleet.github',
   // The daemon's gh account is not scoped to a workspace reader's Paseo session.
   permissions: 'daemon.manage',
   input: z.object({ repository: z.string().max(180).regex(slug)
-    .refine(value => !value.endsWith('/.') && !value.endsWith('/..')) }),
+    .refine(value => !value.endsWith('/.') && !value.endsWith('/..')), force: z.boolean().optional() }),
   output: metrics,
 });
 

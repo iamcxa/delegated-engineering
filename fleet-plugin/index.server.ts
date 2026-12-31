@@ -1,7 +1,7 @@
 import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server';
 import { readProgress } from './server/progress.ts';
 import { github, githubRepository } from './shared/github.ts';
-import { inventory, projects, type AnswerSummary, type Row, type Workspace } from './shared/inventory.ts';
+import { inventory, machines, projects, type AnswerSummary, type Row, type Workspace } from './shared/inventory.ts';
 import { isHis, permissionIsHis, standingOf } from './shared/standing.ts';
 import { GitHubReader } from './server/github.ts';
 import { inTimeline, type FleetEvent } from './shared/events.ts';
@@ -11,7 +11,7 @@ type Page<T> = { entries: readonly T[]; pageInfo?: { hasMore: boolean; nextCurso
 type Machine = Pick<Row, 'serverId' | 'machine' | 'remote'>;
 type MachineRead = {
   rows: Row[]; workspaces: Workspace[]; unread: string[]; events: FleetEvent[];
-  answers?: AnswerSummary | null; answersUnread?: boolean;
+  answers?: AnswerSummary | null; answersUnread?: boolean; progressUnread?: boolean;
 };
 const unreadMachine = (machine: string): MachineRead => ({ rows: [], workspaces: [], unread: [machine], events: [] });
 
@@ -40,6 +40,8 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
   if (workspaces.status === 'rejected') return unreadMachine(machine.machine);
   const open = new Map(workspaces.value.filter(ws => !ws.archivingAt).map(ws => [ws.id, ws]));
   const progress = machine.remote ? undefined : await readProgress(new Set(open.keys()));
+  const progressUnread = Boolean(progress?.unread) || (machine.remote && open.size > 0);
+  const stateIncomplete = progressUnread || agents.status === 'rejected';
   const unread = [];
   if (agents.status === 'rejected') unread.push(machine.machine + '的代理');
   if (progress?.unread) unread.push('這台機器的 Progress');
@@ -111,46 +113,56 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
       state = 'stuck';
       rows.push({ ...base, title: null, since: errorTime ?? null, target: { kind: 'stuck' } });
     } else {
-      state = ['running', 'waiting', 'needs_input'].includes(ws.status) ? 'running' : 'parked';
+      state = stateIncomplete ? null : ['running', 'waiting', 'needs_input'].includes(ws.status) ? 'running' : 'parked';
     }
     const remote = ws.gitRuntime?.remoteUrl ?? ws.project?.checkout.remoteUrl;
     spaces.push({ ...base, state, projectId: ws.projectId, repository: githubRepository(remote),
       repositoryUnread: ws.projectKind === 'git' && remote === undefined,
-      stateIncomplete: state !== 'waiting' && (Boolean(progress?.unread) || agents.status === 'rejected') });
+      stateIncomplete: state !== 'waiting' && stateIncomplete });
   }
-  return { rows, workspaces: spaces, unread, events, answers: progress?.answers, answersUnread: progress?.unread };
+  return { rows, workspaces: spaces, unread, events, answers: progress?.answers, answersUnread: progress?.unread, progressUnread };
+}
+
+async function readMachines(paseo: Paseo, localId: string) {
+  const hosts = new Map<string, Machine>();
+  const labels = new Map<string, string>();
+  const unread: string[] = [];
+  const directory = await paseo.hosts.list().catch(() => null);
+  if (!directory) return { hosts: [], unread: ['機器清單'], labels };
+  for (const host of directory.hosts) {
+    const machine = host.label || host.serverId || '未命名機器';
+    if (host.serverId === localId) continue;
+    if (host.serverId) labels.set(host.serverId, machine);
+    if (host.status === 'online' && host.serverId) {
+      hosts.set(host.serverId, { serverId: host.serverId, machine, remote: true });
+    } else unread.push(machine);
+  }
+  return { hosts: [...hosts.values()], unread, labels };
 }
 
 async function acrossMachines<T>(paseo: Paseo, localId: string, read: (api: Paseo, machine: Machine) => Promise<T>,
-  unread: (machine: string) => T, scope: 'all' | 'local' | 'connected' = 'all') {
+  unread: (machine: string) => T, scope: 'all' | 'local' | 'connected' = 'all', serverId?: string) {
   const local = scope === 'connected' ? [] : [
     read(paseo, { serverId: localId, machine: '這台機器', remote: false }).catch(() => unread('這台機器')),
   ];
   if (scope === 'local') return Promise.all(local);
   const connected = (async () => {
-    const directory = await paseo.hosts.list().catch(() => null);
-    if (!directory) return [unread('機器清單')];
-    const seen = new Set([localId]);
-    const reads: Promise<T>[] = [];
-    for (const host of directory.hosts) {
-      const machine = host.label || host.serverId || '未命名機器';
-      if (host.status !== 'online' || !host.serverId) {
-        reads.push(Promise.resolve(unread(machine)));
-        continue;
-      }
-      if (seen.has(host.serverId)) continue;
-      const serverId = host.serverId;
-      seen.add(serverId);
-      reads.push((async () => {
-        const remote = await paseo.hosts.client(serverId);
+    const directory = await readMachines(paseo, localId);
+    const hosts = serverId ? directory.hosts.filter(host => host.serverId === serverId) : directory.hosts;
+    if (serverId && !hosts.length) return [unread(directory.labels.get(serverId) ?? serverId)];
+    const reads = await Promise.all(hosts.map(async host => {
+      try {
+        const remote = await paseo.hosts.client(host.serverId);
         try {
-          return await read(remote, { serverId, machine, remote: true });
+          return await read(remote, host);
         } finally {
           await remote.dispose();
         }
-      })().catch(() => unread(machine)));
-    }
-    return Promise.all(reads);
+      } catch {
+        return unread(host.machine);
+      }
+    }));
+    return serverId ? reads : [...reads, ...directory.unread.map(unread)];
   })();
   const [here, others] = await Promise.all([Promise.all(local), connected]);
   return [...here, ...others];
@@ -158,26 +170,31 @@ async function acrossMachines<T>(paseo: Paseo, localId: string, read: (api: Pase
 
 export default function contribute(server: PluginServerContext) {
   const githubReader = new GitHubReader();
-  server.handle(github, ({ repository }) => githubReader.get(repository));
-  server.handle(inventory, async ({ scope }, { paseo }) => {
-    const results = await acrossMachines(paseo, server.host.id, readMachine, unreadMachine, scope);
+  server.handle(github, ({ repository, force }) => githubReader.get(repository, force));
+  server.handle(machines, async (_, { paseo }) => {
+    const { hosts, unread } = await readMachines(paseo, server.host.id);
+    return { hosts, unread };
+  });
+  server.handle(inventory, async ({ scope, serverId }, { paseo }) => {
+    const results = await acrossMachines(paseo, server.host.id, readMachine, unreadMachine, scope, serverId);
     return {
       rows: results.flatMap(result => result.rows),
       workspaces: results.flatMap(result => result.workspaces),
       unread: results.flatMap(result => result.unread),
       answers: results[0]?.answers ?? null,
       answersUnread: results[0]?.answersUnread ?? true,
+      progressUnread: results.some(result => result.progressUnread),
       events: results.flatMap(result => result.events),
     };
   });
-  server.handle(projects, async (_, { paseo }) => {
+  server.handle(projects, async ({ scope, serverId }, { paseo }) => {
     const results = await acrossMachines(paseo, server.host.id, async (api, host) => ({
       projects: (await api.projects.list()).projects.map(project => ({
         serverId: host.serverId, projectId: project.projectId,
         name: project.projectCustomName || project.projectDisplayName, git: project.projectKind === 'git',
       })),
       unread: [] as string[],
-    }), machine => ({ projects: [], unread: [machine] }));
+    }), machine => ({ projects: [], unread: [machine] }), scope, serverId);
     return { projects: results.flatMap(result => result.projects), unread: results.flatMap(result => result.unread) };
   });
   return () => {};

@@ -1,6 +1,6 @@
 import { Text, View } from 'react-native';
 import type { TextStyle, ViewStyle } from 'react-native';
-import type { Workspace } from '../shared/inventory.ts';
+import type { workspaceStates } from '../shared/inventory.ts';
 
 export type Presentation = {
   text: TextStyle;
@@ -8,7 +8,7 @@ export type Presentation = {
   heading: TextStyle;
   group: ViewStyle;
   border: string;
-  status: Record<Workspace['state'], string>;
+  status: Record<typeof workspaceStates[number], string>;
 };
 
 export const stateWords = { waiting: '等你', stuck: '卡住', running: '在動', parked: '停著' };

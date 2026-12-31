@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { Pressable, Text, View } from 'react-native';
 import { useRpc } from '@getpaseo/plugin/client';
-import { average7, github, sum, type Metrics } from '../shared/github.ts';
+import { average7, github, githubRefreshMs, sum, type Metrics } from '../shared/github.ts';
 import { workspaceStates, type Project, type Workspace } from '../shared/inventory.ts';
 import { noRecord, notRead, readTime, Sparkline, stateMarks, stateWords, type Presentation } from './presentation.tsx';
 
@@ -65,25 +65,25 @@ export function groupProducts(workspaces: Workspace[], projects: Project[]) {
 
 export function useProductReads(host: string, products: Product[]) {
   const readGitHub = useRpc(github);
-  const repos = products.flatMap(product => product.repository ? [product.repository] : []);
-  const queries = useQueries({
-    queries: repos.map(repository => ({
-      queryKey: ['fleet', 'github', host, repository],
-      queryFn: ({ signal }: { signal: AbortSignal }) => rateLimited(() => readGitHub({ repository }), signal),
-      staleTime: 120_000,
-      refetchInterval: 120_000,
-      retry: false,
-    })),
+  const client = useQueryClient();
+  const repos = [...new Set(products.flatMap(product => product.repository ? [product.repository] : []))];
+  const options = (repository: string, force = false) => ({
+    queryKey: ['fleet', 'github', host, repository],
+    queryFn: ({ signal }: { signal: AbortSignal }) => rateLimited(() => readGitHub({ repository, force }), signal),
+    staleTime: force ? 0 : githubRefreshMs,
+    refetchInterval: githubRefreshMs,
+    retry: false,
   });
+  const queries = useQueries({ queries: repos.map(repository => options(repository)) });
   const reads = new Map<string, ProductRead>();
   repos.forEach((repo, index) => {
     const query = queries[index];
-    reads.set(repo, { metrics: query.isError ? undefined : query.data, pending: query.isPending, unread: query.isError });
+    reads.set(repo, { metrics: query.data, pending: query.isPending, unread: query.isError || query.data?.readAt === null });
   });
-  return reads;
+  return { reads, refresh: () => Promise.allSettled(repos.map(repository => client.fetchQuery(options(repository, true)))) };
 }
 
-export type ProductReads = ReturnType<typeof useProductReads>;
+export type ProductReads = ReturnType<typeof useProductReads>['reads'];
 
 export function githubReadTime(reads: ProductReads) {
   const times = [...reads.values()].flatMap(read => read.metrics?.readAt ? [read.metrics.readAt] : []).sort();
@@ -158,10 +158,12 @@ export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
         <Text style={ui.small}>{opened ? '⌃' : '⌄'}</Text>
       </Pressable>
       {opened && <View style={{ paddingBottom: 8, gap: 4 }}>
-        {product.workspaces.filter(ws => ws.state === 'running' || ws.state === 'parked').map(ws =>
+        {product.workspaces.filter(ws => ws.state === 'running' || ws.state === 'parked' || !ws.state).map(ws =>
           <Pressable key={ws.serverId + '/' + ws.workspaceId} accessibilityRole="button" disabled={!onOpen}
             onPress={() => onOpen?.(ws)} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8 }}>
-            <Text style={[ui.small, { color: ui.status[ws.state] }]}>{stateMarks[ws.state]} {stateWords[ws.state]}</Text>
+            <Text style={[ui.small, ws.state && { color: ui.status[ws.state] }]}>
+              {ws.state ? `${stateMarks[ws.state]} ${stateWords[ws.state]}` : notRead}
+            </Text>
             <Text style={[ui.text, { flex: 1 }]} numberOfLines={1}>{ws.workspace}{ws.remote ? ' · ' + ws.machine : ''}</Text>
             <View>
               <Text style={ui.small}>↗ 開工作區</Text>

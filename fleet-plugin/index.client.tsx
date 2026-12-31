@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AccessibilityInfo, Animated, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { useRpc, type PluginClientContext, type PluginScreenProps, type PluginSidebarItemProps } from '@getpaseo/plugin/client';
+import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps } from '@getpaseo/plugin/client';
 import { SidebarRow } from '@getpaseo/plugin/client/ui';
-import { inventory, projects, type Row } from './shared/inventory.ts';
+import type { Row } from './shared/inventory.ts';
 import { githubReadTime, groupProducts, Products, useProductReads } from './client/products.tsx';
 import type { Presentation } from './client/presentation.tsx';
 import { Flow } from './client/flow.tsx';
 import { Events } from './client/events.tsx';
 import { openQuestionPanel } from './client/open-question.ts';
+import { useInventory } from './client/use-inventory.ts';
 
 function Entry({ openScreen }: PluginSidebarItemProps) {
   return <SidebarRow icon="ListChecks" label="Fleet" onPress={() => openScreen({ screenId: 'fleet' })} />;
@@ -63,35 +63,12 @@ function elapsed(since: string | null) {
 
 export default function contribute(client: PluginClientContext) {
   function Screen({ theme, host, navigation, layout }: PluginScreenProps) {
-    const readInventory = useRpc(inventory);
-    const readProjects = useRpc(projects);
     const { width } = useWindowDimensions();
     const compact = layout.compact || width < 600;
-    const { data, isFetching, isError, refetch } = useQuery({
-      queryKey: ['fleet', 'inventory', host.id, 'local'],
-      queryFn: () => readInventory({ scope: 'local' }),
-      refetchInterval: 30_000,
-      retry: false,
-    });
-    const connected = useQuery({
-      queryKey: ['fleet', 'inventory', host.id, 'connected'],
-      queryFn: () => readInventory({ scope: 'connected' }),
-      refetchInterval: 30_000,
-      retry: false,
-    });
-    const projectQuery = useQuery({
-      queryKey: ['fleet', 'projects', host.id],
-      queryFn: () => readProjects({}),
-      refetchInterval: 120_000,
-      retry: false,
-    });
-    const local = isError ? undefined : data;
-    const remote = !connected.isError && (data || isError) ? connected.data : undefined;
-    const workspaces = [...(local?.workspaces ?? []), ...(remote?.workspaces ?? [])];
-    const productsList = groupProducts(workspaces,
-      projectQuery.isError ? [] : projectQuery.data?.projects ?? []);
-    const productReads = useProductReads(host.id, productsList);
-    const queryClient = useQueryClient();
+    const scan = useInventory(host.id);
+    const workspaces = scan.data.flatMap(result => result.workspaces);
+    const productsList = groupProducts(workspaces, scan.projects);
+    const { reads: productReads, refresh: refreshGitHub } = useProductReads(host.id, productsList);
     const [failed, setFailed] = useState<string | null>(null);
     const colors = theme.colors;
     const light = theme.appearance === 'light';
@@ -118,17 +95,13 @@ export default function contribute(client: PluginClientContext) {
         borderRadius: 12, backgroundColor: groupGround },
       status: { waiting: waitInk, stuck: colors.statusDanger, running: light ? '#47474e' : '#d0d0ce', parked: mutedOn(groupGround) },
     };
-    const unread = [...(isError ? ['這台機器'] : local?.unread ?? []),
-      ...(connected.isError ? ['其他機器'] : remote?.unread ?? [])];
-    const remotePending = connected.isPending || connected.isFetching;
-    const inventoryPending = (!data && !isError) || remotePending;
-    const countsPartial = inventoryPending || unread.length > 0;
-    const rows = [...(local?.rows ?? []), ...(remote?.rows ?? [])];
+    const { unread, projectsUnread } = scan;
+    const countsPartial = scan.pending || unread.length > 0;
+    const rows = scan.data.flatMap(result => result.rows);
     const waiting = rows.filter(row => row.target.kind !== 'stuck');
     const stuck = rows.filter(row => row.target.kind === 'stuck');
-    const projectUnread = projectQuery.isError || Boolean(projectQuery.data?.unread.length);
-    const productsPending = inventoryPending || projectQuery.isPending;
-    const productsIncomplete = countsPartial || projectUnread;
+    const productsPending = scan.pending || scan.projectsPending;
+    const productsIncomplete = countsPartial || projectsUnread.length > 0;
     const empty = !productsPending && !productsIncomplete && !productsList.length;
     const sideBySide = !compact && width >= 1500;
 
@@ -174,14 +147,14 @@ export default function contribute(client: PluginClientContext) {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Text style={[body, { color: accent }]}>{waits ? '●' : '▲'}</Text>
           <Text accessibilityRole="header" style={heading}>{title}</Text>
-          {(local || remote) && <Text style={[small, {
+          {scan.data.length > 0 && <Text style={[small, {
             minWidth: 24, lineHeight: 24, textAlign: 'center', borderRadius: 12,
             backgroundColor: waits ? wait : colors.surface1, color: waits ? '#1b1410' : colors.foreground,
           }]}>{items.length}</Text>}
-          {(local || remote) && countsPartial && <Text style={small}>暫計</Text>}
+          {scan.data.length > 0 && countsPartial && <Text style={small}>暫計</Text>}
         </View>
         {!items.length && <Text style={[small, { color: mutedOn(groupGround), paddingVertical: 12 }]}>
-          {inventoryPending ? '讀取中…' : unread.length ? '有資料未讀取' : waits ? '目前沒有工作區等你' : '目前沒有工作區卡住'}
+          {scan.pending ? '讀取中…' : unread.length ? '有資料未讀取' : waits ? '目前沒有工作區等你' : '目前沒有工作區卡住'}
         </Text>}
         {items.map((row, index) => {
           const key = row.serverId + '/' + row.workspaceId;
@@ -226,27 +199,25 @@ export default function contribute(client: PluginClientContext) {
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
         paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
         <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 16 }}>
-          {(local || remote) && !empty && <Text style={[small, { color: mutedOn(canvas) }]}>
+          {scan.data.length > 0 && !empty && <Text style={[small, { color: mutedOn(canvas) }]}>
             ◌ 在動 {workspaces.filter(ws => ws.state === 'running').length} · 停著 {workspaces.filter(ws => ws.state === 'parked').length}
-            {countsPartial ? ' · 暫計' : ''}
+            {countsPartial || workspaces.some(ws => !ws.state) ? ' · 暫計' : ''}
           </Text>}
-          {remotePending && <Text style={[small, { color: mutedOn(canvas) }]}>其他機器讀取中</Text>}
+          {scan.remotePending && <Text style={[small, { color: mutedOn(canvas) }]}>其他機器讀取中</Text>}
           {empty && <Text style={[small, { color: mutedOn(canvas) }]}>還沒有登記工作區</Text>}
         </View>
-        <Pressable accessibilityRole="button" disabled={isFetching} onPress={() => {
-          void refetch();
-          void connected.refetch();
-          void projectQuery.refetch();
-          void queryClient.invalidateQueries({ queryKey: ['fleet', 'github', host.id] });
+        <Pressable accessibilityRole="button" onPress={() => {
+          scan.refresh();
+          void refreshGitHub();
         }}>
-          <Text style={[small, { color: mutedOn(canvas), lineHeight: compact ? 44 : 32 }]}>{isFetching ? '讀取中…' : '↻ 重新讀取'}</Text>
+          <Text style={[small, { color: mutedOn(canvas), lineHeight: compact ? 44 : 32 }]}>{scan.localPending ? '讀取中…' : '↻ 重新讀取'}</Text>
         </Pressable>
       </View>
       <View style={{ flexDirection: sideBySide ? 'row' : 'column', alignItems: 'stretch', gap: 16 }}>
         <View style={{ flex: sideBySide ? 1 : undefined, minWidth: 0, gap: 16 }}>
           <Flow ui={ui} reads={productReads} stacked={compact || width < 900} empty={empty}
             incomplete={productsIncomplete || productsList.some(product => product.repositoryUnread)}
-            pending={productsPending} answers={data?.answers} answersUnread={isError || Boolean(data?.answersUnread)} />
+            pending={productsPending} answers={scan.local?.answers} answersUnread={scan.localError || Boolean(scan.local?.answersUnread)} />
           <View style={{ flexDirection: compact ? 'column' : 'row', gap: 16 }}>
             {group('等你', waiting, true)}
             {group('卡住', stuck, false)}
@@ -257,14 +228,15 @@ export default function contribute(client: PluginClientContext) {
             onOpen={navigation && (ws => navigation.openWorkspace({ workspaceId: ws.workspaceId, serverId: ws.serverId }))} />
         </View>
         <View style={sideBySide ? { width: '30%', maxWidth: 660 } : undefined}>
-          <Events ui={ui} internal={[...(local?.events ?? []), ...(remote?.events ?? [])]} products={productsList} reads={productReads}
-            pending={productsPending} workspaceUnread={unread.length > 0} catalogUnread={isError || projectUnread} />
+          <Events ui={ui} internal={scan.data.flatMap(result => result.events)} products={productsList} reads={productReads}
+            pending={productsPending} internalPending={scan.pending}
+            workspaceUnread={unread.length > 0 || scan.data.some(result => result.progressUnread)}
+            catalogUnread={unread.length > 0 || projectsUnread.length > 0} />
         </View>
       </View>
       <Text style={[small, { color: mutedOn(canvas) }]}>
         其他機器的「等你」只包含權限請求。{unread.length ? ' 未讀取：' + unread.join('、') : ''}
-        {projectQuery.isError ? ' 專案清單未讀取。' : projectQuery.data?.unread.length
-          ? ' 專案清單未讀取：' + projectQuery.data.unread.join('、') : ''}
+        {projectsUnread.length ? ' 專案清單未讀取：' + projectsUnread.join('、') : ''}
         {githubReadTime(productReads) ? ' · ' + githubReadTime(productReads) : ''}
       </Text>
     </ScrollView>;
