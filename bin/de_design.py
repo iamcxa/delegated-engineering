@@ -10,6 +10,8 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
+from de_browser import MARK, RUN_MARK
+
 SKILL = Path(__file__).resolve().parents[1] / "skills/design-draw"
 WIDTH, HEIGHT, PHONE = 1440, 1000, (390, 844)
 TIMEOUT = 30
@@ -188,10 +190,13 @@ def take(chrome, page, shots, folder, stopped):
                 f'<iframe src="{html.escape(page.as_uri())}{address}"></iframe>', encoding="utf-8")
             with (own / "errors").open("wb") as errors:
                 runs.append(subprocess.Popen(
-                    [chrome, "--headless=new", f"--user-data-dir={own / 'profile'}", "--no-first-run",
+                    [sys.executable, str(Path(__file__).with_name("de_browser.py")), "--watch-design",
+                     chrome, "--headless=new", f"--user-data-dir={own / 'profile'}", "--no-first-run",
                      "--hide-scrollbars", "--enable-logging=stderr", "--force-device-scale-factor=1",
                      f"--window-size={width},{height}", f"--screenshot={picture}", wrapper.as_uri()],
-                    stdout=subprocess.DEVNULL, stderr=errors, start_new_session=True))
+                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errors,
+                    env={key: value for key, value in os.environ.items() if key not in (MARK, RUN_MARK)},
+                    start_new_session=True))
         # Chrome can stay open for seconds after it has written its picture, so do not wait for it to exit.
         while not stopped and not all(run.poll() is not None or whole(picture) for run, (picture, *_) in zip(runs, shots)):
             if time.monotonic() > deadline:
@@ -200,10 +205,8 @@ def take(chrome, page, shots, folder, stopped):
             time.sleep(0.05)
     finally:
         for run in runs:
-            try:
-                os.killpg(run.pid, signal.SIGKILL)
-            except OSError:
-                pass
+            run.stdin.close()
+        for run in runs:
             run.wait()
     lost = missing(shots)
     for picture, *_ in lost:
