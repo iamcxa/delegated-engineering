@@ -207,6 +207,10 @@ def blocked_wall(sessions: Sequence[tuple[dt.datetime, dt.datetime, list[Interva
     return merge_intervals(result)
 
 
+def agent_session_id(persistence: AgentPersistence | None) -> str:
+    if persistence is None: raise ValueError('agent has no session')
+    return persistence['sessionId']
+
 def score_arm(ledger: Path, extra: Iterable[Participant], roots: dict[str, Path], prices: Prices,
               case: Check | None) -> ScoreArm:
     entries = list(cast(Iterator[LedgerEntry], lines(ledger))); agents: dict[Path, tuple[Path, str]] = {}
@@ -226,10 +230,7 @@ def score_arm(ledger: Path, extra: Iterable[Participant], roots: dict[str, Path]
         # Resolve all spellings to the record before counting or matching waits.
         agent = record_path.stem
         record: AgentRecord = json.loads(record_path.read_text())
-        provider = record['provider']; persistence = record['persistence']
-        if persistence is None:
-            raise ValueError('agent has no session')
-        sid = persistence['sessionId']
+        provider = record['provider']; sid = agent_session_id(record['persistence'])
         if provider == 'claude':
             files = sorted(glob.glob(str(roots['claude'] / 'projects' / '*' / (sid + '.jsonl'))))
             if not files: raise ValueError('Claude transcript missing')
@@ -305,8 +306,7 @@ def score_eval(plugin_root: Path, args: Sequence[str]) -> int:
     for name, arm in config['arms'].items():
         check = arm.get(CHECK)
         if project := arm.get(PROJECT):
-            if (case_path := config['case']) is None:
-                raise ValueError('run.json names no case')
+            if (case_path := config['case']) is None: raise ValueError('run.json names no case')
             import contextlib, io
             from de_eval import check_eval
             output = io.StringIO()
