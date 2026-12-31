@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { byProgram, quietOf, reasonOf, whyOf } from './halts.ts';
 import { nameOfNeed, needOf } from '../../shared/need.ts';
-import type { Step } from '../../shared/work.ts';
+import { hasLeft, type Step } from '../../shared/work.ts';
 import { useAnswering, useNext } from './answering.tsx';
 import {
   ago,
@@ -201,10 +201,12 @@ export function usePieceStands() {
     who,
     more: [],
   });
+  const absent = ({ record }: Unit) =>
+    record?.place === 'doing' && record.owner && hasLeft(work.boards, record.owner) ? say('moverGone') : undefined;
   const standing = (piece: Piece): Stands => {
     const { state, steps, unit } = piece;
     const { board } = unit.row;
-    const who = signers(unit);
+    const who = signers(unit) ?? absent(unit);
     if (state === 'resting') return resting(steps, who) ?? { state: say('waiting'), who, more: [] };
     const there = signersOf(unit.row).signers.some(by => work.boards.agents[by]);
     const step = leadingStep(piece);

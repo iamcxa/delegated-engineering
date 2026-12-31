@@ -505,6 +505,7 @@ test('the progress list and piece paging share bet groups, register order and th
       item('blocked', null, old),
       item('asked', null, old),
       item('halt', null, old),
+      item('asking', null, old),
     ],
   });
   const node = { state: 'moving' as const, moved: null, pieces: [], name: null, why: null };
@@ -517,6 +518,7 @@ test('the progress list and piece paging share bet groups, register order and th
   piece('blocked').steps[0].state = 'stuck';
   piece('asked').waiting = true;
   piece('halt').state = 'halted';
+  piece('asking').state = 'asking';
   const record = { at: at(0), title: 'Pot', place: 'doing' as const, owner: agent, legacy: false };
   piece('water').unit.record = { ...record, id: 'P1', order: 3 };
   piece('sow').unit.record = { ...record, id: 'P2', order: 1 };
@@ -527,7 +529,7 @@ test('the progress list and piece paging share bet groups, register order and th
   assert.deepEqual(names(stale), ['old']);
   assert.deepEqual(
     active.map(group => names(group)),
-    [['sow', 'water'], ['lime'], ['loose', 'near', 'live', 'blocked', 'asked', 'halt']],
+    [['sow', 'water'], ['lime'], ['loose', 'near', 'live', 'blocked', 'asked', 'halt', 'asking']],
   );
   assert.deepEqual(names(pageOrder(work, place, pieces, live)), names([...active.flat(), ...stale]));
 });

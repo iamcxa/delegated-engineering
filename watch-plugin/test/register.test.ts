@@ -216,3 +216,11 @@ test('the limit includes idle registered work and only nonquiet legacy runs of t
   const labels = page.show(true);
   assert.ok(labels.includes('多了 1 件'), labels.join('|'));
 });
+
+test('one visible card and two idle ones still explain why the owner is over the limit', async () => {
+  const page = await progress(
+    read([linked, entry('P2', 'doing', { at: at(-6000) }), entry('P3', 'doing', { at: at(-6000) })]),
+  );
+  const label = page.show(true).join('');
+  assert.ok(label.includes('在做1 件，最多 2 件，多了 1 件（含閒置）'), label);
+});

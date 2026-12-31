@@ -20,7 +20,8 @@ const goal = 23;
 // How much wider than a finished step the one is that holds the work.
 const growth = (count: number) => (count < 2 ? 1 : Math.max(1.5, count / 9));
 // Whether each step of a row this wide is a place to press of its own.
-export const isApart = (width: number, count: number) => (width - gap - goal) / (count - 1 + growth(count)) >= least;
+export const isApart = (width: number, count: number, reserved = gap + goal, shares = count - 1 + growth(count)) =>
+  (width - reserved) / shares >= least;
 
 // The step the keyboard goes to from this one; the row does not go round.
 export function stepTo(key: string, at: number, count: number) {
@@ -277,9 +278,12 @@ function Together({ way, word, count, id }: { way: Way; word: string; count: num
 
 export function CardBar({ way, board, single }: { way: Way; board: string; single: boolean }) {
   const { phone } = useScreen();
-  const apart = !phone && !single;
   const [width, setWidth] = useState(0);
-  const columnGap = Math.min(gap, width / (2 * way.rows.length));
+  const count = way.rows.length;
+  const columnGap = Math.min(gap, width / (2 * count));
+  const weights = way.rows.map(row => shareOf(row, count));
+  const shares = weights.reduce((sum, weight) => sum + weight, 0) / Math.min(...weights);
+  const apart = !phone && !single && isApart(width, count, columnGap * (count - 1), shares);
   return (
     <View
       testID="work-bar"

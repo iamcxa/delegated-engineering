@@ -395,7 +395,8 @@ export function goalOf(work: Work, { unit: { row } }: Piece) {
 type Live = (step: Step) => boolean;
 function idle(work: Work, piece: Piece, live: Live) {
   const { unit, steps, state, waiting, quiet, stopped } = piece;
-  if (waiting || stopped || quiet?.length || ['stuck', 'halted', 'his', 'lost', 'needs'].includes(state)) return false;
+  if (waiting || stopped || quiet?.length || ['stuck', 'halted', 'his', 'lost', 'needs', 'asking'].includes(state))
+    return false;
   if (recent(work, unit) || (unit.record && daysBetween(unit.record.at, work.at) < 3)) return false;
   return !steps.some(step => live(step) || step.state === 'stuck' || daysBetween(step.updated, work.at) < 3);
 }

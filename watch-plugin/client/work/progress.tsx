@@ -435,6 +435,9 @@ function useBetLabel(bets: Set<string | undefined>, showFirst: boolean) {
 function lightOf(bright?: boolean) {
   return bright ? { backgroundColor: faded(his.fill, '38'), borderRadius: 8 } : undefined;
 }
+function simpleIdle({ state, unit: { record } }: Piece, work: ReturnType<typeof useScreen>['work']) {
+  return state !== 'silent' && !(record && (record.requested || canMove(work, record)));
+}
 function Fold({
   line,
   rows,
@@ -484,7 +487,7 @@ function Fold({
       </Press>
       {visible.map(piece => (
         <View key={piece.unit.id} style={lightOf(waiting?.bright.has(piece.unit.id))}>
-          {line === 'stale' && piece.state !== 'silent' ? (
+          {line === 'stale' && simpleIdle(piece, work) ? (
             <Row
               id={pieceNumber(piece.unit.row, piece.unit.record) ?? say('whole')}
               testID={`work-unit-${piece.unit.id}`}
@@ -564,7 +567,12 @@ function Count({ agent, active }: { agent?: string; active: Piece[] }) {
         </Words>
       )}
       {registered && <Words tone="muted">{loadOf(rows, say) + (over ? comma : '')}</Words>}
-      {over && <Words tone="plain">{say('overTwo', { n: rows.length - 2 })}</Words>}
+      {over && (
+        <Words tone="plain">
+          {say('overTwo', { n: rows.length - 2 })}
+          {rows.length > active.length && say('includingIdle')}
+        </Words>
+      )}
     </View>
   );
 }
@@ -694,6 +702,7 @@ function useMoving(piece: Piece, extra: Bit[]) {
     ids && { text: say(newest && !unit.record ? 'alsoWaits' : 'stepAsks', { ids }), tone: 'his' },
   ];
   const now = unit.kind === 'purpose' ? unit.row.now?.text : undefined;
-  const detail = now || current?.detail || current?.note || (current?.stage && stageName(current.stage, chinese));
+  const detail =
+    now || current?.news || current?.detail || current?.note || (current?.stage && stageName(current.stage, chinese));
   return { bits, stuck, held, detail };
 }

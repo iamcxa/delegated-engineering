@@ -290,9 +290,12 @@ test('the gaps leave space for every block beside the date, including a narrow b
     './parts.tsx': { useScreen: () => ({ phone: false }) },
   }) as { CardBar: (props: object) => jsx.JSX.Element };
   const gap = (length: number) => {
-    const bar = CardBar({ way: { rows: Array.from({ length }) }, board: 'garden' });
-    return (bar.props as { style: { columnGap: number } }).style.columnGap;
+    const bar = CardBar({ way: { rows: Array.from({ length }, () => ({ look: 'done' })) }, board: 'garden' });
+    const props = bar.props as { role?: string; style: { columnGap: number } };
+    assert.equal(props.role, length > 2 ? undefined : 'toolbar');
+    return props.style.columnGap;
   };
+  assert.equal(gap(2), 3);
   assert.equal(gap(4), 3);
   assert.ok(gap(32) * 31 <= 32);
 });

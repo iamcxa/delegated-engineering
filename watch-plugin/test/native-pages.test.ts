@@ -7,7 +7,7 @@ import type { Pop } from '../client/work/parts.tsx';
 import { timeOf } from '../client/work/model.ts';
 import { sayIn } from '../client/work/words.ts';
 import { compiled } from './compiled.ts';
-import { agent, at, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
+import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
 const empty = () => {};
 const place = { path: 'pot.png', open: 'pot.png', gone: false, too_big: false, url: null };
@@ -632,6 +632,8 @@ for (const width of [310, 390, 580]) {
       purposeOf('untouched', [stepOf('working', { updated: at(-5000) })], { last: at(-5000) }),
     ];
     const phone = width === 390;
+    const state = react.useState;
+    t.mock.method(react, 'useState', (value: unknown) => (value === 0 ? [width - 180, empty] : state(value)));
     setup({ ...screen, width, phone, wide: width === 580, say, open: (p: Pop) => open.push(p) }, false);
     const show = () => {
       effects.length = 0;
@@ -820,4 +822,48 @@ test('short step parts can fill the line below 360', () => {
     const line = WrappedBits({ bits: [{ text: 'Prepare soil', tone: 'muted', short: true }] });
     assert.equal(line?.props.children.props.children[0].props.style.maxWidth, width === 310 ? '100%' : '60%');
   }
+});
+
+for (const lone of [false, true]) {
+  test(`the agent's own update appears on a ${lone ? 'lone ticket' : 'purpose'} card`, () => {
+    const { ProgressPart } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+    const screen = screenFor({ kind: 'work', id: board });
+    const update = { news: 'Setting out the trays', detail: 'In the greenhouse' };
+    screen.work.boards.purposes = lone ? [] : [purposeOf(board, [stepOf('working', update)])];
+    screen.work.boards.tickets = lone ? [loneOf('T3', 'working', update)] : [];
+    setup(screen, false);
+    words.length = 0;
+    mount(ProgressPart());
+    assert.ok(words.includes(update.news), words.join('|'));
+  });
+}
+
+test('an open idle fold keeps the departed owner action and the pending hand-off', t => {
+  const { ProgressPart } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+  const screen = screenFor({ kind: 'work', id: board });
+  screen.work.boards.purposes = [];
+  const row = {
+    id: 'P4',
+    title: 'Seedlings',
+    owner: 'gone',
+    legacy: false,
+    place: 'doing' as const,
+    at: at(-6000),
+    order: 1,
+  };
+  screen.work.register = {
+    pieces: [row, { ...row, id: 'P5', requested: { at: at(-5900), to: agent } }],
+    failed: [],
+    events: [],
+    cut: false,
+  };
+  setup({ ...screen, changes: { act: empty, undo: empty } }, false);
+  const state = react.useState;
+  t.mock.method(react, 'useState', (value: unknown) => (value === false ? [true, empty] : state(value)));
+  presses.clear();
+  words.length = 0;
+  mount(ProgressPart());
+  assert.ok(presses.has('work-request-P4'), words.join('|'));
+  const text = words.join('|').replaceAll('\u00a0', ' ');
+  assert.ok(text.includes(screen.say('moverGone')) && text.includes(screen.say('askedHand')), text);
 });
