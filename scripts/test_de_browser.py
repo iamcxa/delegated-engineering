@@ -177,8 +177,8 @@ class BrowserTests(unittest.TestCase):
                               env={**self.env, "CODEX_THREAD_ID": caller, **env},
                               text=True, capture_output=True, timeout=8)
 
-    def open_session(self, *args, caller="caller-a", **env):
-        result = self.run_de("--idle", ".02", *args, "open", caller=caller, **env)
+    def open_session(self, *args, caller="caller-a", minutes=".02", **env):
+        result = self.run_de("--idle", minutes, *args, "open", caller=caller, **env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stderr)
         return result
@@ -538,8 +538,8 @@ class BrowserTests(unittest.TestCase):
         )):
             with self.subTest(flags=flags):
                 caller = f"namespace-{index}"
-                first = self.open_session(*flags, caller=caller, **env)
-                second = self.open_session(*flags, caller=caller, **env)
+                first = self.open_session(*flags, caller=caller, minutes="1", **env)
+                second = self.open_session(*flags, caller=caller, minutes="1", **env)
                 self.assertEqual(json.loads(first.stdout)["pid"], json.loads(second.stdout)["pid"])
                 pid = json.loads(second.stdout)["pid"]
                 record, = [record for record in self.records() if (record["daemon"] or [None])[0] == pid]
