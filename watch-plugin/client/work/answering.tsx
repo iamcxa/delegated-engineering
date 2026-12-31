@@ -344,7 +344,12 @@ export function AnsweringProvider({
         {
           linked: !!(ask || change),
           send: id => timed(() => giveCall({ ...pressed, press: id })),
-          look: id => timed(() => lookCall({ ...pressed, press: id })),
+          // A lookup confirms refusal without the original reason. Keep the version he tried
+          // so the editor can advance if a later board read shows a newer answer.
+          look: async id => {
+            const result = await timed(() => lookCall({ ...pressed, press: id }));
+            return result.refused && change ? { ...result, changed: change } : result;
+          },
           take: data => {
             take(data);
             askAgain();

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
+import * as whose from '../client/work/whose.ts';
 import * as reaches from '../client/work/reach.ts';
 import * as jsx from 'react/jsx-runtime';
 import * as answers from '../shared/answer.ts';
@@ -48,6 +49,16 @@ async function paneAt(t: TestContext, place: (typeof places)[keyof typeof places
   const { react, begin } = paneHooks();
   const host = { data: place.none as object };
   const presses: string[] = [];
+  const changes: string[] = [];
+  const send = async (input: { press: string; change?: string }) => {
+    presses.push(input.press);
+    if (input.change) {
+      changes.push(input.change);
+      if (changes.length === 2) return { ...place.kept('retry'), refused: false };
+      await new Promise(resolve => setTimeout(resolve, 30_000));
+    }
+    throw new Error('the line broke');
+  };
   const modules = {
     ...{ react, 'react/jsx-runtime': jsx, './reach.ts': reaches },
     './parts.tsx': { useAway: () => {}, useScreen: () => ({ work: workOf({}) }) },
@@ -62,9 +73,8 @@ async function paneAt(t: TestContext, place: (typeof places)[keyof typeof places
       useQuery: () => ({ data: host.data }),
     },
     '@getpaseo/plugin/client': {
-      useRpc: (rpc: unknown) => async (input: { press: string }) => {
-        if (rpc === place.send) presses.push(input.press);
-        if (rpc === place.send) throw new Error('the line broke');
+      useRpc: (rpc: unknown) => async (input: { press: string; change?: string }) => {
+        if (rpc === place.send) return send(input);
         if (rpc !== place.look) return host.data;
         presses.push(input.press);
         const said = look.shift();
@@ -81,7 +91,7 @@ async function paneAt(t: TestContext, place: (typeof places)[keyof typeof places
     const { [place.provider]: provider } = views as Record<string, (props: object) => { props: { value: Pane } }>;
     return provider({ hostId: 'host', workspaceId: 'w' }).props.value;
   };
-  return { pane, host, presses };
+  return { pane, host, presses, changes };
 }
 
 for (const [name, place] of Object.entries(places)) {
@@ -115,3 +125,32 @@ for (const [name, place] of Object.entries(places)) {
     assert.deepEqual([place.seen(pane()), shown], [{ lost: false, box: '' }, here()]);
   });
 }
+
+test('a timed-out correction refused on lookup follows a later board answer on the next press', async t => {
+  const { pane, changes } = await paneAt(t, places.answer, [() => ({ ...places.answer.none, refused: true })]);
+  const answered = (minute: number) =>
+    question({ waits: false, answer: { choice: null, at: at(minute), by: row.by, words: 'Ruby' } });
+  const original = answered(1);
+  const work = workOf({ questions: [original] });
+  const { useRefusedChange } = (await compiled('waiting.tsx', {
+    react: { useLayoutEffect: (effect: () => void) => effect() },
+    './parts.tsx': { useScreen: () => ({ work }) },
+    './answering.tsx': { useAnswering: pane },
+    './whose.ts': whose,
+    '../../shared/answer.ts': answers,
+  })) as typeof import('../client/work/waiting.tsx');
+  let prior = answers.currentAnswer(original)!;
+  const draw = () => useRefusedChange(original, prior, fresh => (prior = fresh));
+  const send = () => pane().give(original, { choice: 'B', words: said, change: prior.at });
+  send();
+  t.mock.timers.tick(30_000);
+  await turn();
+  draw();
+  assert.equal(prior.at, at(1));
+  work.boards.questions = [answered(2)];
+  draw();
+  assert.deepEqual([pane().pickOf(row), pane().draftOf(row), changes], ['B', said, [at(1)]]);
+  send();
+  await turn();
+  assert.deepEqual(changes, [at(1), at(2)]);
+});
