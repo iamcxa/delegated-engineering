@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 from typing import Literal, Optional, TypedDict
 
+PluginManifest = TypedDict("PluginManifest", {"name": str, "version": str})
 CodexEntry = TypedDict("CodexEntry", {"pluginId": str, "version": str, "enabled": bool})
 CodexRegistry = TypedDict("CodexRegistry", {"installed": list[CodexEntry]})
 InstallVersion = TypedDict("InstallVersion", {"version": str})
@@ -64,7 +65,7 @@ def installed_version(plugin_root: Path, name: str, project: Path) -> Optional[s
 
 
 def check_version(plugin_root: Path, _args: list[str]) -> int:
-    manifest: dict[str, str] = json.loads((plugin_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    manifest: PluginManifest = json.loads((plugin_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
     running = manifest["version"]
     project = Path(os.environ.get("CLAUDE_PROJECT_DIR") or Path.cwd()).resolve()
     installed = installed_version(plugin_root, manifest["name"], project)
