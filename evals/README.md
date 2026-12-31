@@ -25,9 +25,11 @@ that all participants are listed, set `participants_complete: true` on that
 arm. A missing first-officer seat or absent confirmation is reported as
 incomplete before the totals; unknown participants cannot be discovered from
 a ledger alone.
-Optional `roots` maps `paseo`, `claude`, and `codex` to the agent-record
-directory, Claude home, and Codex home respectively. Defaults are their
-standard local locations. Claude prices are the dated trial rates in
+Optional `roots.paseo` can name a Paseo SQLite database file or a directory of
+Paseo agent records. By default, scoring reads `~/.paseo/paseo.db` in read-only
+mode when it exists and uses `~/.paseo/agents` when the database is absent.
+Optional `roots.claude` and `roots.codex` override the standard local homes
+for Claude and Codex. Claude prices are the dated trial rates in
 `prices.yaml` (JSON is valid YAML); Codex dollars are not estimated.
 
 Each Claude message is deduplicated by message ID and charged at its own

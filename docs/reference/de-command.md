@@ -39,7 +39,7 @@ Runs the case's `tests/test.sh` with bash in the project directory, setting `REW
 
 ### `de eval score <run-dir>`
 
-Reads the run manifest, arm ledgers and local Paseo, Claude and Codex records, including archived Codex rollouts. It writes `score.json` in the run folder and prints each arm's Claude costs, tokens, estimated net time and recorded results. It marks missing or unconfirmed participants and unsupported or missing records as incomplete before printing totals. Estimated blocked time uses paired calls with same-agent ledger evidence of a human or permission wait; a long-running command without such evidence is work. Optional projects run the case verifier. Exit 0 on scoring, 1 for bad input or unreadable records. See [the run format and time limits](../../evals/README.md).
+Reads the run manifest, arm ledgers and local Paseo, Claude and Codex records, including archived Codex rollouts. Paseo records come from `~/.paseo/paseo.db` when it exists or `~/.paseo/agents` when it is absent. The manifest can override either location with `roots.paseo`. It writes `score.json` in the run folder and prints each arm's Claude costs, tokens, estimated net time and recorded results. It marks missing or unconfirmed participants and unsupported or missing records as incomplete before printing totals. Estimated blocked time uses paired calls with same-agent ledger evidence of a human or permission wait; a long-running command without such evidence is work. Optional projects run the case verifier. Exit 0 on scoring, 1 for bad input or unreadable records. See [the run format and time limits](../../evals/README.md).
 
 ### `de eval show <run-dir> [--learn]`
 
