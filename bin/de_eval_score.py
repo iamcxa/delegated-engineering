@@ -1,15 +1,52 @@
 """Score eval runs from ledgers and local provider records."""
+from __future__ import annotations
+
 import collections
 import datetime as dt
 import glob
 import json
 import os
 from pathlib import Path
+from typing import Iterable, Iterator, Literal, Optional, Sequence, TypedDict, Union, cast
 
-FIELDS = ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens')
+TokenKey = Literal['input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens']
+FIELDS: tuple[TokenKey, ...] = ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens', 'output_tokens')
+Rates = TypedDict("Rates", {"input_tokens": float, "cache_read_input_tokens": float,
+                           "cache_creation_input_tokens": float, "output_tokens": float})
+ThresholdRate = TypedDict("ThresholdRate", {"threshold": int, "above": Rates, "at_or_below": Rates})
+Prices = TypedDict("Prices", {"date": str, "unit": str, "models": dict[str, Union[Rates, ThresholdRate]], "advisor": Rates})
+ClaudeUsage = TypedDict("ClaudeUsage", {"input_tokens": int, "cache_read_input_tokens": int, "output_tokens": int,
+                                      "cache_creation_input_tokens": int, "type": str,
+                                      "iterations": "Optional[list[ClaudeUsage]]"}, total=False)
+Content = TypedDict("Content", {"type": str, "id": str, "name": str, "tool_use_id": str}, total=False)
+ClaudeMessage = TypedDict("ClaudeMessage", {"id": str, "model": str, "usage": Optional[ClaudeUsage],
+                                           "content": Union[str, list[Content]]}, total=False)
+CodexInfo = TypedDict("CodexInfo", {"total_token_usage": Optional[dict[str, object]]}, total=False)
+CodexPayload = TypedDict("CodexPayload", {"type": str, "model": str, "call_id": str, "name": str, "id": str,
+                                         "info": Optional[CodexInfo], "parent_thread_id": str,
+                                         "thread_source": str}, total=False)
+TranscriptLine = TypedDict("TranscriptLine", {"timestamp": Optional[str], "uuid": str, "type": str,
+                                              "message": ClaudeMessage, "payload": CodexPayload}, total=False)
+LedgerEntry = TypedDict("LedgerEntry", {"event": str, "agentId": Optional[str], "seat": Optional[str],
+                                       "t": Optional[str], "note": object, "effective": object}, total=False)
+Participant = TypedDict("Participant", {"agentId": str, "seat": str})
+AgentPersistence = TypedDict("AgentPersistence", {"sessionId": str})
+AgentRecord = TypedDict("AgentRecord", {"provider": str, "persistence": AgentPersistence})
+Check = TypedDict("Check", {"case": str, "detail": str, "pass": bool, "exit_code": int}, total=False)
+ManifestArm = TypedDict("ManifestArm", {"ledger": str, "project": str, "arm": str, "agents": list[Participant],
+                                       "check": Optional[Check], "participants_complete": bool}, total=False)
+Manifest = TypedDict("Manifest", {"case": str, "roots": dict[str, str], "arms": dict[str, ManifestArm]}, total=False)
+ModelCounts = dict[str, dict[str, float]]
+ScoreArm = TypedDict("ScoreArm", {"tokens": dict[str, ModelCounts], "claude_usd_without_advisor": float,
+                                 "claude_usd_with_advisor": float, "wall_minutes": float, "blocked_minutes": float,
+                                 "net_minutes": float, "check": Optional[Check], "returns": dict[str, list[object]],
+                                 "review_findings": list[object], "missing": list[str], "time_method": str,
+                                 "participants_complete": bool}, total=False)
+Score = TypedDict("Score", {"price_date": str, "case": Optional[str], "arms": dict[str, ScoreArm]})
+Interval = tuple[dt.datetime, dt.datetime]
 
 
-def lines(path):
+def lines(path: str | Path) -> Iterator[object]:
     with open(path, encoding='utf-8') as stream:
         for number, line in enumerate(stream, 1):
             try:
@@ -18,34 +55,35 @@ def lines(path):
                 raise ValueError(f'{path}:{number}: invalid JSON') from exc
 
 
-def one(pattern, what):
+def one(pattern: str, what: str) -> Path:
     found = sorted(glob.glob(pattern, recursive=True))
     if len(found) != 1:
         raise ValueError(f'{what}: expected one record, found {len(found)}')
     return Path(found[0])
 
 
-def price(usage, rates):
+def price(usage: ClaudeUsage, rates: Rates) -> float:
     return sum(usage.get(k, 0) * rates[k] for k in FIELDS) / 1_000_000
 
 
-def rate(model, usage, prices):
+def rate(model: str, usage: ClaudeUsage, prices: Prices) -> Rates:
     matches = [v for k, v in prices['models'].items() if k in model.lower()]
     if len(matches) != 1:
         raise ValueError(f'no unique price for model {model}')
     entry = matches[0]
     if 'threshold' in entry:
         n = sum(usage.get(k, 0) for k in FIELDS[:3])
-        return entry['above'] if n > entry['threshold'] else entry['at_or_below']
+        tier = cast(ThresholdRate, entry)
+        return tier['above'] if n > tier['threshold'] else tier['at_or_below']
     return entry
 
 
-def timestamp(value):
+def timestamp(value: str) -> dt.datetime:
     return dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
 
 
-def merge_intervals(intervals):
-    merged = []
+def merge_intervals(intervals: Iterable[Interval]) -> list[Interval]:
+    merged: list[Interval] = []
     for start, end in sorted(intervals):
         if end <= start:
             continue
@@ -56,12 +94,12 @@ def merge_intervals(intervals):
     return merged
 
 
-def session_events(files):
+def session_events(files: Iterable[str | Path]) -> Iterator[TranscriptLine]:
     for path in files:
-        yield from lines(path)
+        yield from cast(Iterator[TranscriptLine], lines(path))
 
 
-def waiting_event(entry):
+def waiting_event(entry: LedgerEntry) -> bool:
     """Use ledger evidence of an unresolved human or permission wait."""
     kind = entry.get('event')
     effective = entry.get('effective')
@@ -79,13 +117,15 @@ def waiting_event(entry):
     return False
 
 
-def session_time(events, provider, waiting_times=()):
-    times, pending, calls = [], {}, []
+def session_time(events: Iterable[TranscriptLine], provider: str,
+                 waiting_times: Iterable[dt.datetime] = ()) -> tuple[list[dt.datetime], list[Interval]]:
+    pending: dict[str, tuple[dt.datetime, str]] = {}
+    times, calls = [], []
     for e in events:
-        if not e.get('timestamp'):
+        if not (stamp := e.get('timestamp')):
             continue
-        t = timestamp(e['timestamp']); times.append(t)
-        m = e.get('message') or {}; p = e.get('payload') or {}
+        t = timestamp(stamp); times.append(t)
+        m: ClaudeMessage = e.get('message') or {}; p: CodexPayload = e.get('payload') or {}
         content = m.get('content') if isinstance(m, dict) else None
         if provider == 'claude' and isinstance(content, list):
             for c in content:
@@ -104,19 +144,19 @@ def session_time(events, provider, waiting_times=()):
     return times, waits
 
 
-def claude(files, prices):
+def claude(files: Iterable[str | Path], prices: Prices) -> tuple[ModelCounts, float, float]:
     messages = {}
     for e in session_events(files):
-        m = e.get('message') or {}; u = m.get('usage') if isinstance(m, dict) else None
+        m: ClaudeMessage = e.get('message') or {}; u = m.get('usage') if isinstance(m, dict) else None
         if u and m.get('model') != '<synthetic>':
             key = m.get('id') or e.get('uuid')
             if not key: raise ValueError('Claude usage has no message id')
             messages[key] = (m.get('model'), u)
     if not messages: raise ValueError('Claude transcript has no usage')
-    models = {}; base = advisor = 0.0
+    models: ModelCounts = {}; base = advisor = 0.0
     for model, u in messages.values():
         if not model: raise ValueError('Claude usage has no model')
-        counter = models.setdefault(model, collections.Counter())
+        counter = models.setdefault(model, cast(dict[str, float], collections.Counter()))
         for k in FIELDS: counter[k] += u.get(k, 0)
         base += price(u, rate(model, u, prices))
         for iteration in u.get('iterations') or []:
@@ -125,12 +165,12 @@ def claude(files, prices):
     return models, base, advisor
 
 
-def codex(files):
-    models = collections.defaultdict(collections.Counter)
+def codex(files: Iterable[str | Path]) -> ModelCounts:
+    models = cast(ModelCounts, collections.defaultdict(collections.Counter))
     for path in files:
         model = None; last = None
-        for e in lines(path):
-            p = e.get('payload') or {}
+        for e in cast(Iterator[TranscriptLine], lines(path)):
+            p: CodexPayload = e.get('payload') or {}
             if e.get('type') == 'turn_context' and p.get('model'): model = p['model']
             usage = (p.get('info') or {}).get('total_token_usage')
             if usage: last = usage
@@ -141,7 +181,7 @@ def codex(files):
     return models
 
 
-def blocked_wall(sessions):
+def blocked_wall(sessions: Sequence[tuple[dt.datetime, dt.datetime, list[Interval]]]) -> list[Interval]:
     # A wall interval is blocked only while every session active then is waiting.
     boundaries = sorted({t for start, end, waits in sessions for t in (start, end, *(v for pair in waits for v in pair))})
     result = []
@@ -152,10 +192,11 @@ def blocked_wall(sessions):
     return merge_intervals(result)
 
 
-def score_arm(ledger, extra, roots, prices, case):
-    entries = list(lines(ledger)); agents = {}
-    listed = [(e['agentId'], e.get('seat') or 'unknown') for e in entries
-              if e.get('agentId') and (e.get('event') == 'dispatch' or
+def score_arm(ledger: Path, extra: Iterable[Participant], roots: dict[str, Path], prices: Prices,
+              case: Check | None) -> ScoreArm:
+    entries = list(cast(Iterator[LedgerEntry], lines(ledger))); agents: dict[Path, tuple[Path, str]] = {}
+    listed = [(agent, e.get('seat') or 'unknown') for e in entries
+              if (agent := e.get('agentId')) and (e.get('event') == 'dispatch' or
                  (e.get('event') == 'done' and e.get('seat') in ('fo', 'first-officer')))]
     listed.extend((item['agentId'], item['seat']) for item in extra)
     for agent, seat in listed:
@@ -165,11 +206,11 @@ def score_arm(ledger, extra, roots, prices, case):
             raise ValueError('agent has conflicting seats')
         agents.setdefault(identity, (record_path, seat))
     if not agents: raise ValueError(f'{ledger}: no agents')
-    seats = {}; total = advisor = 0.0; all_times = []; sessions = []; missing = []
+    seats: dict[str, ModelCounts] = {}; total = advisor = 0.0; all_times = []; sessions = []; missing = []
     for record_path, seat in agents.values():
         # Resolve all spellings to the record before counting or matching waits.
         agent = record_path.stem
-        record = json.loads(record_path.read_text())
+        record: AgentRecord = json.loads(record_path.read_text())
         provider = record['provider']; sid = record['persistence']['sessionId']
         if provider == 'claude':
             files = sorted(glob.glob(str(roots['claude'] / 'projects' / '*' / (sid + '.jsonl'))))
@@ -183,12 +224,12 @@ def score_arm(ledger, extra, roots, prices, case):
             for path in (path for folder in folders for path in glob.glob(str(roots['codex'] / folder / '**' / '*.jsonl'), recursive=True)):
                 if path in files: continue
                 with open(path, encoding='utf-8') as stream:
-                    try: meta = json.loads(next(stream))
+                    try: meta: TranscriptLine = json.loads(next(stream))
                     except (StopIteration, json.JSONDecodeError): continue
-                p = meta.get('payload') or {}
+                p: CodexPayload = meta.get('payload') or {}
                 if meta.get('type') == 'session_meta' and p.get('parent_thread_id') == sid and p.get('thread_source') == 'guardian_review': files.append(path)
             # A rollout may be copied between live and archive; count its ID once.
-            unique = {}
+            unique: dict[str, str] = {}
             for path in files:
                 with open(path, encoding='utf-8') as stream:
                     try: meta = json.loads(next(stream))
@@ -202,11 +243,11 @@ def score_arm(ledger, extra, roots, prices, case):
             continue
         target = seats.setdefault(seat, {})
         for model, counts in models.items():
-            counter = target.setdefault(model, collections.Counter()); counter.update(counts)
+            counter = target.setdefault(model, cast(dict[str, float], collections.Counter())); counter.update(counts)
         # Guardian work is accounted for in tokens, not the parent wall-time span.
         primary = [p for p in files if sid in Path(p).name]
-        events_for_agent = [timestamp(e['t']) for e in entries if e.get('t') and e.get('agentId') and
-                            (e['agentId'].startswith(agent) or agent.startswith(e['agentId'])) and waiting_event(e)]
+        events_for_agent = [timestamp(t) for e in entries if (t := e.get('t')) and (agent_id := e.get('agentId')) and
+                            (agent_id.startswith(agent) or agent.startswith(agent_id)) and waiting_event(e)]
         times, waits = session_time(session_events(primary), provider, events_for_agent)
         all_times.extend(times)
         if times: sessions.append((min(times), max(times), merge_intervals(waits)))
@@ -223,7 +264,7 @@ def score_arm(ledger, extra, roots, prices, case):
             'time_method': 'ledger-wait-evidence-v1'}
 
 
-def coverage_warnings(arm):
+def coverage_warnings(arm: ScoreArm) -> list[str]:
     warnings = list(arm.get('missing', []))
     if not any(seat in arm.get('tokens', {}) for seat in ('fo', 'first-officer')):
         warning = 'first-officer seat missing; Claude total may be partial'
@@ -234,24 +275,24 @@ def coverage_warnings(arm):
     return warnings
 
 
-def score_eval(plugin_root, args):
+def score_eval(plugin_root: Path, args: Sequence[str]) -> int:
     if len(args) != 1: raise ValueError('usage: de eval score <run-dir>')
-    run = Path(args[0]); config = json.loads((run / 'run.json').read_text())
+    run = Path(args[0]); config: Manifest = json.loads((run / 'run.json').read_text())
     home = Path.home(); roots = {'paseo': home / '.paseo' / 'agents', 'claude': home / '.claude', 'codex': home / '.codex'}
     for key, value in config.get('roots', {}).items():
         if key not in roots: raise ValueError(f'unknown root {key}')
         roots[key] = Path(value).expanduser()
-    prices = json.loads((plugin_root / 'evals' / 'prices.yaml').read_text())
-    result = {'price_date': prices['date'], 'case': config.get('case'), 'arms': {}}
+    prices: Prices = json.loads((plugin_root / 'evals' / 'prices.yaml').read_text())
+    result: Score = {'price_date': prices['date'], 'case': config.get('case'), 'arms': {}}
     for name, arm in config['arms'].items():
         check = arm.get('check')
-        if arm.get('project'):
+        if project := arm.get('project'):
             import contextlib, io
             from de_eval import check_eval
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
-                code = check_eval(plugin_root, [str(run / config['case']), str(run / arm['project'])])
-            check = json.loads(output.getvalue())
+                code: int = check_eval(plugin_root, [str(run / config['case']), str(run / project)])
+            check = cast(Check, json.loads(output.getvalue()))
             check['exit_code'] = code
         scored = score_arm(run / arm['ledger'], arm.get('agents', []), roots, prices, check)
         scored['participants_complete'] = arm.get('participants_complete') is True
@@ -261,9 +302,9 @@ def score_eval(plugin_root, args):
     return show_eval(plugin_root, [str(run)])
 
 
-def show_eval(plugin_root, args):
+def show_eval(plugin_root: Path, args: Sequence[str]) -> int:
     if len(args) not in (1, 2) or (len(args) == 2 and args[1] != '--learn'): raise ValueError('usage: de eval show <run-dir> [--learn]')
-    data = json.loads((Path(args[0]) / 'score.json').read_text())
+    data: Score = json.loads((Path(args[0]) / 'score.json').read_text())
     print(f"Case: {data['case']} | prices: {data['price_date']}")
     for name, arm in data['arms'].items():
         print(f"\n{name}:")

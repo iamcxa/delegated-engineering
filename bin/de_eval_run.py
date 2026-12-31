@@ -6,17 +6,30 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Optional, Protocol, Sequence, TypedDict, cast
+
+ModelRow = TypedDict("ModelRow", {"id": str, "thinkingOptionIds": list[str]}, total=False)
+SeatSettings = TypedDict("SeatSettings", {"modeId": str, "thinkingOptionId": str})
+Seat = TypedDict("Seat", {"provider": str, "settings": SeatSettings})
+ManifestArm = TypedDict("ManifestArm", {"ledger": str, "project": str, "arm": str})
+Manifest = TypedDict("Manifest", {"case": str, "arms": dict[str, ManifestArm]})
+DispatchEntry = TypedDict("DispatchEntry", {"event": str, "seat": str, "agentId": str})
 
 
-def parse_arm(value):
+class RunOptions(Protocol):
+    case: Path
+    arm: list[str]
+
+
+def parse_arm(value: str) -> tuple[str, Optional[str], Optional[str]]:
     match = re.fullmatch(r'(normal|low)(?:,fo=([^,\s]+)-([\w.]+))?', value)
     if not match:
         raise ValueError(f'invalid arm: {value}')
-    return match.groups()
+    return match[1], cast(Optional[str], match[2]), cast(Optional[str], match[3])
 
 
-def override_seat(model, reasoning):
-    matches = []
+def override_seat(model: str, reasoning: str) -> Seat:
+    matches: list[tuple[str, ModelRow]] = []
     for provider in ('claude', 'codex', 'antigravity'):
         if model in ('sonnet', 'opus', 'haiku') and provider != 'claude':
             continue
@@ -24,7 +37,7 @@ def override_seat(model, reasoning):
                                 text=True, capture_output=True)
         if result.returncode:
             raise ValueError(f'cannot list {provider} models: {result.stderr.strip() or result.stdout.strip()}')
-        rows = json.loads(result.stdout)
+        rows: list[ModelRow] = json.loads(result.stdout)
         if model in ('sonnet', 'opus', 'haiku'):
             candidates = [row for row in rows if re.fullmatch(rf'claude-{model}-\d+(?:-\d+)*', row['id'])]
             candidates.sort(key=lambda row: tuple(int(n) for n in row['id'].split('-')[2:]), reverse=True)
@@ -40,29 +53,29 @@ def override_seat(model, reasoning):
     return {'provider': f'{provider}/{row["id"]}', 'settings': {'thinkingOptionId': reasoning, 'modeId': 'auto'}}
 
 
-def seat(root, project):
+def seat(root: Path, project: Path) -> Seat:
     base = [str(root / 'bin/de'), 'dispatch', 'model', '--project', str(project),
             '--level', 'medium', '--role', 'fo']
-    return json.loads(subprocess.check_output(base + ['--family', 'claude'], text=True))
+    return cast(Seat, json.loads(subprocess.check_output(base + ['--family', 'claude'], text=True)))
 
 
-def run_eval(root, args):
+def run_eval(root: Path, args: Sequence[str]) -> int:
     parser = argparse.ArgumentParser(prog='de eval run')
     parser.add_argument('case', type=Path)
     parser.add_argument('--arm', action='append', required=True)
-    options = parser.parse_args(args)
+    options = cast(RunOptions, parser.parse_args(args))
     arms = [parse_arm(value) for value in options.arm]
     if len(set(options.arm)) != len(options.arm):
         raise ValueError('duplicate arms')
     case = options.case.resolve(strict=True)
     if not all((case / path).is_file() for path in ('environment/setup.sh', 'instruction.md', 'tests/test.sh')):
         raise ValueError('case needs environment/setup.sh, instruction.md and tests/test.sh')
-    overrides = [override_seat(model, reasoning) if model else None for _, model, reasoning in arms]
+    overrides = [override_seat(model, cast(str, reasoning)) if model else None for _, model, reasoning in arms]
     if case == Path.cwd().resolve() or case in Path.cwd().resolve().parents:
         raise ValueError('run from outside the case directory')
     run = Path(tempfile.mkdtemp(prefix='de-eval-', dir=Path.cwd())).resolve()
     shutil.copytree(case, run / 'case')
-    manifest = {'case': 'case', 'arms': {}}
+    manifest: Manifest = {'case': 'case', 'arms': {}}
     manifest_path = run / 'run.json'
     manifest_path.write_text(json.dumps(manifest, indent=2) + '\n')
     print(f'Run: {run}', flush=True)
@@ -102,5 +115,6 @@ def run_eval(root, args):
         if not re.fullmatch(r'[\w-]+', agent):
             raise ValueError(f'cannot identify launched agent for {name}: {agent!r}')
         with ledger.open('a') as stream:
-            stream.write(json.dumps({'event': 'dispatch', 'seat': 'fo', 'agentId': agent}) + '\n')
+            entry: DispatchEntry = {'event': 'dispatch', 'seat': 'fo', 'agentId': agent}
+            stream.write(json.dumps(entry) + '\n')
     return 0
