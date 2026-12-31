@@ -8,6 +8,7 @@ import { githubReadTime, groupProducts, Products, useProductReads } from './clie
 import type { Presentation } from './client/presentation.tsx';
 import { Flow } from './client/flow.tsx';
 import { Events } from './client/events.tsx';
+import { openQuestionPanel } from './client/open-question.ts';
 
 function Entry({ openScreen }: PluginSidebarItemProps) {
   return <SidebarRow icon="ListChecks" label="Fleet" onPress={() => openScreen({ screenId: 'fleet' })} />;
@@ -141,7 +142,7 @@ export default function contribute(client: PluginClientContext) {
         } else {
           if (target.kind === 'progress') {
             const workspace = client.workspaceLayout(workspaceId);
-            workspace.open({ panelId: 'progress/progress' }, { placement: { type: 'explorer' } });
+            openQuestionPanel(workspace);
             if (layout.compact) {
               navigation.openWorkspace({ workspaceId, serverId });
               // The phone's shared Explorer closes as navigation changes screens.
