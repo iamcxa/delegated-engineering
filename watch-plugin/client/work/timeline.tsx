@@ -1,7 +1,6 @@
 import { Icon } from '@getpaseo/plugin/client/ui';
-import { ScreenProvider, type Screen } from './parts.tsx';
+import { ScreenProvider } from './parts.tsx';
 import { clock, daysBetween } from './model.ts';
-import { historyStatus } from './notices.ts';
 import { useLive } from './live.ts';
 import { Moment, Pulse } from './pulse.tsx';
 import type { Entry } from './entries.tsx';
@@ -97,15 +96,12 @@ function filtered(entries: Entry[], counts: Record<Kind, number | undefined>, ki
 function showFilter(kind: Shown, total: number | undefined, entries: Entry[]) {
   return kind !== 'all' || (total ?? entries.length) > 1;
 }
-function emptyLine(screen: Screen, unread: boolean, total: number | undefined, find: string) {
-  const status = historyStatus(screen);
-  if (status) return status;
-  if (screen.incomplete || unread) return;
+function emptyLine(incomplete: boolean | undefined, unread: boolean, total: number | undefined, find: string) {
+  if (incomplete || unread) return;
   return total === undefined ? 'reading' : find ? 'nothingFound' : 'lineNone';
 }
 export function TimelinePart(of: Of) {
-  const screen = useScreen();
-  const { say, work } = screen;
+  const { say, work, incomplete } = useScreen();
   const [kind, setKind] = useStays<Shown>('kind', 'all');
   const [count, setCount] = useStays('line', few);
   const [find, setFind] = useStays('find', '');
@@ -117,7 +113,7 @@ export function TimelinePart(of: Of) {
   );
   const { all, total, rows, left, open } = filtered(entries, counts, kind, count);
   const more = say(entries.some(e => daysBetween(e.at, work.at) > 1) ? 'olderEntries' : 'moreEntries', { count: left });
-  const empty = !rows.length && emptyLine(screen, unread, total, find);
+  const empty = !rows.length && emptyLine(incomplete, unread, total, find);
   const show = () => setCount(open ? count + page : page);
   return (
     <Section

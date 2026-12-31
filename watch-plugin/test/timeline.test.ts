@@ -222,42 +222,48 @@ test('reading stays below the scroll area and a failed read stays above the head
   assert.deepEqual(render(), [say('loading'), say('goalPrefix', { goal: 'Flowers' })]);
 });
 
-test('an empty timeline reports no records only after work history finishes loading', () => {
+test('an empty timeline depends on boards and talks, even while goals are loading or unreadable', () => {
   const hooks = paneHooks();
-  const screen = {
-    say: sayIn(false),
-    work: workOf({}),
-    pending: 'work' as string | undefined,
-    historyFailed: undefined as string | null | undefined,
-  };
-  const counts = { question: 0, output: 0, talk: 0, move: 0 };
+  const screen = { say: sayIn(false), work: workOf({}), popped: true, incomplete: false, colors: {} };
+  let history: object = {};
+  let find = '';
+  let unread = false;
+  const counts = { question: 0, output: 0, talk: 0 as number | undefined, move: 0 };
   const { TimelinePart } = compiled('timeline.tsx', {
     react: hooks.react,
     'react/jsx-runtime': jsx,
-    './parts.tsx': { useScreen: () => screen, ScreenProvider: 'Provider' },
-    './notices.ts': notices,
-    './entries.tsx': { useEntries: () => ({ entries: [], counts }) },
+    './parts.tsx': { useScreen: () => ({ ...screen, ...history }), ScreenProvider: 'Provider', Words: nothing },
+    './entries.tsx': { useEntries: () => ({ entries: [], counts, unread }) },
     './section.tsx': { Section: 'Section' },
     './rows.tsx': { Empty: 'Empty' },
-    './stack.tsx': { useKept: nothing },
+    './stack.tsx': {
+      useKept: (key: string, initial: unknown) => [
+        key === 'find' ? find : key === 'kind' && find ? 'question' : initial,
+      ],
+    },
     './live.ts': { useLive: nothing },
   }) as typeof import('../client/work/timeline.tsx');
   const read = textReader(['children', 'text']);
-  const render = () => {
+  const render = (search = '') => {
+    find = search;
     hooks.begin();
     return read(TimelinePart({ place: mine(agent) }));
   };
   for (const chinese of [true, false]) {
     screen.say = sayIn(chinese);
-    screen.pending = 'work';
-    assert.deepEqual(render(), [screen.say('reading')]);
-    screen.pending = undefined;
-    assert.deepEqual(render(), [screen.say('lineNone')]);
-    for (const failed of [null, at(0)]) {
-      screen.historyFailed = failed;
-      assert.deepEqual(render(), [chinese ? '讀不到' : 'Cannot read']);
+    for (history of [{ pending: 'work' }, { historyFailed: null }, { historyFailed: at(0) }, {}]) {
+      assert.deepEqual(render(), [screen.say('lineNone')]);
+      assert.deepEqual(render('flowers'), [screen.say('nothingFound', { text: 'flowers' })]);
+      counts.talk = undefined;
+      assert.deepEqual(render(), [screen.say('reading')]);
+      counts.talk = 0;
+      screen.incomplete = true;
+      assert.deepEqual(render(), []);
+      screen.incomplete = false;
+      unread = true;
+      assert.deepEqual(render(), []);
+      unread = false;
     }
-    screen.historyFailed = undefined;
   }
 });
 
