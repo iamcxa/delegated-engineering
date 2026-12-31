@@ -3,12 +3,12 @@ import sys
 from pathlib import Path
 
 
-def sections(card):
+def sections(card: str) -> dict[str, str]:
     parts = re.split(r'(?m)^## (.+?)\s*$', card)
     return {parts[i]: parts[i + 1] for i in range(1, len(parts) - 1, 2)}
 
 
-def check_handoff(plugin_root, rest_args):
+def check_handoff(plugin_root: Path, rest_args: list[str]) -> int:
     if len(rest_args) != 1:
         print('expected a task card path', file=sys.stderr)
         return 2
@@ -20,10 +20,10 @@ def check_handoff(plugin_root, rest_args):
     scope = sections(card).get('Scope', '')
     owed = [m[1] for line in scope.splitlines()
             if (m := re.fullmatch(r'(?:(?:[-*]|\d+\.) )?(Handoff: .+)', line.strip()))]
-    def norm(name):
+    def norm(name: str) -> str:
         return name.strip().strip('"\'').strip().casefold()
-    builder = re.search(r'(?m)^builder:(.*)$', card.split('\n## ', 1)[0])
-    builder = norm(builder[1]) if builder and norm(builder[1]) else None
+    builder_match = re.search(r'(?m)^builder:(.*)$', card.split('\n## ', 1)[0])
+    builder = norm(builder_match[1]) if builder_match and norm(builder_match[1]) else None
     rest = card.replace(scope, '', 1).splitlines()
     ran = set()
     for line in rest:
