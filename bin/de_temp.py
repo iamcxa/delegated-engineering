@@ -1,0 +1,426 @@
+#!/usr/bin/env python3
+"""Scratch folders DE makes, records and removes a day after their last change.
+
+`de temp new <task>` and `de temp list` come in through `bin/de`; the
+session-start hook runs this file with `sweep`, which starts `sweep-now` detached.
+
+see docs/adr/0041-remove-only-recorded-scratch.md
+"""
+import contextlib
+import errno
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Set, Tuple
+
+DAY = 24 * 60 * 60
+# The three variables exist for tests. The clock and the scan list are read only
+# when the root is not the real one, so neither can age a real record.
+ROOT_ENV = "DE_SCRATCH_ROOT"
+NOW_ENV = "DE_SCRATCH_NOW"
+SCAN_ENV = "DE_SCRATCH_SCAN"
+DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+NOTICE = ("de: this folder is removed, whole, after 24 hours with no change inside; "
+          "push or move out what you need to keep.")
+Lstat = Callable[[str], os.stat_result]
+
+
+class Settings(NamedTuple):
+    root: Path
+    uid: int
+    now: float
+    scan: List[Path]
+
+
+class Row(NamedTuple):
+    code: str
+    path: str
+    detail: str = ""
+
+
+class Keep(Exception):
+    def __init__(self, code: str, detail: str = "") -> None:
+        super().__init__(code)
+        self.code = code
+        self.detail = detail
+
+
+def canonical(path: str) -> Path:
+    """Resolve the parents only: a root that is itself a link must stay visible."""
+    absolute = os.path.abspath(path)
+    return Path(os.path.realpath(os.path.dirname(absolute))) / os.path.basename(absolute)
+
+
+def settings_from(environment: Dict[str, str]) -> Settings:
+    uid = os.getuid()
+    default = canonical(f"/tmp/de_scratch-{uid}")
+    root = canonical(environment.get(ROOT_ENV) or str(default))
+    if root != default:
+        now = float(environment.get(NOW_ENV) or time.time())
+        scan = [Path(item) for item in environment.get(SCAN_ENV, "").split(os.pathsep) if item]
+    else:
+        now = time.time()
+        scan = [Path("/tmp"), Path(tempfile.gettempdir())]
+    return Settings(root, uid, now, scan)
+
+
+def check_private(path: Path, uid: int) -> None:
+    found = os.lstat(path)
+    if not stat.S_ISDIR(found.st_mode):
+        raise ValueError(f"refusing {path}: it is a link or not a folder")
+    if found.st_uid != uid:
+        raise ValueError(f"refusing {path}: another user owns it")
+    if found.st_mode & 0o077:
+        raise ValueError(f"refusing {path}: it is open to other users")
+
+
+def open_root(settings: Settings, create: bool) -> bool:
+    for path in (settings.root, settings.root / "registry", settings.root / "work"):
+        if create:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(path, 0o700)
+        try:
+            check_private(path, settings.uid)
+        except FileNotFoundError:
+            return False
+    return True
+
+
+def stamp(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def seconds_of(text: object) -> float:
+    if not isinstance(text, str):
+        raise Keep("unreadable-record", "a time is missing")
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        raise Keep("unreadable-record", "a time cannot be read") from None
+    if parsed.tzinfo is None:
+        raise Keep("unreadable-record", "a time names no zone")
+    return parsed.timestamp()
+
+
+def read_nofollow(path: str) -> str:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(descriptor, encoding="utf-8") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError(errno.EINVAL, "not a plain file", path)
+        return handle.read()
+
+
+def check_worktrees(git_directory: str, folder: str) -> None:
+    """Keep the folder when a repository inside it has a worktree outside it."""
+    listing = os.path.join(git_directory, "worktrees")
+    try:
+        found = os.lstat(listing)
+    except FileNotFoundError:
+        return
+    if not stat.S_ISDIR(found.st_mode):
+        raise Keep("outside-worktree", f"{listing} is not a folder")
+    for name in os.listdir(listing):
+        entry = os.path.join(listing, name)
+        try:
+            text = read_nofollow(os.path.join(entry, "gitdir")).rstrip("\n")
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        target = os.path.realpath(os.path.join(entry, text))
+        if not target.startswith(folder + os.sep):
+            raise Keep("outside-worktree", os.path.dirname(target))
+
+
+def newest_change(folder: str, lstat: Lstat = os.lstat) -> float:
+    """The newest modification or change time of anything inside, links not followed."""
+    top = lstat(folder)
+    newest = max(top.st_mtime_ns, top.st_ctime_ns)
+    pending = [folder]
+    while pending:
+        directory = pending.pop()
+        names = os.listdir(directory)
+        for name in names:
+            path = os.path.join(directory, name)
+            found = lstat(path)
+            if found.st_dev != top.st_dev:
+                raise Keep("other-device", path)
+            newest = max(newest, found.st_mtime_ns, found.st_ctime_ns)
+            if stat.S_ISDIR(found.st_mode):
+                pending.append(path)
+        if "HEAD" in names:
+            check_worktrees(directory, folder)
+    return newest / 1e9
+
+
+def read_record(file: Path) -> Dict[str, object]:
+    try:
+        record = json.loads(read_nofollow(str(file)))
+    except (OSError, ValueError, RecursionError) as error:
+        raise Keep("unreadable-record", type(error).__name__) from None
+    if not isinstance(record, dict):
+        raise Keep("unreadable-record", "not an object")
+    return record
+
+
+def identity_of(record: Dict[str, object]) -> Tuple[str, int, int]:
+    """The recorded path, device and inode of a temp record this version understands."""
+    if type(record.get("version")) is not int or record["version"] != 1:
+        raise Keep("unknown-version")
+    if record.get("kind") == "browser":
+        raise Keep("browser", "de browser closes it")
+    if record.get("kind") != "temp":
+        raise Keep("unknown-kind")
+    path, own = record.get("path"), record.get("temp")
+    if not isinstance(path, str) or not isinstance(own, dict):
+        raise Keep("unreadable-record", "a field is missing")
+    device, inode = own.get("dev"), own.get("ino")
+    if not isinstance(device, int) or not isinstance(inode, int):
+        raise Keep("unreadable-record", "the folder's identity is missing")
+    return path, device, inode
+
+
+def judge(record: Dict[str, object], settings: Settings, lstat: Lstat = os.lstat) -> Row:
+    """`due`, `gone`, or the reason the recorded folder is kept."""
+    path, device, inode = identity_of(record)
+    if "hold" in record:
+        raise Keep("hold")
+    work = str(settings.root / "work")
+    if os.path.dirname(path) != work or os.path.basename(path) in ("", ".", ".."):
+        raise Keep("outside-root")
+    try:
+        found = lstat(path)
+    except FileNotFoundError:
+        return Row("gone", path)
+    if stat.S_ISLNK(found.st_mode) or not stat.S_ISDIR(found.st_mode):
+        raise Keep("replaced", "a link or a file is there now")
+    if found.st_dev != lstat(work).st_dev:
+        raise Keep("other-device", path)
+    if (found.st_dev, found.st_ino) != (device, inode):
+        raise Keep("another-folder", "not the folder that was recorded")
+    used = seconds_of(record.get("last_used"))
+    idle = settings.now - max(newest_change(path, lstat), used)
+    return Row("due" if idle > DAY else "changed", path, f"last change {max(idle, 0) / 3600:.0f}h ago")
+
+
+def judge_file(file: Path, settings: Settings, lstat: Lstat = os.lstat) -> Tuple[Row, Dict[str, object]]:
+    record: Dict[str, object] = {}
+    try:
+        record = read_record(file)
+        return judge(record, settings, lstat), record
+    except Keep as kept:
+        path = record.get("path")
+        return Row(kept.code, path if isinstance(path, str) else str(file), kept.detail), record
+    except (OSError, ValueError, OverflowError) as error:
+        return Row("cannot-read", str(record.get("path", file)), type(error).__name__), record
+
+
+def record_files(settings: Settings) -> List[Path]:
+    registry = settings.root / "registry"
+    return sorted(file for file in registry.iterdir()
+                  if file.name.endswith(".json") and not file.name.startswith("."))
+
+
+def remove_at(parent: int, name: str, device: int, inode: Optional[int] = None) -> None:
+    """Remove a folder through descriptors, so that no link is followed on the way."""
+    descriptor = os.open(name, DIRECTORY, dir_fd=parent)
+    try:
+        found = os.fstat(descriptor)
+        if found.st_dev != device or inode not in (None, found.st_ino):
+            raise OSError(errno.ESTALE, "the folder was replaced", name)
+        os.fchmod(descriptor, stat.S_IMODE(found.st_mode) | stat.S_IRWXU)
+        for child in os.listdir(descriptor):
+            if stat.S_ISDIR(os.stat(child, dir_fd=descriptor, follow_symlinks=False).st_mode):
+                remove_at(descriptor, child, device)
+            else:
+                os.unlink(child, dir_fd=descriptor)
+    finally:
+        os.close(descriptor)
+    os.rmdir(name, dir_fd=parent)
+
+
+def remove_folder(settings: Settings, record: Dict[str, object]) -> None:
+    path, device, inode = identity_of(record)
+    work = os.open(settings.root / "work", DIRECTORY)
+    try:
+        remove_at(work, os.path.basename(path), device, inode)
+    finally:
+        os.close(work)
+
+
+@contextlib.contextmanager
+def only_sweeper(settings: Settings) -> Iterator[bool]:
+    descriptor = os.open(settings.root / "lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
+    finally:
+        os.close(descriptor)
+
+
+def log(settings: Settings, action: str, row: Row, record: Dict[str, object]) -> None:
+    line = {"at": stamp(settings.now), "action": action, "path": row.path,
+            "task": record.get("task"), "detail": row.detail}
+    descriptor = os.open(settings.root / "removed.log",
+                         os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(line) + "\n")
+
+
+def sweep_record(file: Path, settings: Settings, lstat: Lstat) -> Row:
+    row, record = judge_file(file, settings, lstat)
+    if row.code not in ("due", "gone"):
+        return row
+    if row.code == "due":
+        try:
+            remove_folder(settings, record)
+        except (OSError, RecursionError) as error:
+            return Row("cannot-remove", row.path, str(error))
+    file.unlink()
+    action = "removed" if row.code == "due" else "dropped"
+    log(settings, action, row, record)
+    return Row(action, row.path, row.detail)
+
+
+def sweep(settings: Settings, lstat: Lstat = os.lstat) -> List[Row]:
+    if not open_root(settings, create=False):
+        return []
+    with only_sweeper(settings) as alone:
+        if not alone:
+            return []
+        rows = []
+        for file in record_files(settings):
+            try:
+                rows.append(sweep_record(file, settings, lstat))
+            except OSError as error:
+                rows.append(Row("cannot-remove", str(file), str(error)))
+        return rows
+
+
+def write_record(settings: Settings, folder: str, task: str) -> None:
+    found = os.lstat(folder)
+    name = os.path.basename(folder)
+    record = {"version": 1, "kind": "temp", "id": name, "path": folder,
+              "made": stamp(settings.now), "last_used": stamp(settings.now), "task": task,
+              "temp": {"dev": found.st_dev, "ino": found.st_ino}}
+    registry = settings.root / "registry"
+    staged = registry / f".{name}.tmp"
+    try:
+        staged.write_text(json.dumps(record), encoding="utf-8")
+        os.replace(staged, registry / f"{name}.json")
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            staged.unlink()
+
+
+def new(settings: Settings, task: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", task):
+        raise ValueError("a task name is letters, digits, '.', '_' and '-', 80 at most")
+    open_root(settings, create=True)
+    try:
+        sweep(settings)
+    except OSError as error:
+        print(f"de: the sweep did not finish: {error}", file=sys.stderr)
+    folder = tempfile.mkdtemp(prefix=f"{task}-", dir=settings.root / "work")
+    try:
+        write_record(settings, folder, task)
+    except OSError:
+        os.rmdir(folder)
+        raise
+    return folder
+
+
+def holdings(folder: str, depth: int = 3) -> Set[str]:
+    """What an unrecorded folder holds; nothing is run, git included."""
+    try:
+        with os.scandir(folder) as entries:
+            children = {entry.name: entry.is_dir(follow_symlinks=False) for entry in entries}
+    except OSError:
+        return set()
+    held = set()
+    if ".git" in children or (children.get("objects") and children.get("refs") and "HEAD" in children):
+        held.add("git clone")
+    if children.get("node_modules") or children.get("site-packages") or "pyvenv.cfg" in children:
+        held.add("installed packages")
+    if depth:
+        for name, is_directory in children.items():
+            if is_directory and name not in (".git", "node_modules", "site-packages"):
+                held |= holdings(os.path.join(folder, name), depth - 1)
+    return held
+
+
+def unrecorded(settings: Settings, recorded: Set[str]) -> List[Row]:
+    rows = []
+    seen = {str(settings.root)} | recorded
+    for parent in [*settings.scan, settings.root / "work"]:
+        try:
+            names = sorted(os.listdir(os.path.realpath(parent)))
+        except OSError:
+            continue
+        for name in names:
+            path = os.path.join(os.path.realpath(parent), name)
+            if path in seen:
+                continue
+            seen.add(path)
+            try:
+                found = os.lstat(path)
+            except OSError:
+                continue
+            if stat.S_ISDIR(found.st_mode) and found.st_uid == settings.uid:
+                held = holdings(path)
+                if held:
+                    rows.append(Row("unrecorded", path, ", ".join(sorted(held))))
+    return rows
+
+
+def listing(settings: Settings) -> List[Row]:
+    rows = []
+    if open_root(settings, create=False):
+        rows = [judge_file(file, settings)[0] for file in record_files(settings)]
+    return rows + unrecorded(settings, {row.path for row in rows})
+
+
+def command_new(plugin_root: Path, args: List[str]) -> int:
+    if len(args) != 1:
+        print("Usage: de temp new <task>", file=sys.stderr)
+        return 1
+    print(new(settings_from(dict(os.environ)), args[0]))
+    print(NOTICE, file=sys.stderr)
+    return 0
+
+
+def command_list(plugin_root: Path, args: List[str]) -> int:
+    if args:
+        print("Usage: de temp list", file=sys.stderr)
+        return 1
+    for row in listing(settings_from(dict(os.environ))):
+        print(f"{row.code}\t{row.path}\t{row.detail}")
+    return 0
+
+
+def main(args: List[str]) -> int:
+    """The hook's way in. It never fails a session start."""
+    try:
+        if args == ["sweep"]:
+            subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "sweep-now"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        elif args == ["sweep-now"]:
+            sweep(settings_from(dict(os.environ)))
+    except (OSError, ValueError) as error:
+        print(f"de temp: {error}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

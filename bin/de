@@ -10,6 +10,7 @@ from de_eval_score import score_eval, show_eval
 from de_eval_run import run_eval
 from de_version import check_version
 from de_dispatch import command as dispatch_model
+from de_temp import command_list as temp_list, command_new as temp_new
 from de_walk import check_walk
 from de_handoff import check_handoff
 from de_title import check_title
@@ -54,6 +55,8 @@ SUBCOMMANDS = {
     ("eval", "show"): show_eval,
     ("merge",): merge,
     ("close",): close,
+    ("temp", "new"): temp_new,
+    ("temp", "list"): temp_list,
     ("learn", "next"): lambda root, args: learn(root, args, "next"),
     ("learn", "progress"): lambda root, args: learn(root, args, "progress"),
     ("check", "title"): check_title,
