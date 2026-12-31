@@ -217,7 +217,18 @@ const register = z.object({
   ),
 });
 
+const goals = z.object({
+  links: z.record(z.string(), z.string()),
+  bets: z.array(z.object({ id: z.string(), title: z.string(), outcome: z.string(), goal: z.string() })),
+  failed: z.boolean(),
+});
+export const linkBet = defineRpc({
+  name: 'work.link-bet',
+  input: z.object({ workspaceId: z.string().min(1), agent: z.string().min(1), card: z.string().min(1) }),
+  output: z.boolean(),
+});
 export const work = z.object({
+  goals: goals.optional(),
   register: register.optional(),
   issues: z
     .array(

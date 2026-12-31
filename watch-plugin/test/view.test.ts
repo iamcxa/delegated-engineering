@@ -562,3 +562,33 @@ test('a hand request or swap yields the front of the queue', () => {
     ['c', 'a', 'b'],
   );
 });
+
+test('the linked bet comes first in progress and paging and a bet label without a matching card stays loose', async () => {
+  const { pageOrder, progressOrder } = await import('../client/work/view.ts');
+  const work = workOf({
+    tickets: ['loose', 'first', 'second'].map((id, i) =>
+      loneOf(id, 'working', { by: agent, card: id, outcome: 'yard', bet: 'first', updated: at(45 - i) }),
+    ),
+  });
+  const node = { state: 'moving' as const, moved: null, name: null, why: null };
+  const bets = ['first', 'second'].map(id => ({
+    ...node,
+    id,
+    title: id,
+    pieces: [{ ...node, key: id, title: id, stages: [], stage: null, owner: null, pr: null }],
+  }));
+  work.outcomes = [{ ...node, id: 'yard', title: 'Yard', pieces: [], bets }];
+  work.goals = {
+    bets: bets.map(b => ({ ...b, outcome: 'yard', goal: 'Yard' })),
+    links: { [agent]: 'second' },
+    failed: false,
+  };
+  const place = seen(work, false);
+  const pieces = piecesOf(work, place, { asks: new Set() });
+  const order = progressOrder(work, pieces, () => false, place);
+  assert.deepEqual(
+    order.active.flat().map(p => p.steps[0].card),
+    ['second', 'first', 'loose'],
+  );
+  assert.deepEqual(pageOrder(work, place, pieces), order.active.flat());
+});

@@ -23,8 +23,9 @@ import { FootRows, useCounts } from './counts.tsx';
 import { Sight } from './sight.tsx';
 import { useTalks } from './talks.tsx';
 import { TimelinePart } from './timeline.tsx';
+import { GoalArea } from './goal-area.tsx';
 import { HeaderMenu } from './away.tsx';
-import { namedOf, placeOf } from './view.ts';
+import { namedOf, placeOf, linkOf } from './view.ts';
 import { useWaitScroll, waitScrollStyle } from './waiting-scroll.ts';
 import { WaitingSection, useQueue } from './waiting-list.tsx';
 import { isChinese, sayIn, words } from './words.ts';
@@ -45,8 +46,13 @@ function Retry({ retry }: { retry: () => void }) {
   );
 }
 export function Notice({ retry, talks }: { retry: () => void; talks?: Talks }) {
-  const { work, say, colors, old, historyFailed } = useScreen();
-  const problem = noticeOf(work, say, !!old, historyFailed);
+  const { work, say, colors, old, historyFailed, place, conversation, line } = useScreen();
+  const problem = noticeOf(
+    work,
+    say,
+    !!old,
+    work.goals && linkOf(work, place, conversation, line) ? undefined : historyFailed,
+  );
   const message = problem || (talks && (talks.why !== null || talks.failed.length) && say('talksUnread'));
   if (!message) return null;
   return (
@@ -208,6 +214,7 @@ function Pages({
     alone &&
     pending &&
     !screen.old &&
+    !(pending === 'work' && screen.work.goals && linkOf(screen.work, place, screen.conversation, screen.line)) &&
     (pending === 'work' ? say('readingHistory') : say('refreshing', { time: clock(screen.work.at) }));
   return (
     <ScreenProvider value={{ ...screen, waiting }}>
@@ -227,6 +234,7 @@ function Pages({
           {children}
           <Explanation />
         </View>
+        {screen.work.goals && <GoalArea retry={retry} />}
         <Sight
           names={counts.map(({ name }) => name)}
           style={{ flex: 1 }}

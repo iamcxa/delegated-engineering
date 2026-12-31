@@ -140,7 +140,7 @@ export function WorkView({ whole, write }: { whole: Unit; write?: true | string 
   const stops = asked.agents.filter(agent => agent.unit?.id === id);
   const { open, today } = usePieces();
   const live = useLive();
-  const rows = pageOrder(work, place, [...open, ...today], live);
+  const rows = pageOrder(work, place, [...open, ...today], live, conversation);
 
   const [piece] = piecesOf(work, { kind: 'work', unit: whole }, asked);
   const { state, steps, unit } = piece;

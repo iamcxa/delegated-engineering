@@ -50,7 +50,7 @@ import {
 } from './server/follow-ups.ts';
 import { followAsk, followBack, followDraft, followLook, followRead } from './shared/follow-up.ts';
 import { discussionRead } from './shared/discussion.ts';
-import { hasLeft, pieceMove, pieceState, workRead, type Question } from './shared/work.ts';
+import { hasLeft, linkBet, pieceMove, pieceState, workRead, type Question } from './shared/work.ts';
 import { pictureRead } from './shared/picture.ts';
 import { pictureOf, withPictures } from './server/pictures.ts';
 import { askedOf } from './server/asked.ts';
@@ -247,6 +247,18 @@ export default function contribute(server: PluginServerContext) {
     const press = presses.of(context, workspaceId);
     if (undo) press.undo(undo);
     return press.read() ?? null;
+  });
+  server.handle(linkBet, async ({ workspaceId, agent, card }, context: Caller) => {
+    if (!context.account?.permissions.includes('workspace.write')) return false;
+    try {
+      const [project] = await rootsOf(context, workspaceId);
+      const target = context.paseo.agents.ref(agent);
+      if (!project || !(await target.refresh()) || target.workspaceId !== workspaceId) return false;
+      mustRun();
+      return await work.link(project.root, agent, card);
+    } catch {
+      return false;
+    }
   });
   server.handle(pieceMove, async (input, context) => {
     const [project] = await rootsOf(context, input.workspaceId);

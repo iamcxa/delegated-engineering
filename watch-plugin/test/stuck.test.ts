@@ -292,10 +292,11 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
     'stuck.tsx',
     entry,
   )) as typeof import('../client/work/stuck.tsx');
-  const { PieceRow } = (await compiled('progress.tsx', {
+  const { PieceRow, PieceLine } = (await compiled('progress.tsx', {
     ...entry,
     './stuck.tsx': { StuckPiece },
   })) as typeof import('../client/work/progress.tsx');
+  Object.assign(entry['./progress.tsx'], { PieceLine });
   type Row = {
     title?: string;
     bits?: unknown[];

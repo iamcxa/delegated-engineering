@@ -7,7 +7,7 @@ import { Unregistered } from './unregistered.tsx';
 import { usePieceAsk, usePresetHold } from './piece-ask.tsx';
 import { useWorkAsk } from './work-box.tsx';
 import { useNews } from './following.tsx';
-import { useState, type ReactNode } from 'react';
+import { useState, type ReactNode, type ComponentProps } from 'react';
 import { View } from 'react-native';
 import { nameOfNeed } from '../../shared/need.ts';
 import { pieceThing } from '../../shared/away.ts';
@@ -32,7 +32,7 @@ import { usePieces } from './pieces.ts';
 import { CardBar, useWay, Drawn } from './course.tsx';
 import { useCardStyle, useGroupStyle } from './waiting-section.tsx';
 import { useLive } from './live.ts';
-import { askedBy, byAgent, goalOf, movesOf, progressOrder, type Line, type Piece } from './view.ts';
+import { askedBy, byAgent, linkOf, goalOf, movesOf, progressOrder, type Line, type Piece } from './view.ts';
 import { useAsked } from './waiting-list.tsx';
 import { useIds } from './stands.tsx';
 import { Empty, Numeral, Row, WrappedBits, numberWidth, type Bit } from './rows.tsx';
@@ -68,7 +68,8 @@ export function PieceRow({ piece, active, bet }: PieceProps) {
   if (record && ((!active && record.place !== 'done') || record.requested || canMove(work, record))) {
     const message = pending(record);
     return (
-      <Row
+      <PieceLine
+        piece={piece}
         testID={`work-unit-${unit.id}`}
         id={id}
         title={nameOf(unit.row)}
@@ -79,7 +80,7 @@ export function PieceRow({ piece, active, bet }: PieceProps) {
         card={active}
       >
         {bar}
-      </Row>
+      </PieceLine>
     );
   }
 
@@ -117,7 +118,8 @@ function StoppedFor({
       : [label && { text: label, short: true, tone: 'muted' }, { text: stopLabel(target, say), tone: 'his' }];
   bits.push(message, ...extra);
   const card = bar ? (
-    <Row
+    <PieceLine
+      piece={piece}
       card
       id={pieceNumber(unit.row, unit.record) ?? say('whole')}
       testID={`work-unit-${unit.id}`}
@@ -126,7 +128,7 @@ function StoppedFor({
       bits={bits}
     >
       {bar}
-    </Row>
+    </PieceLine>
   ) : (
     <WaitingLink piece={piece} bits={bits} go={go} />
   );
@@ -190,7 +192,8 @@ function BoardRow({ piece, bar, bet, news, missed }: PieceProps & { news: Bit; m
   if (state === 'silent') return <QuietPiece piece={piece} bar={bar} missed={missed} />;
   if (bar && showMoving(piece)) return <Moving piece={piece} extra={[missed, news]} bar={bar} />;
   return (
-    <Row
+    <PieceLine
+      piece={piece}
       testID={`work-unit-${unit.id}`}
       id={id}
       card={!!bar}
@@ -202,7 +205,7 @@ function BoardRow({ piece, bar, bet, news, missed }: PieceProps & { news: Bit; m
       pop={pop}
     >
       {bar}
-    </Row>
+    </PieceLine>
   );
 }
 
@@ -229,7 +232,8 @@ function Halted({ piece, bar }: { piece: Piece; bar: ReactNode }) {
   const stop = useAsked().agents.find(a => a.unit?.id === piece.unit.id);
   if (!stop) return null;
   return (
-    <Row
+    <PieceLine
+      piece={piece}
       testID={`work-unit-${piece.unit.id}`}
       card={!!bar}
       id={pieceNumber(piece.unit.row, piece.unit.record) ?? say('whole')}
@@ -241,16 +245,31 @@ function Halted({ piece, bar }: { piece: Piece; bar: ReactNode }) {
       pop={pieceAsPop(piece)}
     >
       {bar}
-    </Row>
+    </PieceLine>
   );
 }
-function Started({ unit }: { unit: Piece['unit'] }) {
+function useStart(unit: Piece['unit']) {
   const { say } = useScreen();
-  const since = unit.row.started;
+  return unit.row.started && say('startedOn', { date: clock(unit.row.started).split(' ')[0] });
+}
+export function PieceLine({
+  piece: { unit, steps },
+  bits = [],
+  ...props
+}: ComponentProps<typeof Row> & { piece: Piece }) {
+  const { chinese } = useScreen();
+  const date = useStart(unit);
+  const flat = props.card && (unit.kind === 'lone' || !steps.length);
+  const stage = unit.kind === 'lone' && unit.row.stage;
+  const line = flat ? [stage && stageName(stage, chinese), ...bits, date] : bits;
+  return <Row {...props} bits={line} />;
+}
+function Started({ unit }: { unit: Piece['unit'] }) {
+  const since = useStart(unit);
   return (
     since && (
       <Words as="small" tone="muted">
-        {say('startedOn', { date: clock(since).split(' ')[0] })}
+        {since}
       </Words>
     )
   );
@@ -272,7 +291,8 @@ function QuietPiece({ piece, missed, bar }: { piece: Piece; missed: Bit; bar: Re
   const ask = usePieceAsk(piece);
   const silent = piece.steps.find(s => s.state === 'silent');
   return (
-    <Row
+    <PieceLine
+      piece={piece}
       testID={`work-unit-${unit.id}`}
       card={!!bar}
       id={pieceNumber(unit.row, unit.record) ?? say('whole')}
@@ -291,22 +311,17 @@ function QuietPiece({ piece, missed, bar }: { piece: Piece; missed: Bit; bar: Re
       pop={pieceAsPop(piece)}
     >
       {bar}
-    </Row>
+    </PieceLine>
   );
 }
 
 function BarLine({ piece: { unit, steps }, single }: { piece: Piece; single: boolean }) {
   const { wide, say } = useScreen();
   const way = useWay(unit.row.board, unit.id, unit.kind === 'purpose' ? steps : []);
+  if (!way.rows.length) return null;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
-      {way.rows.length ? (
-        <CardBar way={way} board={unit.row.board} single={single} />
-      ) : (
-        <Words as="small" tone="muted" style={{ flex: 1 }}>
-          {say('notSplit')}
-        </Words>
-      )}
+      <CardBar way={way} board={unit.row.board} single={single} />
       {way.fresh > 0 && (
         <Words testID="work-since" as="small">
           {say(wide ? 'sinceLook' : 'justDone', { count: way.fresh })}
@@ -322,7 +337,8 @@ function Moving({ piece, extra, bar }: { piece: Piece; extra: Bit[]; bar: ReactN
   const { say, work, phone, open, colors } = useScreen();
   const { bits, detail, stuck, held } = useMoving(piece, extra);
   return (
-    <Row
+    <PieceLine
+      piece={piece}
       card
       testID={`work-unit-${unit.id}`}
       id={pieceNumber(unit.row, unit.record) ?? say('whole')}
@@ -341,7 +357,7 @@ function Moving({ piece, extra, bar }: { piece: Piece; extra: Bit[]; bar: ReactN
         </Press>
       )}
       {bar}
-    </Row>
+    </PieceLine>
   );
 }
 export const lineNames: Record<Line, Word> = {
@@ -356,9 +372,10 @@ function useGoal() {
   return (piece: Piece) => goalOf(work, piece);
 }
 function Reason({ piece, count }: { piece: Piece; count: number }) {
-  const { say, open, colors, phone, pending, historyFailed } = useScreen();
+  const { say, open, colors, phone, pending, historyFailed, work, place, conversation } = useScreen();
   const { outcome, bet } = useGoal()(piece);
   if (pending === 'work' || historyFailed !== undefined) return null;
+  if (work.goals && place.kind === 'mine' && bet?.id === linkOf(work, place, conversation)) return null;
   if (!outcome || !bet)
     return (
       <View style={{ marginVertical: 6, paddingHorizontal: 4 }}>
@@ -621,9 +638,9 @@ function BetGroup({ rows }: { rows: Piece[] }) {
   );
 }
 function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
-  const { work, say, colors, incomplete } = useScreen();
+  const { work, say, colors, incomplete, place, conversation } = useScreen();
   const goal = useGoal();
-  const { rest, active, stale } = progressOrder(work, pieces, useLive());
+  const { rest, active, stale } = progressOrder(work, pieces, useLive(), place, conversation);
   const doing = active.flat();
   const bets = new Set(doing.map(p => goal(p).bet?.id));
   const style = useGroupStyle();
@@ -703,6 +720,10 @@ function useMoving(piece: Piece, extra: Bit[]) {
   ];
   const now = unit.kind === 'purpose' ? unit.row.now?.text : undefined;
   const detail =
-    now || current?.news || current?.detail || current?.note || (current?.stage && stageName(current.stage, chinese));
+    now ||
+    current?.news ||
+    current?.detail ||
+    current?.note ||
+    (unit.kind === 'purpose' && current?.stage && stageName(current.stage, chinese));
   return { bits, stuck, held, detail };
 }

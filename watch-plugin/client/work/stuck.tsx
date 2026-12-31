@@ -9,7 +9,7 @@ import { ago, calledOf, nameOf, pieceNumber, pieceTitle, stepLine } from './mode
 import { his, Words, useScreen } from './parts.tsx';
 import { usePieceAsk, usePresetHold } from './piece-ask.tsx';
 import { usePieces } from './pieces.ts';
-import { pieceAsPop, PieceNumber } from './progress.tsx';
+import { pieceAsPop, PieceNumber, PieceLine } from './progress.tsx';
 import { Row, numberWidth } from './rows.tsx';
 import { useCalled } from './stands.tsx';
 import { watch, type Stopped } from './stopped.ts';
@@ -164,7 +164,8 @@ export function StuckPiece({ piece, bar }: { piece: Piece; bar?: ReactNode }) {
   const countdown = usePresetHold()(piece, 'stuck');
   if (countdown) return countdown;
   return (
-    <Row
+    <PieceLine
+      piece={piece}
       testID={`work-stuck-${piece.unit.id}`}
       id={pieceNumber(row, piece.unit.record) ?? say('whole')}
       card={!!bar}
@@ -189,7 +190,7 @@ export function StuckPiece({ piece, bar }: { piece: Piece; bar?: ReactNode }) {
       pop={pieceAsPop(piece)}
     >
       {bar}
-    </Row>
+    </PieceLine>
   );
 }
 

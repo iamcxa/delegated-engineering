@@ -782,7 +782,7 @@ test('permission details and errors on progress, including a piece without steps
     mount(ProgressPart());
     for (const run of effects) run()?.();
     assert.equal(words.filter(w => w === say('noBetYet')).length, 1);
-    assert.ok(words.includes(say('notSplit')));
+    assert.ok(!words.includes(say('notSplit')));
     assert.equal(words.filter(w => w === say(why === 'error' ? 'haltError' : 'runCommand')).length, 1);
   }
 });
@@ -981,4 +981,65 @@ test('an open idle fold keeps the departed owner action and the pending hand-off
   assert.ok(presses.has('work-request-P4'), words.join('|'));
   const text = words.join('|').replaceAll('\u00a0', ' ');
   assert.ok(text.includes(screen.say('moverGone')) && text.includes(screen.say('askedHand')), text);
+});
+
+test('the fixed goal keeps both names while reading or retrying and opens the same outcome', () => {
+  const screen = screenFor({ kind: 'work', id: board });
+  const { GoalArea } = load('./goal-area.tsx') as typeof import('../client/work/goal-area.tsx');
+  const goal = { id: 'seeds', title: 'Green pots', outcome: 'grow', goal: 'Grow herbs' };
+  screen.work.goals = { links: { [agent]: goal.id }, bets: [goal], failed: false };
+  const node = screen.work.outcomes[0];
+  node.bets = [{ ...node, id: goal.id, title: goal.title }];
+  const opened: unknown[] = [];
+  let retries = 0;
+  const draw = (state: object = {}) => {
+    words.length = 0;
+    presses.clear();
+    setup(
+      {
+        ...screen,
+        conversation: 'helper',
+        place: { kind: 'mine', whose: { kind: 'above', id: agent } },
+        open: (p: Pop) => opened.push(p),
+        ...state,
+      },
+      false,
+    );
+    mount(GoalArea({ retry: () => retries++ }));
+    return words.join('|');
+  };
+  assert.match(draw({ pending: 'work' }), /Green pots.*For: Grow herbs.*Reading how far/);
+  assert.match(draw({ historyFailed: null }), /Green pots.*Cannot read how far/);
+  presses.get('work-goal-area')!();
+  assert.equal(retries, 1);
+  assert.match(draw(), /Not cut into pieces yet/);
+  presses.get('work-goal-area')!();
+  assert.deepEqual(opened, [{ kind: 'outcome', id: 'grow' }]);
+  node.bets[0].pieces = ['done', 'untried'].map((state, i) => ({
+    ...node,
+    key: String(i),
+    state: state as 'done' | 'untried',
+    stage: null,
+    stages: [],
+    owner: null,
+    pr: null,
+  }));
+  assert.match(draw(), /All 2 done/);
+  assert.match(draw({ say: sayIn(true) }), /2 件都做完了/);
+  assert.equal(draw({ place: { kind: 'all', missing: false }, off: true }), '');
+  assert.match(draw({ place: { kind: 'all', missing: true }, line: ['helper', agent] }), /Green pots/);
+  screen.work.goals.links = {};
+  assert.match(draw(), /This conversation has no bet.*Link a bet/);
+});
+
+test('a flat ticket keeps its stage, state and date without the no-steps line or a bar', () => {
+  const { ProgressPart } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+  const screen = screenFor({ kind: 'work', id: board });
+  screen.work.boards.purposes = [];
+  screen.work.boards.tickets = [loneOf('T2', 'working', { started: at(1), stage: 'Mix paint', updated: at(52) })];
+  setup(screen, false);
+  words.length = 0;
+  mount(ProgressPart());
+  assert.match(words.join('|'), /Mix paint.*8 min.*Since/);
+  assert.ok(!words.includes(screen.say('notSplit')));
 });

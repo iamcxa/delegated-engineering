@@ -296,7 +296,9 @@ def collect(w, root, plugin_root, only, now):
     root = Path(folders[0])  # only the main checkout has the state folders
     cards = read_cards(root, failed)
     link(cards)
-    on_map = cells, parent, _ = read_map(root, failed)
+    map_errors = []
+    on_map = cells, parent, _ = read_map(root, map_errors)
+    failed.extend(map_errors)
     boards = outcomes = loose = None
 
     def place_of(thing):
@@ -327,6 +329,12 @@ def collect(w, root, plugin_root, only, now):
     data = {"root": str(root), "at": now.isoformat(timespec="seconds"), "outcomes": outcomes, "loose": loose, "boards": boards, "failed": failed,
             "sources": sources(root, folders, only)}
     if boards is not None:
+        if only == "boards" and os.getenv("DE_WATCH_BETS") == "1":
+            from de_bet import location, overview
+            data["goals"] = overview(root.name, *on_map)
+            if map_errors:
+                data["goals"]["failed"] = True
+            paths.append(str(location()))
         identify(boards, register["pieces"])
         data["register"] = register
         data["issues"] = boards.pop("issues")

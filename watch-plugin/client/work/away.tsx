@@ -362,9 +362,19 @@ function Menu({ children, style, dismiss }: { children: ReactNode; style?: ViewS
   );
 }
 
-export function HeaderMenu({ top, right, close }: { top: number; right: number; close: () => void }) {
-  const { open, say, practices, work, colors, phone } = useScreen();
-  const count = useTaking().away.length + useAwaited().length + (practices?.removed.length ?? 0);
+export function OverlayMenu({
+  top,
+  right,
+  close,
+  children,
+  style,
+}: {
+  top: number;
+  right: number;
+  close: () => void;
+  children: ReactNode;
+  style?: ViewStyle;
+}) {
   return (
     <>
       <Pressable
@@ -373,48 +383,58 @@ export function HeaderMenu({ top, right, close }: { top: number; right: number; 
         onPress={close}
         style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, zIndex: 3 }}
       />
-      <Menu dismiss={close} style={{ top, right, width: 216, zIndex: 4, padding: 4 }}>
-        {count > 0 && (
-          <>
-            <Press
-              testID="work-away"
-              label={say('awayCount', { count })}
-              onPress={() => {
-                close();
-                open({ kind: 'away' });
-              }}
-              hover={colors.surface1}
-              style={{
-                height: phone ? 44 : 36,
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 8,
-                paddingHorizontal: 10,
-                borderRadius: 6,
-              }}
-            >
-              <Icon name={icons.away} size={16} color={colors.foreground} />
-              <Words as="note" style={{ flex: 1 }}>
-                {say('awayList')}
-              </Words>
-              <Words as="note" tone="muted">
-                {count}
-              </Words>
-            </Press>
-            <View style={{ height: 1, backgroundColor: colors.border, marginHorizontal: 6, marginVertical: 4 }} />
-          </>
-        )}
-        <View style={{ paddingHorizontal: 10, paddingVertical: 6, gap: 4 }}>
-          <Words testID="work-read-at" as="small" tone="muted">
-            {say('readAt', { time: clock(work.at) })}
-          </Words>
-          {skippedLines(work, say).map(line => (
-            <Words key={line} as="small" tone="muted">
-              {line}
-            </Words>
-          ))}
-        </View>
+      <Menu dismiss={close} style={{ top, right, width: 216, zIndex: 4, padding: 4, ...style }}>
+        {children}
       </Menu>
     </>
+  );
+}
+
+export function HeaderMenu({ top, right, close }: { top: number; right: number; close: () => void }) {
+  const { open, say, practices, work, colors, phone } = useScreen();
+  const count = useTaking().away.length + useAwaited().length + (practices?.removed.length ?? 0);
+  return (
+    <OverlayMenu top={top} right={right} close={close}>
+      {count > 0 && (
+        <>
+          <Press
+            testID="work-away"
+            label={say('awayCount', { count })}
+            onPress={() => {
+              close();
+              open({ kind: 'away' });
+            }}
+            hover={colors.surface1}
+            style={{
+              height: phone ? 44 : 36,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+              paddingHorizontal: 10,
+              borderRadius: 6,
+            }}
+          >
+            <Icon name={icons.away} size={16} color={colors.foreground} />
+            <Words as="note" style={{ flex: 1 }}>
+              {say('awayList')}
+            </Words>
+            <Words as="note" tone="muted">
+              {count}
+            </Words>
+          </Press>
+          <View style={{ height: 1, backgroundColor: colors.border, marginHorizontal: 6, marginVertical: 4 }} />
+        </>
+      )}
+      <View style={{ paddingHorizontal: 10, paddingVertical: 6, gap: 4 }}>
+        <Words testID="work-read-at" as="small" tone="muted">
+          {say('readAt', { time: clock(work.at) })}
+        </Words>
+        {skippedLines(work, say).map(line => (
+          <Words key={line} as="small" tone="muted">
+            {line}
+          </Words>
+        ))}
+      </View>
+    </OverlayMenu>
   );
 }

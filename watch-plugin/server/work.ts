@@ -74,6 +74,7 @@ export class WorkCommand {
       if (
         left.current() &&
         right.current() &&
+        !data.goals?.failed &&
         !data.failed.length &&
         data.boards.agents_read &&
         !data.register?.failed.length
@@ -115,6 +116,19 @@ export class WorkCommand {
     if (held?.files[index]) return held;
     const read = await this.fresh(root);
     return read.ok ? read.data.boards.questions.find(matches) : undefined;
+  }
+
+  async link(root: string, agent: string, card: string) {
+    const tool = await this.tool();
+    if ('why' in tool) return false;
+    const env = { ...process.env, PASEO_AGENT_ID: agent };
+    const result = await run(tool.de, ['bet', 'work', '--', card], root, env);
+    if (result.exit) return false;
+    this.settled.delete(root);
+    const key = `${root}\nboards`;
+    this.kept.delete(key);
+    await this.running.get(key);
+    return true;
   }
 
   async move(root: string, input: PieceMove) {
@@ -198,7 +212,12 @@ export class WorkCommand {
           // Who is there may be known the next time.
           const whole = read.ok && (part === 'work' || read.data.boards.agents_read);
           const stood = sources && standing(sources, now);
-          keeps = stood !== null && read.ok && !read.data.failed.length && !read.data.register?.failed.length;
+          keeps =
+            stood !== null &&
+            read.ok &&
+            !read.data.goals?.failed &&
+            !read.data.failed.length &&
+            !read.data.register?.failed.length;
           if (whole && keeps && sources && stood) entry.same = () => standing(sources) === stood;
           return read;
         },
@@ -224,9 +243,9 @@ export class WorkCommand {
     const tool = await this.tool();
     if (!('de' in tool)) return { ok: false, why: `the tool is not usable (${tool.why})` };
     const args = ['fleet', 'progress', '--json', '--only', part, '--root', root];
-    const done = agents
-      ? await run(tool.de, args, undefined, { ...process.env, DE_WATCH_ROSTER: '1' }, agents)
-      : await run(tool.de, args);
+    const env =
+      part === 'boards' ? { ...process.env, DE_WATCH_BETS: '1', ...(agents && { DE_WATCH_ROSTER: '1' }) } : undefined;
+    const done = await run(tool.de, args, undefined, env, agents);
     if (done.exit !== 0) return { ok: false, why: done.stderr.trim().split('\n').at(-1) ?? `exit ${done.exit}` };
     const raw = JSON.parse(done.stdout);
     return {
@@ -263,6 +282,7 @@ export function screenReply(
     pending ||
     historyFailed !== undefined ||
     !data.boards.agents_read ||
+    data.goals?.failed ||
     data.failed.length ||
     data.issues?.length ||
     data.register?.failed.length

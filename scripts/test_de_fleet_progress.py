@@ -651,6 +651,20 @@ class FleetProgress(unittest.TestCase):
         purpose, = self.boards()["purposes"]
         self.assertEqual((purpose["last"], purpose["steps"][0]["state"]), (ago(80), "silent"))
 
+    def test_only_watch_boards_add_links_and_a_damaged_register_is_not_no_link(self):
+        self.env["DE_WATCH_BETS"] = "1"
+        self.assertNotIn("goals", self.read())
+        self.assertNotIn("goals", self.read("--only", "work"))
+        path = self.home / ".local/state/delegated-engineering/bets.jsonl"
+        first = self.read("--only", "boards")
+        self.assertIn(str(path), first["sources"])
+        self.assertFalse(first["goals"]["failed"])
+        self.assertFalse(path.exists())
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("broken\n")
+        path.chmod(0o600)
+        self.assertTrue(self.read("--only", "boards")["goals"]["failed"])
+
     def test_a_damaged_map_is_named_and_the_questions_are_still_read(self):
         page = self.root / "docs/plan/.spacedock-state/blueprint/map.json"
         page.parent.mkdir()

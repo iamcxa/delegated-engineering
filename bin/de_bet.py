@@ -5,6 +5,7 @@ import os
 import sys
 from datetime import date, datetime
 from pathlib import Path
+from io import BufferedReader
 
 from de_fleet_boards import zoned
 from de_fleet_progress import map_path, text
@@ -68,8 +69,11 @@ def describe(root, card):
     return dict(result, line=f'Bet "{name}": {timing}.')
 
 
-def link(project, agents, kind, card):
-    path = Path.home() / ".local/state/delegated-engineering/bets.jsonl"
+def location():
+    return Path.home() / ".local/state/delegated-engineering/bets.jsonl"
+
+
+def read_links(stream, path, project):
     links, errors = {}, []
 
     def accept(act):
@@ -79,8 +83,34 @@ def link(project, agents, kind, card):
         if act["project"] == project:
             links[act["conversation"]] = act["card"] if act["kind"] == "work" else None
 
+    replay(stream, path, accept, errors, skip_damage=True)
+    return links, errors
+
+
+def overview(project, cells, parent, rank):
+    path = location()
+    try:
+        with locked(False, path) as stream:
+            if stream:
+                with BufferedReader(stream) as buffered:
+                    links, errors = read_links(buffered, path, project)
+            else:
+                links, errors = {}, []
+    except OSError:
+        links, errors = {}, ["unreadable"]
+    bets = []
+    for key in sorted(cells, key=lambda k: rank.get(k, ())):
+        outcome = parent.get(key)
+        if cells[key]["type"] == "bet" and cells.get(outcome, {}).get("type") == "outcome":
+            bets.append(dict(id=key, title=cells[key]["text"].strip().splitlines()[0],
+                             outcome=outcome, goal=cells[outcome]["text"].strip().splitlines()[0]))
+    return dict(links={who: card for who, card in links.items() if card}, bets=bets, failed=bool(errors))
+
+
+def link(project, agents, kind, card):
+    path = location()
     with locked(kind != "show", path) as stream:
-        replay(stream, path, accept, errors, skip_damage=True)
+        links, errors = read_links(stream, path, project)
         for error in errors:
             print(error, file=sys.stderr)
         if kind == "show":
