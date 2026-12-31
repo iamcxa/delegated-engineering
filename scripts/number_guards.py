@@ -25,25 +25,54 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Callable, Literal, NamedTuple, Optional, Protocol, TypedDict, Union, cast
 
 MIGRATION = re.compile(r"^(\d+)_.+\.sql$")
 ADR = re.compile(r"^(\d{4})-.+\.md$")
 NO_MIGRATIONS = "none"
-KINDS = {"migration": ("Migration", MIGRATION), "adr": ("ADR", ADR)}
+Kind = Literal["migration", "adr"]
+MIGRATION_KIND: Literal["migration"] = "migration"
+ADR_KIND: Literal["adr"] = "adr"
+KINDS: dict[Kind, tuple[str, re.Pattern[str]]] = {MIGRATION_KIND: ("Migration", MIGRATION), ADR_KIND: ("ADR", ADR)}
+AppliedCommit = NamedTuple("AppliedCommit", [("environment", str), ("commit", str)])
+TaskFacts = TypedDict("TaskFacts", {"migration": set[int], "adr": set[int], "applied": list[AppliedCommit], "poc": bool, "surfaces": set[str]})
+Holders = TypedDict("Holders", {"migration": dict[int, str], "adr": dict[int, str]})
+Settings = TypedDict("Settings", {"migrations": Optional[str], "adr": str, "base": str, "state": Optional[str], "state_branch": Optional[str]})
+
+
+class CommonArgs(Protocol):
+    repo: str
+    workflow_dir: Optional[str]
+    base: Optional[str]
+    migrations_path: Optional[str]
+    adr_path: Optional[str]
+    command: Literal["check", "reserve"]
+
+
+class CheckArgs(CommonArgs, Protocol):
+    task: Optional[str]
+    head: str
+    applied_ref: list[str]
+
+
+class ReserveArgs(CommonArgs, Protocol):
+    task: str
+    kind: Kind
+    state_dir: Optional[str]
 
 
 class Misconfigured(Exception):
     pass
 
 
-def git(repo, *args):
+def git(repo: Union[str, Path], *args: str) -> str:
     done = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
     if done.returncode:
         raise Misconfigured(f"git {' '.join(args)}: {done.stderr.strip()}")
     return done.stdout
 
 
-def resolve(repo, ref, what="ref"):
+def resolve(repo: str, ref: str, what: str = "ref") -> str:
     done = subprocess.run(["git", "-C", repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
                           capture_output=True, text=True)
     if done.returncode:
@@ -51,13 +80,13 @@ def resolve(repo, ref, what="ref"):
     return done.stdout.strip()
 
 
-def frontmatter(readme):
+def frontmatter(readme: Path) -> dict[str, str]:
     if not readme.is_file():
         raise Misconfigured(f"no workflow README at {readme}")
     return frontmatter_text(readme.read_text())
 
 
-def frontmatter_text(text):
+def frontmatter_text(text: str) -> dict[str, str]:
     lines = text.split("\n")
     found = {}
     for line in lines[1:] if lines[0] == "---" else []:
@@ -69,28 +98,29 @@ def frontmatter_text(text):
     return found
 
 
-def task_facts(path):
+def task_facts(path: str) -> TaskFacts:
     task = Path(path)
     if not task.is_file():
         raise Misconfigured(f"task file {task} does not exist")
     return task_facts_text(task.read_text(errors="replace"))
 
 
-def task_facts_text(text):
+def task_facts_text(text: str) -> TaskFacts:
     section = re.search(r"^## Number guards[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
     body = section.group(1) if section else ""
     surfaces = re.search(r"^Surfaces:(.*)$", text, re.M)
+    applied: list[tuple[str, str]] = re.findall(r"^Applied at:[ \t]*(\S+)[ \t]+([0-9a-f]{7,40})[ \t]*$", body, re.M)
     return {
         "migration": {int(n) for n in re.findall(r"^Migration:[ \t]*(\d+)[ \t]*$", body, re.M)},
         "adr": {int(n) for n in re.findall(r"^ADR:[ \t]*(\d+)[ \t]*$", body, re.M)},
-        "applied": re.findall(r"^Applied at:[ \t]*(\S+)[ \t]+([0-9a-f]{7,40})[ \t]*$", body, re.M),
+        "applied": [AppliedCommit(environment=env, commit=sha) for env, sha in applied],
         "poc": frontmatter_text(text).get("profile") == "poc",
         "surfaces": set(re.split(r"[\s,]+", surfaces.group(1).strip())) if surfaces else set(),
     }
 
 
-def numbered(repo, ref, directory, pattern):
-    found = {}
+def numbered(repo: str, ref: str, directory: str, pattern: re.Pattern[str]) -> dict[int, list[str]]:
+    found: dict[int, list[str]] = {}
     for path in git(repo, "ls-tree", "--name-only", ref, directory.rstrip("/") + "/").splitlines():
         match = pattern.match(posixpath.basename(path))
         if match:
@@ -98,9 +128,10 @@ def numbered(repo, ref, directory, pattern):
     return found
 
 
-def added_changed(repo, old, new, directory, pattern):
+def added_changed(repo: str, old: str, new: str, directory: str, pattern: re.Pattern[str]) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     """Return (added files, files present at old and modified or deleted at new) among numbered files in directory."""
-    added, touched = [], []
+    added: list[tuple[str, str]] = []
+    touched: list[tuple[str, str]] = []
     out = git(repo, "diff", "--name-status", "--no-renames", old, new, "--", directory.rstrip("/") + "/")
     for line in out.splitlines():
         status, path = line.split("\t", 1)
@@ -110,7 +141,7 @@ def added_changed(repo, old, new, directory, pattern):
     return added, touched
 
 
-def settings(args):
+def settings(args: Union[CheckArgs, ReserveArgs]) -> Settings:
     cfg = frontmatter(Path(args.workflow_dir) / "README.md") if args.workflow_dir else {}
     base = args.base
     if not base and cfg.get("trunk"):
@@ -126,24 +157,24 @@ def settings(args):
         "migrations": args.migrations_path or cfg.get("migrations-path"),
         "adr": args.adr_path or cfg.get("adr-path") or "docs/adr",
         "base": base,
-        "state": getattr(args, "state_dir", None) or (state and str(Path(args.workflow_dir) / state)),
+        "state": cast(Optional[str], getattr(args, "state_dir", None)) or (state and str(Path(cast(str, args.workflow_dir)) / state)),
         "state_branch": cfg.get("state-branch") or (
             f"spacedock-state/{Path(args.workflow_dir).resolve().name}" if args.workflow_dir else None),
     }
 
 
-def reservation_holders(args, cfg):
-    holders = {kind: {} for kind in KINDS}
+def reservation_holders(args: Union[CheckArgs, ReserveArgs], cfg: Settings) -> Holders:
+    holders: Holders = {"migration": {}, "adr": {}}
 
-    def add(text, source):
+    def add(text: str, source: str) -> None:
         facts = task_facts_text(text)
-        for kind in holders:
+        for kind in KINDS:
             for number in facts[kind]:
                 holders[kind].setdefault(number, source)
 
     state = Path(cfg["state"]).resolve() if cfg["state"] else None
     task = Path(args.task).resolve() if args.task else None
-    folders = {}
+    folders: dict[Path, Optional[str]] = {}
     if args.workflow_dir:
         workflow = Path(args.workflow_dir).resolve()
         for folder in sorted(workflow.parent.glob("*/.spacedock-state")):
@@ -155,11 +186,11 @@ def reservation_holders(args, cfg):
     own_remote = None
     for folder, branch in folders.items():
         for sibling in sorted([*folder.glob("*.md"), *folder.glob("*/index.md")]):
-            path = sibling.relative_to(folder)
-            if path.parts[0] == "_archive" or not sibling.is_file():
+            relative = sibling.relative_to(folder)
+            if relative.parts[0] == "_archive" or not sibling.is_file():
                 continue
             if sibling.resolve() == task:
-                own_remote = (branch, path.as_posix())
+                own_remote = (branch, relative.as_posix())
             else:
                 add(sibling.read_text(errors="replace"), str(sibling))
         # A plain folder inherits the enclosing code checkout's origin.
@@ -185,7 +216,7 @@ def reservation_holders(args, cfg):
     return holders
 
 
-def require_migrations(repo, base, directory):
+def require_migrations(repo: str, base: str, directory: str) -> dict[int, list[str]]:
     files = numbered(repo, base, directory, MIGRATION)
     if not files:
         raise Misconfigured(f"no migration file matching NNNN_name.sql under '{directory}' at {base} "
@@ -193,7 +224,7 @@ def require_migrations(repo, base, directory):
     return files
 
 
-def check(args):
+def check(args: CheckArgs) -> int:
     repo, cfg = args.repo, settings(args)
     facts = task_facts(args.task) if args.task else None
     directory = cfg["migrations"]
@@ -206,11 +237,11 @@ def check(args):
                             "when the repository has no migration files)")
     base, head = resolve(repo, cfg["base"], "base"), resolve(repo, args.head, "head")
     merge_base = git(repo, "merge-base", base, head).strip()
-    applied = [("cli", ref) for ref in args.applied_ref] + (facts["applied"] if facts else [])
-    applied = [(env, ref, resolve(repo, ref, f"applied commit ({env})")) for env, ref in applied]
-    out = []
+    applied = [AppliedCommit(environment="cli", commit=ref) for ref in args.applied_ref] + (facts["applied"] if facts else [])
+    resolved = [(env, ref, resolve(repo, ref, f"applied commit ({env})")) for env, ref in applied]
+    out: list[str] = []
 
-    def fail(rule, path, reason):
+    def fail(rule: str, path: str, reason: str) -> None:
         out.append(f"FAIL {rule}: {path}: {reason}")
 
     if directory:
@@ -219,17 +250,17 @@ def check(args):
         for status, path in touched:
             fail("R1", path, f"{status} since the merge-base; a migration on the base branch must not change, "
                  "revert it and add a new migration")
-        for env, ref, sha in applied:
+        for env, ref, sha in resolved:
             for status, path in added_changed(repo, sha, head, directory, MIGRATION)[1]:
                 fail("R2", path, f"{status} since {sha[:12]}, applied at {env}; revert it and add a new migration")
         top = max(base_numbers)
         for _, path in added:
-            number = int(MIGRATION.match(posixpath.basename(path)).group(1))
+            number = int(cast(re.Match[str], MIGRATION.match(posixpath.basename(path))).group(1))
             if number in base_numbers:
                 fail("R3", path, f"base already has {number:04d} ({base_numbers[number][0]})")
             elif number < top:
                 fail("R3", path, f"number {number:04d} is not above the base maximum {top:04d}")
-            if facts is not None and number not in facts["migration"]:
+            if facts is not None and number not in facts[MIGRATION_KIND]:
                 fail("R4", path, f"number {number:04d} is not in the task's Migration: lines")
         if facts and facts["poc"]:
             for line in git(repo, "diff", "--name-status", "--no-renames", merge_base, head,
@@ -245,17 +276,17 @@ def check(args):
                 if status == "A" and MIGRATION.match(posixpath.basename(path)):
                     fail("R7", path, "added, but the README declares migrations-path: none")
     adr_base = numbered(repo, base, cfg["adr"], ADR)
-    holders = reservation_holders(args, cfg)["adr"]
+    holders = reservation_holders(args, cfg)[ADR_KIND]
     if not args.workflow_dir:
         out.append("R8 skipped: no --workflow-dir")
     for _, path in added_changed(repo, merge_base, head, cfg["adr"], ADR)[0]:
-        number = int(ADR.match(posixpath.basename(path)).group(1))
+        number = int(cast(re.Match[str], ADR.match(posixpath.basename(path))).group(1))
         if number in adr_base:
             fail("R5", path, f"base already has {number:04d} ({adr_base[number][0]})")
         elif number in holders:
             fail("R8", path, f"{number:04d} is held by {holders[number]}; "
                  "delete this task's ADR: line, run reserve again and renumber")
-        if facts is not None and number not in facts["adr"]:
+        if facts is not None and number not in facts[ADR_KIND]:
             fail("R4", path, f"number {number:04d} is not in the task's ADR: lines")
     if facts is None:
         out.append("R4 skipped: no --task given")
@@ -265,7 +296,7 @@ def check(args):
     return 1 if failed else 0
 
 
-def reserve(args):
+def reserve(args: ReserveArgs) -> int:
     repo, cfg = args.repo, settings(args)
     label, pattern = KINDS[args.kind]
     facts = task_facts(args.task)
@@ -276,7 +307,7 @@ def reserve(args):
         return 0
     if not cfg["state"]:
         raise Misconfigured("no state directory: pass --state-dir, or --workflow-dir whose README declares state:")
-    if args.kind == "migration":
+    if args.kind == MIGRATION_KIND:
         if not cfg["migrations"] or cfg["migrations"] == NO_MIGRATIONS:
             raise Misconfigured("no migrations-path directory declared, so there is no migration number to reserve "
                                 "(pass --migrations-path or set it in the workflow README)")
@@ -290,7 +321,7 @@ def reserve(args):
     return 0
 
 
-def main(argv=None):
+def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     for name, handler in (("check", check), ("reserve", reserve)):
@@ -310,7 +341,7 @@ def main(argv=None):
     if args.command == "reserve" and not args.task:
         parser.error("reserve needs --task")
     try:
-        return args.handler(args)
+        return cast(Callable[[argparse.Namespace], int], args.handler)(args)
     except Misconfigured as error:
         print(f"number_guards: {error}", file=sys.stderr)
         return 2

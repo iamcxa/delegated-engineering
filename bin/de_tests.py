@@ -4,14 +4,20 @@ import tokenize
 import re
 import subprocess
 from pathlib import Path
+from typing import Iterator, Literal, NamedTuple, Optional, Union, cast
 
 
-def is_test(path):
+Assertion = NamedTuple('Assertion', [('first', int), ('last', int), ('texts', list[str]), ('source', str), ('kind', str)])
+Refusal = Literal['error', 'page', 'text']
+ERROR: Literal['error'] = 'error'
+
+
+def is_test(path: Union[str, Path]) -> bool:
     name = Path(path).name
     return (name.startswith('test_') and name.endswith('.py')) or name.endswith(('.test.mjs', '.test.ts'))
 
 
-def reader_ok(root, lines, line, literal, python):
+def reader_ok(root: Path, lines: list[str], line: int, literal: str, python: bool) -> bool:
     candidates = []
     if python:
         for token in tokenize.generate_tokens(io.StringIO('\n'.join(lines)).readline):
@@ -19,7 +25,7 @@ def reader_ok(root, lines, line, literal, python):
                 candidates.append(token.string)
     else:
         block = False
-        quote = None
+        quote: Optional[str] = None
         for number, source in enumerate(lines[:line], 1):
             index = 0
             while index < len(source):
@@ -71,20 +77,21 @@ def reader_ok(root, lines, line, literal, python):
     return bool(re.search(quoted + r'\s*' + op, text) or re.search(op + r'\s*' + quoted, text) or re.search(r'\.(?:includes|startsWith|endsWith|startswith|endswith)\(\s*' + quoted, text))
 
 
-def python_assertions(text):
+def python_assertions(text: str) -> Iterator[Assertion]:
     tree = ast.parse(text)
-    parsed = set()
+    parsed: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and any(isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in ('loads', 'load') for x in ast.walk(node.value)):
             parsed.update(x.id for target in node.targets for x in ast.walk(target) if isinstance(x, ast.Name))
 
-    def literal(node):
+    def literal(node: ast.AST) -> list[str]:
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value.split()) > 1:
             return [node.value]
         return []
 
     for n in ast.walk(tree):
-        comparisons, kind = [], ''
+        comparisons: list[Union[ast.Compare, tuple[ast.expr, ast.expr]]] = []
+        kind = ''
         if isinstance(n, ast.Assert):
             comparisons = [x for x in ast.walk(n.test) if isinstance(x, ast.Compare)]
         elif isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr.startswith('assert'):
@@ -107,10 +114,11 @@ def python_assertions(text):
                 literals = literal(expected)
                 if not literals or any(isinstance(x, ast.Name) and x.id in parsed or isinstance(x, ast.Call) and isinstance(x.func, ast.Attribute) and x.func.attr in ('loads', 'load') for x in ast.walk(subject)):
                     continue
-                yield n.lineno, getattr(n, 'end_lineno', n.lineno), literals, ast.get_source_segment(text, subject) or '', kind
+                node = cast(Union[ast.Assert, ast.Call], n)
+                yield Assertion(first=node.lineno, last=cast(int, getattr(node, 'end_lineno', node.lineno)), texts=literals, source=ast.get_source_segment(text, subject) or '', kind=kind)
 
 
-def js_arguments(text, opening):
+def js_arguments(text: str, opening: int) -> tuple[list[str], int]:
     pairs = {'(': ')', '[': ']', '{': '}'}
     stack = [')']
     args, start, i = [], opening + 1, opening + 1
@@ -164,7 +172,7 @@ def js_arguments(text, opening):
     return [], i
 
 
-def js_assertions(text):
+def js_assertions(text: str) -> Iterator[Assertion]:
     pattern = r'\b(assert(?:\.\w+)?|expect)\s*\('
     for match in re.finditer(pattern, text):
         start = match.start()
@@ -207,11 +215,11 @@ def js_assertions(text):
         if regex and not re.fullmatch(r'\^?[A-Za-z0-9_-]+\$?', regex.group(1)):
             literals.append(regex.group(1))
         if literals:
-            yield text.count('\n', 0, start) + 1, text.count('\n', 0, end) + 1, literals, subject, kind
+            yield Assertion(first=text.count('\n', 0, start) + 1, last=text.count('\n', 0, end) + 1, texts=literals, source=subject, kind=kind)
 
 
-def source_aliases(text, python):
-    assignments = []
+def source_aliases(text: str, python: bool) -> dict[str, list[str]]:
+    assignments: list[tuple[str, str]] = []
     if python:
         for node in ast.walk(ast.parse(text)):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -232,13 +240,13 @@ def source_aliases(text, python):
         assignments = re.findall(r'\b(?:const|let|var)\s+([\w$]+)\s*=\s*([^;\n]+)', text)
         assignments.extend(re.findall(r'\bfunction\s+([\w$]+)\s*\([^)]*\)\s*\{\s*return\s+([^;\n}]+)', text))
         assignments.extend((name, 'exception') for name in re.findall(r'\bcatch\s*\(\s*([\w$]+)\s*\)', text))
-    definitions = {}
+    definitions: dict[str, list[str]] = {}
     for name, value in assignments:
         definitions.setdefault(name, []).append(value[:1000])
     return definitions
 
 
-def resolve_sources(code, definitions):
+def resolve_sources(code: str, definitions: dict[str, list[str]]) -> str:
     pending = re.findall(r'[A-Za-z_$][\w$]*', code)
     seen, sources = set(), []
     while pending:
@@ -253,21 +261,21 @@ def resolve_sources(code, definitions):
     return ' '.join(sources)
 
 
-def check_tests(plugin_root, args):
+def check_tests(plugin_root: Path, args: list[str]) -> int:
     if len(args) != 1 or args[0].startswith('-') or args[0].count('..') != 1 or any(not x for x in args[0].split('..')):
         raise ValueError('expected a range')
     root = Path(subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, text=True, check=True).stdout.strip()).resolve()
     paths = subprocess.run(['git', 'diff', '--name-only', '--diff-filter=ACM', '--no-renames', '-z', args[0], '--'], cwd=root, capture_output=True, check=True).stdout.decode().split('\0')
-    changed = {}
+    changed: dict[str, set[int]] = {}
     for path in filter(is_test, paths):
         diff = subprocess.run(['git', 'diff', '--no-ext-diff', '--no-renames', '--unified=0', args[0], '--', path], cwd=root, capture_output=True, text=True, check=True).stdout
         for line in diff.splitlines():
             if line.startswith('@@'):
                 match = re.search(r'\+(\d+)(?:,(\d+))?', line)
                 if match:
-                    start, count = int(match[1]), int(match[2] or 1)
+                    start, count = int(match[1]), int(cast(Optional[str], match[2]) or 1)
                     changed.setdefault(path, set()).update(range(start, start + count))
-    refused = {}
+    refused: dict[tuple[str, int], Refusal] = {}
     for path in filter(is_test, paths):
         text = (root / path).read_text(encoding='utf-8')
         lines = text.splitlines()
@@ -285,15 +293,15 @@ def check_tests(plugin_root, args):
                     from_page = bool(re.search(r'\.md\b', context) and re.search(r'read_text|\.read\s*\(|readfilesync|readfile|read_file', context))
                     if not from_page and not re.search(r'\.read\s*\(|\b(?:stdout|stderr|output|exception|read_text|readfilesync|readfile|read_file|message|throws|rejects|assertRaisesRegex)\b', code_context, re.I):
                         continue
-                    category = 'error' if re.search(r'stderr|exception|assertRaisesRegex|\.message|throws|rejects', code_context, re.I) else 'page' if from_page else 'text'
-                    if category != 'error' and reader_ok(root, lines, start, literal, path.endswith('.py')):
+                    category: Refusal = ERROR if re.search(r'stderr|exception|assertRaisesRegex|\.message|throws|rejects', code_context, re.I) else 'page' if from_page else 'text'
+                    if category != ERROR and reader_ok(root, lines, start, literal, path.endswith('.py')):
                         continue
                     key = (path, start)
-                    rank = {'text': 0, 'page': 1, 'error': 2}
+                    rank: dict[Refusal, int] = {'text': 0, 'page': 1, ERROR: 2}
                     if key not in refused or rank[category] > rank[refused[key]]:
                         refused[key] = category
         except SyntaxError as error:
             raise ValueError(f'{path}: {error}') from error
-    for (path, line), category in sorted(refused.items()):
-        print(f'{path}:{line}: {category}')
+    for (path, line_number), category in sorted(refused.items()):
+        print(f'{path}:{line_number}: {category}')
     return int(bool(refused))
