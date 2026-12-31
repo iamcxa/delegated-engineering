@@ -18,6 +18,10 @@ The side pane is **Watch** in every language. The Paseo plugin in `watch-plugin/
 
 Watch and the workflow editor can run together. The installer leaves `watcher-activity` alone when its folder is readable and lacks `client/panel.tsx`, regardless of source.
 
-If the file is present or the folder cannot be read, the installer guards against running both panes together. It removes this repository’s Git copy before installing or updating Watch only if it can restore the recorded revision. If installation fails, it prints and runs the restore commands, including disabling a previously disabled copy. For another source it stops and shows `paseo plugin remove watcher-activity`.
+If the file is present or the folder cannot be read, the installer guards against running both panes together. It removes this repository’s Git copy before installing or updating Watch only if a commit is recorded. For another source it stops and shows `paseo plugin remove watcher-activity`.
+
+When replacing Watch installed from a local folder, the installer stops before removing either plugin if that folder is missing.
+
+If a fresh `paseo plugin install` of Watch fails, the installer prints and runs the restore commands. For an old pane it removed, it restores the recorded commit and disables the pane again if it was disabled. For a local copy of Watch it removed, it reinstalls Watch from the original folder. If `paseo plugin update watch` fails, the installer stops without restoring the old pane.
 
 All records keep their names and formats under `~/.local/state/delegated-engineering/pane/`. Watch reads existing answers, drafts, talks, linked replies and talk numbers in place. No migration or renumbering is needed.

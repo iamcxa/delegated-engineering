@@ -51,6 +51,8 @@ When switching by hand, uninstall your current user-scope plugin first with `cla
 
 For a fresh install of the [Watch side pane](watch-plugin/README.md), run `paseo plugin install git:iamcxa/delegated-engineering:watch-plugin`. To replace the old side pane, use [the installer](docs/reference/adoption.md). Watch can run alongside the [workflow editor](paseo-plugin/README.md). The installer keeps any readable `watcher-activity` installation without `client/panel.tsx`. Use `de fleet status` for the watcher’s reports.
 
+If you installed Watch from a local folder, keep that folder in place. The installer stops before removing either Paseo plugin if the folder is missing. If installing the Git copy fails, the installer tries to reinstall Watch from that folder and restore any old pane it removed.
+
 Enable one copy of the plugin per project. The marketplace names let you choose the source, and both copies expose the same skills.
 
 ## Use in a project
