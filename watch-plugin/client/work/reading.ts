@@ -16,6 +16,10 @@ const wanted = new Map<object, { hostId: string; workspaceId: string; open: stri
 // only now and then.
 export function useWork(hostId: string, workspaceId: string, rests = false) {
   const read = useRpc(workRead);
+  const checked = (result: Awaited<ReturnType<typeof read>>) => {
+    if (result.why !== null) throw new Error(result.why);
+    return result;
+  };
   const mine = useRef({}).current;
   useEffect(() => () => void wanted.delete(mine), [mine]);
   const query = useQuery({
@@ -27,13 +31,12 @@ export function useWork(hostId: string, workspaceId: string, rests = false) {
       );
       const input = { workspaceId, open, agents: watch.stand() };
       const previous = client.getQueryData<Awaited<ReturnType<typeof read>>>(queryKey);
-      const first = await read(previous?.work && !previous.pending ? input : { ...input, phase: 'open' });
-      if (first.why !== null) throw new Error(first.why);
+      const first = await read(previous?.work ? input : { ...input, phase: 'open' }).then(checked);
       const { pending, work } = first;
       if (!pending || !work || signal.aborted) return first;
-      client.setQueryData(queryKey, first);
-      const next = await read({ ...input, phase: pending });
-      if (next.why !== null) throw new Error(next.why);
+      if (pending !== 'refresh') client.setQueryData(queryKey, first);
+      else if (!client.getQueryData(queryKey)) client.setQueryData(queryKey, first, { updatedAt: Date.parse(work.at) });
+      const next = await read({ ...input, phase: pending }).then(checked);
       if (!next.work || pending === 'refresh') return next;
       return { ...next, work: pending === 'boards' ? joined(next.work, work) : joined(work, next.work) };
     },
@@ -42,7 +45,8 @@ export function useWork(hostId: string, workspaceId: string, rests = false) {
     refetchInterval: ({ state: { data } }) =>
       rests && data && !(data.work && holdsWork(data.work)) ? 6 * every : every,
   });
-  const work = query.data?.pending === 'boards' ? undefined : (query.data?.work ?? undefined);
+  const pending = query.data?.pending;
+  const work = pending === 'boards' || (rests && pending === 'refresh') ? undefined : (query.data?.work ?? undefined);
   return {
     query,
     work,

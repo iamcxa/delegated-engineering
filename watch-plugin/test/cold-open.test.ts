@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import { WorkCommand } from '../server/work.ts';
 import { workRead } from '../shared/work.ts';
 import { de, fleetTools, endpoint } from './fleet-harness.ts';
-import { agent, at, projectWithBoard, workOf, workspace } from './work-harness.ts';
+import { agent, at, projectWithBoard, question, workOf, workspace } from './work-harness.ts';
 
 for (const first of ['boards', 'work']) {
   test(`show ${first} while the other part still runs, then reopen from the dated pair`, async t => {
@@ -124,11 +124,105 @@ test('a failed part cannot turn a good board into an empty page or replace the l
   }
 });
 
+for (const change of ['move', 'partial read', 'failed read', 'move during a read']) {
+  test(`a ${change} discards the settled pair`, async t => {
+    const root = process.cwd();
+    const command = new WorkCommand(async () => ({ de: 'true' }));
+    let changed = false;
+    let release!: () => void;
+    const held = new Promise<void>(ok => {
+      release = ok;
+    });
+    t.mock.method(command, 'command' as never, async (_root: string, part: string) => {
+      if (changed && part === 'boards') {
+        if (change === 'failed read') throw Error('offline');
+        if (change === 'partial read') return { ok: true, data: workOf({ agents_read: false }) };
+        if (change === 'move during a read') await held;
+      }
+      return { ok: true, data: workOf() };
+    });
+    await command.read(root);
+    assert.equal((await command.open(root)).pending, 'refresh');
+    changed = true;
+    command.lookAgain(root);
+    const reading = change !== 'move' && command.read(root);
+    if (change.startsWith('move'))
+      await command.move(root, { act: 'first', owner: agent, id: 'P1', workspaceId: workspace });
+    release();
+    await reading;
+    assert.notEqual((await command.open(root)).pending, 'refresh');
+  });
+}
+
+async function observe(t: TestContext, read: (input: { phase: string }) => Promise<unknown>) {
+  const { QueryClient, QueryObserver } = await import('@tanstack/react-query');
+  const { compiled } = await import('./compiled.ts');
+  const client = new QueryClient();
+  let observer: import('@tanstack/react-query').QueryObserver | undefined;
+  t.after(() => {
+    observer?.destroy();
+    client.clear();
+  });
+  const { useWork: render } = compiled('reading.ts', {
+    react: { useRef: () => ({ current: {} }), useEffect: () => {}, useState: () => [0, () => {}] },
+    './stopped.ts': { watch: { stand: () => undefined } },
+    '../../shared/work.ts': await import('../shared/work.ts'),
+    '@getpaseo/plugin/client': { useRpc: () => read },
+    '@tanstack/react-query': {
+      useQuery: (options: import('@tanstack/react-query').QueryObserverOptions) => {
+        if (!observer) {
+          observer = new QueryObserver(client, options);
+          observer.subscribe(() => {});
+        }
+        return observer.getCurrentResult();
+      },
+    },
+  }) as typeof import('../client/work/reading.ts');
+  return (pill = false) => render('here', 'beds', pill);
+}
+
+for (const scenario of ['pill', 'timestamp', 'failures'] as const) {
+  test(`a dated preview cannot pass for current work: ${scenario}`, async t => {
+    const work = workOf({ questions: [question()] });
+    const stamp = Date.parse(work.at);
+    t.mock.timers.enable({ apis: ['Date'], now: stamp + (scenario === 'failures' ? 0 : 3 * 3600_000) });
+    let opens = 0;
+    let fail = true;
+    let release!: () => void;
+    const held = new Promise<void>(ok => {
+      release = ok;
+    });
+    t.after(release);
+    const show = await observe(t, async ({ phase }) => {
+      if (phase === 'open') {
+        opens++;
+        return { work, why: null, pending: 'refresh' };
+      }
+      await held;
+      return fail ? { work: null, why: 'unavailable' } : { work, why: null };
+    });
+    show();
+    await new Promise(ok => setImmediate(ok));
+    assert.equal(show().work, work);
+    if (scenario === 'pill') assert.equal(show(true).work, undefined);
+    if (scenario === 'timestamp') assert.equal(show().query.dataUpdatedAt, stamp);
+    release();
+    await new Promise(ok => setImmediate(ok));
+    for (let i = 0; i < 8; i++) {
+      t.mock.timers.tick(20000);
+      await show().query.refetch();
+    }
+    assert.deepEqual([show().old, show().query.dataUpdatedAt, opens], [work.at, stamp, 1]);
+    assert.equal(show(true).work, undefined);
+    fail = false;
+    await show().query.refetch();
+    assert.ok(show(true).work);
+    assert.equal(show().old, undefined);
+  });
+}
+
 for (const pending of ['boards', 'work', 'refresh'] as const) {
   test(`one query publishes the first result while waiting for ${pending}`, async t => {
-    const { QueryClient, QueryObserver } = await import('@tanstack/react-query');
-    const { compiled } = await import('./compiled.ts');
-    const client = new QueryClient();
     const history = workOf(
       {},
       {
@@ -144,12 +238,6 @@ for (const pending of ['boards', 'work', 'refresh'] as const) {
     const held = new Promise<void>(ok => {
       solve = ok;
     });
-    let observer: import('@tanstack/react-query').QueryObserver | undefined;
-    t.after(() => {
-      solve();
-      observer?.destroy();
-      client.clear();
-    });
     const read = async ({ phase }: { phase: string }) => {
       phases.push(phase);
       if (phase !== 'open') await held;
@@ -157,22 +245,8 @@ for (const pending of ['boards', 'work', 'refresh'] as const) {
         ? { work: first, why: null, pending }
         : { work: pending === 'work' ? history : board, why: null };
     };
-    const { useWork: render } = compiled('reading.ts', {
-      react: { useRef: () => ({ current: {} }), useEffect: () => {}, useState: () => [0, () => {}] },
-      './stopped.ts': { watch: { stand: () => undefined } },
-      '../../shared/work.ts': await import('../shared/work.ts'),
-      '@getpaseo/plugin/client': { useRpc: () => read },
-      '@tanstack/react-query': {
-        useQuery: (options: import('@tanstack/react-query').QueryObserverOptions) => {
-          if (!observer) {
-            observer = new QueryObserver(client, options);
-            observer.subscribe(() => {});
-          }
-          return observer.getCurrentResult();
-        },
-      },
-    }) as typeof import('../client/work/reading.ts');
-    const show = () => render('here', 'beds');
+    t.after(solve);
+    const show = await observe(t, read);
     show();
     await new Promise(ok => setImmediate(ok));
     const partial = show();
