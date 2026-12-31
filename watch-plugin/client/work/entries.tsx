@@ -57,7 +57,7 @@ function useCame() {
 }
 // A move of a step. On the page of that step it opens nothing, and the notes the agent wrote with it stand under it.
 function MoveRow({ move, own }: { move: Move; own: boolean }) {
-  const { say, work, popped } = useScreen();
+  const { say, work, popped, latestInset } = useScreen();
   const came = useCame()(move);
   const called = useCalled();
   const { at, by, first, notes, step, unit } = move;
@@ -85,10 +85,12 @@ function MoveRow({ move, own }: { move: Move; own: boolean }) {
     );
   }
   return (
-    <View testID="work-move" style={[rowStyle, { paddingRight: 80 }]}>
+    <View testID="work-move" style={[rowStyle, { paddingRight: latestInset ? 8 : 80 }]}>
       <View style={{ width: numberWidth }} />
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Words bold>{came}</Words>
+        <Words bold style={{ paddingRight: latestInset }}>
+          {came}
+        </Words>
         <Small bits={[by !== step.by && called(by), ...time]} lines={2} />
         {notes.map(note => (
           <Words key={note.at + note.text} as="note" tone="soft" style={{ marginTop: 4 }}>

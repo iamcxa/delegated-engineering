@@ -40,17 +40,24 @@ export function Pulse({ state, size = 12 }: { state: Step['state']; size?: numbe
 }
 
 // How long ago something was; the exact time after a press.
-export function Moment({ at }: { at: string }) {
+export function Moment({ at, latest }: { at: string; latest?: boolean }) {
   const { say, work } = useScreen();
   const [exact, setExact] = useState(false);
   return (
     <Pressable
       testID="work-moment"
+      style={{ flexDirection: 'row' }}
       accessibilityLabel={clock(at)}
       onBlur={() => setExact(false)}
       onPress={() => setExact(!exact)}
     >
+      {latest && (
+        <Words as="small" bold style={{ lineHeight: 21 }}>
+          {say('latest')}
+        </Words>
+      )}
       <Words as="small" tone="muted" style={{ lineHeight: 21, fontVariant: ['tabular-nums'] }}>
+        {latest && ' · '}
         {exact ? clock(at) : whenOf(at, work.at, say)}
       </Words>
     </Pressable>

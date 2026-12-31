@@ -57,7 +57,7 @@ export function Counting({
   style?: ViewStyle;
   testID: string;
 }) {
-  const { say } = useScreen();
+  const { say, latestInset } = useScreen();
   const stand = useStand(name);
   const soon = { text: say('inSeconds', { count: holdFor / 1000 }), tone: 'plain' as const };
   const { until, over } = useEnd(counts ?? { left: 0 });
@@ -82,6 +82,7 @@ export function Counting({
       style={{
         ...({ flexDirection: 'row', alignItems: 'center' } as const),
         ...(alone ? { minHeight: 40 } : !above && { marginHorizontal: -8 }),
+        paddingTop: latestInset ? 29 : undefined,
         ...style,
       }}
     >

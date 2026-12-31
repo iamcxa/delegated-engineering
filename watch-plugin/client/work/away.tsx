@@ -1,14 +1,16 @@
 import { ActionBox, LaterBox } from './later.tsx';
-import { useState, type ReactNode } from 'react';
-import { View } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Platform, Pressable, View, type ViewStyle } from 'react-native';
+import { Icon } from '@getpaseo/plugin/client/ui';
+import { skippedLines } from './notices.ts';
 import { nameOfThing, pieceOf, type Last, type Thing } from '../../shared/away.ts';
 import type { Question } from '../../shared/work.ts';
-import { IconButton } from './acts.tsx';
+import { IconButton, icons } from './acts.tsx';
 import { PracticeRow } from './practices.tsx';
 import { Counting, NumberedLine } from './counting.tsx';
 import { PopView, useGoOnTo } from './frame.tsx';
-import { calledOf, dayTime } from './model.ts';
-import { Words, useScreen, type Pop, type Said } from './parts.tsx';
+import { calledOf, clock, dayTime } from './model.ts';
+import { Press, Words, useScreen, type Pop, type Said } from './parts.tsx';
 import { Empty, Row, Small } from './rows.tsx';
 import { Section } from './section.tsx';
 import { useTaking } from './taking.tsx';
@@ -91,7 +93,7 @@ export function useRemoval(
   remove: () => void,
   extra?: Extra,
 ) {
-  const { colors, say } = useScreen();
+  const { say } = useScreen();
   const goOnTo = useGoOnTo();
   const [stage, setStage] = useState<'menu' | 'box' | 'later'>();
   if (hidden) return { tool: null, box: null };
@@ -128,13 +130,7 @@ export function useRemoval(
           onPress={() => setStage(stage === 'menu' ? undefined : 'menu')}
         />
         {stage === 'menu' && (
-          <View
-            role="menu"
-            style={{
-              ...{ position: 'absolute', top: '100%', right: 0, marginTop: 4, borderRadius: 9 },
-              ...{ backgroundColor: colors.surface2, boxShadow: '0 4px 14px rgba(0,0,0,0.35)' },
-            }}
-          >
+          <Menu>
             {extra?.menu && actions}
             <IconButton
               act="drop"
@@ -144,7 +140,7 @@ export function useRemoval(
               short={say('takeAwayAsk')}
               onPress={() => setStage('box')}
             />
-          </View>
+          </Menu>
         )}
       </View>
     </>
@@ -327,20 +323,98 @@ export function AwayView() {
   );
 }
 
-// The way to that list, over the tabs, while something lies in it.
-export function AwayButton() {
-  const { open, say, practices } = useScreen();
-  const count = useTaking().away.length + useAwaited().length + (practices?.removed.length ?? 0);
-  if (!count) return null;
-  const word = say('awayCount', { count });
+function Menu({ children, style, dismiss }: { children: ReactNode; style?: ViewStyle; dismiss?: () => void }) {
+  const { colors } = useScreen();
+  const menu = useRef<View>(null);
+  useEffect(() => {
+    if (!dismiss || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      dismiss();
+    };
+    const outside = (e: MouseEvent) => {
+      if (!e.composedPath().includes(menu.current as unknown as EventTarget)) dismiss();
+    };
+    window.addEventListener('keydown', key, true);
+    window.addEventListener('click', outside, true);
+    return () => {
+      window.removeEventListener('keydown', key, true);
+      window.removeEventListener('click', outside, true);
+    };
+  }, [dismiss]);
   return (
-    <IconButton
-      act="away"
-      look="small"
-      testID="work-away"
-      word={word}
-      short={word}
-      onPress={() => open({ kind: 'away' })}
-    />
+    <View
+      ref={menu}
+      testID={dismiss ? 'work-header-menu' : undefined}
+      role="menu"
+      style={{
+        ...{ position: 'absolute', top: '100%', right: 0, marginTop: 4, borderRadius: 9 },
+        ...{ backgroundColor: colors.surface2, boxShadow: '0 4px 14px rgba(0,0,0,0.35)' },
+        borderColor: colors.border,
+        borderWidth: 1,
+        ...style,
+      }}
+    >
+      {children}
+    </View>
+  );
+}
+
+export function HeaderMenu({ top, right, close }: { top: number; right: number; close: () => void }) {
+  const { open, say, practices, work, colors, phone } = useScreen();
+  const count = useTaking().away.length + useAwaited().length + (practices?.removed.length ?? 0);
+  return (
+    <>
+      <Pressable
+        testID="work-menu-outside"
+        accessible={false}
+        onPress={close}
+        style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, zIndex: 3 }}
+      />
+      <Menu dismiss={close} style={{ top, right, width: 216, zIndex: 4, padding: 4 }}>
+        {count > 0 && (
+          <>
+            <Press
+              testID="work-away"
+              label={say('awayCount', { count })}
+              onPress={() => {
+                close();
+                open({ kind: 'away' });
+              }}
+              hover={colors.surface1}
+              style={{
+                height: phone ? 44 : 36,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                paddingHorizontal: 10,
+                borderRadius: 6,
+              }}
+            >
+              <Icon name={icons.away} size={16} color={colors.foreground} />
+              <Words as="note" style={{ flex: 1 }}>
+                {say('awayList')}
+              </Words>
+              <Words as="note" tone="muted">
+                {count}
+              </Words>
+            </Press>
+            <View style={{ height: 1, backgroundColor: colors.border, marginHorizontal: 6, marginVertical: 4 }} />
+          </>
+        )}
+        <View style={{ paddingHorizontal: 10, paddingVertical: 6, gap: 4 }}>
+          <Words testID="work-read-at" as="small" tone="muted">
+            {say('readAt', { time: clock(work.at) })}
+          </Words>
+          {skippedLines(work, say).map(line => (
+            <Words key={line} as="small" tone="muted">
+              {line}
+            </Words>
+          ))}
+        </View>
+      </Menu>
+    </>
   );
 }

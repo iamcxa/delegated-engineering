@@ -9,7 +9,7 @@ import { Refusal, usePieceChanges } from './piece-controls.tsx';
 import { MapLine } from './everyone.tsx';
 import { Held } from './held.tsx';
 import { HintSurface } from './hints.tsx';
-import { noticeOf, skippedLines } from './notices.ts';
+import { noticeOf } from './notices.ts';
 import { clock } from './model.ts';
 import { useOpenAgent } from './open-agent.ts';
 import { ScreenProvider, Press, Words, useScreen, isDark, type Screen } from './parts.tsx';
@@ -23,7 +23,7 @@ import { FootRows, useCounts } from './counts.tsx';
 import { Sight } from './sight.tsx';
 import { useTalks } from './talks.tsx';
 import { TimelinePart } from './timeline.tsx';
-import { AwayButton } from './away.tsx';
+import { HeaderMenu } from './away.tsx';
 import { namedOf, placeOf } from './view.ts';
 import { useWaitScroll, waitScrollStyle } from './waiting-scroll.ts';
 import { WaitingSection, useQueue } from './waiting-list.tsx';
@@ -120,79 +120,68 @@ function Explanation() {
   ) : null;
 }
 function Header({ setOff, children, count }: { count: number; setOff: (v: boolean) => void; children: ReactNode }) {
-  const { wide, work, colors, practices, say, open, phone, waiting } = useScreen();
+  const { wide, colors, practices, say, open, phone, waiting } = useScreen();
   const [more, set] = useState(false);
   const fresh = practices?.fresh.length;
+  const [bottom, setBottom] = useState(0);
+  const side = wide ? 20 : 8;
   return (
-    <View
-      style={{ paddingHorizontal: wide ? 20 : 8, paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.border }}
-    >
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start' }}>
-          <Filter setOff={setOff} />
-        </View>
-        {!!count && waiting?.hidden && (
-          <Press
-            testID="work-waiting-head"
-            onPress={() => waiting.go()}
-            hover={colors.surface2}
-            style={{ minHeight: phone ? 44 : 32, justifyContent: 'center', paddingHorizontal: 4 }}
-          >
-            <Words bold tone="his">
-              {say('waitingHead', { count })}
-            </Words>
-          </Press>
-        )}
-        {practices && (
-          <Press
-            testID="work-practices"
-            onPress={() => open({ kind: 'practices' })}
-            hover={colors.surface2}
-            style={{
-              flexDirection: 'row',
-              gap: 5,
-              alignItems: 'center',
-              paddingHorizontal: 6,
-              minHeight: phone ? 44 : 32,
-            }}
-          >
-            <Icon name="Bookmark" size={16} color={colors.foreground} />
-            <Words as="note" tone="soft">
-              {say('tabPractices')}
-            </Words>
-            {!!fresh && (
-              <Words as="small" tone="success">
-                {wide || phone ? say('newPractices', { count: fresh }) : fresh}
+    <>
+      <View onLayout={event => setBottom(event.nativeEvent.layout.height)}>
+        {children}
+        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: side, paddingTop: 8 }}>
+          <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start' }}>
+            <Filter setOff={setOff} />
+          </View>
+          {!!count && waiting?.hidden && (
+            <Press
+              testID="work-waiting-head"
+              onPress={() => waiting.go()}
+              hover={colors.surface2}
+              style={{ minHeight: phone ? 44 : 32, justifyContent: 'center', paddingHorizontal: 4 }}
+            >
+              <Words bold tone="his">
+                {say('waitingHead', { count })}
               </Words>
-            )}
-          </Press>
-        )}
-        <IconButton
-          act="more"
-          look="small"
-          testID="work-more-menu"
-          word={say('moreActs')}
-          short={say('moreActs')}
-          onPress={() => set(!more)}
-        />
-      </View>
-      {more && (
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}>
-          <AwayButton />
-          <Words testID="work-read-at" as="small" tone="muted">
-            {say('readAt', { time: clock(work.at) })}
-          </Words>
+            </Press>
+          )}
+          {practices && (
+            <Press
+              testID="work-practices"
+              onPress={() => open({ kind: 'practices' })}
+              hover={colors.surface2}
+              style={{
+                flexDirection: 'row',
+                gap: 5,
+                alignItems: 'center',
+                paddingHorizontal: 6,
+                minHeight: phone ? 44 : 32,
+              }}
+            >
+              <Icon name="Bookmark" size={16} color={colors.foreground} />
+              <Words as="note" tone="soft">
+                {say('tabPractices')}
+              </Words>
+              {!!fresh && (
+                <Words as="small" tone="success">
+                  {wide || phone ? say('newPractices', { count: fresh }) : fresh}
+                </Words>
+              )}
+            </Press>
+          )}
+          <IconButton
+            act="more"
+            look="small"
+            testID="work-more-menu"
+            style={more ? { backgroundColor: colors.surface2 } : undefined}
+            word={say('moreActs')}
+            short={say('moreActs')}
+            onPress={() => set(!more)}
+          />
         </View>
-      )}
-      {more &&
-        skippedLines(work, say).map(line => (
-          <Words key={line} as="small" tone="muted">
-            {line}
-          </Words>
-        ))}
-      {children}
-      <Explanation />
-    </View>
+      </View>
+      {more && <HeaderMenu top={bottom} right={side} close={() => set(false)} />}
+    </>
   );
 }
 function Pages({
@@ -223,11 +212,21 @@ function Pages({
   return (
     <ScreenProvider value={{ ...screen, waiting }}>
       <View style={{ flex: 1 }}>
-        <Refusal />
-        <Notice retry={retry} talks={talks} />
         <Header setOff={setOff} count={queue.count}>
-          {children}
+          <Refusal />
+          <Notice retry={retry} talks={talks} />
         </Header>
+        <View
+          style={{
+            paddingHorizontal: wide ? 20 : 8,
+            paddingBottom: 8,
+            borderBottomWidth: 1,
+            borderColor: screen.colors.border,
+          }}
+        >
+          {children}
+          <Explanation />
+        </View>
         <Sight
           names={counts.map(({ name }) => name)}
           style={{ flex: 1 }}

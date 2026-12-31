@@ -75,6 +75,7 @@ export type Screen = {
     bright: Set<string>;
   };
   timeline?: boolean;
+  latestInset?: number;
   incomplete?: boolean;
   pending?: 'work' | 'refresh';
   historyFailed?: string | null;

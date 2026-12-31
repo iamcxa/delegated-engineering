@@ -188,7 +188,7 @@ function End({ reason, children }: { reason: ReactNode; children: ReactNode }) {
 }
 
 function rowStyles(
-  { wide, timeline }: ReturnType<typeof useScreen>,
+  { wide, timeline, latestInset }: ReturnType<typeof useScreen>,
   action: boolean,
   full: boolean | undefined,
   card: boolean | undefined,
@@ -198,6 +198,7 @@ function rowStyles(
   return [
     rowStyle,
     timeline && timelineStyle(wide, action),
+    latestInset !== undefined && { paddingRight: action ? latestInset + 8 : 8 },
     full && waitingStyle(wide),
     card && { paddingRight: wide ? 12 : 8, paddingBottom: 10, borderRadius: 8 },
     lit,
@@ -277,7 +278,14 @@ export function Row({
     <>
       {lead ?? (id !== undefined && <Numeral waiting={full} id={id} tone={tone} />)}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Title card={card} act={act} quiet={quiet} lines={titleLines(full, popped)} title={title} />
+        <Title
+          inset={!action ? screen.latestInset : undefined}
+          card={card}
+          act={act}
+          quiet={quiet}
+          lines={titleLines(full, popped)}
+          title={title}
+        />
         {reason}
         <Detail waiting={waiting} action={below && end}>
           <Lines wrapped={full} bits={bits} sign={sign} under={under} full={waiting || !!reason} extend={!action} />
@@ -297,6 +305,7 @@ export function Row({
   );
 }
 function Title({
+  inset,
   title,
   quiet,
   lines,
@@ -308,12 +317,14 @@ function Title({
   lines?: number;
   card?: boolean;
   act: ReactNode;
+  inset?: number;
 }) {
   const name = (
     <Name quiet={quiet} lines={lines}>
       {title}
     </Name>
   );
+  if (inset) return <View style={{ paddingRight: inset }}>{name}</View>;
   if (!card || !act) return name;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
@@ -385,11 +396,11 @@ function Lines({
   sign?: ReactNode;
   under: (string | false | null | undefined)[];
 }) {
-  const { popped, timeline } = useScreen();
+  const { popped, timeline, latestInset } = useScreen();
   const lines = popped && timeline ? 2 : 1;
   return (
     <>
-      <View style={{ flexDirection: 'row', gap: 6, paddingRight: timeline && !extend ? 20 : 0 }}>
+      <View style={{ flexDirection: 'row', gap: 6, paddingRight: timeline && (!extend || latestInset) ? 20 : 0 }}>
         {sign && <View style={{ height: 18, justifyContent: 'center' }}>{sign}</View>}
         <View style={{ flex: 1, minWidth: 0 }}>
           {wrapped ? <WrappedBits bits={bits} /> : <Small bits={bits} wrap={full} lines={full ? undefined : 2} />}
@@ -398,7 +409,7 @@ function Lines({
       {under.map(
         text =>
           text && (
-            <View key={text} style={timeline && extend ? { marginRight: -68 } : undefined}>
+            <View key={text} style={timeline && extend && !latestInset ? { marginRight: -68 } : undefined}>
               {timeline && text.includes(' · ') ? (
                 <WrappedBits bits={[{ text, tone: 'soft' }]} />
               ) : (

@@ -1,5 +1,5 @@
 import { Icon } from '@getpaseo/plugin/client/ui';
-import { ScreenProvider } from './parts.tsx';
+import { useCardStyle } from './waiting-section.tsx';
 import { clock, daysBetween } from './model.ts';
 import { useLive } from './live.ts';
 import { Moment, Pulse } from './pulse.tsx';
@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 import { Find } from './asked.tsx';
 import { useEntries, type Kind, type Of } from './entries.tsx';
-import { Press, Words, useScreen } from './parts.tsx';
+import { ScreenProvider, Press, Words, useScreen } from './parts.tsx';
 import { AllLine, Empty } from './rows.tsx';
 import { Section } from './section.tsx';
 import { useKept } from './stack.tsx';
@@ -187,13 +187,25 @@ function EntryMark({ kind, current }: { kind: Kind; current: boolean }) {
     </View>
   );
 }
+function LatestBox() {
+  const style = useCardStyle();
+  return (
+    <View
+      testID="work-latest"
+      pointerEvents="none"
+      style={{ ...style, position: 'absolute', left: -6, right: -8, top: 0, bottom: 0 }}
+    />
+  );
+}
 function Rail({ rows, goesOn }: { rows: Entry[]; goesOn: boolean }) {
   const screen = useScreen();
 
+  const [width, setWidth] = useState(0);
+  const latest = rows.length > 1 ? rows.reduce((a, b) => (Date.parse(b.at) > Date.parse(a.at) ? b : a)) : undefined;
   const live = useLive();
   const current = rows.find(e => e.step && live(e.step));
   return (
-    <ScreenProvider value={{ ...screen, timeline: true }}>
+    <>
       {rows.map((entry, i) => {
         const item = entry.row();
         const dot = entry.kind === 'move' && entry !== current;
@@ -202,6 +214,7 @@ function Rail({ rows, goesOn }: { rows: Entry[]; goesOn: boolean }) {
             key={item && typeof item === 'object' && 'key' in item ? item.key : entry.at}
             style={{ paddingLeft: 22 }}
           >
+            {entry === latest && <LatestBox />}
             {i > 0 && <RailLine above dot={dot} />}
             {(goesOn || i < rows.length - 1) && <RailLine dot={dot} />}
             <View
@@ -217,13 +230,21 @@ function Rail({ rows, goesOn }: { rows: Entry[]; goesOn: boolean }) {
             >
               <EntryMark kind={entry.kind} current={entry === current} />
             </View>
-            {item}
-            <View style={{ position: 'absolute', top: 8, right: 0 }}>
-              <Moment at={entry.at} />
+            <ScreenProvider
+              value={{ ...screen, timeline: true, latestInset: entry === latest ? width + 12 : undefined }}
+            >
+              {item}
+            </ScreenProvider>
+            <View
+              style={{ position: 'absolute', top: 8, right: 0 }}
+              key={entry === latest ? 'latest' : 'time'}
+              onLayout={entry === latest ? e => setWidth(e.nativeEvent.layout.width) : undefined}
+            >
+              <Moment at={entry.at} latest={entry === latest} />
             </View>
           </View>
         );
       })}
-    </ScreenProvider>
+    </>
   );
 }

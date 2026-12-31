@@ -162,21 +162,44 @@ async function timelineOf(
 const mine = (id: string) =>
   ({ kind: 'mine', whose: { id, steps: [], units: [], over: [] } }) as unknown as Of['place'];
 
-test('reading stays below the scroll area and a failed read stays above the header', () => {
+function panel() {
   const work = workOf();
   const data = { work, pending: 'work' as string | undefined, historyFailed: undefined as string | null | undefined };
   const hooks = paneHooks();
   let sheet = false;
-  const screen = { place: { kind: 'all' }, say: sayIn(false), colors: {} };
-  const { WorkPanel } = compiled('panel.tsx', {
+  const screen = {
+    place: { kind: 'all' },
+    say: sayIn(false),
+    colors: { surface2: 'grey' },
+    phone: false,
+    open: () => {},
+  };
+  const buttons = new Map<string, () => void>();
+  const style = new Map<string, Record<string, unknown>>();
+  const save = (props: { testID: string; onPress?: () => void; style: Record<string, unknown>; children: unknown }) => {
+    if (props.onPress) buttons.set(props.testID, props.onPress);
+    style.set(props.testID, props.style);
+    return props.children;
+  };
+  const shared = {
     react: hooks.react,
     'react/jsx-runtime': jsx,
-    'react-native': { View: 'View', ScrollView: () => 'scroll' },
-    '@getpaseo/plugin/client': { useTranslation: () => ({ locale: 'en' }) },
-    './words.ts': words,
+    'react-native': { View: save, Pressable: save, Platform: { OS: 'ios' }, ScrollView: () => 'scroll' },
+    './parts.tsx': { useScreen: () => ({ ...screen, ...data }), Words: 'Words', Press: save, ScreenProvider: 'Screen' },
+    './acts.tsx': { IconButton: save, icons: {} },
     './model.ts': model,
     './notices.ts': notices,
-    './parts.tsx': { useScreen: () => ({ ...screen, ...data }), Words: 'Words', ScreenProvider: 'Screen' },
+  };
+  let removed = 0;
+  const away = compiled('away.tsx', {
+    ...shared,
+    './taking.tsx': { useTaking: () => ({ away: Array(removed), back: [] }) },
+  });
+  const { WorkPanel } = compiled('panel.tsx', {
+    ...shared,
+    './away.tsx': away,
+    '@getpaseo/plugin/client': { useTranslation: () => ({ locale: 'en' }) },
+    './words.ts': words,
     './open-agent.ts': { useOpenAgent: () => ({}) },
     './reading.ts': {
       useWork: () => ({ work: data.pending === 'boards' ? undefined : work, query: { data }, ask: nothing }),
@@ -197,14 +220,61 @@ test('reading stays below the scroll area and a failed read stays above the head
     hooks.begin();
     return textReader()(WorkPanel({ host: {}, theme: { colors: {} }, layout: {} })).filter(s => s.trim());
   };
+  return {
+    render,
+    screen,
+    work,
+    data,
+    buttons,
+    style,
+    popup: (v: boolean) => {
+      sheet = v;
+    },
+    take: (n: number) => {
+      removed = n;
+    },
+  };
+}
+
+test('More overlays the header and keeps skipped lines under the last read, even without a pick', () => {
+  for (const phone of [true, false]) {
+    const { render, screen, work, data, buttons, style, take } = panel();
+    screen.phone = phone;
+    screen.say = sayIn(phone);
+    data.pending = undefined;
+    work.issues = [{ kind: 'lines', name: 'Garden', count: 2 }];
+    const time = model.clock(work.at);
+    const read = phone ? `上次讀取 ${time}` : `Last read ${time}`;
+    const base = render();
+    buttons.get('work-more-menu')!();
+    const open = render();
+    assert.ok(open.includes(read), open.join('|'));
+    assert.equal(open[open.indexOf(read) + 1], notices.skippedLines(work, screen.say)[0]);
+    assert.equal(buttons.has('work-away'), false);
+    assert.equal(style.get('work-header-menu')?.position, 'absolute');
+    assert.equal(style.get('work-header-menu')?.width, 216);
+    assert.equal(style.get('work-more-menu')?.backgroundColor, 'grey');
+    buttons.get('work-menu-outside')!();
+    assert.deepEqual(render(), base);
+    take(3);
+    buttons.get('work-more-menu')!();
+    assert.ok(render().includes(screen.say('awayList')));
+    assert.equal(style.get('work-away')?.height, phone ? 44 : 36);
+    buttons.get('work-away')!();
+    assert.deepEqual(render(), base);
+  }
+});
+
+test('reading stays below the scroll area and a failed read stays above the header', () => {
+  const { screen, work, data, popup, render } = panel();
   const { say } = screen;
   const page = [say('seeAll'), 'scroll', 'end of sight'];
   assert.deepEqual(render(), [...page, say('readingHistory')]);
   data.pending = 'refresh';
   assert.deepEqual(render(), [...page, say('refreshing', { time: model.clock(work.at) })]);
-  sheet = true;
+  popup(true);
   assert.deepEqual(render(), page);
-  sheet = false;
+  popup(false);
   data.pending = undefined;
   data.historyFailed = null;
   assert.deepEqual(render(), [say('historyUnread'), ...page]);
@@ -699,4 +769,60 @@ test('a covering activity displays both first notes and the estimate, without re
   assert.deepEqual(row('Ready').under, ['Sand', 'Dry']);
   assert.ok(row('Ready').bits.includes('預估 5 分鐘'));
   assert.deepEqual(row('Sand').under, ['Dry']);
+});
+
+test('the latest visible entry follows time across held rows, filters and older pages, independently of the live mark', () => {
+  const hooks = paneHooks();
+  const screen = { say: sayIn(false), work: workOf(), popped: true, colors: {} };
+  const entry = (kind: Entry['kind'], minute: number, held = false): Entry => ({
+    kind,
+    at: at(minute),
+    held,
+    row: () => String(minute),
+    step: minute === 4 ? sand : undefined,
+  });
+  const entries = [
+    entry('question', 6),
+    entry('move', 5),
+    entry('move', 4),
+    entry('move', 3),
+    entry('output', 2),
+    entry('talk', 1, true),
+  ];
+  let kind = 'all',
+    count = 5;
+  const shared = {
+    react: hooks.react,
+    'react/jsx-runtime': jsx,
+    'react-native': { View: 'View', Pressable: 'Pressable' },
+    './model.ts': model,
+    './parts.tsx': { useScreen: () => screen, Words: 'Words', ScreenProvider: 'Provider', Press: nothing },
+  };
+  const { TimelinePart } = compiled('timeline.tsx', {
+    ...shared,
+    './entries.tsx': { useEntries: () => ({ entries, counts: { question: 1, move: 3, output: 1, talk: 1 } }) },
+    './section.tsx': { Section: 'Section' },
+    './stack.tsx': {
+      useKept: (name: string, initial: unknown) => [name === 'kind' ? kind : name === 'line' ? count : initial],
+    },
+    './live.ts': { useLive: () => () => true },
+    './pulse.tsx': { ...compiled('pulse.tsx', shared), Pulse: () => 'running' },
+    './waiting-section.tsx': { useCardStyle: () => ({}) },
+  }) as typeof import('../client/work/timeline.tsx');
+  const draw = () => {
+    hooks.begin();
+    return textReader()(TimelinePart({ place: mine(agent) }));
+  };
+  const latest = () =>
+    draw()
+      .join('|')
+      .match(/(\d)\|Latest/)?.[1];
+  assert.equal(latest(), '6');
+  assert.ok(draw().join('|').includes('running|4'));
+  count = 20;
+  assert.equal(latest(), '6');
+  kind = 'move';
+  assert.equal(latest(), '5');
+  kind = 'talk';
+  assert.ok(!draw().join('').includes('Latest'));
 });
