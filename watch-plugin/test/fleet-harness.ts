@@ -38,7 +38,7 @@ esac
   setEnv(t, { PATH: dir + ':' + process.env.PATH, PASEO_CLI: cli });
 }
 
-export function endpoint(roots: string[]) {
+export function endpoint(roots: string[], see?: (value: unknown) => void) {
   const calls = new Map<unknown, (body: object, ctx: object) => Promise<unknown>>();
   contribute({ handle: (rpc: unknown, fn: never) => calls.set(rpc, fn) } as never);
   return async <T>(
@@ -49,6 +49,7 @@ export function endpoint(roots: string[]) {
   ) => {
     const list = async () => ({ entries: visible.map((projectRootPath, i) => ({ id: `ws${i}`, projectRootPath })) });
     const result = await calls.get(rpc)!(body, { origin: { sessionId }, paseo: { workspaces: { list } } });
+    see?.(result);
     return rpc.output.parse(result);
   };
 }

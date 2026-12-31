@@ -178,6 +178,7 @@ const waitFor = z.object({
   piece: z.string().optional(),
   day: text.optional(),
 });
+const link = z.object({ board: z.string(), run: time, ticket: text });
 const registered = z.object({
   id: z.string(),
   title: z.string(),
@@ -187,7 +188,7 @@ const registered = z.object({
   at: time,
   legacy: z.boolean(),
   quiet: z.boolean().optional(),
-  link: z.object({ board: z.string(), run: time, ticket: text }).nullish(),
+  link: link.nullish(),
   wait: waitFor.nullish(),
   until: text.optional(),
   agreed: text.optional(),
@@ -200,7 +201,7 @@ const register = z.object({
   pieces: z.array(registered),
   failed: z.array(z.string()),
   warnings: z.array(z.string()).optional(),
-  cut: z.boolean(),
+  cut: z.boolean().optional(),
   events: z.array(
     z.object({
       v: z.number(),
@@ -217,7 +218,7 @@ const register = z.object({
   ),
 });
 
-export const work = z.object({
+const records = z.object({
   register: register.optional(),
   issues: z
     .array(
@@ -252,7 +253,8 @@ export const work = z.object({
   names: z.record(z.string(), z.string()).default({}),
   failed: z.array(z.string()),
 });
-export type Work = z.infer<typeof work>;
+export const work = records.extend({ register: register.required({ cut: true }).optional() });
+export type Work = z.infer<typeof records>;
 export type Purpose = z.infer<typeof purpose>;
 export type Step = z.infer<typeof step>;
 export type Lone = z.infer<typeof lone>;
@@ -267,6 +269,7 @@ export type Activity = z.infer<typeof activity>;
 // agent is there, or one has another name or work.
 const pending = z.enum(['boards', 'work', 'refresh']);
 const workRequest = z.object({
+  token: z.string().optional(),
   phase: pending.or(z.literal('open')).optional(),
   workspaceId: z.string(),
   open: z.array(z.string()).optional(),
@@ -293,16 +296,47 @@ export function joined(boards: Work, history: Work): Work {
   return { ...boards, outcomes: history.outcomes, loose: history.loose, failed: [...boards.failed, ...history.failed] };
 }
 
+// These values are absent on the wire, but the page reads the same rows as before.
+const screenPiece = registered.omit({ agreed: true }).extend({
+  owner: text.default(null),
+  link: link
+    .extend({ ticket: text.default(null) })
+    .nullable()
+    .default(null),
+  wait: registered.shape.wait.default(null),
+  until: text.default(null),
+  allowed: text.default(null),
+  requested: registered.shape.requested.default(null),
+  released: registered.shape.released.default(null),
+});
+const screenRegister = z.object({
+  pieces: z.array(screenPiece),
+  events: register.shape.events.default([]),
+  failed: register.shape.failed.default([]),
+});
+const screenWork = records.extend({ register: screenRegister.optional() });
+export type ScreenWork = z.input<typeof screenWork>;
+
+const full = z.object({
+  work: screenWork.nullable(),
+  why: z.string().nullable(),
+  token: z.string().optional(),
+  pending: pending.optional(),
+  // On a history failure, the last successful read, or null if there hasn't been one.
+  historyFailed: time.nullish(),
+});
+const same = z.strictObject({
+  token: z.string(),
+  checkedAt: time,
+  work: z.never().optional(),
+  why: z.never().optional(),
+  pending: z.never().optional(),
+  historyFailed: z.never().optional(),
+});
 export const workRead = defineRpc({
   name: 'work.read',
   input: workRequest,
-  output: z.object({
-    work: work.nullable(),
-    why: z.string().nullable(),
-    pending: pending.optional(),
-    // On a history failure, the last successful read, or null if there hasn't been one.
-    historyFailed: time.nullish(),
-  }),
+  output: z.union([full, same]),
 });
 
 // The answer that the record holds for a question while no line asks it. A board may give its number to another one, so

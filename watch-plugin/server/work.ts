@@ -1,7 +1,8 @@
 import { statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { AnswerTarget, Said } from '../shared/answer.ts';
-import { hasReader, joined, work, type PieceMove, type Question, type Work } from '../shared/work.ts';
+import { hasReader, joined, work, type PieceMove, type Question, type ScreenWork, type Work } from '../shared/work.ts';
 import type { Answer } from './answers.ts';
 import { roster } from './roster.ts';
 import type { Paseo } from './send-answer.ts';
@@ -229,6 +230,45 @@ export function forScreen(data: Work, also: string[] = []): Work {
       questions: data.boards.questions.filter(entry => entry.waits || tied.has(entry.key)),
     },
   };
+}
+
+function compact(data: Work): ScreenWork {
+  if (!data.register) return data;
+  const { pieces, failed, events } = data.register;
+  const rows = pieces.map(({ agreed: _agreed, owner, link, ...row }) => {
+    for (const key of ['wait', 'until', 'allowed', 'requested', 'released'] as const)
+      if (row[key] === null) delete row[key];
+    return {
+      ...row,
+      ...(owner !== null && { owner }),
+      ...(link && { link: link.ticket === null ? { board: link.board, run: link.run } : link }),
+    };
+  });
+  return { ...data, register: { pieces: rows, ...(failed.length && { failed }), ...(events.length && { events }) } };
+}
+
+type Poll = { session?: string; workspaceId: string; keys: string[]; token?: string; partial?: boolean };
+export function screenReply(
+  data: Work,
+  { pending, historyFailed }: Pick<ScreenRead, 'pending' | 'historyFailed'>,
+  poll: Poll,
+) {
+  const work = compact(data);
+  if (
+    poll.partial ||
+    pending ||
+    historyFailed !== undefined ||
+    !data.boards.agents_read ||
+    data.failed.length ||
+    data.issues?.length ||
+    data.register?.failed.length
+  )
+    return { work, why: null, pending, historyFailed };
+  // Only the read time can advance without changing the copy on screen.
+  const { session, workspaceId, keys } = poll;
+  const payload = JSON.stringify([session, workspaceId, keys, { ...work, at: undefined }]);
+  const token = createHash('sha256').update(payload).digest('base64url');
+  return poll.token === token ? { token, checkedAt: data.at } : { token, work, why: null };
 }
 
 // What goes out for a question, taken from the board itself: the screen only names the question and his answer.

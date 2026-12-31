@@ -17,14 +17,19 @@ const wanted = new Map<object, { hostId: string; workspaceId: string; open: stri
 export function useWork(hostId: string, workspaceId: string, rests = false) {
   const read = useRpc(workRead);
   type Reply = Awaited<ReturnType<typeof read>>;
-  const checked = (result: Reply) => {
+  type Copy = Omit<Exclude<Reply, { checkedAt: string }>, 'work'> & { work: Work | null };
+  const checked = (result: Reply, previous?: Copy): Copy => {
+    if ('checkedAt' in result) {
+      if (!previous?.work || previous.token !== result.token) throw new Error('Missing work copy');
+      return { ...previous, work: { ...previous.work, at: result.checkedAt } };
+    }
     if (result.why !== null) throw new Error(result.why);
     return result;
   };
-  const complete = (pending: NonNullable<Reply['pending']>, work: Work, next: Reply): Reply => {
+  const complete = (pending: NonNullable<Copy['pending']>, work: Work, next: Reply): Copy => {
     if (pending === 'work' && next.historyFailed !== undefined) return { ...next, why: null, work };
-    checked(next);
-    if (!next.work || pending === 'refresh') return next;
+    const result = checked(next);
+    if (!next.work || pending === 'refresh') return result;
     return { ...next, work: pending === 'boards' ? joined(next.work, work) : joined(work, next.work) };
   };
   const mine = useRef({}).current;
@@ -37,8 +42,10 @@ export function useWork(hostId: string, workspaceId: string, rests = false) {
         row.hostId === hostId && row.workspaceId === workspaceId ? row.open : [],
       );
       const input = { workspaceId, open, agents: watch.stand() };
-      const previous = client.getQueryData<Reply>(queryKey);
-      const first = await read(previous?.work ? input : { ...input, phase: 'open' }).then(checked);
+      const previous = client.getQueryData<Copy>(queryKey);
+      const current = previous?.token ? { ...input, token: previous.token } : input;
+      const reply = await read(previous?.work ? current : { ...input, phase: 'open' });
+      const first = checked(reply, previous === client.getQueryData(queryKey) ? previous : undefined);
       const { pending, work } = first;
       if (!pending || !work || signal.aborted) return first;
       if (pending !== 'refresh') client.setQueryData(queryKey, first);

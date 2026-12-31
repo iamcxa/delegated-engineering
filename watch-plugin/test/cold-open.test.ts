@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { clock } from '../client/work/model.ts';
 import { noticeOf } from '../client/work/notices.ts';
@@ -158,7 +160,7 @@ for (const change of ['move', 'partial read', 'failed read', 'move during a read
   });
 }
 
-async function observe(t: TestContext, read: (input: { phase: string }) => Promise<unknown>) {
+async function observe(t: TestContext, read: (input: { phase: string; token?: string }) => Promise<unknown>) {
   const { QueryClient, QueryObserver } = await import('@tanstack/react-query');
   const { compiled } = await import('./compiled.ts');
   const client = new QueryClient();
@@ -340,3 +342,124 @@ for (const pending of ['boards', 'work', 'refresh'] as const) {
     assert.equal(show().query.isFetching, false);
   });
 }
+
+async function polls(t: TestContext) {
+  const { root } = await projectWithBoard(t, []);
+  const rpc = endpoint([root]);
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(at(0)) });
+  const data = workOf({ questions: [question()] });
+  const faults = new Set<string>();
+  t.mock.method(WorkCommand.prototype, 'command' as never, async (_: string, part: string) => {
+    if (faults.has(part)) throw Error('offline');
+    return { ok: true, data: part === 'boards' ? { ...data, at: new Date().toISOString() } : workOf() };
+  });
+  const poll = (token?: string, open: string[] = [], session = 'first', visible = [root]) => {
+    t.mock.timers.tick(20_000);
+    return rpc(workRead, { workspaceId: 'ws0', token, open }, session, visible);
+  };
+  return { data, root, poll, faults };
+}
+
+test('an unchanged poll returns just a token and time until a new question arrives', async t => {
+  const { poll, data } = await polls(t);
+  const first = await poll();
+  assert.ok(first.token);
+  assert.ok((await poll('unknown')).work);
+  assert.ok((await poll()).work);
+  const same = await poll(first.token);
+  assert.deepEqual(Object.keys(same).sort(), ['checkedAt', 'token']);
+  assert.equal(same.token, first.token);
+  assert.ok('checkedAt' in same);
+  assert.equal(same.checkedAt, new Date().toISOString());
+  data.boards.questions.push(question({ key: 'garden#Q2', id: 'Q2' }));
+  const changed = await poll(first.token);
+  assert.equal(changed.work?.boards.questions.length, 2);
+  assert.notEqual(changed.token, first.token);
+});
+
+test('a changed picture is measured before comparison', async t => {
+  const { poll, root, data } = await polls(t);
+  const open = join(root, 'garden.gif');
+  data.boards.questions[0].files.push({ label: null, open, path: open, url: null, gone: false, too_big: false });
+  await writeFile(open, 'GIF89aAAAB');
+  const first = await poll();
+  assert.ok(first.token);
+  await writeFile(open, 'GIF89aBAABx');
+  const next = await poll(first.token);
+  assert.notEqual(next.token, first.token);
+  assert.notDeepEqual(
+    next.work?.boards.questions[0].files[0].picture,
+    first.work?.boards.questions[0].files[0].picture,
+  );
+});
+
+test('an open question belongs only to the requesting filter and authorization still runs', async t => {
+  const { poll, data } = await polls(t);
+  const q = question({ key: 'garden#Q2', waits: false });
+  data.boards.questions.push(q);
+  const first = await poll(undefined, [q.key]);
+  assert.ok(first.token);
+  assert.equal(first.work?.boards.questions.length, 2);
+  const other = await poll(first.token, [q.key], 'second');
+  assert.ok(other.work);
+  assert.notEqual(other.token, first.token);
+  const next = await poll(first.token, []);
+  assert.equal(next.work?.boards.questions.length, 1);
+  assert.notEqual(next.token, first.token);
+  assert.equal((await poll(next.token, [], 'denied', [])).work, null);
+});
+
+test('no partial or failed read is reusable', async t => {
+  const { poll, data, faults } = await polls(t);
+  const first = await poll();
+  assert.ok(first.token);
+  data.boards.agents_read = false;
+  const partial = await poll(first.token);
+  assert.equal(partial.token, undefined);
+  assert.ok(partial.work);
+  data.boards.agents_read = true;
+  data.issues = [{ kind: 'register' }];
+  assert.equal((await poll(first.token)).token, undefined);
+  delete data.issues;
+  t.mock.timers.tick(120_000);
+  faults.add('work');
+  const missing = await poll(first.token);
+  assert.ok(missing.work);
+  assert.equal(missing.token, undefined);
+  assert.ok(missing.historyFailed);
+  faults.add('boards');
+  const failed = await poll(first.token);
+  assert.equal(failed.token, undefined);
+  assert.ok(failed.why);
+});
+
+test('a match advances the cached read time and a new cache sends no token', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(at(0)) });
+  const work = workOf({}, { at: at(0) });
+  const sent: (string | undefined)[] = [];
+  const read = async ({ token }: { token?: string }) => {
+    sent.push(token);
+    return token ? { token, checkedAt: at(3) } : { work, why: null, token: 'first' };
+  };
+  const show = await observe(t, read);
+  await show().query.refetch({ cancelRefetch: false });
+  t.mock.timers.tick(180_000);
+  await show().query.refetch();
+  assert.equal(show().work?.at, at(3));
+  assert.equal(show().query.dataUpdatedAt, Date.now());
+  assert.equal(show().work?.boards, work.boards);
+  const other = await observe(t, read);
+  await other().query.refetch({ cancelRefetch: false });
+  assert.deepEqual(sent, [undefined, 'first', undefined]);
+});
+
+test('a reply for a different token cannot date the current copy', async t => {
+  const work = workOf();
+  const show = await observe(t, async ({ phase }) =>
+    phase === 'open' ? { work, why: null, token: 'mine' } : { token: 'another', checkedAt: at(5) },
+  );
+  await show().query.refetch({ cancelRefetch: false });
+  await show().query.refetch();
+  assert.equal(show().work?.at, work.at);
+  assert.ok(show().query.isError);
+});

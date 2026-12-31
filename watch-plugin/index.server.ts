@@ -1,6 +1,6 @@
 import { attachRecordTools } from './server/record-tools.ts';
 import { PiecePresses, changePiece } from './server/piece-press.ts';
-import { background, Senders } from './server/senders.ts';
+import { background, Senders, type Caller } from './server/senders.ts';
 import { watchStops } from './server/stopped.ts';
 import { Resting } from './server/resting.ts';
 import { restRead, restPut, restEnd } from './shared/resting.ts';
@@ -30,7 +30,7 @@ import {
   type Prior,
   type PressedOn,
 } from './shared/answer.ts';
-import { WorkCommand, answerTo, forScreen } from './server/work.ts';
+import { WorkCommand, answerTo, forScreen, screenReply } from './server/work.ts';
 import { DiscussionCommand, talksOf } from './server/discussion.ts';
 import { registerWorkTalks } from './server/work-talks.ts';
 import { TalkNumbers } from './server/talk-numbers.ts';
@@ -55,6 +55,8 @@ import { pictureRead } from './shared/picture.ts';
 import { pictureOf, withPictures } from './server/pictures.ts';
 import { askedOf } from './server/asked.ts';
 import { askedRead } from './shared/asked.ts';
+
+const sentRecently = (row: Given) => row.state === 'sent' && Date.now() - row.due < 5 * 60_000;
 
 function beforePress(input: PressedOn, { given, history }: Kept) {
   const here = (row: Given) => boxOf(row) === boxOf(input);
@@ -261,28 +263,32 @@ export default function contribute(server: PluginServerContext) {
     press.start(input, changePiece(work, project.root, background(server, context.paseo), send, closed));
     return press.read() ?? null;
   });
-  server.handle(workRead, async ({ workspaceId, open = [], agents, phase }, context) => {
+  server.handle(workRead, async ({ workspaceId, open = [], agents, phase, token }, context: Caller) => {
     const [project] = await rootsOf(context, workspaceId);
     if (!project) return { work: null, why: null };
     // Without his answers the work itself can still be shown.
-    const { given } = await answers(context)
+    const answersHere = await answers(context)
       .read()
-      .catch(() => ({ given: [] }));
+      .catch(() => null);
+    const given = answersHere?.given ?? [];
     // The receipt of one that went out lately is worth looking for.
-    if (
-      phase !== 'work' &&
-      phase !== 'boards' &&
-      given.some(row => row.state === 'sent' && Date.now() - row.due < 5 * 60_000)
-    )
-      work.lookAgain(project.root);
+    if (phase !== 'work' && phase !== 'boards' && given.some(sentRecently)) work.lookAgain(project.root);
     const read = await work.read(project.root, agents, phase);
     const { pending, historyFailed } = read;
     if (!read.ok) return { work: null, why: read.why, historyFailed };
     if (phase === 'work' || pending === 'boards') return { work: read.data, why: null, pending };
     if (!stopped && pending !== 'refresh') rests.settle(read.data.boards);
-    const data = forScreen(read.data, [...open, ...given.map(row => row.key)]);
+    const keys = [...open, ...given.map(row => row.key)];
+    const data = forScreen(read.data, keys);
     const questions = await withPictures(data.boards.questions);
-    return { work: { ...data, boards: { ...data.boards, questions } }, why: null, pending, historyFailed };
+    const poll = {
+      session: context.origin?.sessionId,
+      workspaceId,
+      keys,
+      token,
+      partial: !answersHere || phase === 'boards',
+    };
+    return screenReply({ ...data, boards: { ...data.boards, questions } }, read, poll);
   });
   server.handle(askedRead, async ({ workspaceId, of, by, find, limit }, context) => {
     const [project] = await rootsOf(context, workspaceId);
