@@ -1,7 +1,7 @@
 import type { WaitTarget } from './waiting-order.ts';
 import { parentLines, quietBits, whyOf, type Halt } from './halts.ts';
 import { PieceControls, canMove, usePendingPiece } from './piece-controls.tsx';
-import { loadOf } from './record-words.ts';
+import { loadOf, runningOf } from './record-words.ts';
 import { hasRegister } from './register.ts';
 import { Unregistered } from './unregistered.tsx';
 import { usePieceAsk, usePresetHold } from './piece-ask.tsx';
@@ -379,6 +379,7 @@ function Reason({ piece, count }: { piece: Piece; count: number }) {
         alignItems: 'center',
         gap: 6,
         marginVertical: phone ? -4 : -2,
+        paddingHorizontal: 4,
       }}
     >
       <Words as="small" tone="muted" lines={1} style={{ flexShrink: 1 }}>
@@ -542,32 +543,28 @@ function Places({
   );
 }
 function Count({ agent, active }: { agent?: string; active: Piece[] }) {
-  const { say, work } = useScreen();
-  const registered = hasRegister(work) && !agent;
-  const rows = active.flatMap(p => p.unit.record ?? []);
+  const { say, work, place } = useScreen();
+  const registered = hasRegister(work) && place.kind === 'mine';
+  const rows = registered ? runningOf(work, place.whose.id) : [];
+  const over = rows.length > 2 && !(rows.length === 3 && rows.some(r => r.allowed));
   const stuck = active.filter(p => p.state === 'stuck').length;
+  const comma = registered ? say('comma') : '';
+  const size = agent ? 'small' : 'body';
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5 }}>
-      <Words as={agent ? 'small' : 'body'} tone={agent ? 'muted' : 'plain'} bold={!agent}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: registered ? 0 : 5 }}>
+      <Words as={size} tone={agent ? 'muted' : 'plain'} bold={!agent} style={registered && { marginRight: 5 }}>
         {say('barMoving')}
       </Words>
-      <Words as={agent ? 'small' : 'body'} tone="muted">
-        {say('pieceCount', { count: active.length })}
-        {registered && say('comma')}
+      <Words as={size} tone="muted">
+        {say('pieceCount', { count: active.length }) + comma}
       </Words>
       {!!stuck && (
         <Words as="note" tone="danger">
-          {say(registered ? 'belowLimit' : 'lineStuck', { count: stuck })}
-          {registered && say('comma')}
+          {say(registered ? 'belowLimit' : 'lineStuck', { count: stuck }) + comma}
         </Words>
       )}
-      {registered && <Words tone="muted">{loadOf(rows, say)}</Words>}
-      {registered && active.length > 2 && !(active.length === 3 && rows.some(r => r.allowed)) && (
-        <Words tone="plain">
-          {say('comma')}
-          {say('overTwo', { n: active.length - 2 })}
-        </Words>
-      )}
+      {registered && <Words tone="muted">{loadOf(rows, say) + (over ? comma : '')}</Words>}
+      {over && <Words tone="plain">{say('overTwo', { n: rows.length - 2 })}</Words>}
     </View>
   );
 }

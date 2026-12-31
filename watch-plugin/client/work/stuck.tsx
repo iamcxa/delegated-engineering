@@ -172,7 +172,7 @@ export function StuckPiece({ piece, bar }: { piece: Piece; bar?: ReactNode }) {
       title={title}
       reason={(!program || reason !== title) && <Reason icon="TriangleAlert" text={reason} />}
       bits={[
-        say('blockedFor', { time }),
+        { text: say('blockedFor', { time }), tone: 'danger' },
         ...parentLines(piece, work.at, say),
         handling && who ? say('handling', { name: who }) : who,
         kind === 'purpose' && stepLine(piece.steps, step, say),

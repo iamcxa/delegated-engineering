@@ -194,3 +194,25 @@ test('an idle registered piece opens in place and folds again', async () => {
   page.toggle();
   assert.ok(!page.show().includes('Gate P5'));
 });
+
+test('count punctuation stays at the end of each part', async () => {
+  const page = await progress(read([linked, entry('P2', 'doing'), entry('P3', 'doing')]));
+  const labels = page.show(true);
+  assert.ok(labels.includes('最多 2 件，'), labels.join('|'));
+  assert.ok(labels.includes('3 件，') && !labels.includes('，'));
+});
+
+test('the limit includes idle registered work and only nonquiet legacy runs of this owner', async () => {
+  const page = await progress(
+    read([
+      linked,
+      entry('P2', 'doing', { at: at(-6000) }),
+      entry('older', 'doing', { legacy: true, quiet: true }),
+      entry('fresh', 'doing', { legacy: true }),
+      entry('P3', 'doing', { owner: agent }),
+      entry('P4', 'waiting'),
+    ]),
+  );
+  const labels = page.show(true);
+  assert.ok(labels.includes('多了 1 件'), labels.join('|'));
+});

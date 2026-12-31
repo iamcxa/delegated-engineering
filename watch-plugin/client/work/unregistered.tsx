@@ -39,7 +39,7 @@ export function Unregistered() {
   if (!ids) return null;
   return (
     <View style={{ gap: 8, marginBottom: 12 }}>
-      <Words as="small" tone="muted">
+      <Words as="small" tone="muted" style={{ paddingHorizontal: 4 }}>
         {say('noPieceYet')}
       </Words>
       {ids.split('\n').map(id => {

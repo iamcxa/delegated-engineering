@@ -6,6 +6,8 @@ export function visibleId(work: Work, id: string) {
   const known = everyUnit(work).find(u => u.record?.id === id);
   return (known && pieceNumber(known.row, known.record)) || id;
 }
+export const runningOf = (work: Work, owner: Registered['owner']) =>
+  work.register?.pieces.filter(row => row.owner === owner && row.place === 'doing' && !row.quiet) ?? [];
 export function loadOf(rows: Registered[], say: Say) {
   const permission = rows.find(r => r.allowed)?.allowed;
   if (rows.length === 3 && permission) return say('agreedThree', { id: shortQuestion(permission) });
@@ -17,7 +19,7 @@ export function refusedThird(work: Work, row: Registered, action: Event) {
   if (!ownAttempt(action, row)) return false;
   if (action.at_limit !== undefined) return action.at_limit;
   if (row.place !== 'next' || Date.parse(action.at) < Date.parse(row.at)) return false;
-  return work.register?.pieces.filter(p => p.owner === row.owner && p.place === 'doing' && !p.quiet).length === 2;
+  return runningOf(work, row.owner).length === 2;
 }
 function queued(work: Work, row: Registered, say: Say) {
   if (row.requested) return say('askedHand');

@@ -228,12 +228,23 @@ const lines = new Map<string, unknown>();
 const seen = new Set<string>();
 const release: (() => void)[] = [];
 let sheetKeys: unknown;
+const painted = new Map<string, Record<string, unknown>>();
+const output = new Map<string, { props: Record<string, unknown> }>();
 function record(type: unknown, props: Record<string, unknown>) {
   if (type === 'Text') lines.set(String(props.children), props.numberOfLines);
   if ((props.style as { backgroundColor?: string })?.backgroundColor === '#bc815f38') seen.add('lit-piece');
   if (props.testID) seen.add(String(props.testID));
   if (props.testID && typeof props.onPress === 'function')
     presses.set(String(props.testID), props.onPress as () => void);
+}
+
+function recordComponent(
+  name: string,
+  props: Record<string, unknown>,
+  child: { props: Record<string, unknown> } | null,
+) {
+  if (child?.props) output.set(name, child);
+  if (name === 'Words') painted.set(String(props.children), props);
 }
 
 function mount(node: unknown): void {
@@ -258,7 +269,9 @@ function mount(node: unknown): void {
       mount(child);
       return;
     }
-    mount(type(props));
+    const child = type(props);
+    recordComponent(type.name, props, child);
+    mount(child);
     return;
   }
   record(type, props);
@@ -756,5 +769,55 @@ test('the countdown uses the same number inset and title gap as the waiting row'
     const gap = wide ? 12 : 8;
     assert.equal(style.paddingLeft ?? style.paddingHorizontal, gap);
     assert.equal(style.gap, gap);
+  }
+});
+
+test('only the recorded block duration is red', () => {
+  const { ProgressPart } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+  const screen = screenFor({ kind: 'work', id: board });
+  screen.work.boards.purposes = [purposeOf(board, [stepOf('stuck', { state_since: at(-60) })])];
+  const say = sayIn(true);
+  setup({ ...screen, say }, false);
+  painted.clear();
+  mount(ProgressPart());
+  assert.equal(painted.get('卡住 2 小時')?.tone, 'danger', [...painted.keys()].join('|'));
+});
+
+test('a title with an action starts at the top of its card', () => {
+  const { Row } = load('./rows.tsx') as typeof import('../client/work/rows.tsx');
+  setup({ ...screenFor({ kind: 'work', id: board }), width: 580, wide: true }, false);
+  mount(Row({ card: true, title: 'Grow', act: 'Open' }));
+  assert.deepEqual(output.get('Title')?.props.style, { flexDirection: 'row', alignItems: 'flex-start', gap: 4 });
+});
+
+test('goal and unregistered headings have the same inset as unassigned work', () => {
+  const { ProgressPart } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+  const screen = screenFor({ kind: 'work', id: board });
+  screen.work.outcomes[0].bets = [{ ...screen.work.outcomes[0], id: 'seeds' }];
+  screen.work.boards.purposes = [{ ...piece, outcome: 'grow', bet: 'seeds' }];
+  const stopped = [
+    {
+      id: 'helper',
+      name: 'Gardener',
+      why: 'permission',
+      workspaceId: workspace,
+      since: at(40),
+      parent: { id: agent, name: 'Grower', waiting: 'pending' },
+    },
+  ];
+  setup({ ...screen, stopped }, false);
+  painted.clear();
+  output.clear();
+  mount(ProgressPart());
+  for (const style of [output.get('Reason')?.props.style, painted.get(screen.say('noPieceYet'))?.style])
+    assert.equal((style as { paddingHorizontal?: number })?.paddingHorizontal, 4, [...painted.keys()].join('|'));
+});
+
+test('short step parts can fill the line below 360', () => {
+  const { WrappedBits } = load('./rows.tsx') as typeof import('../client/work/rows.tsx');
+  for (const width of [310, 360]) {
+    setup({ ...screenFor({ kind: 'work', id: board }), width }, false);
+    const line = WrappedBits({ bits: [{ text: 'Prepare soil', tone: 'muted', short: true }] });
+    assert.equal(line?.props.children.props.children[0].props.style.maxWidth, width === 310 ? '100%' : '60%');
   }
 });

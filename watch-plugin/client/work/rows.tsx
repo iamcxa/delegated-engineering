@@ -24,6 +24,7 @@ const partsOf = (bits: Bit[], plain: Tone) =>
 // Each line starts one separator outside the visible area.
 const separator = 14;
 export function WrappedBits({ bits }: { bits: Bit[] }) {
+  const { width } = useScreen();
   const parts = partsOf(bits, 'muted').flatMap(part => part.text.split(' · ').map(text => ({ ...part, text })));
   if (!parts.length) return null;
   const counts = new Map<string, number>();
@@ -40,7 +41,7 @@ export function WrappedBits({ bits }: { bits: Bit[] }) {
             key={key(text)}
             style={{
               paddingLeft: separator,
-              maxWidth: short ? '60%' : '100%',
+              maxWidth: short && (!width || width >= 360) ? '60%' : '100%',
               flexDirection: 'row',
               alignItems: 'center',
             }}
@@ -316,7 +317,7 @@ function Title({
   );
   if (!card || !act) return name;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
       <View style={{ flex: 1 }}>{name}</View>
       {act}
     </View>

@@ -243,7 +243,7 @@ for (const chinese of [true, false]) {
     const { WrappedBits } = compiled('rows.tsx', {
       'react/jsx-runtime': jsx,
       'react-native': { ...native, View: 'View' },
-      './parts.tsx': { Words: 'Words' },
+      './parts.tsx': { Words: 'Words', useScreen: () => ({ width: 580 }) },
     }) as { WrappedBits: (props: object) => jsx.JSX.Element };
     const bits = [say('waiting'), null, say('working'), say('waiting')];
     const clip = WrappedBits({ bits }).props as { style: { overflow: string }; children: jsx.JSX.Element };
