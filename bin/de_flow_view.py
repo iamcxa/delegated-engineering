@@ -10,7 +10,7 @@ from de_flow import NAME, PageError, Refuse, SHOW_SCHEMA, cannot_read, read_work
 USAGE = "usage: de flow view <workflow> [root] [--out <file>] [--no-open]"
 
 
-def page(plugin_root, shown, workflow):
+def page(plugin_root: Path, shown: object, workflow: str) -> str:
     folder = Path(plugin_root, "workflow-core", "dist")
     try:
         script = (folder / "viewer.js").read_text(encoding="utf-8")
@@ -24,7 +24,7 @@ def page(plugin_root, shown, workflow):
             f"<script>\n{script.replace('</script', '<' + chr(92) + '/script')}\n</script></body></html>\n")
 
 
-def flow_view(plugin_root, args):
+def flow_view(plugin_root: Path, args: list[str]) -> int:
     if args in (["--help"], ["-h"]):
         print(USAGE)
         print("From a project containing docs/<workflow>/README.md, run de flow view dev.")

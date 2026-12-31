@@ -1,12 +1,9 @@
 import json
 import subprocess
 from pathlib import Path
-from typing import Callable, Optional, Sequence, TypedDict, Union
+from typing import Optional, Sequence, TypedDict, Union
 
-from de_map_deps import asks_help as _asks_help, map_packages_missing as _map_packages_missing
-
-asks_help: Callable[[Sequence[str]], bool] = _asks_help
-map_packages_missing: Callable[[Path], bool] = _map_packages_missing
+from de_map_deps import asks_help, map_packages_missing
 WaitingSlice = TypedDict("WaitingSlice", {"id": str, "text": str})
 
 

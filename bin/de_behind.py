@@ -6,9 +6,10 @@ import subprocess
 import time
 from contextlib import redirect_stdout
 from pathlib import Path
+from typing import Optional, cast
 
 from de_pages import BACKUP, SETTINGS, WORKFLOWS, pages_write, read_settings
-from de_versions import stable_tag_key, version_key
+from de_versions import VersionKey, stable_tag_key, version_key
 
 REPOSITORY = "https://github.com/iamcxa/delegated-engineering.git"
 INSTALL = "curl -fsSL https://raw.githubusercontent.com/iamcxa/delegated-engineering/main/install.sh"
@@ -16,27 +17,27 @@ GIT_LIMIT = 3
 DAY = 24 * 60 * 60
 
 
-def cache_path():
+def cache_path() -> Path:
     state = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
     return Path(state) / "delegated-engineering" / "latest-release"
 
 
-def latest_tag():
+def latest_tag() -> Optional[str]:
     cache = cache_path()
     try:
-        stamp, _, tag = cache.read_text(encoding="utf-8").partition("\n")
+        stamp, _, cached_tag = cache.read_text(encoding="utf-8").partition("\n")
         if 0 <= time.time() - float(stamp) < DAY:
-            return tag.strip() or None
+            return cached_tag.strip() or None
     except (OSError, ValueError):
         pass
-    tag = None
+    tag: Optional[str] = None
     try:
         ran = subprocess.run(["git", "ls-remote", "--tags", REPOSITORY], capture_output=True, text=True,
                              timeout=GIT_LIMIT, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
         if ran.returncode == 0:
             tags = [ref.rsplit("/", 1)[-1] for line in ran.stdout.splitlines() for ref in line.split()[1:]
                     if "^{}" not in ref]
-            tag = max((t for t in tags if stable_tag_key(t)), key=stable_tag_key, default=None)
+            tag = max((t for t in tags if stable_tag_key(t)), key=lambda t: cast(VersionKey, stable_tag_key(t)), default=None)
     except (OSError, subprocess.SubprocessError):
         pass
     try:
@@ -47,11 +48,11 @@ def latest_tag():
     return tag
 
 
-def rewrite_pages(plugin_root, project, running):
+def rewrite_pages(plugin_root: Path, project: Path, running: str) -> None:
     if not all((project / "docs" / w / "README.md").is_file() for w in WORKFLOWS):
         return
     settings = project / SETTINGS
-    recorded = None
+    recorded: Optional[str] = None
     if settings.is_file():
         try:
             recorded = read_settings(settings)["version"]
@@ -60,7 +61,7 @@ def rewrite_pages(plugin_root, project, running):
             return
         if recorded == running:
             return
-        if version_key(recorded) and version_key(running) and version_key(recorded) > version_key(running):
+        if recorded is not None and (old := version_key(recorded)) and (new := version_key(running)) and old > new:
             print(f"the workflow pages were written by {recorded}, newer than this plugin {running}; update the plugin")
             return
     backups = project / BACKUP
@@ -76,18 +77,18 @@ def rewrite_pages(plugin_root, project, running):
     print(f'workflow pages rewritten from {recorded or "copied pages"} to {running}{saved}; commit them on their own, before other work')
 
 
-def check_behind(plugin_root, args):
+def check_behind(plugin_root: Path, args: list[str]) -> int:
     if len(args) != 1 or args[0].startswith("-"):
         raise ValueError("usage: de check behind <project>")
     project = Path(args[0]).resolve()
-    running = json.loads((plugin_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+    running: str = json.loads((plugin_root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
     try:
         rewrite_pages(plugin_root, project, running)
     except OSError as error:
         print(f"workflow pages not rewritten: {error}")
     tag = latest_tag()
-    if tag and version_key(running) and version_key(tag) > version_key(running):
-        channel = "DE_CHANNEL=edge " if not version_key(running)[3] else ""
+    if tag and (new := version_key(running)) and (cached := version_key(tag)) and cached > new:
+        channel = "DE_CHANNEL=edge " if not new[3] else ""
         print(f"Tell the Captain once: delegated-engineering {running} is behind {tag}; to update run "
               f"{INSTALL} | {channel}DE_PROJECT={project} bash, then start a new session")
     return 0

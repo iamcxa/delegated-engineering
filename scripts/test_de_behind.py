@@ -112,6 +112,28 @@ class Behind(unittest.TestCase):
                               env={**os.environ, "PATH": f"{self.fake}{os.pathsep}{os.environ['PATH']}", "XDG_STATE_HOME": str(self.state)})
         self.assertNotIn(".delegated-engineering-backup", hook.stdout + hook.stderr)
 
+    def test_settings_without_version_rewrite_the_pages(self):
+        self.current_pages()
+        text = self.settings().read_text().replace("version: 1.0.0\n", "")
+        self.settings().write_text(text)
+        self.release("1.1.0")
+        run = self.run_check()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(read_settings(self.settings())["version"], "1.1.0")
+        template = (self.plugin / "workflows/dev/workflow/README.md").read_text()
+        self.assertEqual((self.project / "docs/dev/README.md").read_text(),
+                         generate(template, "$inline", None, "1.1.0"))
+
+    def test_fresh_cache_with_invalid_tag_skips_the_notice(self):
+        cache = self.state / "delegated-engineering" / "latest-release"
+        cache.parent.mkdir(parents=True)
+        cache.write_text(f"{time.time()}\ninvalid-tag\n")
+        before = cache.read_bytes()
+        run = self.run_check()
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+        self.assertEqual(self.git_calls(), 0)
+        self.assertEqual(cache.read_bytes(), before)
+
     def test_current_settings_write_nothing_and_print_nothing(self):
         self.current_pages()
         before = {p: p.read_bytes() for p in self.project.rglob("*") if p.is_file()}
