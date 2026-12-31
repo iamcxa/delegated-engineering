@@ -2,7 +2,7 @@ import { setTimeout as pause } from 'node:timers/promises'
 import { listService } from './list-service.mjs'
 import { placementId, shapeId } from '../lib/product-map.mjs'
 
-// Usage: HOME=<temp dir> node checks/list-recovery-browser.mjs NEW_RUN_DIR
+// Usage: HOME=<temp dir> PRODUCT_MAP_CHROMIUM=<test Chromium> node checks/list-recovery-browser.mjs NEW_RUN_DIR
 // What the list does when the canvas stops updating, and when a card changed elsewhere. Both cases run; either failing exits 1.
 const [runDir] = process.argv.slice(2)
 if (!runDir) throw new Error('Usage: node checks/list-recovery-browser.mjs NEW_RUN_DIR')

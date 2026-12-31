@@ -2,9 +2,15 @@
 import argparse
 import unittest
 from pathlib import Path
+from typing import Iterator, Protocol, cast
 
 
-def cases(suite):
+class ShardArgs(Protocol):
+    shard: int
+    total: int
+
+
+def cases(suite: unittest.TestSuite) -> Iterator[unittest.TestCase]:
     for item in suite:
         if isinstance(item, unittest.TestSuite):
             yield from cases(item)
@@ -12,11 +18,11 @@ def cases(suite):
             yield item
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("shard", type=int)
     parser.add_argument("total", type=int)
-    args = parser.parse_args()
+    args = cast(ShardArgs, parser.parse_args())
     if not 1 <= args.shard <= args.total:
         parser.error("shard must be between 1 and total")
 
