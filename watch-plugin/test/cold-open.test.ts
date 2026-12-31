@@ -7,6 +7,7 @@ import { clock } from '../client/work/model.ts';
 import { noticeOf } from '../client/work/notices.ts';
 import { pillOf } from '../client/work/pill-says.ts';
 import { sayIn } from '../client/work/words.ts';
+import { Answers } from '../server/answers.ts';
 import { WorkCommand } from '../server/work.ts';
 import { workRead } from '../shared/work.ts';
 import { de, fleetTools, endpoint } from './fleet-harness.ts';
@@ -184,7 +185,7 @@ async function observe(t: TestContext, read: (input: { phase: string; token?: st
       },
     },
   }) as typeof import('../client/work/reading.ts');
-  return (pill = false) => render('here', 'beds', pill);
+  return (pill = false) => ({ ...render('here', 'beds', pill), client });
 }
 
 for (const check of ['questions', 'missing history', 'last good history']) {
@@ -357,7 +358,7 @@ async function polls(t: TestContext) {
     t.mock.timers.tick(20_000);
     return rpc(workRead, { workspaceId: 'ws0', token, open }, session, visible);
   };
-  return { data, root, poll, faults };
+  return { data, root, poll, faults, rpc };
 }
 
 test('an unchanged poll returns just a token and time until a new question arrives', async t => {
@@ -410,9 +411,14 @@ test('an open question belongs only to the requesting filter and authorization s
 });
 
 test('no partial or failed read is reusable', async t => {
-  const { poll, data, faults } = await polls(t);
+  const { poll, data, faults, rpc } = await polls(t);
   const first = await poll();
   assert.ok(first.token);
+  const boards = await rpc(workRead, { workspaceId: 'ws0', phase: 'boards' });
+  assert.ok(boards.work && !boards.token);
+  data.failed = ['unreadable card'];
+  assert.equal((await poll(first.token)).token, undefined);
+  data.failed = [];
   data.boards.agents_read = false;
   const partial = await poll(first.token);
   assert.equal(partial.token, undefined);
@@ -433,6 +439,16 @@ test('no partial or failed read is reusable', async t => {
   assert.ok(failed.why);
 });
 
+test('unreadable answers prevent a match even when the boards look unchanged', async t => {
+  const { poll } = await polls(t);
+  const first = await poll();
+  t.mock.method(Answers.prototype, 'read', async () => {
+    throw Error('unreadable');
+  });
+  const reply = await poll(first.token);
+  assert.ok(reply.work && !reply.token);
+});
+
 test('a match advances the cached read time and a new cache sends no token', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse(at(0)) });
   const work = workOf({}, { at: at(0) });
@@ -451,6 +467,11 @@ test('a match advances the cached read time and a new cache sends no token', asy
   const other = await observe(t, read);
   await other().query.refetch({ cancelRefetch: false });
   assert.deepEqual(sent, [undefined, 'first', undefined]);
+  const late = show().query.refetch();
+  const newer = workOf({ questions: [question()] });
+  show().client.setQueryData(['work', 'here', 'beds'], { work: newer, why: null, token: 'newer' });
+  await late;
+  assert.deepEqual(show().work?.boards.questions, newer.boards.questions);
 });
 
 test('a reply for a different token cannot date the current copy', async t => {
