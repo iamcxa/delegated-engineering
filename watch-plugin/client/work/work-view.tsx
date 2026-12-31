@@ -3,7 +3,6 @@ import { PiecePrompt } from './piece-ask.tsx';
 import { useLive } from './live.ts';
 import { useWorkBox } from './work-box.tsx';
 import { View } from 'react-native';
-import type { Purpose } from '../../shared/work.ts';
 import { useAnswering } from './answering.tsx';
 import { stopWords } from './reveal.ts';
 import { useStoppedName, useReveal } from './stuck.tsx';
@@ -12,14 +11,14 @@ import { PopView, besideOf } from './frame.tsx';
 import { pieceThing, stopsFor, toldOf } from '../../shared/away.ts';
 import { useAwayFoot, useAwayTool } from './away.tsx';
 import { PieceControls, Refusal, usePendingPiece } from './piece-controls.tsx';
-import { ago, calledOf, doneAt, isOver, nameOf, signersOf, type Unit } from './model.ts';
+import { ago, calledOf, doneAt, isOver, nameOf, signersOf, underWay, type Unit } from './model.ts';
 import { HolderOf, NowPart, Took, WhyPart } from './page-parts.tsx';
 import { Words, useScreen } from './parts.tsx';
 import { NeedPart } from './need.tsx';
 import { useNeedIn } from './needing.tsx';
 import { usePieces } from './pieces.ts';
 import { lineNames, pieceAsPop } from './progress.tsx';
-import { CoursePart, StepRow } from './purpose.tsx';
+import { StepsPart } from './purpose.tsx';
 import { Section } from './section.tsx';
 import { signOf, usePieceStands, type Stands } from './stands.tsx';
 import { reportOf } from './step.tsx';
@@ -27,19 +26,6 @@ import { TimelinePart } from './timeline.tsx';
 import { pageOrder, lineOfPiece, movesOf, piecesOf, type Piece } from './view.ts';
 import { AskBlock, useAsked } from './waiting-list.tsx';
 import { Quiet } from './who.tsx';
-
-function StepsPart({ purpose }: { purpose: Purpose }) {
-  const { say } = useScreen();
-  const { board, steps } = purpose;
-  return (
-    <Section testID="work-steps" name={say('stepsTitle')} count={steps.length}>
-      <CoursePart purpose={purpose} />
-      {steps.map((step, index) => (
-        <StepRow key={step.id} board={board} step={step} number={index + 1} />
-      ))}
-    </Section>
-  );
-}
 
 // What it means to take it away: whether its agent stops, what goes with it, and what waits for it.
 function usePieceAway() {
@@ -82,25 +68,30 @@ function useCurrent({ steps, unit, state }: Piece, { asks, halted }: ReturnType<
     steps.filter(step => !halted?.has(step)),
     asks,
   );
-  const current = newest ?? steps.find(s => s.state === 'working') ?? steps.find(s => !isOver(s.state)) ?? steps.at(-1);
+  const blocked = state === 'stuck' ? steps.find(s => s.state === 'stuck') : undefined;
+  const current = blocked ?? newest ?? underWay(steps)[0] ?? steps.find(s => !isOver(s.state)) ?? steps.at(-1);
   const number =
-    current && unit.kind === 'purpose'
-      ? say('stepNumber', { n: steps.indexOf(current) + 1, all: steps.length })
+    current && unit.kind === 'purpose' && unit.state !== 'done'
+      ? `${say('step')} ${steps.indexOf(current) + 1}`
       : undefined;
   const description = number && current && [number, nameOf(current)].join(' ');
   const moving = state === 'moving' && current;
-  const summary =
-    moving &&
-    [description, live(current) ? say('runningNow') : say('noMove', { time: ago(current.updated, work.at, say) })]
-      .filter(Boolean)
-      .join(' · ');
-  return { current, summary, description: !moving && description, report: current && reportOf(current) };
+  const idle = moving && !live(current) && say('noMove', { time: ago(current.updated, work.at, say) });
+  const summary = moving && (description || idle || say('runningNow'));
+  return {
+    current,
+    summary,
+    description,
+    idle,
+    blocked: state === 'stuck' && !!description,
+    report: current && reportOf(current),
+  };
 }
 
-function currentStands(stands: Stands, { summary, current }: ReturnType<typeof useCurrent>) {
+function currentStands(stands: Stands, { summary, current, description, idle }: ReturnType<typeof useCurrent>) {
   if (!summary || !current) return stands;
   const more = stands.more.filter(bit => bit !== nameOf(current) && bit !== current.note);
-  return { ...stands, state: summary, more };
+  return { ...stands, state: summary, when: description ? idle : stands.when, more };
 }
 
 function Controls({ unit }: { unit: Unit }) {
@@ -117,7 +108,22 @@ function usePageStands(
   const message = unit.record && pending(unit.record);
   const details = usePieceStands()(piece);
   const stands = unit.record && unit.record.place !== 'doing' ? details : currentStands(details, progress);
-  return away ? { state: say('tookAway'), when: away.when, more: [] } : message ? { state: message, more: [] } : stands;
+  if (away) return { state: say('tookAway'), when: away.when, more: [] };
+  if (message) return { state: message, more: [] };
+  if (!piece.steps.length) return stands;
+  if (
+    (piece.state === 'his' || piece.state === 'lost') &&
+    (!unit.record || unit.record.place === 'doing' || unit.record.wait?.question)
+  )
+    return { ...stands, state: { text: say('waiting'), tone: 'his' }, when: undefined };
+  return stands;
+}
+
+// Keep the placement when it explains an order, a pause or a dependency.
+function showPlace({ state, unit }: Piece) {
+  if (state === 'moving') return true;
+  const row = unit.record;
+  return row && (row.place === 'next' || row.place === 'paused' || row.wait?.piece || row.wait?.day);
 }
 // Everything about one piece of work, from any page: where it stands, what waits for him, why it is done, its steps and
 // what happened.
@@ -176,10 +182,12 @@ export function WorkView({ whole, write }: { whole: Unit; write?: true | string 
       <Refusal />
       <NowPart
         stands={stands}
-        placement={!away && at ? say(lineNames[at.line]) : undefined}
+        placement={!away && at && showPlace(piece) ? say(lineNames[at.line]) : undefined}
         sign={!away && state !== 'moving' && signOf(state, 14)}
         done={state === 'done' && unit.state === 'done'}
-        more={[description, report, ...parentLines(piece, work.at, say)]}
+        blocked={progress.blocked}
+        step={description}
+        more={[report, ...parentLines(piece, work.at, say)]}
       >
         {!away && current?.note && state === 'moving' && <Words>{current.note}</Words>}
         {!away &&

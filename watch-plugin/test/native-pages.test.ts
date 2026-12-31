@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
 import { currentAnswer } from '../shared/answer.ts';
 import type { Pop } from '../client/work/parts.tsx';
+import { timeOf } from '../client/work/model.ts';
 import { sayIn } from '../client/work/words.ts';
 import { compiled } from './compiled.ts';
 import { agent, at, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
@@ -26,7 +27,22 @@ const board = 'garden';
 const piece = purposeOf(board, [stepOf('working', { id: 'plant' })], {
   activity: [{ id: 'soil', at: at(2), text: 'Ready' }],
 });
-const pages: [string, Pop][] = [
+const finished = Array.from({ length: 25 }, (_, i) =>
+  stepOf('done', { id: `seed-${i}`, started: i === 1 ? null : at(0), ended: at(i || 30) }),
+);
+const longPiece = purposeOf(board, [
+  ...finished,
+  stepOf('silent', { id: 'dry', updated: at(12) }),
+  ...Array.from({ length: 4 }, (_, i) => stepOf('todo', { id: `bed-${i}` })),
+  stepOf('silent', { id: 'trim', updated: at(36) }),
+  stepOf('working', { id: 'water', title: 'Water the seedlings', started: at(10), stage: 'Greenhouse' }),
+]);
+const pages: [string, Pop, number?][] = [
+  ...[310, 390, 580].map((width): [string, Pop, number] => [
+    `32 steps at ${width}`,
+    { kind: 'work', id: `beds-${width}` },
+    width,
+  ]),
   ['waiting', { kind: 'question', question: question() }],
   ['answered', { kind: 'question', question: done }],
   ['change', { kind: 'question', question: done }],
@@ -199,13 +215,15 @@ class NativeView {
   scrollTo() {}
 }
 
+const presses = new Map<string, () => void>();
+const words: string[] = [];
+const labels = new Map<string, string[]>();
+const lines = new Map<string, unknown>();
 const seen = new Set<string>();
 const release: (() => void)[] = [];
 let sheetKeys: unknown;
-const texts: string[] = [];
-const presses = new Map<string, () => void>();
-
-function observe(props: Record<string, unknown>) {
+function record(type: unknown, props: Record<string, unknown>) {
+  if (type === 'Text') lines.set(String(props.children), props.numberOfLines);
   if ((props.style as { backgroundColor?: string })?.backgroundColor === '#bc815f38') seen.add('lit-piece');
   if (props.testID) seen.add(String(props.testID));
   if (props.testID && typeof props.onPress === 'function')
@@ -213,11 +231,11 @@ function observe(props: Record<string, unknown>) {
 }
 
 function mount(node: unknown): void {
-  if (typeof node === 'string') texts.push(node);
   if (Array.isArray(node)) {
     node.forEach(mount);
     return;
   }
+  if (typeof node === 'string') words.push(node);
   if (!node || typeof node !== 'object') return;
   const { type, props } = node as { type: unknown; props: Record<string, unknown> };
   if (typeof type === 'function') {
@@ -237,7 +255,7 @@ function mount(node: unknown): void {
     mount(type(props));
     return;
   }
-  observe(props);
+  record(type, props);
   const ref = props.ref;
   if (ref) {
     const view = new NativeView();
@@ -249,10 +267,92 @@ function mount(node: unknown): void {
     attach(view);
     release.push(() => attach(null));
   }
+  const start = words.length;
   mount(props.children);
+  if (props.testID)
+    labels.set(
+      String(props.testID),
+      words.slice(start).map(text => text.replaceAll('\u00a0', ' ')),
+    );
 }
 
-for (const [page, pop] of pages)
+function checkSteps(pop: Pop, width: number) {
+  const opened: Pop[] = [];
+  const screen = screenFor(pop);
+  const closed = { ...done, board, ticket: 'water', asked: at(20), answer: { ...done.answer!, at: at(42) } };
+  screen.work.boards.questions = [closed];
+  const water = {
+    ...longPiece.steps[31],
+    questions: [closed.key],
+    outputs: ['Planting chart', 'Plan'].map(title => ({
+      ...place,
+      id: title,
+      title,
+      ticket: 'water',
+      by: agent,
+      at: at(14),
+    })),
+  };
+  const steps = [...longPiece.steps.slice(0, 31), water];
+  assert.ok(pop.kind === 'work');
+  screen.work.boards.purposes = [{ ...longPiece, id: pop.id, steps }];
+  const kept: Record<string, unknown> = {};
+  const keep = (key: string, value: unknown) => {
+    kept[key] = value;
+  };
+  const rows = () => [...presses.keys()].filter(key => key.startsWith('work-step-')).map(key => key.slice(10));
+  const show = () => {
+    words.length = 0;
+    lines.clear();
+    presses.clear();
+    setup({ ...screen, width, wide: width > 440, phone: width === 390, open: (next: Pop) => opened.push(next) }, false);
+    mount(PopUp({ stack: [{ id: 1, pop, kept }], keep, scrolled: { current: 0 } }));
+    return words.join(' ').replaceAll('\u00a0', ' ');
+  };
+  const text = show();
+  const rest = ['water', 'trim', 'dry', 'bed-0', 'bed-1', 'bed-2', 'bed-3'];
+  assert.deepEqual(rows(), rest);
+  for (const part of [
+    '25/32',
+    'Step 32 Water',
+    'Greenhouse',
+    'Started 50 min ago',
+    'including 22 min waiting for you',
+    'Estimated 30 min',
+    '2 outputs',
+  ])
+    assert.ok(text.includes(part), part);
+  assert.ok(!text.includes('Step 32/32'));
+  const now = [...lines.keys()].find(word => word.startsWith('Step 32 Water'));
+  assert.ok(now);
+  assert.equal(lines.get(now), width === 580 ? undefined : 1);
+  assert.ok(lines.has(water.title));
+  assert.equal(lines.get(water.title), undefined);
+  presses.get('work-finished')!();
+  const all = show();
+  assert.deepEqual(rows(), [...finished.slice(1).map(step => step.id), 'seed-0', ...rest]);
+  assert.ok(all.includes('Start time not recorded'));
+  assert.ok(all.includes('24 other steps'));
+  presses.get('work-step-seed-1')!();
+  assert.deepEqual(opened, [{ kind: 'step', board, id: 'seed-1' }]);
+  const ask = question({ board, ticket: water.id, asked: at(50) });
+  screen.work.boards.questions = [ask];
+  steps[31] = { ...water, state: 'waiting', state_since: ask.asked };
+  const waiting = show();
+  assert.ok(waiting.includes('Step 32 Water'));
+  assert.ok(waiting.includes(`${ask.id} waiting for you`));
+  assert.ok(waiting.includes('waits 10 min'));
+  screen.work.boards.questions = [closed];
+  steps[31] = { ...water, state: 'done', ended: at(58) };
+  show();
+  assert.ok(words.includes('You last looked here'));
+  assert.ok(seen.has('work-looked'));
+  presses.get('work-finished')!();
+  show();
+  assert.deepEqual(rows(), rest.slice(1));
+}
+
+for (const [page, pop, width] of pages)
   test(`native sheet opens ${page}`, t => {
     const navigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { product: 'ReactNative' } });
@@ -281,7 +381,8 @@ for (const [page, pop] of pages)
     setup(screenFor(pop), page === 'taken');
     changing = page === 'change';
     const kept = page === 'large picture' ? { picture: 0 } : {};
-    mount(PopUp({ stack: [{ id: 1, pop, kept }], scrolled: { current: 0 } }));
+    if (width) checkSteps(pop, width);
+    else mount(PopUp({ stack: [{ id: 1, pop, kept }], scrolled: { current: 0 } }));
     assert.ok(seen.has('work-sheet'));
     assert.ok(seen.has('work-pop'));
     if (changing) assert.ok(seen.has('ChangePage'));
@@ -315,7 +416,7 @@ for (const width of [310, 390, 580]) {
     provide('waiting-list', 'RoundCarrier', { ...round, waits: [q] });
     seen.clear();
     presses.clear();
-    texts.length = 0;
+    words.length = 0;
     effects.length = 0;
     t.after(() => {
       for (const cleanup of release.splice(0).reverse()) cleanup();
@@ -330,8 +431,8 @@ for (const width of [310, 390, 580]) {
     mount(PieceRow({ piece: queue.items[0].piece, active: true }));
     for (const run of effects) run()?.();
     assert.ok(seen.has('work-waiting'));
-    assert.ok(texts.includes('Which red?') && texts.includes(chinese ? '回答' : 'Answer'));
-    const lines = texts.join(' ').replaceAll(' ', ' ');
+    assert.ok(words.includes('Which red?') && words.includes(chinese ? '回答' : 'Answer'));
+    const lines = words.join(' ').replaceAll(' ', ' ');
     assert.ok(lines.includes(chinese ? 'T4 停著，等這題' : 'T4 is waiting for this answer'), lines);
     assert.ok(lines.includes(chinese ? '停著，等你 Q1' : 'Stopped, waiting for you on Q1'), lines);
     assert.equal(seen.has('work-handle'), false);
@@ -355,3 +456,61 @@ test('the receipt can light a piece in Doing without opening it', () => {
   assert.ok(seen.has('lit-piece'));
   for (const cleanup of release.splice(0).reverse()) cleanup();
 });
+
+function showState(state: 'done' | 'waiting' | 'stuck' | 'todo', chinese: boolean) {
+  const pop: Pop = { kind: 'work', id: board };
+  const screen = screenFor(pop);
+  const ask = question({ board, ticket: 'water', asked: at(20) });
+  const waiting = state === 'waiting';
+  const step = stepOf(state, {
+    id: 'water',
+    title: 'Water',
+    stage: 'Greenhouse',
+    started: at(0),
+    state_since: at(10),
+    questions: waiting ? [ask.key] : [],
+    ended: state === 'done' ? at(58) : null,
+  });
+  screen.work.boards.purposes = [purposeOf(board, [step])];
+  screen.work.boards.questions = waiting ? [ask] : [];
+  screen.work.boards.agents[agent] = {
+    parent: null,
+    task: null,
+    ticket: null,
+    created: null,
+    name: 'Grower',
+    workspaceId: workspace,
+  };
+  setup({ ...screen, chinese, say: sayIn(chinese) }, false);
+  labels.clear();
+  mount(PopUp({ stack: [{ id: 1, pop, kept: {} }], scrolled: { current: 0 } }));
+  for (const cleanup of release.splice(0).reverse()) cleanup();
+  effects.length = 0;
+  return ask;
+}
+
+for (const chinese of [true, false]) {
+  const say = sayIn(chinese);
+  const title = `${say('step')} 1 Water`;
+  const minutes = (count: number) => say('minutes', { count });
+  for (const state of ['done', 'waiting', 'stuck', 'todo'] as const) {
+    test(`${say('nowDoing')} shows a single state for ${state}`, () => {
+      const ask = showState(state, chinese);
+      const expected = {
+        done: [say('done'), say('today', { time: timeOf(at(58)) })],
+        waiting: [say('waiting'), title],
+        stuck: [say('stuck'), title, `· ${minutes(50)}`],
+        todo: [say('todo'), title],
+      };
+      assert.deepEqual(labels.get('work-state'), expected[state]);
+      if (state === 'waiting') assert.ok(labels.get('work-ask-part')?.includes(ask.id));
+    });
+  }
+  test(`${say('waiting')} puts the wait beside the question before the stage`, () => {
+    const ask = showState('waiting', chinese);
+    const bits = labels.get('work-step-water')!.filter(text => text.trim() !== '·');
+    const waiting = say('stepAsks', { ids: ask.id });
+    const at = bits.indexOf(waiting);
+    assert.deepEqual(bits.slice(at, at + 3), [waiting, say('waited', { time: minutes(40) }), 'Greenhouse']);
+  });
+}

@@ -14,9 +14,39 @@ export const rowStyle = {
 } as const satisfies ViewStyle;
 
 // A part of a small line; what is not there leaves no gap.
-export type Bit = string | false | null | undefined | { text: string; tone: Tone };
+export type Bit = string | false | null | undefined | { text: string; tone: Tone; bold?: boolean };
 const together =
   Platform?.OS === 'web' ? ({ wordBreak: 'keep-all', overflowWrap: 'anywhere' } as TextStyle) : undefined;
+const partsOf = (bits: Bit[], plain: Tone) =>
+  bits.flatMap(bit => (bit ? [typeof bit === 'string' ? { text: bit, tone: plain } : bit] : []));
+
+// Each line starts one separator outside the visible area.
+const separator = 14;
+export function WrappedBits({ bits }: { bits: Bit[] }) {
+  const parts = partsOf(bits, 'muted');
+  if (!parts.length) return null;
+  return (
+    <View style={{ overflow: 'hidden' }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginLeft: -separator }}>
+        {parts.map(({ text, tone, bold }) => (
+          <View key={text} style={{ paddingLeft: separator, maxWidth: '100%' }}>
+            <Words
+              as="small"
+              tone="muted"
+              style={{ position: 'absolute', left: 0, width: separator, textAlign: 'center' }}
+            >
+              ·
+            </Words>
+            <Words as="small" tone={tone} bold={bold}>
+              {text}
+            </Words>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 export function Small({
   bits,
   lines,
@@ -31,14 +61,14 @@ export function Small({
   as?: 'small' | 'note' | 'body';
 }) {
   const { wide } = useScreen();
-  const said = bits.flatMap(bit => (bit ? [typeof bit === 'string' ? { text: bit, tone: plain } : bit] : []));
+  const said = partsOf(bits, plain);
   if (!said.length) return null;
   return (
     <Words as={as} tone={plain} lines={lines}>
-      {said.map(({ text, tone }, index) => (
+      {said.map(({ text, tone, bold }, index) => (
         <Words key={text} as={as} tone={plain}>
           {index > 0 && ' · '}
-          <Words as={as} tone={tone} style={together}>
+          <Words as={as} tone={tone} bold={bold} style={together}>
             {wide || wrap ? text : text.replaceAll(' ', '\u00a0').replaceAll('／', '\u2060／\u2060')}
           </Words>
         </Words>

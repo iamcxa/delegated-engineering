@@ -49,10 +49,10 @@ function Folding({
 }
 
 // The name of a part, and how many rows stand under it.
-function Heading({ name, count }: { name: string; count?: number }) {
+function Heading({ name, count }: { name: string; count?: number | string }) {
   const as = useScreen().popped ? 'note' : 'body';
   return (
-    <Words testID="work-head" as={as} bold style={{ flex: 1 }}>
+    <Words testID="work-head" as={as} bold style={typeof count === 'string' ? { flexGrow: 1 } : { flex: 1 }}>
       {name}
       {count !== undefined && (
         <Words as={as} tone="muted">
@@ -70,6 +70,7 @@ function Heading({ name, count }: { name: string; count?: number }) {
 export function Section({
   name,
   count,
+  aside,
   folds,
   stays,
   question,
@@ -77,7 +78,8 @@ export function Section({
   children,
 }: {
   name: string;
-  count?: number;
+  count?: number | string;
+  aside?: ReactNode;
   folds?: Folds;
   stays?: boolean;
   question?: boolean;
@@ -95,7 +97,10 @@ export function Section({
             {title}
           </Folding>
         ) : (
-          <View style={line}>{title}</View>
+          <View style={aside ? { ...line, flexWrap: 'wrap', rowGap: 4 } : line}>
+            {title}
+            {aside}
+          </View>
         )}
       </View>
       {children && <View style={{ marginTop: phone && (folds || question) ? 10 : 4 }}>{children}</View>}
