@@ -68,13 +68,24 @@ function useCurrent({ steps, unit, state }: Piece, { asks, halted }: ReturnType<
     steps.filter(step => !halted?.has(step)),
     asks,
   );
-  const current = newest ?? underWay(steps)[0] ?? steps.find(s => !isOver(s.state)) ?? steps.at(-1);
-  const number = current && unit.kind === 'purpose' ? `${say('step')} ${steps.indexOf(current) + 1}` : undefined;
+  const blocked = state === 'stuck' ? steps.find(s => s.state === 'stuck') : undefined;
+  const current = blocked ?? newest ?? underWay(steps)[0] ?? steps.find(s => !isOver(s.state)) ?? steps.at(-1);
+  const number =
+    current && unit.kind === 'purpose' && unit.state !== 'done'
+      ? `${say('step')} ${steps.indexOf(current) + 1}`
+      : undefined;
   const description = number && current && [number, nameOf(current)].join(' ');
   const moving = state === 'moving' && current;
   const idle = moving && !live(current) && say('noMove', { time: ago(current.updated, work.at, say) });
   const summary = moving && (description || idle || say('runningNow'));
-  return { current, summary, description, idle, report: current && reportOf(current) };
+  return {
+    current,
+    summary,
+    description,
+    idle,
+    blocked: state === 'stuck' && !!description,
+    report: current && reportOf(current),
+  };
 }
 
 function currentStands(stands: Stands, { summary, current, description, idle }: ReturnType<typeof useCurrent>) {
@@ -97,7 +108,22 @@ function usePageStands(
   const message = unit.record && pending(unit.record);
   const details = usePieceStands()(piece);
   const stands = unit.record && unit.record.place !== 'doing' ? details : currentStands(details, progress);
-  return away ? { state: say('tookAway'), when: away.when, more: [] } : message ? { state: message, more: [] } : stands;
+  if (away) return { state: say('tookAway'), when: away.when, more: [] };
+  if (message) return { state: message, more: [] };
+  if (!piece.steps.length) return stands;
+  if (
+    (piece.state === 'his' || piece.state === 'lost') &&
+    (!unit.record || unit.record.place === 'doing' || unit.record.wait?.question)
+  )
+    return { ...stands, state: { text: say('waiting'), tone: 'his' }, when: undefined };
+  return stands;
+}
+
+// Keep the placement when it explains an order, a pause or a dependency.
+function showPlace({ state, unit }: Piece) {
+  if (state === 'moving') return true;
+  const row = unit.record;
+  return row && (row.place === 'next' || row.place === 'paused' || row.wait?.piece || row.wait?.day);
 }
 // Everything about one piece of work, from any page: where it stands, what waits for him, why it is done, its steps and
 // what happened.
@@ -156,9 +182,10 @@ export function WorkView({ whole, write }: { whole: Unit; write?: true | string 
       <Refusal />
       <NowPart
         stands={stands}
-        placement={!away && at ? say(lineNames[at.line]) : undefined}
+        placement={!away && at && showPlace(piece) ? say(lineNames[at.line]) : undefined}
         sign={!away && state !== 'moving' && signOf(state, 14)}
         done={state === 'done' && unit.state === 'done'}
+        blocked={progress.blocked}
         step={description}
         more={[report, ...parentLines(piece, work.at, say)]}
       >

@@ -7,7 +7,7 @@ import { Course, useWay, Since } from './course.tsx';
 import { counted, day, nameOf, stageName, stepTiming } from './model.ts';
 import { useShownState } from './needing.tsx';
 import { Arrow, Press, Words, faded, isDark, useScreen, useSight, type Tone } from './parts.tsx';
-import { Small, type Bit } from './rows.tsx';
+import { WrappedBits, type Bit } from './rows.tsx';
 import { reasonOf, wordsOf } from './halts.ts';
 import { useKept, useLeft, leftAt } from './stack.tsx';
 import { Section } from './section.tsx';
@@ -46,13 +46,14 @@ function useStepBits({ board, step, finished }: RowProps, state: Shown, tone: To
   const stage = step.stage && stageName(step.stage, chinese);
   const status = state === 'stuck' ? { text: stepTiming(step, work.at, say), tone: 'danger' as const } : stands.state;
   const leading = state === 'waiting' && wait ? wait : status;
+  const phase =
+    stage &&
+    (state === 'silent' ? say('quietStage', { stage }) : ['working', 'waiting', 'stuck'].includes(state) && stage);
   const bits: Bit[] = [
     useNews(board, undefined, step.id),
     leading && { ...(typeof leading === 'string' ? { text: leading, tone } : leading), bold: tone === 'plain' },
     state !== 'waiting' && wait,
-    stage &&
-      (state === 'silent' ? say('quietStage', { stage }) : ['working', 'waiting', 'stuck'].includes(state) && stage),
-    ...stepDurations(step, finished, work.boards.questions, work.at, say),
+    ...stepDurations(step, finished, work.boards.questions, work.at, say, phase),
     step.outputs.length > 0 && say('outputCount', { count: step.outputs.length }),
   ];
   return bits;
@@ -112,7 +113,7 @@ function StepButton({
               </Words>
               {moment && <When {...moment} />}
             </View>
-            <Small bits={bits} />
+            <WrappedBits bits={bits} />
             {!!reason && (
               <Words as="small" tone="danger">
                 {reason}

@@ -64,6 +64,7 @@ export function Took({
 export function NowPart({
   stands,
   placement,
+  blocked,
   step,
   sign,
   done,
@@ -72,6 +73,7 @@ export function NowPart({
 }: {
   stands: Stands;
   placement?: string;
+  blocked: boolean;
   step?: string;
   sign: ReactNode;
   done: boolean;
@@ -86,19 +88,19 @@ export function NowPart({
     <Section name={say('nowDoing')}>
       <View testID="work-state" style={{ flexDirection: 'row', gap: 8 }}>
         {mark && <View style={{ height: 23, justifyContent: 'center' }}>{mark}</View>}
-        <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', columnGap: 8 }}>
+        <View style={{ flex: 1, flexDirection: 'row', flexWrap: blocked ? 'nowrap' : 'wrap', columnGap: 8 }}>
           <Words tone={tone} bold>
             {placement ?? text}
           </Words>
           {placement && placement !== text && text !== step && <Words tone={tone ?? 'muted'}>{text}</Words>}
           {step && step !== (placement ?? text) && (
-            <Words lines={wide ? undefined : 1} style={{ flexGrow: 1, flexBasis: 104 }}>
+            <Words lines={wide ? undefined : 1} style={blocked ? { flexShrink: 1 } : { flexGrow: 1, flexBasis: 104 }}>
               {step}
             </Words>
           )}
           {when && (
             <Words tone="muted" style={{ lineHeight: 21 }}>
-              {when}
+              {blocked ? `· ${when}` : when}
             </Words>
           )}
         </View>

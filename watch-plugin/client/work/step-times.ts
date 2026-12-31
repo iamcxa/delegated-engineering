@@ -62,7 +62,14 @@ function alongside(finished: Step[], start: number, end: number) {
   }).length;
 }
 
-export function stepDurations(step: Step, finished: Step[], questions: Question[], now: string, say: Say) {
+export function stepDurations(
+  step: Step,
+  finished: Step[],
+  questions: Question[],
+  now: string,
+  say: Say,
+  stage?: string | false | null,
+) {
   if (step.state === 'skipped') return [];
   const estimate = step.estimate != null && long(step.estimate, say);
   if (orderOf(step) === rank.todo) return [estimate && say('shortEstimate', { time: estimate })];
@@ -71,9 +78,13 @@ export function stepDurations(step: Step, finished: Step[], questions: Question[
   const time = start && end && say(step.ended ? 'stageTook' : 'stepBegan', { time: lasted(start, end, say) });
   const wait = waitMinutes(step, questions, now);
   const others = start && step.ended ? alongside(finished, Date.parse(start), Date.parse(step.ended)) : 0;
+  const waiting = step.state === 'waiting';
+  const waited = wait > 0 && say(waiting ? 'waited' : 'stepWait', { time: long(Math.floor(wait), say) });
   return [
+    waiting && waited,
+    stage,
     start ? time : say('startMissing'),
-    wait > 0 && say(step.state === 'waiting' ? 'waited' : 'stepWait', { time: long(Math.floor(wait), say) }),
+    !waiting && waited,
     others >= 5 && say('doneAlongside', { count: others }),
     estimate && say('stepEstimate', { time: estimate }),
   ];
@@ -86,7 +97,8 @@ export function stepMoment(step: Step, now: string, say: Say) {
   const date = days === 1 ? say('yesterdayShort') : clock(at).split(' ')[0];
   const exact = dayTime(at, now, say);
   if (step.ended) return { word: days === 0 ? whenOf(at, now, say) : date, exact };
-  return { word: say('startedOn', { date: days === 0 ? timeOf(at) : date }), exact: say('startedOn', { date: exact }) };
+  const word = days === 1 ? say('sinceYesterday') : say('startedOn', { date: days === 0 ? timeOf(at) : date });
+  return { word, exact: say('startedOn', { date: exact }) };
 }
 
 export function foldWords(finished: Step[], now: string, say: Say, tight: boolean) {

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import * as jsx from 'react/jsx-runtime';
 import { currentAnswer } from '../shared/answer.ts';
 import type { Pop } from '../client/work/parts.tsx';
+import { timeOf } from '../client/work/model.ts';
 import { sayIn } from '../client/work/words.ts';
 import { compiled } from './compiled.ts';
 import { agent, at, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
@@ -217,6 +218,7 @@ class NativeView {
 
 const presses = new Map<string, () => void>();
 const words: string[] = [];
+const labels = new Map<string, string[]>();
 const lines = new Map<string, unknown>();
 const seen = new Set<string>();
 const release: (() => void)[] = [];
@@ -268,7 +270,13 @@ function mount(node: unknown): void {
     attach(view);
     release.push(() => attach(null));
   }
+  const start = words.length;
   mount(props.children);
+  if (props.testID)
+    labels.set(
+      String(props.testID),
+      words.slice(start).map(text => text.replaceAll('\u00a0', ' ')),
+    );
 }
 
 function checkSteps(pop: Pop, width: number) {
@@ -405,3 +413,61 @@ for (const [page, pop, width] of pages)
       assert.deepEqual(captured, [2]);
     }
   });
+
+function showState(state: 'done' | 'waiting' | 'stuck' | 'todo', chinese: boolean) {
+  const pop: Pop = { kind: 'work', id: board };
+  const screen = screenFor(pop);
+  const ask = question({ board, ticket: 'water', asked: at(20) });
+  const waiting = state === 'waiting';
+  const step = stepOf(state, {
+    id: 'water',
+    title: 'Water',
+    stage: 'Greenhouse',
+    started: at(0),
+    state_since: at(10),
+    questions: waiting ? [ask.key] : [],
+    ended: state === 'done' ? at(58) : null,
+  });
+  screen.work.boards.purposes = [purposeOf(board, [step])];
+  screen.work.boards.questions = waiting ? [ask] : [];
+  screen.work.boards.agents[agent] = {
+    parent: null,
+    task: null,
+    ticket: null,
+    created: null,
+    name: 'Grower',
+    workspaceId: workspace,
+  };
+  setup({ ...screen, chinese, say: sayIn(chinese) }, false);
+  labels.clear();
+  mount(PopUp({ stack: [{ id: 1, pop, kept: {} }], scrolled: { current: 0 } }));
+  for (const cleanup of release.splice(0).reverse()) cleanup();
+  effects.length = 0;
+  return ask;
+}
+
+for (const chinese of [true, false]) {
+  const say = sayIn(chinese);
+  const title = `${say('step')} 1 Water`;
+  const minutes = (count: number) => say('minutes', { count });
+  for (const state of ['done', 'waiting', 'stuck', 'todo'] as const) {
+    test(`${say('nowDoing')} shows a single state for ${state}`, () => {
+      const ask = showState(state, chinese);
+      const expected = {
+        done: [say('done'), say('today', { time: timeOf(at(58)) })],
+        waiting: [say('waiting'), title],
+        stuck: [say('stuck'), title, `· ${minutes(50)}`],
+        todo: [say('todo'), title],
+      };
+      assert.deepEqual(labels.get('work-state'), expected[state]);
+      if (state === 'waiting') assert.ok(labels.get('work-ask-part')?.includes(ask.id));
+    });
+  }
+  test(`${say('waiting')} puts the wait beside the question before the stage`, () => {
+    const ask = showState('waiting', chinese);
+    const bits = labels.get('work-step-water')!.filter(text => text.trim() !== '·');
+    const waiting = say('stepAsks', { ids: ask.id });
+    const at = bits.indexOf(waiting);
+    assert.deepEqual(bits.slice(at, at + 3), [waiting, say('waited', { time: minutes(40) }), 'Greenhouse']);
+  });
+}

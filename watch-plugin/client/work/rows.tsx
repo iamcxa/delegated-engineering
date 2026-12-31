@@ -17,6 +17,36 @@ export const rowStyle = {
 export type Bit = string | false | null | undefined | { text: string; tone: Tone; bold?: boolean };
 const together =
   Platform?.OS === 'web' ? ({ wordBreak: 'keep-all', overflowWrap: 'anywhere' } as TextStyle) : undefined;
+const partsOf = (bits: Bit[], plain: Tone) =>
+  bits.flatMap(bit => (bit ? [typeof bit === 'string' ? { text: bit, tone: plain } : bit] : []));
+
+// Each line starts one separator outside the visible area.
+const separator = 14;
+export function WrappedBits({ bits }: { bits: Bit[] }) {
+  const parts = partsOf(bits, 'muted');
+  if (!parts.length) return null;
+  return (
+    <View style={{ overflow: 'hidden' }}>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginLeft: -separator }}>
+        {parts.map(({ text, tone, bold }) => (
+          <View key={text} style={{ paddingLeft: separator, maxWidth: '100%' }}>
+            <Words
+              as="small"
+              tone="muted"
+              style={{ position: 'absolute', left: 0, width: separator, textAlign: 'center' }}
+            >
+              ·
+            </Words>
+            <Words as="small" tone={tone} bold={bold}>
+              {text}
+            </Words>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 export function Small({
   bits,
   lines,
@@ -29,7 +59,7 @@ export function Small({
   as?: 'small' | 'note' | 'body';
 }) {
   const { wide } = useScreen();
-  const said = bits.flatMap(bit => (bit ? [typeof bit === 'string' ? { text: bit, tone: plain } : bit] : []));
+  const said = partsOf(bits, plain);
   if (!said.length) return null;
   return (
     <Words as={as} tone={plain} lines={lines}>

@@ -231,3 +231,47 @@ test('the folded range ends at the last recorded finish even with undated steps'
   assert.equal(foldWords(finished, at(60), say, true).range, end);
   assert.deepEqual(foldWords([undated, stepOf('done')], at(60), say, false), { label: '做完 2 步' });
 });
+
+for (const chinese of [true, false]) {
+  const say = sayIn(chinese);
+  test(`yesterday as the start of a step in ${say('stepsTitle')}`, () => {
+    const step = stepOf('working', { started: at(5) });
+    assert.equal(stepMoment(step, at(1445), say)?.word, chinese ? '昨天起' : 'Since yesterday');
+  });
+
+  test(`each wrapped part carries its own clipped separator in ${say('stepsTitle')}`, () => {
+    const { WrappedBits } = compiled('rows.tsx', {
+      'react/jsx-runtime': jsx,
+      'react-native': { ...native, View: 'View' },
+      './parts.tsx': { Words: 'Words' },
+    }) as { WrappedBits: (props: object) => jsx.JSX.Element };
+    const bits = [say('waiting'), null, say('working')];
+    const clip = WrappedBits({ bits }).props as { style: { overflow: string }; children: jsx.JSX.Element };
+    assert.equal(clip.style.overflow, 'hidden');
+    type Part = {
+      props: {
+        style: { paddingLeft: number };
+        children: { props: { children: string; style: { width: number; position: string } } }[];
+      };
+    };
+    const row = clip.children.props as {
+      style: { flexDirection: string; flexWrap: string; marginLeft: number };
+      children: Part[];
+    };
+    assert.equal(row.style.flexDirection, 'row');
+    assert.equal(row.style.flexWrap, 'wrap');
+    const gap = -row.style.marginLeft;
+    assert.ok(gap > 0);
+    assert.deepEqual(
+      row.children.map(part => part.props.children[1].props.children),
+      bits.filter(Boolean),
+    );
+    for (const part of row.children) {
+      const dot = part.props.children[0].props;
+      assert.equal(dot.children, '·');
+      assert.equal(dot.style.position, 'absolute');
+      assert.equal(dot.style.width, gap);
+      assert.equal(part.props.style.paddingLeft, gap);
+    }
+  });
+}
