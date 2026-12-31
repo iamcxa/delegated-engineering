@@ -9,7 +9,7 @@ import { pillOf } from '../client/work/pill-says.ts';
 import { sayIn } from '../client/work/words.ts';
 import { Answers } from '../server/answers.ts';
 import { WorkCommand } from '../server/work.ts';
-import { workRead } from '../shared/work.ts';
+import { workRead, type Question } from '../shared/work.ts';
 import { de, fleetTools, endpoint } from './fleet-harness.ts';
 import { agent, at, projectWithBoard, question, workOf, workspace } from './work-harness.ts';
 
@@ -188,6 +188,24 @@ async function observe(t: TestContext, read: (input: { phase: string; token?: st
   return (pill = false) => ({ ...render('here', 'beds', pill), client });
 }
 
+function pillCount(mine: Question[]) {
+  const pill = pillOf(sayIn(true), {
+    blocks: { stops: 0, pieces: 0 },
+    needs: [],
+    questions: { mine: mine.map(q => ({ ...q, title: q.title ?? q.id })), others: [] },
+  });
+  return pill?.count ?? 0;
+}
+
+const history = workOf(
+  {},
+  {
+    outcomes: [
+      { id: 'garden', title: 'Flowers', state: 'moving', name: null, why: null, moved: null, pieces: [], bets: [] },
+    ],
+  },
+);
+
 for (const check of ['questions', 'missing history', 'last good history']) {
   test(`repeated history failures and recovery: ${check}`, async t => {
     const { root } = await projectWithBoard(t, []);
@@ -238,12 +256,7 @@ for (const check of ['questions', 'missing history', 'last good history']) {
           show().work?.boards.questions.map(q => q.key),
           waiting.map(q => q.key),
         );
-        const pill = pillOf(sayIn(true), {
-          blocks: { stops: 0, pieces: 0 },
-          needs: [],
-          questions: { mine: mine.map(q => ({ ...q, title: q.title ?? q.id })), others: [] },
-        });
-        assert.equal(pill?.count ?? 0, waiting.length);
+        assert.equal(pillCount(mine), waiting.length);
       }
       assert.equal(show().query.data?.historyFailed, stamp);
       for (const chinese of [true, false]) {
@@ -263,6 +276,102 @@ for (const check of ['questions', 'missing history', 'last good history']) {
     assert.equal(show().query.data?.pending, undefined);
   });
 }
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('a split open shares the history deadline even when boards take twelve seconds', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const command = new WorkCommand(async () => ({ de }));
+  let histories = 0;
+  t.mock.method(command, 'command' as never, async (_: string, part: string) => {
+    if (part === 'work') {
+      histories++;
+      return new Promise(() => {});
+    }
+    await new Promise(resolve => setTimeout(resolve, 12_000));
+    return { ok: true, data: workOf() };
+  });
+  const first = command.open('garden');
+  t.mock.timers.tick(12_000);
+  assert.equal((await first).pending, 'work');
+  let failure: string | null | undefined;
+  void command.read('garden', undefined, 'work').then(read => {
+    failure = read.historyFailed;
+  });
+  t.mock.timers.tick(2999);
+  await flush();
+  assert.equal(failure, undefined);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(failure, null);
+  assert.equal(histories, 1);
+});
+
+test('late history leaves questions and the pill live until the same command recovers', async t => {
+  const { root } = await projectWithBoard(t, []);
+  const rpc = endpoint([root]);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse(at(0)) });
+  let release!: () => void;
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const first = question();
+  const next = question({ id: 'Q2', key: 'garden#Q2' });
+  let rows = [first];
+  let histories = 0;
+  t.mock.method(WorkCommand.prototype, 'command' as never, async (_: string, part: string) => {
+    if (part === 'work') {
+      if (++histories > 1) {
+        await held;
+        return { ok: true, data: history };
+      }
+      return { ok: true, data: workOf({}, { at: at(0) }) };
+    }
+    if (histories === 1) await new Promise(resolve => setTimeout(resolve, 12_000));
+    return { ok: true, data: workOf({ questions: rows }, { at: new Date().toISOString() }) };
+  });
+  const read = (input: object = {}) => rpc(workRead, { ...input, workspaceId: 'ws0' });
+  const original = await read();
+  assert.ok(original.token);
+  const show = await observe(t, read);
+  await show().query.refetch({ cancelRefetch: false });
+  assert.equal(show().query.data?.token, original.token);
+  t.mock.timers.tick(120_000);
+  const poll = show().query.refetch();
+  await flush();
+  t.mock.timers.tick(12_000);
+  await flush();
+  assert.ok(show().query.isFetching);
+  t.mock.timers.tick(3000);
+  await flush();
+  assert.equal(show().query.isFetching, false);
+  await poll;
+  assert.equal(show().query.data?.historyFailed, at(0));
+  assert.equal(show().query.data?.token, undefined);
+  const answered = { ...first, waits: false, answer: { at: at(3), by: agent, choice: 'A', words: null } };
+  for (rows of [
+    [first, next],
+    [answered, next],
+  ]) {
+    t.mock.timers.tick(20_000);
+    await show().query.refetch();
+    assert.equal(show().query.data?.historyFailed, at(0));
+    assert.equal(show().query.data?.token, undefined);
+    const waiting = rows.filter(q => q.waits);
+    assert.deepEqual(show().work?.boards.questions, waiting);
+    assert.equal(pillCount(show(true).work!.boards.questions), waiting.length);
+  }
+  release();
+  await flush();
+  const reopened = await read({ phase: 'open' });
+  assert.deepEqual(reopened.work?.boards.questions, [next]);
+  await show().query.refetch();
+  assert.equal(show().query.data?.historyFailed, undefined);
+  assert.ok(show().query.data?.token);
+  assert.deepEqual(show().work?.boards.questions, [next]);
+  assert.deepEqual(show().work?.outcomes, history.outcomes);
+  assert.equal(histories, 2);
+});
 
 for (const scenario of ['pill', 'timestamp', 'failures'] as const) {
   test(`a dated preview cannot pass for current work: ${scenario}`, async t => {
@@ -285,12 +394,12 @@ for (const scenario of ['pill', 'timestamp', 'failures'] as const) {
       return fail ? { work: null, why: 'unavailable' } : { work, why: null };
     });
     show();
-    await new Promise(ok => setImmediate(ok));
+    await flush();
     assert.equal(show().work, work);
     if (scenario === 'pill') assert.equal(show(true).work, undefined);
     if (scenario === 'timestamp') assert.equal(show().query.dataUpdatedAt, stamp);
     release();
-    await new Promise(ok => setImmediate(ok));
+    await flush();
     for (let i = 0; i < 8; i++) {
       t.mock.timers.tick(20000);
       await show().query.refetch();
@@ -306,14 +415,6 @@ for (const scenario of ['pill', 'timestamp', 'failures'] as const) {
 
 for (const pending of ['boards', 'work', 'refresh'] as const) {
   test(`one query publishes the first result while waiting for ${pending}`, async t => {
-    const history = workOf(
-      {},
-      {
-        outcomes: [
-          { id: 'garden', title: 'Flowers', state: 'moving', name: null, why: null, moved: null, pieces: [], bets: [] },
-        ],
-      },
-    );
     const board = workOf({ starters: [agent] });
     const first = pending === 'boards' ? history : board;
     const phases: unknown[] = [];
@@ -331,13 +432,13 @@ for (const pending of ['boards', 'work', 'refresh'] as const) {
     t.after(solve);
     const show = await observe(t, read);
     show();
-    await new Promise(ok => setImmediate(ok));
+    await flush();
     const partial = show();
     assert.deepEqual(phases, ['open', pending]);
     assert.equal(partial.work, pending === 'boards' ? undefined : first);
     assert.equal(partial.query.isFetching, true);
     solve();
-    await new Promise(ok => setImmediate(ok));
+    await flush();
     assert.deepEqual(show().work?.boards.starters, [agent]);
     if (pending !== 'refresh') assert.equal(show().work?.outcomes.length, 1);
     assert.equal(show().query.isFetching, false);

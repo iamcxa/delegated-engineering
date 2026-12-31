@@ -22,6 +22,7 @@ type ScreenRead = Read & { pending?: Part | 'refresh'; historyFailed?: string | 
 // `most`, because time passes too and the command does not name all that it looks at.
 const keep: Record<Part, number> = { boards: 10_000, work: 120_000 };
 const most: Record<Part, number> = { boards: 120_000, work: 900_000 };
+const historyLimit = 15_000;
 type Kept = { read: Promise<Read>; until: number; last: number; agents?: string; same?: () => boolean };
 
 // How the files stand; undefined when one was written since `begun`, so that the command may have read it before that,
@@ -156,6 +157,23 @@ export class WorkCommand {
     );
   }
 
+  // All callers share one deadline, including the second half of a split open.
+  // The running entry keeps answering immediately until the command itself finishes.
+  private waitForHistory(root: string, entry: Kept) {
+    const command = entry.read;
+    return new Promise<Read>(resolve => {
+      const timer = setTimeout(() => {
+        this.settled.delete(root);
+        entry.read = command;
+        resolve({ ok: false, why: '' });
+      }, historyLimit);
+      void command.then(read => {
+        clearTimeout(timer);
+        resolve(read);
+      });
+    });
+  }
+
   private part(root: string, part: Part, agents?: string, display = false): Promise<Read> {
     const key = `${root}\n${part}`;
     const pending = this.running.get(key) ?? (part === 'boards' && this.next.get(root));
@@ -187,9 +205,11 @@ export class WorkCommand {
         (error: unknown): Read => ({ ok: false, why: error instanceof Error ? error.message : String(error) }),
       ),
     };
+    const command = entry.read;
+    if (part === 'work') entry.read = this.waitForHistory(root, entry);
     this.kept.set(key, entry);
     this.running.set(key, entry.read);
-    void entry.read.then(read => {
+    void command.then(read => {
       this.running.delete(key);
       if (!read.ok || !keeps || (part === 'boards' && !read.data.boards.agents_read)) this.settled.delete(root);
       if (part === 'boards' && read.ok) this.lastQuestions.set(root, read.data.boards.questions);

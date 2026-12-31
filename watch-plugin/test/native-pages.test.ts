@@ -673,6 +673,38 @@ for (const width of [310, 390, 580]) {
   });
 }
 
+test('a goal stays open through history failure and recovery and closes only after removal', t => {
+  const pop: Pop = { kind: 'outcome', id: 'grow' };
+  const screen = screenFor(pop);
+  const stack = [{ id: 1, pop, kept: {} }];
+  const open = (to: Pop | null) => {
+    if (!to) stack.pop();
+  };
+  t.after(() => {
+    for (const cleanup of release.splice(0).reverse()) cleanup();
+  });
+  const show = (work: typeof screen.work, historyFailed?: string | null) => {
+    effects.length = 0;
+    words.length = 0;
+    setup({ ...screen, work, historyFailed, open }, false);
+    mount(PopUp({ stack, scrolled: { current: 0 } }));
+    for (const effect of effects) effect()?.();
+  };
+  const missing = { ...screen.work, outcomes: [] };
+  const title = screen.work.outcomes[0].title;
+  show(screen.work);
+  assert.ok(words.includes(title));
+  for (const stamp of [null, at(0)]) {
+    show(missing, stamp);
+    assert.equal(stack.length, 1);
+    assert.ok(words.includes(screen.say('cannotRead')) && !words.includes(title));
+  }
+  show(screen.work);
+  assert.ok(words.includes(title));
+  show(missing);
+  assert.equal(stack.length, 0);
+});
+
 test('bet and map details distinguish a missing bet from pending and unreadable history', t => {
   const { WhyPart } = load('./page-parts.tsx') as typeof import('../client/work/page-parts.tsx');
   const { MapView, OffView } = load('./everyone.tsx') as typeof import('../client/work/everyone.tsx');

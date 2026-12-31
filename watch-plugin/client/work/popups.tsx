@@ -10,7 +10,8 @@ import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
 import { MapView, OffView } from './everyone.tsx';
 import { FilesCarrier, FileView, useFiles } from './files.tsx';
 import { FollowingCarrier, useFollowing } from './following.tsx';
-import { FrameProvider } from './frame.tsx';
+import { FrameProvider, PopView } from './frame.tsx';
+import { historyStatus } from './notices.ts';
 import { HintSurface } from './hints.tsx';
 import { ActivityView } from './lists.tsx';
 import { askedName, everyUnit, nameOf, placed, stepAt, type Found } from './model.ts';
@@ -37,12 +38,16 @@ import { WorkView } from './work-view.tsx';
 
 // The records as they are now, for what a pop-up names.
 function useFound() {
-  const { work } = useScreen();
+  const screen = useScreen();
+  const { work, say } = screen;
   const round = useRound();
   const reachOf = useReach();
   return {
     unit: (id: string) => everyUnit(work).find(unit => unit.id === id),
-    outcome: (id: string) => placed(work.outcomes).find(row => row.outcome.id === id),
+    outcome: (id: string) => {
+      const status = historyStatus(screen);
+      return status ? say(status) : placed(work.outcomes).find(row => row.outcome.id === id);
+    },
     step: (board: string, id: string) => stepAt(work, board, id),
     // An answer he gives while this stands open shows how far it got, not the record of it.
     question: (old: Question) => {
@@ -77,7 +82,7 @@ export function useNames() {
       id: `${say('step')} ${at.row.steps.indexOf(step) + 1}`,
     };
   };
-  const outcomeNames = ({ number, outcome }: NonNullable<ReturnType<typeof found.outcome>>): Names => ({
+  const outcomeNames = ({ number, outcome }: ReturnType<typeof placed>[number]): Names => ({
     head: say('outcomeOf', { number, all: work.outcomes.length }),
     name: nameOf(outcome),
   });
@@ -97,6 +102,7 @@ export function useNames() {
       }
       case 'outcome': {
         const entry = found.outcome(pop.id);
+        if (typeof entry === 'string') return { head: say('outcome'), name: say('outcome') };
         return entry && outcomeNames(entry);
       }
       case 'practice': {
@@ -169,6 +175,7 @@ function Shown({ pop }: { pop: Pop }) {
     }
     case 'outcome': {
       const entry = found.outcome(pop.id);
+      if (typeof entry === 'string') return <PopView title={entry} />;
       return entry && <OutcomeView outcome={entry.outcome} />;
     }
     case 'practice':
