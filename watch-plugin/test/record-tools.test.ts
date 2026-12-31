@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFile, type ExecFileOptions, type ExecFileException } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
@@ -7,6 +8,7 @@ import { test, type TestContext } from 'node:test';
 import type { AgentToolContext, PluginSessionOpenRequest, PluginServerContext } from '@getpaseo/plugin/server';
 import { DeTool } from '../server/de.ts';
 import contribute from '../index.server.ts';
+import { compiled } from './compiled.ts';
 import { setEnv } from './fleet-harness.ts';
 
 type Open = (
@@ -363,4 +365,22 @@ test('a bet timeout stops a hanging git child and leaves the write alone', async
   } finally {
     if (alive()) process.kill(pid, 'SIGKILL');
   }
+});
+
+test('the command limit stops a child that ignores a request to terminate', async () => {
+  const { run } = compiled('../../server/de.ts', {
+    'node:child_process': {
+      execFile(
+        file: string,
+        args: string[],
+        options: ExecFileOptions,
+        done: (error: ExecFileException | null) => void,
+      ) {
+        assert.equal(options.timeout, 90_000);
+        return execFile(file, args, { ...options, timeout: 600 }, done);
+      },
+    },
+  }) as typeof import('../server/de.ts');
+  const stubborn = "process.on('SIGTERM', () => {}); setTimeout(() => process.exit(0), 2500)";
+  await assert.rejects(run(process.execPath, ['-e', stubborn]), { signal: 'SIGKILL' });
 });

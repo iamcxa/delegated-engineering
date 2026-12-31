@@ -3,7 +3,18 @@ import type { Halt } from './halts.ts';
 import type { Piece } from './view.ts';
 
 export type WaitTarget = Question | { key: string; stop: Halt };
-type Item = { key: string; since: string; piece?: Piece } & ({ stop: Halt } | { question: Question });
+type Timed = { since: string; piece?: Piece; late?: number };
+type Priority = Timed & { question?: Question };
+export function compareWait(a: Priority, b: Priority) {
+  return (
+    Number(!!b.piece) - Number(!!a.piece) ||
+    (a.late ?? 0) - (b.late ?? 0) ||
+    (b.question?.holds?.length ?? 0) - (a.question?.holds?.length ?? 0) ||
+    Date.parse(a.since) - Date.parse(b.since) ||
+    Number(!!a.question) - Number(!!b.question)
+  );
+}
+type Item = Timed & { key: string } & ({ stop: Halt } | { question: Question });
 
 // A step can wait while the rest of its piece carries on. An explicit wait in the register
 // identifies the question even on a piece with no steps.
@@ -20,7 +31,13 @@ export function stopsPiece(piece: Piece, q: Question) {
   );
 }
 
-export function waitingItems(questions: Question[], agents: Halt[], pieces: Piece[], sent = new Set<string>()) {
+export function waitingItems(
+  questions: Question[],
+  agents: Halt[],
+  pieces: Piece[],
+  sent = new Set<string>(),
+  late?: Map<string, number>,
+) {
   const items: Item[] = [];
   const links = new Map<string, string[]>();
   for (const question of questions) {
@@ -30,17 +47,21 @@ export function waitingItems(questions: Question[], agents: Halt[], pieces: Piec
         question.key,
         stopped.map(p => p.unit.id),
       );
-    items.push({ key: question.key, question, since: question.asked, piece: stopped[0] });
+    items.push({
+      key: question.key,
+      question,
+      since: question.asked,
+      piece: stopped[0],
+      late: late?.get(question.key),
+    });
   }
   // Insert agent stops without moving questions out of their round, including during undo.
   for (const stop of agents) {
     const piece = pieces.find(p => p.unit.id === stop.unit?.id && p.state === 'halted');
-    const at = items.findIndex(item => {
-      if (!!piece !== !!item.piece) return !!piece;
-      const age = Date.parse(item.since) - Date.parse(stop.since);
-      return age > 0 || (age === 0 && 'question' in item);
-    });
-    items.splice(at < 0 ? items.length : at, 0, { key: stop.id, stop, since: stop.since, piece });
+    const row = { key: stop.id, stop, since: stop.since, piece };
+    let at = items.length;
+    while (at && compareWait(row, items[at - 1]) < 0) at--;
+    items.splice(at, 0, row);
   }
   return { items, targets: targetsOf(items, links, sent), links };
 }

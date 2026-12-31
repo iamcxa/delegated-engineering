@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { compiled, paneHooks } from './compiled.ts';
-import { inOrder } from '../client/work/whose.ts';
+import { inOrder, roundOf } from '../client/work/whose.ts';
 import { piecesOf } from '../client/work/view.ts';
 import { stopsOf } from '../client/work/halts.ts';
-import { at, question, workOf, stepOf, purposeOf, loneOf } from './work-harness.ts';
+import { agent, at, question, workOf, stepOf, purposeOf, loneOf } from './work-harness.ts';
 
 const waiting = () => import('../client/work/waiting-order.ts');
 const early = question({ id: 'Q2', key: 'garden#Q2', asked: at(1) });
@@ -35,6 +35,20 @@ test('only whole pieces that are stopped move their questions and agents ahead o
   assert.equal(targets.has('garden'), false);
   assert.equal(items[1].piece?.unit.row.id, 'T5');
   assert.equal(items[4].piece, undefined);
+});
+
+test('a stop without a piece follows older questions even when a younger one frees more', async () => {
+  const { waitingItems } = await waiting();
+  const many = question({ id: 'Q4', key: 'garden#Q4', asked: at(6), holds: [{ id: 'T4', title: 'Paint' }] });
+  const gone = question({ id: 'Q5', key: 'garden#Q5', asked: at(1), by: null });
+  const stops = agents.filter(stop => stop.id === 'b');
+  const data = workOf({ people: { [agent]: { name: null, seat: null } } });
+  const order = (rows: (typeof free)[]) => {
+    const round = roundOf(data, rows, new Set(), () => true, []);
+    return waitingItems(round.waits, stops, [], new Set(), round.late).items.map(item => item.key);
+  };
+  assert.deepEqual(order([free, many, late]), [many.key, free.key, 'b', late.key]);
+  assert.deepEqual(order([many, gone]), [many.key, 'b', gone.key]);
 });
 
 test('a registered wait names the question and its occurrence, even on a piece with no steps', async () => {

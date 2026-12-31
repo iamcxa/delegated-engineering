@@ -16,7 +16,7 @@ export function run(
     const child = execFile(
       file,
       args,
-      { cwd, env, timeout: 90_000, maxBuffer: 16 * 1024 * 1024 },
+      { cwd, env, timeout: 90_000, killSignal: 'SIGKILL', maxBuffer: 16 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (!error) return resolve({ exit: 0, stdout, stderr });
         if (typeof error.code === 'number') return resolve({ exit: error.code, stdout, stderr });

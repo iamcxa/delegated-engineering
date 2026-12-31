@@ -2,7 +2,7 @@ import type { Stopped } from '../../shared/stops.ts';
 import type { Lone, Maker, Purpose, Question, Step, Work } from '../../shared/work.ts';
 import { isAway, receiptOf } from '../../shared/work.ts';
 import { boundaries } from './register.ts';
-import { stopsPiece } from './waiting-order.ts';
+import { compareWait, stopsPiece } from './waiting-order.ts';
 import type { Piece } from './view.ts';
 import { everyUnit, daysBetween, openUnits, type Unit } from './model.ts';
 
@@ -205,22 +205,28 @@ const idleDays = 2;
 // presses about stand behind them: nothing waits for them and nothing about them moved for two days, and last the ones
 // whose asker is gone. `wrote`: those he wrote back on, which press however old they are. The order is all that this
 // says: none of them counts less.
-export function inOrder(work: Work, rows: Question[], pieces: Piece[], wrote = new Set<string>()): Question[] {
+function lateOf(work: Work, rows: Question[], wrote = new Set<string>()) {
   const steps = placedSteps(work);
-  const facts = rows.map(row => {
+  const late = new Map<string, number>();
+  for (const row of rows) {
+    if (wrote.has(row.key)) continue;
     const step = steps.find(placed => placed.step.questions.includes(row.key))?.step;
     const moved = step && Date.parse(step.updated) > Date.parse(row.asked) ? step.updated : row.asked;
     const idle = !row.big && row.holds?.length === 0 && daysBetween(moved, work.at) >= idleDays;
-    const late = wrote.has(row.key) ? 0 : isGone(work, row) ? 2 : Number(idle);
-    const stops = Number(pieces.some(piece => stopsPiece(piece, row)));
-    return { row, stops, holds: row.holds?.length ?? 0, late };
-  });
-  return facts
-    .sort(
-      (a, b) =>
-        b.stops - a.stops || a.late - b.late || b.holds - a.holds || Date.parse(a.row.asked) - Date.parse(b.row.asked),
-    )
-    .map(({ row }) => row);
+    late.set(row.key, isGone(work, row) ? 2 : Number(idle));
+  }
+  return late;
+}
+export function inOrder(work: Work, rows: Question[], pieces: Piece[], late = lateOf(work, rows)): Question[] {
+  return rows
+    .map(question => ({
+      question,
+      since: question.asked,
+      piece: pieces.find(p => stopsPiece(p, question)),
+      late: late.get(question.key),
+    }))
+    .sort(compareWait)
+    .map(({ question }) => question);
 }
 
 // Every open question, in one of two groups: those of what the panel shows, and those of `others`. `sent`: he answered
@@ -234,14 +240,12 @@ export function roundOf(
   shown: (row: Question) => boolean,
   pieces: Piece[],
   wrote?: Set<string>,
-): Round {
-  const open = inOrder(
-    work,
-    rows.filter(({ key }) => !sent.has(key)),
-    pieces,
-    wrote,
-  );
+) {
+  const waiting = rows.filter(({ key }) => !sent.has(key));
+  const late = lateOf(work, waiting, wrote);
+  const open = inOrder(work, waiting, pieces, late);
   return {
+    late,
     waits: open.filter(shown),
     others: open.filter(row => !shown(row)),
     sent: rows.filter(({ key }) => sent.has(key)),
