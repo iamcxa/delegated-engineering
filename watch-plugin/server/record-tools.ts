@@ -9,7 +9,9 @@ import type {
 import { execFile } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
+import { promisify } from 'node:util';
 import { z } from 'zod';
+import type { DeTool } from './de.ts';
 
 const ticketStatusSchema = z.enum(['not_started', 'working', 'blocked', 'done', 'skipped']);
 const DELIVERABLE_KINDS = ['file', 'folder', 'report', 'screenshot', 'link'] as const;
@@ -49,32 +51,86 @@ function commandArgs(command: string, positionals: string[], flags: Flags = {}):
 const ANSWER_NOTE =
   "When the user replies, record it with progress_question_answer: id is this question's reference, choice is the option letter or their own short answer, and words is what they said.";
 
-function withNote(tool: Tool, note: string): Tool {
-  return {
-    ...tool,
-    async execute(input, context) {
-      const result = await tool.execute(input, context);
-      return result.isError ? result : { ...result, text: `${result.text}\n${note}` };
-    },
-  };
+type Bets = { command: DeTool; parentOf(id: string): string | undefined };
+
+function needsBetLine(args: string[]) {
+  if (args.includes('--help') || args.includes('-h')) return false;
+  // Progress also accepts a two-word command in the first argument.
+  const start = args[0].includes(' ') ? 1 : 2;
+  const command = args.slice(0, start).join(' ');
+  if (command === 'question ask') return true;
+  if (command !== 'ticket add' && command !== 'ticket update') return false;
+  let status: string | undefined;
+  for (let i = start; i < args.length && args[i] !== '--'; i++) {
+    if (args[i] === '--status') status = args[++i];
+    else if (args[i].startsWith('--status=')) status = args[i].slice('--status='.length);
+  }
+  return status === 'working' || status === 'done';
+}
+
+async function readBet({ command, parentOf }: Bets, agent: AgentToolContext['agent'], signal: AbortSignal) {
+  const tool = await command.tool();
+  if (signal.aborted || !('de' in tool)) return;
+  const ids = new Set([agent.id]);
+  let id = agent.parentAgentId ?? parentOf(agent.id);
+  while (id && !ids.has(id)) {
+    ids.add(id);
+    id = parentOf(id);
+  }
+  const args = ['bet', 'show', '--json', ...Array.from(ids).flatMap(who => ['--agent', who])];
+  const { stdout, stderr } = await promisify(execFile)(tool.de, args, {
+    cwd: agent.cwd,
+    signal,
+    killSignal: 'SIGKILL',
+  });
+  if (stderr) return;
+  const line = JSON.parse(stdout).line;
+  return typeof line === 'string' && !/[\r\n]/.test(line) ? line : undefined;
+}
+
+// One deadline includes locating de and reading the whole chain. The write has already succeeded.
+async function betLine(bets: Bets, agent: AgentToolContext['agent']) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(undefined);
+    }, 2000);
+  });
+  try {
+    return await Promise.race([readBet(bets, agent, controller.signal), deadline]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const ticketId = (what: string) => z.string().describe(`${what}, like T03`);
 const ticketSource = z.string().describe('Spec file path or http(s) link where the ticket is written up');
 
-function definitions(entry: string, timeout: number): AgentToolDefinition[] {
-  const run = (args: string[], context: AgentToolContext) => invoke(entry, args, context, timeout);
+function definitions(entry: string, timeout: number, bets: Bets): AgentToolDefinition[] {
+  async function run(args: string[], context: AgentToolContext, note?: string) {
+    const result = await invoke(entry, args, context, timeout);
+    if (result.isError) return result;
+    if (note) result.text = `${result.text}\n${note}`;
+    const line = needsBetLine(args) && (await betLine(bets, context.agent));
+    if (line) result.text = result.text ? `${result.text}\n${line}` : line;
+    return result;
+  }
   function commandTool<Input extends z.ZodType>(
     title: string,
     description: string,
     input: Input,
     args: (input: z.output<Input>) => string[],
+    note?: string,
   ) {
     return agentTool({
       title: `Progress: ${title}`,
       description,
       input,
-      execute: (value, context) => run(args(value), context),
+      execute: (value, context) => run(args(value), context, note),
     });
   }
   const tools = {
@@ -146,43 +202,41 @@ function definitions(entry: string, timeout: number): AgentToolDefinition[] {
           detail,
         }),
     ),
-    progress_question_ask: withNote(
-      commandTool(
-        'Ask question',
-        "Progress dashboard for this worktree in Paseo. Ask the user a question. Prints its reference (Q1, Q2, ...) and what to do until the answer, which depends on the question mode the user picks in Paseo's Settings: Stop (stop all work until an answer), Work around (build nothing the question affects, work on the rest), or Keep building (build your recommendation now, change course if the user picks another). recommend is the option you would pick. Add big with the reason when the question is big; it only changes what you do in Keep building, where a big question holds like Work around. A question is big when one of these holds, and only then: (1) building your recommendation before the answer would mean something leaves this computer: pushing, publishing, deploying, changing live data, sending messages, spending money; (2) the answer sets something people or programs outside this repo will rely on: a saved data format, a database schema, a public API, command or setting name, or removing or renaming something people already use; (3) most of the tickets or steps still ahead would be built on the answer. Every other question is small, large code changes included. When you can't name the test it meets, it's small. Name the test in the big reason.",
-        z.object({
-          title: z.string().describe('A short title'),
-          question: z.string(),
-          options: z.array(
-            z.object({
-              letter: z.string().describe('A, B, C, ...'),
-              label: z.string(),
-              consequence: z.string().describe('What picking it means for the user'),
-            }),
-          ),
-          recommend: z.string().describe('The option letter you would pick'),
-          big: z.string().optional().describe('Only for a big question: which test it meets, in a few plain words'),
-          background: z.string().optional(),
-          files: z
-            .array(
-              z.object({
-                target: z.string().describe('A file path or http(s) link, like a screenshot'),
-                label: z.string().optional(),
-              }),
-            )
-            .optional(),
-          ticket: ticketId("The ticket it's about").optional(),
-        }),
-        ({ title, question, options, recommend, big, background, files, ticket }) =>
-          commandArgs('question ask', [title, question], {
-            option: options.map(({ letter, label, consequence }) => `${letter}=${label} | ${consequence}`),
-            recommend,
-            big,
-            background,
-            file: files?.map(({ target, label }) => (label ? `${target}=${label}` : target)),
-            ticket,
+    progress_question_ask: commandTool(
+      'Ask question',
+      "Progress dashboard for this worktree in Paseo. Ask the user a question. Prints its reference (Q1, Q2, ...) and what to do until the answer, which depends on the question mode the user picks in Paseo's Settings: Stop (stop all work until an answer), Work around (build nothing the question affects, work on the rest), or Keep building (build your recommendation now, change course if the user picks another). recommend is the option you would pick. Add big with the reason when the question is big; it only changes what you do in Keep building, where a big question holds like Work around. A question is big when one of these holds, and only then: (1) building your recommendation before the answer would mean something leaves this computer: pushing, publishing, deploying, changing live data, sending messages, spending money; (2) the answer sets something people or programs outside this repo will rely on: a saved data format, a database schema, a public API, command or setting name, or removing or renaming something people already use; (3) most of the tickets or steps still ahead would be built on the answer. Every other question is small, large code changes included. When you can't name the test it meets, it's small. Name the test in the big reason.",
+      z.object({
+        title: z.string().describe('A short title'),
+        question: z.string(),
+        options: z.array(
+          z.object({
+            letter: z.string().describe('A, B, C, ...'),
+            label: z.string(),
+            consequence: z.string().describe('What picking it means for the user'),
           }),
-      ),
+        ),
+        recommend: z.string().describe('The option letter you would pick'),
+        big: z.string().optional().describe('Only for a big question: which test it meets, in a few plain words'),
+        background: z.string().optional(),
+        files: z
+          .array(
+            z.object({
+              target: z.string().describe('A file path or http(s) link, like a screenshot'),
+              label: z.string().optional(),
+            }),
+          )
+          .optional(),
+        ticket: ticketId("The ticket it's about").optional(),
+      }),
+      ({ title, question, options, recommend, big, background, files, ticket }) =>
+        commandArgs('question ask', [title, question], {
+          option: options.map(({ letter, label, consequence }) => `${letter}=${label} | ${consequence}`),
+          recommend,
+          big,
+          background,
+          file: files?.map(({ target, label }) => (label ? `${target}=${label}` : target)),
+          ticket,
+        }),
       ANSWER_NOTE,
     ),
     progress_question_answer: commandTool(
@@ -302,7 +356,7 @@ async function command(directory: string) {
   }
 }
 
-export function attachRecordTools(server: PluginServerContext, timeout = 30_000) {
+export function attachRecordTools(server: PluginServerContext, bets: Bets, timeout = 30_000) {
   const remove = server.addHook?.('agent.open.before', async ({ request }, { paseo }) => {
     let operation = 'read the Progress configuration';
     // Give the opening agent back to Paseo well before its hook deadline.
@@ -322,7 +376,7 @@ export function attachRecordTools(server: PluginServerContext, timeout = 30_000)
       }
       operation = 'attach the Progress tools';
       const present = new Set(request.tools.map(tool => tool.name));
-      const tools = definitions(entry, timeout).filter(tool => !present.has(tool.name));
+      const tools = definitions(entry, timeout, bets).filter(tool => !present.has(tool.name));
       const prompt = request.appendSystemPrompt ?? [];
       const note =
         !request.background &&

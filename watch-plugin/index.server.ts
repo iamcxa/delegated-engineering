@@ -92,10 +92,10 @@ function canAddress(
 export default function contribute(server: PluginServerContext) {
   const pane = join(homedir(), '.local', 'state', 'delegated-engineering', 'pane');
   const senders = new Senders(server);
-  const stopWatching = watchStops(server, senders);
-  const stopTools = attachRecordTools(server);
+  const watching = watchStops(server, senders);
   const membership = new Membership();
   const command = new DeTool();
+  const stopTools = attachRecordTools(server, { command, parentOf: watching.parentOf });
   const rootsOf = (context: PluginHandlerContext, workspaceId: string) => {
     return membership.projectRoots(workspaceId, context);
   };
@@ -479,7 +479,7 @@ export default function contribute(server: PluginServerContext) {
   return () => {
     stopped = true;
     presses.stop();
-    stopWatching();
+    watching.close();
     stopTools();
     try {
       keptAnswers?.stop();

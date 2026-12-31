@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { AgentToolContext, PluginSessionOpenRequest, PluginServerContext } from '@getpaseo/plugin/server';
+import { DeTool } from '../server/de.ts';
 import contribute from '../index.server.ts';
 import { setEnv } from './fleet-harness.ts';
 
@@ -51,13 +52,28 @@ async function fixture(t: TestContext, register: (server: PluginServerContext) =
     PASEO_PROGRESS_PLUGIN_DIR: '',
     PASEO_WORKSPACE_ID: 'other',
   });
+  const de = join(path, 'de');
+  const reply = (line: string | null) => writeFile(join(cwd, 'reply'), JSON.stringify({ line }));
+  await reply(null);
+  await writeFile(
+    de,
+    `#!/bin/sh
+test -s calls || exit 1
+echo "$@" >> reads
+cat reply
+`,
+    { mode: 0o700 },
+  );
+  const lookup = t.mock.method(DeTool.prototype, 'tool', async () => ({ de }));
   const errors: unknown[][] = [];
   t.mock.method(console, 'error', (...args: unknown[]) => errors.push(args));
   let hook: Open | undefined;
+  let afterTurn: ((event: object, context: object) => Promise<unknown>) | undefined;
   const off = register({
     handle() {},
     addHook(name: string, run: Open) {
       if (name === 'agent.open.before') hook = run;
+      if (name === 'agent.turn.after') afterTurn = run as typeof afterTurn;
       return () => {
         if (hook === run) hook = undefined;
       };
@@ -85,7 +101,16 @@ async function fixture(t: TestContext, register: (server: PluginServerContext) =
     };
     return (await hook({ request: input }, { paseo })) ?? input;
   };
-  const agent = { id: 'writer', cwd, workspaceId: 'wks_1234567890abcdef' };
+  const parents = async (links: Record<string, string>) => {
+    assert.ok(afterTurn);
+    const entries = Object.entries(links).map(([id, parent]) => ({
+      agent: { id, status: 'idle', labels: { 'paseo.parent-agent-id': parent }, pendingPermissions: [] },
+    }));
+    const agents = { list: async () => ({ entries, pageInfo: { hasMore: false } }), subscribe: () => () => {} };
+    await afterTurn({ agent: { id: 'writer' }, outcome: { kind: 'completed' } }, { paseo: { agents } });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  const agent = { id: 'writer', cwd, parentAgentId: null as string | null, workspaceId: 'wks_1234567890abcdef' };
   const call = async (name: string, args: object) => {
     const tool = (await open()).tools.find(x => x.name === name);
     assert.ok(tool);
@@ -96,7 +121,7 @@ async function fixture(t: TestContext, register: (server: PluginServerContext) =
       .trim()
       .split('\n')
       .map(line => JSON.parse(line));
-  return { config, progress, request, open, call, agent, calls, errors, dir };
+  return { config, progress, request, open, call, agent, calls, errors, dir, parents, reply, lookup, de };
 }
 
 test('only an explicitly disabled installation supplies tools and the interactive note once', async t => {
@@ -189,7 +214,9 @@ test('a refused command returns its own words once and keeps question text out o
 
 test('the server stops a slow write without trying a second time', async t => {
   const { attachRecordTools } = await import('../server/record-tools.ts');
-  const { call, calls } = await fixture(t, server => attachRecordTools(server, 2000));
+  const { call, calls } = await fixture(t, server =>
+    attachRecordTools(server, { command: new DeTool(), parentOf: () => undefined }, 2000),
+  );
   const result = await call('progress_start', { title: 'slow' });
   assert.equal(result.isError, true);
   assert.match(result.text ?? '', /timed out/);
@@ -209,4 +236,102 @@ test('an unresponsive host cannot hold up opening an agent until the hook deadli
   assert.ok(opened);
   assert.deepEqual(await result, request);
   assert.match(errors.flat().join(' '), /config/i);
+});
+
+const timing = 'Bet "Orchard": day 2 of 4, ends 2032-04-10.';
+const working = { id: 'sample', status: 'working' };
+
+test('typed and raw milestones append the timing after all existing words', async t => {
+  const { call, reply, lookup } = await fixture(t);
+  await reply(timing);
+  const expected = `Recorded\n${timing}`;
+  assert.equal((await call('progress_ticket_add', { title: 'Plant', status: 'working' })).text, expected);
+  assert.equal((await call('progress_ticket_update', { ...working, status: 'done' })).text, expected);
+  const asked = await call('progress_question_ask', {
+    title: 'Plant',
+    question: 'When?',
+    options: [],
+    recommend: 'Spring',
+  });
+  assert.match(asked.text ?? '', /Recorded\n.*progress_question_answer/);
+  assert.ok(asked.text?.endsWith(`\n${timing}`));
+  for (const args of [
+    ['question', 'ask', 'Plant', 'When?'],
+    ['ticket', 'add', 'Plant', '--status', 'working'],
+    ['ticket', 'update', 'sample', '--status=done'],
+    ['ticket update', '--status=done', 'sample'],
+    ['question ask', 'Plant', 'When?'],
+  ])
+    assert.equal((await call('paseo_progress', { args })).text, expected);
+  assert.equal(lookup.mock.callCount(), 8);
+});
+
+test('one read after the write follows the known parents in order and stops at a cycle', async t => {
+  const { agent, parents, call, reply } = await fixture(t);
+  agent.parentAgentId = 'branch';
+  await parents({ branch: 'trunk', trunk: 'branch' });
+  await reply(timing);
+  assert.equal((await call('progress_ticket_update', working)).text, `Recorded\n${timing}`);
+  assert.deepEqual((await readFile(join(agent.cwd, 'reads'), 'utf8')).trim().split(' '), [
+    'bet',
+    'show',
+    '--json',
+    '--agent',
+    'writer',
+    '--agent',
+    'branch',
+    '--agent',
+    'trunk',
+  ]);
+});
+
+test('other commands, help, positional text and failed writes never look up a bet', async t => {
+  const { call, lookup } = await fixture(t);
+  await call('progress_start', { title: 'Start' });
+  await call('progress_ticket_update', { id: 'sample', stage: 'working' });
+  await call('progress_question_answer', { id: 'sample', choice: 'yes' });
+  for (const args of [
+    ['question', 'ask', '--help'],
+    ['ticket', 'add', '--', '--status=done'],
+    ['ticket', 'update', 'sample', '--status', 'blocked'],
+    ['question', 'answer', 'sample', 'yes'],
+  ])
+    await call('paseo_progress', { args });
+  assert.equal((await call('progress_ticket_update', { ...working, id: 'fail' })).isError, true);
+  assert.equal(lookup.mock.callCount(), 0);
+});
+
+test('a missing link, damaged register or failed lookup cannot spoil a successful act', async t => {
+  const { call, lookup, de, calls, errors, reply } = await fixture(t);
+  const unchanged = { text: 'Recorded', isError: false };
+  assert.deepEqual(await call('progress_ticket_update', working), unchanged);
+  await reply(timing);
+  await writeFile(de, '#!/bin/sh\necho "cut-off last line" >&2\ncat reply\n');
+  assert.deepEqual(await call('progress_ticket_update', working), unchanged);
+  lookup.mock.mockImplementation(async () => {
+    throw Error(privateText);
+  });
+  assert.deepEqual(await call('progress_ticket_update', working), unchanged);
+  assert.equal(lookup.mock.callCount(), 3);
+  assert.equal((await calls()).length, 3);
+  assert.deepEqual(errors, []);
+});
+
+test('even locating the command is inside the two-second budget', async t => {
+  const { call, lookup, calls } = await fixture(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let notify!: () => void;
+  const started = new Promise<void>(resolve => {
+    notify = resolve;
+  });
+  lookup.mock.mockImplementation(() => {
+    notify();
+    return new Promise<never>(() => {});
+  });
+  const result = call('progress_ticket_update', working);
+  await Promise.race([started, result]);
+  assert.equal(lookup.mock.callCount(), 1);
+  t.mock.timers.tick(2000);
+  assert.deepEqual(await result, { text: 'Recorded', isError: false });
+  assert.equal((await calls()).length, 1);
 });

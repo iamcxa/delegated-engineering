@@ -97,6 +97,7 @@ export function agentWatch() {
       parents.permission(id, request, open);
       publish();
     },
+    parentOf: (id: string) => found.get(id)?.labels?.['paseo.parent-agent-id'],
     snapshot: () => snapshot,
     now: () => snapshot.rows,
     isRunning: (id: string) => snapshot.running.includes(id),
@@ -204,8 +205,11 @@ export function watchStops(server: PluginServerContext, senders: Senders) {
     start(paseo);
     subscribe(watch, paseo.agents, signal, push);
   });
-  return () => {
-    for (const off of hooks) off?.();
-    stop?.();
+  return {
+    parentOf: watch.parentOf,
+    close() {
+      for (const off of hooks) off?.();
+      stop?.();
+    },
   };
 }
