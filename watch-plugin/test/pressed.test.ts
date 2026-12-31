@@ -5,7 +5,9 @@ import * as reaches from '../client/work/reach.ts';
 import * as jsx from 'react/jsx-runtime';
 import * as answers from '../shared/answer.ts';
 import * as followUps from '../shared/follow-up.ts';
-import { compiled, paneHooks } from './compiled.ts';
+import * as model from '../client/work/model.ts';
+import { sayIn } from '../client/work/words.ts';
+import { compiled, paneHooks, textReader } from './compiled.ts';
 import { at, question, workOf } from './work-harness.ts';
 
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -126,31 +128,48 @@ for (const [name, place] of Object.entries(places)) {
   });
 }
 
-test('a timed-out correction refused on lookup follows a later board answer on the next press', async t => {
-  const { pane, changes } = await paneAt(t, places.answer, [() => ({ ...places.answer.none, refused: true })]);
-  const answered = (minute: number) =>
-    question({ waits: false, answer: { choice: null, at: at(minute), by: row.by, words: 'Ruby' } });
-  const original = answered(1);
-  const work = workOf({ questions: [original] });
-  const { useRefusedChange } = (await compiled('waiting.tsx', {
-    react: { useLayoutEffect: (effect: () => void) => effect() },
-    './parts.tsx': { useScreen: () => ({ work }) },
-    './answering.tsx': { useAnswering: pane },
-    './whose.ts': whose,
-    '../../shared/answer.ts': answers,
-  })) as typeof import('../client/work/waiting.tsx');
-  let prior = answers.currentAnswer(original)!;
-  const draw = () => useRefusedChange(original, prior, fresh => (prior = fresh));
-  const send = () => pane().give(original, { choice: 'B', words: said, change: prior.at });
-  send();
-  t.mock.timers.tick(30_000);
-  await turn();
-  draw();
-  assert.equal(prior.at, at(1));
-  work.boards.questions = [answered(2)];
-  draw();
-  assert.deepEqual([pane().pickOf(row), pane().draftOf(row), changes], ['B', said, [at(1)]]);
-  send();
-  await turn();
-  assert.deepEqual(changes, [at(1), at(2)]);
-});
+for (const changed of [false, true]) {
+  test(`a timed-out correction with ${changed ? 'a new' : 'the same'} board answer explains the refusal and retries once`, async t => {
+    const { pane, changes, presses } = await paneAt(t, places.answer, [
+      () => ({ ...places.answer.none, refused: true }),
+    ]);
+    const answered = (minute: number) =>
+      question({
+        waits: false,
+        answer: { choice: null, at: at(minute), by: row.by, words: minute === 1 ? 'Ruby' : 'Rose' },
+      });
+    const original = answered(1);
+    const work = workOf({ questions: [original] });
+    const say = sayIn(true);
+    const { useRefusedChange, Ask } = (await compiled('waiting.tsx', {
+      'react/jsx-runtime': jsx,
+      react: { useState: () => [0], useLayoutEffect: (effect: () => void) => effect() },
+      './parts.tsx': { useScreen: () => ({ work, say }), Words: 'Words' },
+      './answering.tsx': { useAnswering: pane },
+      './model.ts': model,
+      './whose.ts': whose,
+      '../../shared/answer.ts': answers,
+    })) as typeof import('../client/work/waiting.tsx');
+    let prior = answers.currentAnswer(original)!;
+    const draw = () => {
+      useRefusedChange(original, prior, fresh => (prior = fresh));
+      return textReader()(Ask({ question: original, prior, failed: !!pane().lostOf(original), beside: false }));
+    };
+    const send = () => pane().give(original, { choice: 'B', words: said, change: prior.at });
+    send();
+    t.mock.timers.tick(30_000);
+    await turn();
+    const initial = draw();
+    assert.equal(prior.at, at(1));
+    assert.ok(initial.includes(say('notSent')), initial.join(' '));
+    if (changed) work.boards.questions = [answered(2)];
+    const words = draw();
+    assert.ok(words.includes(say(changed ? 'answerChanged' : 'notSent')), words.join(' '));
+    assert.deepEqual([pane().pickOf(row), pane().draftOf(row), changes], ['B', said, [at(1)]]);
+    assert.deepEqual(presses, [presses[0], presses[0]]);
+    send();
+    await turn();
+    assert.deepEqual(changes, [at(1), at(changed ? 2 : 1)]);
+    assert.equal(presses.length, 3);
+  });
+}

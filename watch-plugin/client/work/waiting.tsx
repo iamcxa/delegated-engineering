@@ -278,11 +278,6 @@ function useWritingLabel(question: Question, chosen: string, compact: boolean, p
   return { label: question.by && !prior ? say('wordsYours') : say(label, { letter: chosen }), hint };
 }
 
-function failureWord(changed: string | undefined, beside: boolean, prior?: Prior): Word {
-  if (prior && changed === prior.at) return 'answerChanged';
-  return beside ? 'otherNotSent' : 'notSent';
-}
-
 // `beside`: another answer of his stands above, so the one that `failed` is told apart from it.
 export function Ask({
   question,
@@ -300,7 +295,16 @@ export function Ask({
   send?: () => void;
 }) {
   const { say, work } = useScreen();
-  const { boxOf, draftOf, pickOf, pick, unsavedOf, changedOf } = useAnswering();
+  const { boxOf, draftOf, pickOf, pick, unsavedOf, changedOf, of } = useAnswering();
+  function failureWord(): Word {
+    // The editor may already have advanced. Compare the board with the refused press.
+    const tried = prior && changedOf(question);
+    if (tried) {
+      const row = asItIs(work, question);
+      if (row.answer && row.answer.at !== tried && !recordedSince(row, of(row), tried)) return 'answerChanged';
+    }
+    return beside ? 'otherNotSent' : 'notSent';
+  }
   const [asked, setAsked] = useState(0);
   const chosen = choiceOf(pickOf(question), draftOf(question));
   const { label, hint } = useWritingLabel(question, chosen, !!compact, prior);
@@ -317,7 +321,7 @@ export function Ask({
       {prior && <ChangeNote question={question} prior={prior} />}
       {failed && (
         <Words testID="work-not-sent" as="note" tone="danger" style={warning}>
-          {say(failureWord(changedOf(question), beside, prior))}
+          {say(failureWord())}
         </Words>
       )}
       <Options

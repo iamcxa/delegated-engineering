@@ -168,6 +168,12 @@ function setup(screen: object, taken: boolean) {
 }
 const native = {
   Platform: { OS: 'ios' },
+  Animated: {
+    View: 'View',
+    Value: class {
+      interpolate = empty;
+    },
+  },
   View: 'View',
   Pressable: 'Pressable',
   Text: 'Text',
@@ -442,6 +448,57 @@ for (const width of [310, 390, 580]) {
     assert.deepEqual(opened, []);
     presses.get('work-question-Q1')?.();
     assert.deepEqual(opened, [{ kind: 'question', question: q, fromWaiting: true }]);
+  });
+
+  test(`at ${width} a stopped piece can be handed off independently of its question when its owner has left`, t => {
+    t.after(() => {
+      effects.length = 0;
+      for (const cleanup of release.splice(0).reverse()) cleanup();
+    });
+    const q = question();
+    const screen = screenFor({ kind: 'question', question: q });
+    const row = {
+      id: 'P4',
+      title: 'Plant bulbs',
+      owner: 'former',
+      place: 'waiting' as const,
+      order: 1,
+      at: at(4),
+      legacy: false,
+      wait: { question: q.key, asked: q.asked },
+    };
+    screen.work.register = { pieces: [row], events: [], failed: [], cut: false };
+    const actions: string[] = [];
+    const changes = {
+      act: (item: typeof row, act: string) => actions.push(item.id + ' ' + act),
+      undo: () => actions.push('undo'),
+    };
+    const panel = { ...screen, width, wide: width > 440, changes };
+    setup(panel, false);
+    provide('waiting-list', 'RoundCarrier', { ...round, waits: [q] });
+    const { useQueue } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
+    const { PieceRow } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+    const queue = useQueue();
+    const waiting = { targets: queue.targets, go: (key: string) => actions.push(key) };
+    const stopped = queue.items[0].piece;
+    assert.ok(stopped);
+    const render = (current?: object) => {
+      provide('parts', 'ScreenProvider', { ...panel, waiting, changes: { ...changes, current } });
+      presses.clear();
+      words.length = 0;
+      mount(PieceRow({ piece: stopped }));
+    };
+    render();
+    presses.get('work-unit-' + stopped.unit.id)?.();
+    presses.get('work-request-P4')?.();
+    assert.deepEqual(actions, [q.key, 'P4 request']);
+    render({ id: row.id, act: 'request', until: Date.now() + 5000 });
+    assert.ok(words.join(' ').replaceAll(' ', ' ').includes(screen.say('heldRequest')));
+    presses.get('work-piece-undo')?.();
+    assert.equal(actions.at(-1), 'undo');
+    screen.work.boards.agents_read = false;
+    render();
+    assert.ok(!presses.has('work-request-P4'));
   });
 }
 

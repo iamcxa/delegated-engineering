@@ -314,10 +314,6 @@ export function useAsker() {
 function waited(time: string, say: Say) {
   return time === say('now') ? say('justNow') : say('waited', { time });
 }
-function unrelated(q: Question, work: ReturnType<typeof useScreen>['work']) {
-  if (q.ticket || q.holds !== null || work.register?.cut) return false;
-  return !work.register?.pieces.some(p => p.wait?.question === q.key);
-}
 
 // A question that waits for him, by its number in his colour until he has answered it. `lead`: the one to begin with.
 function useWaitingBits(
@@ -328,7 +324,7 @@ function useWaitingBits(
   first?: { piece?: Piece },
   local?: boolean,
 ): Bit[] {
-  const { say, work, incomplete } = useScreen();
+  const { say, work } = useScreen();
   const asker = useAsker()(question);
   const time = ago(question.asked, work.at, say);
   const waiting: Bit = { text: say('waiting'), tone: 'his' };
@@ -342,10 +338,8 @@ function useWaitingBits(
   const unit = first?.piece?.unit;
   const number = unit && (pieceNumber(unit.row, unit.record) ?? say('whole'));
   if (over) return states;
-  const free = !incomplete && unrelated(question, work);
   return [
     number && { text: say('questionStops', { id: number }), tone: 'plain' },
-    first && !unit && free && say('blocksNothing'),
     waited(time, say),
     ...states,
     isGone(work, question) && say('askedGone'),

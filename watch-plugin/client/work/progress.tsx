@@ -67,10 +67,13 @@ export function PieceRow({ piece, active, bet }: PieceProps) {
   return <BoardRow piece={piece} active={active} bet={bet} news={news} missed={missed} />;
 }
 function StoppedFor({ piece, question, go, extra }: { piece: Piece; question: string; go: () => void; extra: Bit[] }) {
-  const { say, colors, phone } = useScreen();
+  const { say, colors, phone, work, wide } = useScreen();
   const { unit, steps } = piece;
+  const { record } = unit;
+  const pending = usePendingPiece();
+  const message = record && pending(record);
   const way = useWay(unit.row.board, unit.id, unit.kind === 'purpose' ? steps : []);
-  return (
+  const card = (
     <Press
       testID={`work-unit-${unit.id}`}
       onPress={go}
@@ -81,7 +84,7 @@ function StoppedFor({ piece, question, go, extra }: { piece: Piece; question: st
         <PieceNumber unit={unit} />
         <View style={{ flex: 1 }}>
           <Words bold>{nameOf(unit.row)}</Words>
-          <Small wrap bits={[{ text: say('stoppedFor', { id: question }), tone: 'his' }, ...extra]} />
+          <Small wrap bits={[{ text: say('stoppedFor', { id: question }), tone: 'his' }, message, ...extra]} />
         </View>
       </View>
       {!!way.rows.length && (
@@ -90,6 +93,16 @@ function StoppedFor({ piece, question, go, extra }: { piece: Piece; question: st
         </View>
       )}
     </Press>
+  );
+  if (!record || !canMove(work, record)) return card;
+  const beside = wide || !!message;
+  return (
+    <View style={{ flexDirection: beside ? 'row' : 'column', gap: 4 }}>
+      <View style={beside && { flex: 1, minWidth: 0 }}>{card}</View>
+      <View style={{ alignSelf: beside ? 'center' : 'flex-end' }}>
+        <PieceControls row={record} />
+      </View>
+    </View>
   );
 }
 function showMoving({ state, unit }: Piece) {
