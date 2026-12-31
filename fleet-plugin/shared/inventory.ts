@@ -31,7 +31,7 @@ const workspace = row.pick({ serverId: true, workspaceId: true, workspace: true,
 export const inventory = defineRpc({
   name: 'fleet.inventory',
   permissions: 'workspace.read',
-  input: z.object({}),
+  input: z.object({ scope: z.enum(['all', 'local', 'connected']).default('all') }),
   output: z.object({
     rows: z.array(row), workspaces: z.array(workspace), unread: z.array(z.string()),
     answers: z.object({ total: z.number(), median: z.number(), p90: z.number() }).nullable(),

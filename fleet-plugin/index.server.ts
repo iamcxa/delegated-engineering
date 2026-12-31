@@ -122,8 +122,11 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
 }
 
 async function acrossMachines<T>(paseo: Paseo, localId: string, read: (api: Paseo, machine: Machine) => Promise<T>,
-  unread: (machine: string) => T) {
-  const local = read(paseo, { serverId: localId, machine: '這台機器', remote: false }).catch(() => unread('這台機器'));
+  unread: (machine: string) => T, scope: 'all' | 'local' | 'connected' = 'all') {
+  const local = scope === 'connected' ? [] : [
+    read(paseo, { serverId: localId, machine: '這台機器', remote: false }).catch(() => unread('這台機器')),
+  ];
+  if (scope === 'local') return Promise.all(local);
   const connected = (async () => {
     const directory = await paseo.hosts.list().catch(() => null);
     if (!directory) return [unread('機器清單')];
@@ -149,21 +152,21 @@ async function acrossMachines<T>(paseo: Paseo, localId: string, read: (api: Pase
     }
     return Promise.all(reads);
   })();
-  const [here, others] = await Promise.all([local, connected]);
-  return [here, ...others];
+  const [here, others] = await Promise.all([Promise.all(local), connected]);
+  return [...here, ...others];
 }
 
 export default function contribute(server: PluginServerContext) {
   const githubReader = new GitHubReader();
   server.handle(github, ({ repository }) => githubReader.get(repository));
-  server.handle(inventory, async (_, { paseo }) => {
-    const results = await acrossMachines(paseo, server.host.id, readMachine, unreadMachine);
+  server.handle(inventory, async ({ scope }, { paseo }) => {
+    const results = await acrossMachines(paseo, server.host.id, readMachine, unreadMachine, scope);
     return {
       rows: results.flatMap(result => result.rows),
       workspaces: results.flatMap(result => result.workspaces),
       unread: results.flatMap(result => result.unread),
-      answers: results[0].answers ?? null,
-      answersUnread: results[0].answersUnread ?? true,
+      answers: results[0]?.answers ?? null,
+      answersUnread: results[0]?.answersUnread ?? true,
       events: results.flatMap(result => result.events),
     };
   });

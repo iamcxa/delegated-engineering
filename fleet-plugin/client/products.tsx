@@ -178,7 +178,9 @@ export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
   return <View style={ui.group}>
     <View style={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 8 }}>
       <Text accessibilityRole="header" style={ui.heading}>各產品</Text>
-      {items.length > 0 && <Text style={ui.small}>每天合併的長條，每列各自計算比例</Text>}
+      {items.length > 0 && <Text style={ui.small}>
+        {unread ? '工作區數字暫計 · ' : ''}每天合併的長條，每列各自計算比例
+      </Text>}
     </View>
     {!items.length && <Text style={ui.small}>{pending ? '讀取中…' : unread ? '有資料未讀取' : '登記工作區後，這裡會列出各產品。'}</Text>}
     {items.length > 0 && wide && <View style={{ flexDirection: 'row', gap: 8, paddingRight: 14 }}>

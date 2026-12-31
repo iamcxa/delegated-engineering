@@ -84,7 +84,8 @@ export function Events({ ui, internal, products, reads, pending, workspaceUnread
         borderTopWidth: 1, borderTopColor: ui.border, minHeight: 44 }}>
       <Text style={[ui.text, { fontWeight: '600' }]}>對內</Text>
       <Text style={[ui.small, { flex: 1 }]}>
-        {inside.length > 0 ? `${inside.length} 筆 · ` : ''}問你、你答了、做完了、產出（昨天起）
+        {inside.length > 0 ? `${inside.length} 筆${pending || workspaceUnread ? '（暫計）' : ''} · ` : ''}
+        問你、你答了、做完了、產出（昨天起）
       </Text>
       <Text style={ui.small}>{showInternal ? '⌃' : '⌄'}</Text>
     </Pressable>

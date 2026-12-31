@@ -67,8 +67,14 @@ export default function contribute(client: PluginClientContext) {
     const { width } = useWindowDimensions();
     const compact = layout.compact || width < 600;
     const { data, isFetching, isError, refetch } = useQuery({
-      queryKey: ['fleet', 'inventory', host.id],
-      queryFn: () => readInventory({}),
+      queryKey: ['fleet', 'inventory', host.id, 'local'],
+      queryFn: () => readInventory({ scope: 'local' }),
+      refetchInterval: 30_000,
+      retry: false,
+    });
+    const connected = useQuery({
+      queryKey: ['fleet', 'inventory', host.id, 'connected'],
+      queryFn: () => readInventory({ scope: 'connected' }),
       refetchInterval: 30_000,
       retry: false,
     });
@@ -78,7 +84,10 @@ export default function contribute(client: PluginClientContext) {
       refetchInterval: 120_000,
       retry: false,
     });
-    const productsList = groupProducts(isError ? [] : data?.workspaces ?? [],
+    const local = isError ? undefined : data;
+    const remote = !connected.isError && (data || isError) ? connected.data : undefined;
+    const workspaces = [...(local?.workspaces ?? []), ...(remote?.workspaces ?? [])];
+    const productsList = groupProducts(workspaces,
       projectQuery.isError ? [] : projectQuery.data?.projects ?? []);
     const productReads = useProductReads(host.id, productsList);
     const queryClient = useQueryClient();
@@ -108,14 +117,17 @@ export default function contribute(client: PluginClientContext) {
         borderRadius: 12, backgroundColor: groupGround },
       status: { waiting: waitInk, stuck: colors.statusDanger, running: light ? '#47474e' : '#d0d0ce', parked: mutedOn(groupGround) },
     };
-    const unread = isError ? ['Fleet 資料'] : (data?.unread ?? []);
-    const rows = isError ? [] : (data?.rows ?? []);
+    const unread = [...(isError ? ['這台機器'] : local?.unread ?? []),
+      ...(connected.isError ? ['其他機器'] : remote?.unread ?? [])];
+    const remotePending = connected.isPending || connected.isFetching;
+    const inventoryPending = (!data && !isError) || remotePending;
+    const countsPartial = inventoryPending || unread.length > 0;
+    const rows = [...(local?.rows ?? []), ...(remote?.rows ?? [])];
     const waiting = rows.filter(row => row.target.kind !== 'stuck');
     const stuck = rows.filter(row => row.target.kind === 'stuck');
-    const workspaces = isError ? [] : data?.workspaces ?? [];
     const projectUnread = projectQuery.isError || Boolean(projectQuery.data?.unread.length);
-    const productsPending = (!data && !isError) || projectQuery.isPending;
-    const productsIncomplete = unread.length > 0 || projectUnread;
+    const productsPending = inventoryPending || projectQuery.isPending;
+    const productsIncomplete = countsPartial || projectUnread;
     const empty = !productsPending && !productsIncomplete && !productsList.length;
     const sideBySide = !compact && width >= 1500;
 
@@ -161,13 +173,14 @@ export default function contribute(client: PluginClientContext) {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Text style={[body, { color: accent }]}>{waits ? '●' : '▲'}</Text>
           <Text accessibilityRole="header" style={heading}>{title}</Text>
-          {data && !isError && <Text style={[small, {
+          {(local || remote) && <Text style={[small, {
             minWidth: 24, lineHeight: 24, textAlign: 'center', borderRadius: 12,
             backgroundColor: waits ? wait : colors.surface1, color: waits ? '#1b1410' : colors.foreground,
           }]}>{items.length}</Text>}
+          {(local || remote) && countsPartial && <Text style={small}>暫計</Text>}
         </View>
         {!items.length && <Text style={[small, { color: mutedOn(groupGround), paddingVertical: 12 }]}>
-          {unread.length ? '有資料未讀取' : !data ? '讀取中…' : waits ? '目前沒有工作區等你' : '目前沒有工作區卡住'}
+          {inventoryPending ? '讀取中…' : unread.length ? '有資料未讀取' : waits ? '目前沒有工作區等你' : '目前沒有工作區卡住'}
         </Text>}
         {items.map((row, index) => {
           const key = row.serverId + '/' + row.workspaceId;
@@ -212,15 +225,16 @@ export default function contribute(client: PluginClientContext) {
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
         paddingBottom: 12, borderBottomWidth: 1, borderBottomColor: colors.border }}>
         <View style={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 16 }}>
-          <Text accessibilityRole="header" style={heading}>Fleet</Text>
-          {data && !isError && !empty && <Text style={[small, { color: mutedOn(canvas) }]}>
+          {(local || remote) && !empty && <Text style={[small, { color: mutedOn(canvas) }]}>
             ◌ 在動 {workspaces.filter(ws => ws.state === 'running').length} · 停著 {workspaces.filter(ws => ws.state === 'parked').length}
-            {unread.length ? ' · 部分未讀取' : ''}
+            {countsPartial ? ' · 暫計' : ''}
           </Text>}
+          {remotePending && <Text style={[small, { color: mutedOn(canvas) }]}>其他機器讀取中</Text>}
           {empty && <Text style={[small, { color: mutedOn(canvas) }]}>還沒有登記工作區</Text>}
         </View>
         <Pressable accessibilityRole="button" disabled={isFetching} onPress={() => {
           void refetch();
+          void connected.refetch();
           void projectQuery.refetch();
           void queryClient.invalidateQueries({ queryKey: ['fleet', 'github', host.id] });
         }}>
@@ -242,7 +256,7 @@ export default function contribute(client: PluginClientContext) {
             onOpen={navigation && (ws => navigation.openWorkspace({ workspaceId: ws.workspaceId, serverId: ws.serverId }))} />
         </View>
         <View style={sideBySide ? { width: '30%', maxWidth: 660 } : undefined}>
-          <Events ui={ui} internal={isError ? [] : data?.events ?? []} products={productsList} reads={productReads}
+          <Events ui={ui} internal={[...(local?.events ?? []), ...(remote?.events ?? [])]} products={productsList} reads={productReads}
             pending={productsPending} workspaceUnread={unread.length > 0} catalogUnread={isError || projectUnread} />
         </View>
       </View>

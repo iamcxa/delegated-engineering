@@ -109,4 +109,29 @@ test('the inventory RPC renders a synthetic waiting workspace without calling Gi
   assert.equal(response.events[0].kind, 'ask');
   assert.equal(response.workspaces[0].repository, 'example/sample');
   assert.deepEqual(response.unread, ['Offline fixture']);
+
+  let releaseHosts!: (value: Awaited<ReturnType<typeof paseo.hosts.list>>) => void;
+  let connectedDone = false;
+  const delayed = {
+    ...paseo, hosts: {
+      list: () => new Promise<Awaited<ReturnType<typeof paseo.hosts.list>>>(resolve => { releaseHosts = resolve; }),
+    },
+  };
+  const read = handlers.get(inventory.name)!;
+  const connected = read({ scope: 'connected' }, { paseo: delayed }).then(result => {
+    connectedDone = true;
+    return inventory.output.parse(result);
+  });
+  try {
+    const local = inventory.output.parse(await read({ scope: 'local' }, { paseo: delayed }));
+    assert.equal(local.rows[0].workspaceId, 'sample');
+    assert.equal(local.rows[0].remote, false);
+    assert.deepEqual(local.unread, []);
+    assert.equal(connectedDone, false);
+  } finally {
+    releaseHosts(await paseo.hosts.list());
+  }
+  const other = await connected;
+  assert.deepEqual(other.rows, []);
+  assert.deepEqual(other.unread, ['Offline fixture']);
 });
