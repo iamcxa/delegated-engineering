@@ -26,7 +26,22 @@ const board = 'garden';
 const piece = purposeOf(board, [stepOf('working', { id: 'plant' })], {
   activity: [{ id: 'soil', at: at(2), text: 'Ready' }],
 });
-const pages: [string, Pop][] = [
+const finished = Array.from({ length: 25 }, (_, i) =>
+  stepOf('done', { id: `seed-${i}`, started: i === 1 ? null : at(0), ended: at(i || 30) }),
+);
+const longPiece = purposeOf(board, [
+  ...finished,
+  stepOf('silent', { id: 'dry', updated: at(12) }),
+  ...Array.from({ length: 4 }, (_, i) => stepOf('todo', { id: `bed-${i}` })),
+  stepOf('silent', { id: 'trim', updated: at(36) }),
+  stepOf('working', { id: 'water', title: 'Water the seedlings', started: at(10), stage: 'Greenhouse' }),
+]);
+const pages: [string, Pop, number?][] = [
+  ...[310, 390, 580].map((width): [string, Pop, number] => [
+    `32 steps at ${width}`,
+    { kind: 'work', id: `beds-${width}` },
+    width,
+  ]),
   ['waiting', { kind: 'question', question: question() }],
   ['answered', { kind: 'question', question: done }],
   ['change', { kind: 'question', question: done }],
@@ -200,16 +215,28 @@ class NativeView {
   scrollTo() {}
 }
 
+const presses = new Map<string, () => void>();
+const words: string[] = [];
+const lines = new Map<string, unknown>();
 const seen = new Set<string>();
 const release: (() => void)[] = [];
 let sheetKeys: unknown;
 let pressHandle: (event: object) => void;
+
+function record(type: unknown, props: Record<string, unknown>) {
+  if (type === 'Text') lines.set(String(props.children), props.numberOfLines);
+  if (props.testID && typeof props.onPress === 'function')
+    presses.set(String(props.testID), props.onPress as () => void);
+  if (props.testID) seen.add(String(props.testID));
+  if (props.testID === 'work-handle') pressHandle = props.onPointerDown as typeof pressHandle;
+}
 
 function mount(node: unknown): void {
   if (Array.isArray(node)) {
     node.forEach(mount);
     return;
   }
+  if (typeof node === 'string') words.push(node);
   if (!node || typeof node !== 'object') return;
   const { type, props } = node as { type: unknown; props: Record<string, unknown> };
   if (typeof type === 'function') {
@@ -229,8 +256,7 @@ function mount(node: unknown): void {
     mount(type(props));
     return;
   }
-  if (props.testID) seen.add(String(props.testID));
-  if (props.testID === 'work-handle') pressHandle = props.onPointerDown as typeof pressHandle;
+  record(type, props);
   const ref = props.ref;
   if (ref) {
     const view = new NativeView();
@@ -245,7 +271,83 @@ function mount(node: unknown): void {
   mount(props.children);
 }
 
-for (const [page, pop] of pages)
+function checkSteps(pop: Pop, width: number) {
+  const opened: Pop[] = [];
+  const screen = screenFor(pop);
+  const closed = { ...done, board, ticket: 'water', asked: at(20), answer: { ...done.answer!, at: at(42) } };
+  screen.work.boards.questions = [closed];
+  const water = {
+    ...longPiece.steps[31],
+    questions: [closed.key],
+    outputs: ['Planting chart', 'Plan'].map(title => ({
+      ...place,
+      id: title,
+      title,
+      ticket: 'water',
+      by: agent,
+      at: at(14),
+    })),
+  };
+  const steps = [...longPiece.steps.slice(0, 31), water];
+  assert.ok(pop.kind === 'work');
+  screen.work.boards.purposes = [{ ...longPiece, id: pop.id, steps }];
+  const kept: Record<string, unknown> = {};
+  const keep = (key: string, value: unknown) => {
+    kept[key] = value;
+  };
+  const rows = () => [...presses.keys()].filter(key => key.startsWith('work-step-')).map(key => key.slice(10));
+  const show = () => {
+    words.length = 0;
+    lines.clear();
+    presses.clear();
+    setup({ ...screen, width, wide: width > 440, phone: width === 390, open: (next: Pop) => opened.push(next) }, false);
+    mount(PopUp({ stack: [{ id: 1, pop, kept }], keep, scrolled: { current: 0 } }));
+    return words.join(' ').replaceAll('\u00a0', ' ');
+  };
+  const text = show();
+  const rest = ['water', 'trim', 'dry', 'bed-0', 'bed-1', 'bed-2', 'bed-3'];
+  assert.deepEqual(rows(), rest);
+  for (const part of [
+    '25/32',
+    'Step 32 Water',
+    'Greenhouse',
+    'Started 50 min ago',
+    'including 22 min waiting for you',
+    'Estimated 30 min',
+    '2 outputs',
+  ])
+    assert.ok(text.includes(part), part);
+  assert.ok(!text.includes('Step 32/32'));
+  const now = [...lines.keys()].find(word => word.startsWith('Step 32 Water'));
+  assert.ok(now);
+  assert.equal(lines.get(now), width === 580 ? undefined : 1);
+  assert.ok(lines.has(water.title));
+  assert.equal(lines.get(water.title), undefined);
+  presses.get('work-finished')!();
+  const all = show();
+  assert.deepEqual(rows(), [...finished.slice(1).map(step => step.id), 'seed-0', ...rest]);
+  assert.ok(all.includes('Start time not recorded'));
+  assert.ok(all.includes('24 other steps'));
+  presses.get('work-step-seed-1')!();
+  assert.deepEqual(opened, [{ kind: 'step', board, id: 'seed-1' }]);
+  const ask = question({ board, ticket: water.id, asked: at(50) });
+  screen.work.boards.questions = [ask];
+  steps[31] = { ...water, state: 'waiting', state_since: ask.asked };
+  const waiting = show();
+  assert.ok(waiting.includes('Step 32 Water'));
+  assert.ok(waiting.includes(`${ask.id} waiting for you`));
+  assert.ok(waiting.includes('waits 10 min'));
+  screen.work.boards.questions = [closed];
+  steps[31] = { ...water, state: 'done', ended: at(58) };
+  show();
+  assert.ok(words.includes('You last looked here'));
+  assert.ok(seen.has('work-looked'));
+  presses.get('work-finished')!();
+  show();
+  assert.deepEqual(rows(), rest.slice(1));
+}
+
+for (const [page, pop, width] of pages)
   test(`native sheet opens ${page}`, t => {
     const navigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { product: 'ReactNative' } });
@@ -278,7 +380,8 @@ for (const [page, pop] of pages)
       const { Card } = load('./card.tsx') as { Card: (props: object) => unknown };
       mount(Card({ count: 1, fresh: 0, arrival: -1, first: 0, children: ['Question'], later: empty, height: 800 }));
     }
-    mount(PopUp({ stack: [{ id: 1, pop, kept }], scrolled: { current: 0 } }));
+    if (width) checkSteps(pop, width);
+    else mount(PopUp({ stack: [{ id: 1, pop, kept }], scrolled: { current: 0 } }));
     assert.ok(seen.has('work-sheet'));
     assert.ok(seen.has('work-pop'));
     if (changing) assert.ok(seen.has('ChangePage'));

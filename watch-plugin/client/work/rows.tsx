@@ -14,7 +14,7 @@ export const rowStyle = {
 } as const satisfies ViewStyle;
 
 // A part of a small line; what is not there leaves no gap.
-export type Bit = string | false | null | undefined | { text: string; tone: Tone };
+export type Bit = string | false | null | undefined | { text: string; tone: Tone; bold?: boolean };
 const together =
   Platform?.OS === 'web' ? ({ wordBreak: 'keep-all', overflowWrap: 'anywhere' } as TextStyle) : undefined;
 export function Small({
@@ -33,10 +33,10 @@ export function Small({
   if (!said.length) return null;
   return (
     <Words as={as} tone={plain} lines={lines}>
-      {said.map(({ text, tone }, index) => (
+      {said.map(({ text, tone, bold }, index) => (
         <Words key={text} as={as} tone={plain}>
           {index > 0 && ' · '}
-          <Words as={as} tone={tone} style={together}>
+          <Words as={as} tone={tone} bold={bold} style={together}>
             {wide ? text : text.replaceAll(' ', '\u00a0').replaceAll('／', '\u2060／\u2060')}
           </Words>
         </Words>

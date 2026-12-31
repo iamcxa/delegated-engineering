@@ -64,6 +64,7 @@ export function Took({
 export function NowPart({
   stands,
   placement,
+  step,
   sign,
   done,
   more = [],
@@ -71,12 +72,13 @@ export function NowPart({
 }: {
   stands: Stands;
   placement?: string;
+  step?: string;
   sign: ReactNode;
   done: boolean;
   more?: Bit[];
   children?: ReactNode;
 }) {
-  const { colors, say } = useScreen();
+  const { colors, say, wide } = useScreen();
   const { state, when } = stands;
   const [text, tone] = state && typeof state === 'object' ? [state.text, state.tone] : [state || '', undefined];
   const mark = done ? <Icon name="Check" size={16} color={colors.foreground} /> : sign;
@@ -88,7 +90,12 @@ export function NowPart({
           <Words tone={tone} bold>
             {placement ?? text}
           </Words>
-          {placement && placement !== text && <Words tone={tone ?? 'muted'}>{text}</Words>}
+          {placement && placement !== text && text !== step && <Words tone={tone ?? 'muted'}>{text}</Words>}
+          {step && step !== (placement ?? text) && (
+            <Words lines={wide ? undefined : 1} style={{ flexGrow: 1, flexBasis: 104 }}>
+              {step}
+            </Words>
+          )}
           {when && (
             <Words tone="muted" style={{ lineHeight: 21 }}>
               {when}

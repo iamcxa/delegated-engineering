@@ -47,7 +47,7 @@ export const day = (value: string) => value.slice(5, 10).split('-').map(Number).
 const minutesBetween = (from: string, to: string) =>
   Math.max(0, Math.floor((Date.parse(to) - Date.parse(from)) / 60_000));
 export const daysBetween = (from: string, to: string) => Math.floor(minutesBetween(from, to) / 1440);
-function long(minutes: number, say: Say) {
+export function long(minutes: number, say: Say) {
   if (minutes < 1) return say('now');
   if (minutes < 60) return say('minutes', { count: minutes });
   const hours = Math.floor(minutes / 60);
@@ -73,7 +73,7 @@ export function whenOf(at: string, now: string, say: Say) {
   if (days === 1 && minutesBetween(at, now) >= 360) return say('yesterdayShort');
   return minutesBetween(at, now) < 1 ? say('justNow') : say('ago', { time: ago(at, now, say) });
 }
-const calendarDays = (at: string, now: string) => Math.round((midnight(now) - midnight(at)) / 86_400_000);
+export const calendarDays = (at: string, now: string) => Math.round((midnight(now) - midnight(at)) / 86_400_000);
 const midnight = (value: string) => new Date(value).setHours(0, 0, 0, 0);
 // The day and the hour of something, the two nearest days by their names.
 export function dayTime(at: string, now: string, say: Say) {

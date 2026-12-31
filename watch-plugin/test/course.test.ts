@@ -9,7 +9,9 @@ import * as view from '../client/work/view.ts';
 import type { Step } from '../shared/work.ts';
 import { nameOfNeed, needOf } from '../shared/need.ts';
 import { compiled } from './compiled.ts';
-import { at, purposeOf, stepOf, workOf } from './work-harness.ts';
+import { sayIn } from '../client/work/words.ts';
+import { stepList, stepDurations, waitMinutes, stepMoment, foldWords } from '../client/work/step-times.ts';
+import { at, purposeOf, question, stepOf, workOf } from './work-harness.ts';
 
 const react = { createContext: () => ({}) };
 const native = { Platform: {}, StyleSheet: { create: (all: object) => all } };
@@ -166,4 +168,55 @@ test('a step row shows the reminder clock only while the step is waiting', async
   const states = ['working', 'stuck', 'done', 'waiting'] as const;
   const signs = states.map(state => StepRow({ board: 'shed', step: stepOf(state) }).props.sign);
   assert.deepEqual(signs, ['working', 'stuck', 'done', 'resting']);
+});
+
+test('a step counts only its own waits inside its span, once even when they overlap', () => {
+  const ask = (key: string, from: number, to?: number) =>
+    question({
+      key,
+      asked: at(from),
+      waits: to === undefined,
+      answer: to === undefined ? null : { at: at(to), choice: null, words: 'yes', by: null },
+    });
+  const rows = [ask('a', 20, 40), ask('b', 0, 25), ask('c', 15, 18), ask('d', 50), ask('other', 0, 100)];
+  const step = stepOf('working', { started: at(10), questions: ['a', 'b', 'c', 'd'] });
+  assert.equal(waitMinutes(step, rows, at(80)), 60);
+  assert.equal(waitMinutes({ ...step, state: 'done', ended: at(55) }, rows, at(80)), 35);
+  assert.equal(waitMinutes({ ...step, started: null }, rows, at(80)), 0);
+  assert.equal(waitMinutes({ ...step, state: 'done', ended: null }, rows, at(80)), 0);
+});
+
+test('finished steps fold by width except when there is nothing left to do', () => {
+  const done = (['done', 'skipped', 'done', 'done'] as const).map((state, i) =>
+    stepOf(state, { id: String(i), ended: at(5 - i) }),
+  );
+  const next = stepOf('queued');
+  for (const wide of [true, false]) {
+    const limit = wide ? 3 : 1;
+    const list = (count: number) => stepList([...done.slice(0, count), next], wide, false);
+    assert.equal(list(limit).rows.length, limit + 1);
+    assert.equal(list(limit + 1).rows.length, 1);
+    assert.deepEqual(
+      stepList(done, wide, false).rows.map(row => row.number),
+      [4, 3, 2, 1],
+    );
+    assert.equal(stepList([...done, next], wide, true).rows.length, 5);
+  }
+});
+
+test('the row distinguishes elapsed and finished time and keeps the estimate', () => {
+  const say = sayIn(true);
+  const ask = question({ asked: at(20), waits: false, answer: { at: at(45), choice: null, words: 'red', by: null } });
+  const step = stepOf('working', { started: at(10), questions: [ask.key] });
+  const done = { ...step, state: 'done' as const, ended: at(35) };
+  const times = (row: Step) => stepDurations(row, [], [ask], at(70), say).filter(Boolean);
+  assert.deepEqual(times(step), ['開始 1 小時了', '其中等你 25 分鐘', '原本估 30 分鐘']);
+  assert.deepEqual(times(done), ['花了 25 分鐘', '其中等你 15 分鐘', '原本估 30 分鐘']);
+  assert.deepEqual(times({ ...done, started: null }), ['沒有記什麼時候開始', '原本估 30 分鐘']);
+  assert.equal(stepMoment(done, at(70), say)?.word, '35 分鐘前');
+  assert.equal(stepMoment({ ...done, started: null }, at(1510), say)?.word, '昨天');
+  assert.equal(stepMoment(step, at(70), say)?.word, model.timeOf(at(10)) + ' 起');
+  const range = foldWords([done, stepOf('skipped', { ended: at(42) })], at(70), say, false);
+  assert.equal(range.label, '做完 1 步，跳過 1 步');
+  assert.equal(range.range, model.clock(at(10)).split(' ')[0] + ' 到今天 ' + model.timeOf(at(42)));
 });
