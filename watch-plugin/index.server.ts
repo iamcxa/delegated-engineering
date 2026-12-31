@@ -283,12 +283,8 @@ export default function contribute(server: PluginServerContext) {
   });
   server.handle(pictureRead, async ({ workspaceId, key, asked, index }, context) => {
     const [project] = await rootsOf(context, workspaceId);
-    const read = project && (await work.fresh(project.root));
-    const rows = read?.ok ? read.data.boards.questions : [];
-    return pictureOf(
-      rows.find(row => row.key === key && row.asked === asked),
-      index,
-    );
+    const question = project && (await work.questionForPicture(project.root, key, asked, index));
+    return pictureOf(question, index);
   });
   const talks = new DiscussionCommand(() => command.tool());
   let keptFollowUps: FollowUps | undefined;

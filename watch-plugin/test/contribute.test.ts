@@ -22,6 +22,7 @@ import {
 } from '../shared/answer.ts';
 import { followAsk, followLook } from '../shared/follow-up.ts';
 import { pictureRead } from '../shared/picture.ts';
+import { workRead } from '../shared/work.ts';
 import * as reminders from '../shared/resting.ts';
 import * as model from '../client/work/model.ts';
 import { compiled, paneHooks } from './compiled.ts';
@@ -280,26 +281,117 @@ test('a reply that comes late does not lengthen the time to take an answer back'
   assert.equal(pane().held.length, 1);
 });
 
-test('a picture the question no longer attaches is not read, also right after a read that had it', async t => {
+async function pictureBoard(t: TestContext) {
   const home = await mkdtemp(join(tmpdir(), 'demo-cleanup-'));
   t.after(() => rm(home, { recursive: true, force: true }));
   setEnv(t, { HOME: home });
   const open = join(home, 'look.png');
   await writeFile(open, Buffer.from('\x89PNG\r\n\x1a\n and the rest of it', 'latin1'));
   const row = question({ files: [{ label: 'look', path: open, url: null, open, gone: false, too_big: false }] });
-  let files = row.files;
-  t.mock.method(Membership.prototype, 'projectRoots', async () => [{ root: row.folder, key: 'project' }]);
-  t.mock.method(WorkCommand.prototype, 'command' as never, async () => ({
-    ok: true,
-    data: workOf({ questions: [{ ...row, files }] }),
-  }));
-  const handlers = new Map<unknown, (input: object, context: object) => Promise<Uint8Array>>();
+  const board = { questions: [row], runs: 0, failed: false, pause: async () => {} };
+  let work!: WorkCommand;
+  t.mock.method(Membership.prototype, 'projectRoots', async (id: string) => [
+    { root: id === workspace ? row.folder : '/other', key: id },
+  ]);
+  t.mock.method(
+    WorkCommand.prototype,
+    'command' as never,
+    async function (this: WorkCommand, root: string, part: string) {
+      if (part !== 'boards') return { ok: true, data: workOf() };
+      work = this;
+      board.runs++;
+      await board.pause();
+      if (board.failed) return { ok: false, why: 'unavailable' };
+      return { ok: true, data: workOf({ questions: root === row.folder ? board.questions : [] }) };
+    },
+  );
+  const handlers = new Map<unknown, (input: object, context: object) => Promise<unknown>>();
   t.after(contribute({ handle: (rpc: unknown, run: never) => handlers.set(rpc, run) } as never));
-  const read = async () =>
-    handlers.get(pictureRead)?.({ workspaceId: workspace, key: row.key, asked: row.asked, index: 0 }, { paseo: {} });
-  assert.equal((await read())?.[1], 'P'.charCodeAt(0));
-  files = [];
-  await assert.rejects(read());
+  const context = { paseo: {} };
+  const input = { workspaceId: workspace, key: row.key, asked: row.asked, index: 0 };
+  const read = async (more: Partial<typeof input> = {}) => {
+    const bytes = await handlers.get(pictureRead)?.({ ...input, ...more }, context);
+    assert.ok(bytes instanceof Uint8Array);
+    return bytes;
+  };
+  await handlers.get(workRead)?.({ workspaceId: workspace }, context);
+  assert.equal(board.runs, 1);
+  return { read, row, board, work };
+}
+
+test('a picture uses the last board even past its keep time', async t => {
+  t.mock.timers.enable({ apis: ['Date'] });
+  const { read, board } = await pictureBoard(t);
+  t.mock.timers.tick(300_000);
+  assert.equal((await read())[1], 'P'.charCodeAt(0));
+  assert.equal(board.runs, 1);
+});
+
+test('a picture needs no second command while a fresh board read is running', async t => {
+  const { read, board, work, row } = await pictureBoard(t);
+  let release!: () => void;
+  const paused = new Promise<void>(resolve => {
+    board.pause = () =>
+      new Promise<void>(resume => {
+        release = resume;
+        resolve();
+      });
+  });
+  const pending = work.fresh(row.folder);
+  await paused;
+  board.pause = async () => {};
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    release();
+  }, 2000);
+  try {
+    assert.equal((await read())[1], 'P'.charCodeAt(0));
+    assert.equal(timedOut, false, 'the picture must arrive before the board is released');
+    assert.equal(board.runs, 2);
+  } finally {
+    clearTimeout(timer);
+    release();
+    await pending;
+  }
+});
+
+test('a failed board read leaves the last successful picture available', async t => {
+  const { read, board, work, row } = await pictureBoard(t);
+  board.failed = true;
+  assert.equal((await work.fresh(row.folder)).ok, false);
+  assert.equal((await read())[1], 'P'.charCodeAt(0));
+  assert.equal(board.runs, 2);
+});
+
+test('a picture missing by key, asked time or index gets one fresh lookup', async t => {
+  const { read, board, row } = await pictureBoard(t);
+  await assert.rejects(read({ key: 'missing' }), /question/);
+  assert.equal(board.runs, 2);
+  await assert.rejects(read({ asked: 'later' }), /question/);
+  assert.equal(board.runs, 3);
+  board.questions = [{ ...row, files: [...row.files, ...row.files] }];
+  assert.equal((await read({ index: 1 }))[1], 'P'.charCodeAt(0));
+  assert.equal(board.runs, 4);
+  await read({ index: 1 });
+  assert.equal(board.runs, 4);
+});
+
+test('another project cannot read the picture or displace the first project’s reading', async t => {
+  const { read, board } = await pictureBoard(t);
+  await assert.rejects(read({ workspaceId: 'other' }), /question/);
+  assert.equal(board.runs, 2);
+  await read();
+  assert.equal(board.runs, 2);
+});
+
+test('answers still read afresh and a newer board replaces the attached pictures', async t => {
+  const { read, board, work, row } = await pictureBoard(t);
+  board.questions = [{ ...row, waits: false, files: [] }];
+  assert.equal(await work.openQuestion({ ...row, title: 'Paint' }), undefined);
+  assert.equal(board.runs, 2);
+  await assert.rejects(read(), /question/);
+  assert.equal(board.runs, 3);
 });
 
 test('a resting question accepts an answer, rests again on undo and loses its reminder when sending', async t => {

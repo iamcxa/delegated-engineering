@@ -41,6 +41,7 @@ export class WorkCommand {
   // Expiring or removing a cached result cannot cancel the command that is producing it.
   private running = new Map<string, Promise<Read>>();
   private next = new Map<string, Promise<Read>>();
+  private lastQuestions = new Map<string, Question[]>();
 
   constructor(tool: Tool) {
     this.tool = tool;
@@ -57,6 +58,15 @@ export class WorkCommand {
 
   boards(root: string) {
     return this.part(root, 'boards');
+  }
+
+  // Pictures can use the last successful board while its replacement is pending or failed.
+  async questionForPicture(root: string, key: string, asked: string, index: number) {
+    const matches = (row: Question) => row.key === key && row.asked === asked;
+    const held = this.lastQuestions.get(root)?.find(matches);
+    if (held?.files[index]) return held;
+    const read = await this.fresh(root);
+    return read.ok ? read.data.boards.questions.find(matches) : undefined;
   }
 
   async move(root: string, input: PieceMove) {
@@ -130,9 +140,10 @@ export class WorkCommand {
     };
     this.kept.set(key, entry);
     this.running.set(key, entry.read);
-    void entry.read.then(({ ok }) => {
+    void entry.read.then(read => {
       this.running.delete(key);
-      entry.until = ok && keeps ? Math.min(entry.until, Date.now() + keep[part]) : 0;
+      if (part === 'boards' && read.ok) this.lastQuestions.set(root, read.data.boards.questions);
+      entry.until = read.ok && keeps ? Math.min(entry.until, Date.now() + keep[part]) : 0;
     });
     return entry.read;
   }
