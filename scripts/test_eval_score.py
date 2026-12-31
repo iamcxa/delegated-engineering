@@ -1,8 +1,11 @@
 import json
+import os
+import sqlite3
 import subprocess
 import tempfile
 import unittest
 import sys
+from contextlib import closing
 from unittest.mock import patch
 from pathlib import Path
 
@@ -267,6 +270,105 @@ class Score(unittest.TestCase):
             result = subprocess.run([str(DE), 'eval', 'score', str(run)], text=True, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse((run / 'score.json').exists())
+
+
+class PaseoDatabase(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+        self.run_dir = self.home / 'run'
+        self.legacy = self.home / '.paseo' / 'agents'
+        self.legacy.mkdir(parents=True)
+        self.database = self.legacy.parent / 'paseo.db'
+        jsonl(self.home / '.claude' / 'projects' / 'p' / 'session.jsonl', [{
+            'timestamp': '2026-01-01T00:00:00Z',
+            'message': {'id': 'message', 'model': 'opus', 'usage': {'input_tokens': 10}},
+        }])
+
+    def records(self, *ids, persistence=None):
+        record = {'provider': 'claude', 'persistence': persistence}
+        with closing(sqlite3.connect(self.database)) as database, database:
+            database.execute('CREATE TABLE agents (id TEXT PRIMARY KEY, record_json TEXT NOT NULL)')
+            database.executemany('INSERT INTO agents VALUES (?, ?)', [(agent, json.dumps(record)) for agent in ids])
+        for agent in ids:
+            write(self.legacy / 'workspace' / (agent + '.json'), record)
+
+    def score(self, agent, root=None, extra=()):
+        jsonl(self.run_dir / 'one.jsonl', [{'event': 'dispatch', 'seat': 'fo', 'agentId': agent}])
+        arm = {'ledger': 'one.jsonl', 'agents': extra, 'participants_complete': True}
+        manifest = {'arms': {'one': arm}}
+        if root is not None:
+            manifest['roots'] = {'paseo': str(root)}
+        write(self.run_dir / 'run.json', manifest)
+        self.score_file = self.run_dir / 'score.json'
+        self.score_file.unlink(missing_ok=True)
+        return subprocess.run([str(DE), 'eval', 'score', str(self.run_dir)], text=True, capture_output=True,
+                              env={**os.environ, 'HOME': str(self.home)})
+
+    def test_default_database_and_legacy_folder_produce_identical_scores(self):
+        full = 'sample-agent-record'
+        self.records(full, persistence={'sessionId': 'session'})
+        extra = [{'agentId': full, 'seat': 'fo'}]
+        self.database.rename(self.database.with_suffix('.saved'))
+        fallback = self.score('sample', extra=extra)
+        self.assertEqual(fallback.returncode, 0, fallback.stderr)
+        expected = self.score_file.read_bytes()
+
+        self.database.with_suffix('.saved').rename(self.database)
+        self.legacy.rename(self.legacy.with_suffix('.migrated'))
+        database = self.score('sample', extra=extra)
+        self.assertEqual(database.returncode, 0, database.stderr)
+        self.assertEqual(self.score_file.read_bytes(), expected)
+
+    def test_database_path_and_agent_pattern_characters_are_literal(self):
+        agent = 'agent[*]?_%'
+        self.records(agent + '-record', 'agentX12-record', persistence={'sessionId': 'session'})
+        named_database = self.database.with_name('agents ?#.db')
+        self.database.rename(named_database)
+        found = self.score(agent, named_database)
+        self.assertEqual(found.returncode, 0, found.stderr)
+        self.assertTrue(self.score_file.is_file())
+        missing = self.score('agent*', named_database)
+        expected = self.score('absent', self.legacy)
+        self.assertEqual((missing.returncode, missing.stderr), (expected.returncode, expected.stderr))
+        self.assertFalse(self.score_file.exists())
+
+    def test_database_missing_and_ambiguous_ids_match_folder_errors(self):
+        self.records('shared-first', 'shared-second')
+        for agent in ('absent', 'shared'):
+            with self.subTest(agent=agent):
+                expected = self.score(agent, self.legacy)
+                database = self.score(agent, self.database)
+                self.assertEqual(database.returncode, 1)
+                self.assertEqual(database.stderr, expected.stderr)
+                self.assertFalse(self.score_file.exists())
+
+    def test_database_seat_conflict_and_null_session_match_folder_errors(self):
+        full = 'sample-agent-record'
+        self.records(full)
+        for extra in ([], [{'agentId': full, 'seat': 'build'}]):
+            with self.subTest(extra=extra):
+                expected = self.score('sample', self.legacy, extra)
+                database = self.score('sample', self.database, extra)
+                self.assertEqual(database.returncode, 1)
+                self.assertEqual(database.stderr, expected.stderr)
+                self.assertFalse(self.score_file.exists())
+
+    def test_unreadable_database_and_missing_table_are_cli_errors(self):
+        missing = self.score('sample', self.legacy)
+        corrupt = self.database.with_name('corrupt.db')
+        corrupt.write_bytes(b'invalid database')
+        with closing(sqlite3.connect(self.database)) as database:
+            database.execute('CREATE TABLE unrelated (id TEXT)')
+        for path in (corrupt, self.database):
+            with self.subTest(path=path.name):
+                result = self.score('sample', path)
+                self.assertEqual(result.returncode, 1)
+                self.assertTrue(result.stderr.startswith('de: '))
+                self.assertEqual(len(result.stderr.splitlines()), 1)
+                self.assertNotEqual(result.stderr, missing.stderr)
+                self.assertFalse(self.score_file.exists())
 
 
 if __name__ == '__main__':
