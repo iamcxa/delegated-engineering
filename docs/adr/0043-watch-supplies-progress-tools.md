@@ -26,4 +26,4 @@ In a Paseo 0.23.2 trial, switching Progress off during a turn left both an inter
 
 While Progress is disabled, its command uses the **Work around** question mode regardless of the previous setting.
 
-Run `paseo plugin enable progress` to restore Progress as the tool provider on the next agent open. No data migration is needed.
+Run `paseo plugin enable progress` to turn Progress back on. In the Paseo 0.23.2 trial, newly opened Claude and Codex agents each listed the eleven tools once, and `progress_show` could read the work recorded while Progress was off. No data migration is needed.

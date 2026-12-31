@@ -52,4 +52,4 @@ Switch Progress off between turns if possible. On Paseo 0.23.2, idle and newly o
 
 Watch runs the installed Progress command on the host with the calling agent’s identity, workspace and working directory. Existing records stay in place. The command has 30 seconds to finish. After a timeout, check `progress_show` before trying again because the write may already be recorded. Watch never retries a write automatically.
 
-Run `paseo plugin enable progress` to return the tools to Progress when agents next open. See [ADR 0043](../docs/adr/0043-watch-supplies-progress-tools.md) and the [Progress licence](PROGRESS-LICENSE).
+Run `paseo plugin enable progress` to turn Progress back on. In the Paseo 0.23.2 trial, newly opened Claude and Codex agents each listed the eleven tools once, and `progress_show` could read the work recorded while Progress was off. See [ADR 0043](../docs/adr/0043-watch-supplies-progress-tools.md) and the [Progress licence](PROGRESS-LICENSE).

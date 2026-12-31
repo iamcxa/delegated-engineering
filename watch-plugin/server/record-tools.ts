@@ -6,10 +6,10 @@ import type {
   AgentToolResult,
   PluginServerContext,
 } from '@getpaseo/plugin/server';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { readFile, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
-import { promisify } from 'node:util';
 import { z } from 'zod';
 import type { DeTool } from './de.ts';
 
@@ -78,12 +78,32 @@ async function readBet({ command, parentOf }: Bets, agent: AgentToolContext['age
     id = parentOf(id);
   }
   const args = ['bet', 'show', '--json', ...Array.from(ids).flatMap(who => ['--agent', who])];
-  const { stdout, stderr } = await promisify(execFile)(tool.de, args, {
-    cwd: agent.cwd,
-    signal,
-    killSignal: 'SIGKILL',
+  // Give this lookup its own process group so the deadline also stops git worktree list.
+  const child = spawn(tool.de, args, { cwd: agent.cwd, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const stop = () => {
+    if (!child.pid) return;
+    try {
+      process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      child.kill('SIGKILL');
+    }
+  };
+  signal.addEventListener('abort', stop, { once: true });
+  let stdout = '';
+  let warned = false;
+  child.stderr.on('data', () => {
+    warned = true;
   });
-  if (stderr) return;
+  child.stdout.setEncoding('utf8').on('data', chunk => {
+    if (stdout.length + chunk.length > 1024 * 1024) stop();
+    else stdout += chunk;
+  });
+  try {
+    const [exit] = await once(child, 'close');
+    if (exit !== 0 || warned) return;
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
   const line = JSON.parse(stdout).line;
   return typeof line === 'string' && !/[\r\n]/.test(line) ? line : undefined;
 }

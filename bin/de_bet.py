@@ -29,6 +29,16 @@ def bet_on(root, card):
     return matches[0]
 
 
+def dates(card):
+    """Match readRecord's readBet and startOf in product-map/lib/timeline.mjs."""
+    plan = card["plan"]
+    end = date.fromisoformat(plan["end"] if plan.get("target_day") is None else plan["target_day"])
+    if plan.get("start") is None:
+        taken = date.fromisoformat(card["bet"]["taken"]["day"])
+        return min(taken, end), end
+    return date.fromisoformat(plan["start"]), end
+
+
 def describe(root, card):
     result = dict(card=card, name=None, day=None, days=None, end=None, line=None)
     if not card:
@@ -40,11 +50,10 @@ def describe(root, card):
         return dict(result, message=str(error))
     result["name"] = name
     try:
-        plan = bet["plan"]
-        start, end = (date.fromisoformat(plan[key]) for key in ("start", "target_day"))
+        start, end = dates(bet)
         if end < start:
             raise ValueError
-    except (KeyError, ValueError, TypeError):
+    except (KeyError, ValueError, TypeError, AttributeError):
         return dict(result, message=f'Bet "{name}" has no usable dates.')
     today = date.today()
     result.update(days=(end - start).days + 1, end=end.isoformat())

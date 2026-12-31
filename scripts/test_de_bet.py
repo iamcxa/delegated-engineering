@@ -109,6 +109,28 @@ class Bets(unittest.TestCase):
         self.assertEqual(self.show()["card"], "fruit")
         self.de("leave")
 
+    def test_dates_follow_blueprint_even_when_the_bet_was_taken_late(self):
+        self.de("work", "fruit")
+        self.bet["bet"] = dict(taken=dict(day=day(-2)), days=10)
+        for plan, expected in [
+            (dict(start=day(-1), target_day=day(3), end=day(5)), (2, 5)),
+            (dict(start=day(-1), end=day(2)), (2, 4)),
+            (dict(target_day=day(1)), (3, 4)),
+            (dict(start=None, target_day=None, end=day(0)), (3, 3)),
+            (dict(end=day(-3)), (None, 1)),
+            ({}, (None, None)),
+        ]:
+            with self.subTest(plan=plan):
+                self.bet["plan"] = plan
+                self.save()
+                result = self.show()
+                self.assertEqual((result["day"], result["days"]), expected)
+                self.assertEqual(bool(result["line"]), expected[1] is not None)
+        self.bet.pop("bet")
+        self.bet["plan"] = dict(target_day=day(2))
+        self.save()
+        self.assertIsNone(self.show()["line"])
+
     def test_damage_reported_past_good_and_unknown_lines_only_blocks_writes(self):
         self.de("work", "fruit")
         act = json.loads(self.file.read_text())

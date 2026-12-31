@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -337,4 +338,29 @@ test('even locating the command is inside the two-second budget', async t => {
   t.mock.timers.tick(2000);
   assert.deepEqual(await result, { text: 'Recorded', isError: false });
   assert.equal((await calls()).length, 1);
+});
+
+test('a bet timeout stops a hanging git child and leaves the write alone', async t => {
+  const { agent, de, call, calls } = await fixture(t);
+  await writeFile(join(agent.cwd, 'git'), '#!/bin/sh\necho $$ > git.pid\nexec sleep 20\n', { mode: 0o700 });
+  await writeFile(de, '#!/bin/sh\n./git worktree list\nexit $?\n');
+  const result = await call('progress_ticket_update', working);
+  const pid = Number(await readFile(join(agent.cwd, 'git.pid'), 'utf8'));
+  assert.ok(Number.isInteger(pid) && pid > 1);
+  const alive = () => {
+    try {
+      return process.kill(pid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+      return false;
+    }
+  };
+  try {
+    for (let i = 0; i < 20 && alive(); i++) await delay(25);
+    assert.equal(alive(), false);
+    assert.deepEqual(result, { text: 'Recorded', isError: false });
+    assert.equal((await calls()).length, 1);
+  } finally {
+    if (alive()) process.kill(pid, 'SIGKILL');
+  }
 });
