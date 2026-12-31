@@ -1,5 +1,6 @@
 """`de temp`: every case runs on a stand-in root under a temporary folder, with the test's clock."""
 import contextlib
+from datetime import datetime, timezone
 import fcntl
 import hashlib
 import importlib
@@ -20,6 +21,14 @@ sys.path.insert(0, str(ROOT / "bin"))
 de_temp = importlib.import_module("de_temp")
 
 HOUR = 3600
+DAY = 24 * HOUR
+# The shell running the tests may be a Paseo agent: nothing of it reaches a case.
+OWN_SHELL = ("PASEO_AGENT_ID", "PASEO_HOME", "PASEO_CLI", "PASEO_HOST", "DE_SCRATCH_NOW")
+
+
+def paseo_time(seconds):
+    """A time as `paseo ls --json` writes it, to the millisecond."""
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec="milliseconds")[:-6] + "Z"
 
 
 def newest_time(*paths):
@@ -68,6 +77,29 @@ class Stand(unittest.TestCase):
         self.outside = self.base / "outside"
         for folder in (self.scan, self.outside):
             folder.mkdir()
+        self.command = self.base / "paseo"
+        self.calls = self.base / "paseo-calls"
+        self.stand_in("sys.exit(1)")
+
+    def stand_in(self, body):
+        """Write the stand-in for Paseo's command; it notes each call it gets."""
+        self.command.write_text(
+            f"#!{sys.executable}\nimport json, os, sys, time\n"
+            f"with open({str(self.calls)!r}, 'a') as calls:\n"
+            "    print(json.dumps([sys.argv[1:], os.environ.get('PASEO_HOME') or os.environ.get('PASEO_HOST')]), file=calls)\n"
+            f"{body}\n")
+        self.command.chmod(0o700)
+
+    def answer(self, **archived):
+        """Paseo lists these agents; `None` is one that is not archived."""
+        agents = [{"id": name, "archivedAt": None if at is None else paseo_time(at)}
+                  for name, at in archived.items()]
+        self.stand_in(f"print({json.dumps(agents)!r})")
+
+    def asked(self):
+        if not self.calls.exists():
+            return []
+        return [json.loads(line) for line in self.calls.read_text().splitlines()]
 
     def unlock(self):
         for current, folders, _ in os.walk(self.base):
@@ -76,9 +108,10 @@ class Stand(unittest.TestCase):
                 if not os.path.islink(path):
                     os.chmod(path, 0o700)
 
-    def environment(self, now=None):
-        env = dict(os.environ, DE_SCRATCH_ROOT=str(self.root), DE_SCRATCH_SCAN=str(self.scan))
-        env.pop("DE_SCRATCH_NOW", None)
+    def environment(self, now=None, **shell):
+        env = {key: value for key, value in os.environ.items() if key not in OWN_SHELL}
+        env.update(shell, DE_SCRATCH_ROOT=str(self.root), DE_SCRATCH_SCAN=str(self.scan),
+                   DE_SCRATCH_PASEO=str(self.command))
         if now is not None:
             env["DE_SCRATCH_NOW"] = repr(now)
         settings = de_temp.settings_from(env)
@@ -88,12 +121,13 @@ class Stand(unittest.TestCase):
     def settings(self, now):
         return de_temp.settings_from(self.environment(now))
 
-    def de(self, *args, now=None):
+    def de(self, *args, now=None, **shell):
         return subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "de"), "temp", *args],
-                              env=self.environment(now), capture_output=True, text=True, timeout=60)
+                              env=self.environment(now, **shell), capture_output=True, text=True,
+                              timeout=60)
 
-    def make(self, task, now=None):
-        ran = self.de("new", task, now=now)
+    def make(self, task, now=None, **shell):
+        ran = self.de("new", task, now=now, **shell)
         self.assertEqual(ran.returncode, 0, ran.stderr)
         folder = Path(ran.stdout.rstrip("\n"))
         self.assertEqual(folder.parent, self.work)
@@ -298,10 +332,115 @@ class Sweep(Stand):
         self.assertNotEqual(self.de("new", "other", now=later).returncode, 0)
         self.assertEqual(os.listdir(real / "work"), [folder.name])
 
-    def test_the_clock_is_not_read_for_the_real_root(self):
-        real = de_temp.settings_from({"DE_SCRATCH_NOW": "99999999999", "DE_SCRATCH_SCAN": "/nowhere"})
+    def test_the_real_root_ignores_what_exists_for_tests(self):
+        real = de_temp.settings_from({"DE_SCRATCH_NOW": "99999999999", "DE_SCRATCH_SCAN": "/nowhere",
+                                      "DE_SCRATCH_PASEO": "/stand-in", "PASEO_CLI": "/the/cli"})
         self.assertLess(real.now, time.time() + HOUR)
         self.assertNotIn(Path("/nowhere"), real.scan)
+        self.assertEqual(real.paseo, "/the/cli")
+
+    def test_the_command_comes_from_paseo_cli_or_path(self):
+        root = {"DE_SCRATCH_ROOT": str(self.root), "PATH": str(self.base)}
+        self.assertEqual(de_temp.settings_from(root).paseo, str(self.command))
+        self.assertEqual(de_temp.settings_from(dict(root, PASEO_CLI="/the/cli")).paseo, "/the/cli")
+        self.assertIsNone(de_temp.settings_from(dict(root, PATH=str(self.outside))).paseo)
+
+
+class Owners(Stand):
+    """Folders made by a Paseo agent, judged against what the stand-in says of it."""
+
+    def made(self, *agents):
+        self.folders = {name: self.make(name, PASEO_AGENT_ID=name) for name in agents}
+        return newest_time(self.root)
+
+    def codes(self, now, **settings):
+        rows = de_temp.sweep(self.settings(now)._replace(**settings))
+        names = {folder.name: name for name, folder in self.folders.items()}
+        return {names[Path(row.path).name]: row.code for row in rows}
+
+    def test_an_archived_agent_gives_a_day_and_an_open_or_unknown_one_fourteen(self):
+        start = self.made("open", "long-archived", "just-archived", "archived-before", "unknown")
+        self.answer(**{"open": None, "long-archived": start + HOUR, "just-archived": start + 47 * HOUR,
+                       "archived-before": start - 100 * HOUR})
+        self.assertEqual(self.codes(start + 2 * DAY), {
+            "open": "agent-open", "long-archived": "removed", "just-archived": "agent-archived",
+            "archived-before": "removed", "unknown": "agent-unknown"})
+        self.assertEqual(len(self.asked()), 1)
+        self.assertEqual(self.codes(start + 13 * DAY), {
+            "open": "agent-open", "just-archived": "removed", "unknown": "agent-unknown"})
+        self.assertEqual(self.codes(start + 15 * DAY), {"open": "removed", "unknown": "removed"})
+
+    def test_a_change_within_the_day_keeps_and_paseo_is_not_asked(self):
+        start = self.made("archived")
+        self.answer(archived=start - 100 * HOUR)
+        self.assertEqual(self.codes(start + 12 * HOUR), {"archived": "changed"})
+        self.assertEqual(self.asked(), [])
+
+    def test_a_change_while_paseo_answers_keeps(self):
+        start = self.made("busy")
+        inside = self.folders["busy"] / "a" / "new"
+        answer = json.dumps([{"id": "busy", "archivedAt": paseo_time(start - 100 * HOUR)}])
+        self.stand_in(f"time.sleep(1)\nopen({str(inside)!r}, 'w').close()\nprint({answer!r})")
+        self.assertEqual(self.codes(start + DAY + 0.5), {"busy": "changed"})
+        self.assertTrue(inside.exists())
+
+    def test_while_paseo_cannot_be_asked_every_agent_folder_is_kept(self):
+        start = self.made("mine")
+        later = start + 30 * DAY
+        gone = paseo_time(start)
+        listed = json.dumps([{"id": "mine", "archivedAt": gone}])
+        refused = json.dumps({"error": {"code": "DAEMON_NOT_RUNNING"}})
+        answers = {
+            "not running": f"print({refused!r}, file=sys.stderr)\nsys.exit(1)",
+            "access refused": "print('EPERM: uv_uptime', file=sys.stderr)\nsys.exit(1)",
+            "failed with a list": f"print({listed!r})\nsys.exit(2)",
+            "not json": f"print('mine archived {gone}')",
+            "cut short": f"print({listed[:-1]!r})",
+            "not text": "sys.stdout.buffer.write(bytes([255, 254, 253]))",
+            "not a list": f"print({json.dumps({'mine': gone})!r})",
+            "no archive field": f"print({json.dumps([{'id': 'mine'}])!r})",
+            "a time without a zone": f"print({json.dumps([{'id': 'mine', 'archivedAt': gone[:-1]}])!r})",
+        }
+        for name, body in answers.items():
+            with self.subTest(name):
+                self.stand_in(body)
+                self.assertEqual(self.codes(later), {"mine": "paseo-unavailable"})
+        for name, command in (("no command", None), ("not there", str(self.base / "none"))):
+            with self.subTest(name):
+                self.assertEqual(self.codes(later, paseo=command), {"mine": "paseo-unavailable"})
+        self.assertTrue(self.folders["mine"].is_dir())
+        self.stand_in(f"print({listed!r})")
+        self.assertEqual(self.codes(later), {"mine": "removed"})
+
+    def test_a_command_that_does_not_answer_in_time_keeps(self):
+        start = self.made("slow")
+        self.command.write_text("#!/bin/sh\nsleep 30\necho '[]'\n")
+        began = time.time()
+        self.assertEqual(self.codes(start + 30 * DAY, timeout=0.5), {"slow": "paseo-unavailable"})
+        self.assertLess(time.time() - began, 10)
+
+    def test_the_home_a_folder_was_made_with_is_the_one_asked(self):
+        home = str(self.base / "home")
+        self.make("first", PASEO_AGENT_ID="a", PASEO_HOME=home)
+        self.make("second", PASEO_AGENT_ID="b", PASEO_HOME=home)
+        self.make("third", PASEO_AGENT_ID="c")
+        self.stand_in("print('[]')")
+        with mock.patch.dict(os.environ, PASEO_HOME="/the/sweeper/own", PASEO_HOST="elsewhere:1"):
+            de_temp.sweep(self.settings(time.time() + 2 * DAY))
+        listing = ["ls", "-g", "-a", "--json"]
+        self.assertEqual(sorted(self.asked()), sorted([[listing + ["--home", home], None],
+                                                       [listing, None]]))
+
+    def test_a_record_with_a_broken_maker_is_kept(self):
+        folder = self.make("broken", PASEO_AGENT_ID="a")
+        own = json.loads(self.record(folder).read_text())["temp"]
+        self.answer()
+        for field, value in (("PASEO_AGENT_ID", ""), ("PASEO_AGENT_ID", None), ("PASEO_HOME", "here")):
+            with self.subTest(field=field, value=value):
+                self.edit(folder, temp=dict(own, **{field: value}))
+                rows = de_temp.sweep(self.settings(time.time() + 30 * DAY))
+                self.assertEqual([row.code for row in rows], ["unreadable-record"])
+        self.assertTrue(folder.is_dir())
 
 
 class Commands(Stand):
@@ -320,6 +459,17 @@ class Commands(Stand):
         for path in (self.root, self.registry, self.work, folder):
             self.assertEqual(stat.S_IMODE(os.lstat(path).st_mode), 0o700)
 
+    def test_new_records_the_paseo_agent_and_says_its_rule(self):
+        home = str(self.base / "home")
+        alone = self.de("new", "alone")
+        agent = self.de("new", "agent", PASEO_AGENT_ID="a", PASEO_HOME=home)
+        records = [json.loads(self.record(Path(ran.stdout.rstrip("\n"))).read_text())["temp"]
+                   for ran in (alone, agent)]
+        self.assertEqual([sorted(set(own) - {"dev", "ino"}) for own in records],
+                         [[], ["PASEO_AGENT_ID", "PASEO_HOME"]])
+        self.assertEqual((records[1]["PASEO_AGENT_ID"], records[1]["PASEO_HOME"]), ("a", home))
+        self.assertNotEqual(alone.stderr, agent.stderr)
+
     def test_a_task_name_cannot_leave_the_work_folder(self):
         for name in ("../up", "a/b", ".hidden", ""):
             self.assertNotEqual(self.de("new", name).returncode, 0)
@@ -329,6 +479,10 @@ class Commands(Stand):
         kept = self.make("kept")
         held = self.make("held")
         self.edit(held, hold=True)
+        open_agent = self.make("open", PASEO_AGENT_ID="open", PASEO_HOME=str(self.base / "home"))
+        unasked = self.make("unasked", PASEO_AGENT_ID="other", PASEO_HOME=str(self.base / "closed"))
+        self.stand_in(f"if {str(self.base / 'closed')!r} in sys.argv:\n    sys.exit(1)\n"
+                      "print(json.dumps([{'id': 'open', 'archivedAt': None}]))")
         git("init", "-q", str(self.scan / "clone" / "repository"))
         (self.scan / "installed" / "web" / "node_modules").mkdir(parents=True)
         (self.scan / "plain").mkdir()
@@ -338,8 +492,12 @@ class Commands(Stand):
         self.assertEqual(ran.returncode, 0, ran.stderr)
         rows = [de_temp.Row(*line.split("\t")) for line in ran.stdout.splitlines()]  # reader: this test
         self.assertEqual(self.rows(rows), {kept.name: "due", held.name: "hold", "clone": "unrecorded",
+                                           open_agent.name: "agent-open",
+                                           unasked.name: "paseo-unavailable",
                                            "installed": "unrecorded", "stray": "unrecorded"})
-        self.assertEqual(manifest(self.base), before)
+        after = manifest(self.base)
+        del after[self.calls.name]
+        self.assertEqual(after, before)
 
     def test_the_session_start_hook_sweeps_in_the_background(self):
         folder = self.make("dead-session")

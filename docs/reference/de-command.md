@@ -192,13 +192,24 @@ List waiting proposals with `spacedock status --workflow-dir docs/learn --where 
 
 ### `de temp new <task>`
 
-Makes a folder `<task>-<random>` under `/tmp/de_scratch-<uid>/work/`, records it, prints its canonical path (`/private/tmp/…` on macOS) alone on stdout and says on stderr that it is removed after 24 hours with no change inside. A task name is 1 to 80 letters, digits, `.`, `_` and `-`, starting with a letter or digit. It first runs the sweep. Exit 0; exit 1 with `de: <error>` for a refused name or root, or a folder or record that cannot be written, and for a wrong argument count with the usage line.
+Makes a folder `<task>-<random>` under `/tmp/de_scratch-<uid>/work/`, records it, prints its canonical path (`/private/tmp/…` on macOS) alone on stdout and says on stderr when it is removed: for a folder made by a Paseo agent (`PASEO_AGENT_ID` set), a day after that agent is archived, or after 14 days with no change inside while it is not; for any other, after 24 hours with no change inside. A task name is 1 to 80 letters, digits, `.`, `_` and `-`, starting with a letter or digit. It first runs the sweep. Exit 0; exit 1 with `de: <error>` for a refused name or root, or a folder or record that cannot be written, and for a wrong argument count with the usage line.
 
-The root, `registry/` and `work/` are mode 0700; each is refused when it is a link, owned by another user or open to others. A record is one JSON file `registry/<folder name>.json`, written under a temporary name and renamed, with `version` 1, `kind` `temp`, `id`, `path`, `made`, `last_used`, `task` and, under `temp`, the folder's `dev` and `inode` as `ino`. A record with a `hold` key, of any value, keeps its folder.
+The root, `registry/` and `work/` are mode 0700; each is refused when it is a link, owned by another user or open to others. A record is one JSON file `registry/<folder name>.json`, written under a temporary name and renamed, with `version` 1, `kind` `temp`, `id`, `path`, `made`, `last_used`, `task` and, under `temp`, the folder's `dev` and `inode` as `ino`, plus `PASEO_AGENT_ID` and `PASEO_HOME` when the shell has them. A record with a `hold` key, of any value, keeps its folder.
 
-The sweep removes, whole, each recorded folder where the newest modification or change time of anything inside, and `last_used`, are more than 24 hours old. Uncommitted and unpushed work inside goes with it. Reading does not count. It runs no git and follows no link. It drops the record of a folder that is gone, appends each removal and drop to `removed.log` in the root as one JSON line with `at`, `action` (`removed` or `dropped`), `path`, `task` and `detail`, and leaves alone what it keeps. One sweep runs at a time; a second leaves at once. The Claude Code session-start hook runs `bin/de_temp.py sweep`, which starts the same sweep detached, prints nothing and exits 0.
+The sweep removes recorded folders whole, uncommitted and unpushed work included. A folder is idle since the newest modification or change time of anything inside it, or `last_used` if later; reading does not count. Idle for 24 hours or less, it is kept and Paseo is not asked. After that:
 
-Holds (`scripts/test_de_temp.py`): exactly the due folders go and a second sweep changes nothing (`test_exactly_the_due_folders_go`); a record or folder that cannot be read is kept; a folder swapped after it was judged is not removed; a refused root loses nothing; the clock override is not read for the real root; the hook command sweeps (`test_the_session_start_hook_sweeps_in_the_background`); a later recorded use keeps a folder; the hook call itself leaves the removing to another process. `DE_SCRATCH_ROOT`, `DE_SCRATCH_NOW` and `DE_SCRATCH_SCAN` exist for those tests; the last two are read only when the root is not the real one.
+| Made by | Removed |
+| --- | --- |
+| no Paseo agent | now |
+| an archived agent | once a day has passed since both the archive and the last change |
+| an agent not archived, or one Paseo does not list | once idle over 14 days |
+| any agent, while Paseo cannot be asked | never |
+
+Paseo is asked once a sweep for each recorded home, with `paseo ls -g -a --json --home <PASEO_HOME>`; a record without a home leaves `--home` out, so the command's default home is asked, and the sweeper's own `PASEO_HOME` and `PASEO_HOST` are not passed on. The command is `PASEO_CLI`, or `paseo` on `PATH`, never a path from a record. The sweep starts no Paseo. No command, a command that fails or does not answer in 30 seconds, and output that cannot be understood all keep the folder. The listing can take several seconds, and `de temp new` and `de temp list` wait for it.
+
+The sweep runs no git and follows no link. It drops the record of a folder that is gone, appends each removal and drop to `removed.log` in the root as one JSON line with `at`, `action` (`removed` or `dropped`), `path`, `task` and `detail`, and leaves alone what it keeps. One sweep runs at a time; a second leaves at once. The Claude Code session-start hook runs `bin/de_temp.py sweep`, which starts the same sweep detached, prints nothing and exits 0.
+
+Holds (`scripts/test_de_temp.py`): exactly the due folders go and a second sweep changes nothing (`test_exactly_the_due_folders_go`); a record or folder that cannot be read is kept; a folder swapped after it was judged is not removed; a refused root loses nothing; the real root ignores the variables that exist for tests; an archived agent's folder waits a day and an open or unknown agent's 14 days (`test_an_archived_agent_gives_a_day_and_an_open_or_unknown_one_fourteen`); every agent's folder is kept while Paseo cannot be asked (`test_while_paseo_cannot_be_asked_every_agent_folder_is_kept`, `test_a_command_that_does_not_answer_in_time_keeps`); a change within the day keeps without asking; the recorded home is the one asked; the hook command sweeps (`test_the_session_start_hook_sweeps_in_the_background`); a later recorded use keeps a folder; the hook call itself leaves the removing to another process. `DE_SCRATCH_ROOT`, `DE_SCRATCH_NOW`, `DE_SCRATCH_SCAN` and `DE_SCRATCH_PASEO` (a command that stands in for Paseo's) exist for those tests; the last three are read only when the root is not the real one.
 
 ### `de temp list`
 
@@ -207,6 +218,10 @@ Prints one tab-separated line per folder: a code, the path (the record file when
 | Code | Meaning |
 | --- | --- |
 | `changed` | recorded, changed within 24 hours; the detail says how long ago |
+| `agent-open` | its agent is not archived; kept until 14 days with no change inside |
+| `agent-unknown` | Paseo does not list its agent; kept the same 14 days |
+| `agent-archived` | its agent was archived less than a day ago |
+| `paseo-unavailable` | Paseo cannot be asked about its agent; the detail names why |
 | `due` | recorded, the next sweep removes it |
 | `gone` | recorded, no longer there; the next sweep drops the record |
 | `hold` | the record has `hold` |

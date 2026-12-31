@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Scratch folders DE makes, records and removes a day after their last change.
+"""Scratch folders DE makes, records and removes when their maker is done with them.
 
 `de temp new <task>` and `de temp list` come in through `bin/de`; the
 session-start hook runs this file with `sweep`, which starts `sweep-now` detached.
@@ -11,23 +11,35 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
 import time
 from datetime import datetime, timezone
-from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Set, Tuple
+from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Set, Tuple, Union
 
 DAY = 24 * 60 * 60
-# The three variables exist for tests. The clock and the scan list are read only
-# when the root is not the real one, so neither can age a real record.
+# For a folder whose Paseo agent is not archived, or that Paseo does not know.
+UNARCHIVED = 14 * DAY
+PASEO_TIMEOUT = 30.0
+# The four variables exist for tests. The clock, the scan list and the stand-in
+# for Paseo are read only when the root is not the real one.
 ROOT_ENV = "DE_SCRATCH_ROOT"
 NOW_ENV = "DE_SCRATCH_NOW"
 SCAN_ENV = "DE_SCRATCH_SCAN"
+PASEO_ENV = "DE_SCRATCH_PASEO"
+# What a record keeps, under `temp`, of the shell that made the folder.
+AGENT = "PASEO_AGENT_ID"
+HOME = "PASEO_HOME"
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 NOTICE = ("de: this folder is removed, whole, after 24 hours with no change inside; "
           "push or move out what you need to keep.")
+AGENT_NOTICE = ("de: this folder is removed, whole, a day after your Paseo agent is archived "
+                "and nothing inside has changed for a day, or, while it is not archived, after "
+                "14 days with no change inside; push or move out what you need to keep.")
 Lstat = Callable[[str], os.stat_result]
 
 
@@ -36,6 +48,9 @@ class Settings(NamedTuple):
     uid: int
     now: float
     scan: List[Path]
+    paseo: Optional[str]
+    owner: Dict[str, str]
+    timeout: float = PASEO_TIMEOUT
 
 
 class Row(NamedTuple):
@@ -61,13 +76,20 @@ def settings_from(environment: Dict[str, str]) -> Settings:
     uid = os.getuid()
     default = canonical(f"/tmp/de_scratch-{uid}")
     root = canonical(environment.get(ROOT_ENV) or str(default))
+    command = environment.get("PASEO_CLI") or shutil.which("paseo", path=environment.get("PATH", ""))
+    if command and not os.path.isabs(command):
+        command = None
+    owner = {key: environment[key] for key in (AGENT, HOME) if environment.get(key)}
+    if HOME in owner:
+        owner[HOME] = os.path.abspath(owner[HOME])
     if root != default:
+        command = environment.get(PASEO_ENV) or command
         now = float(environment.get(NOW_ENV) or time.time())
         scan = [Path(item) for item in environment.get(SCAN_ENV, "").split(os.pathsep) if item]
     else:
         now = time.time()
         scan = [Path("/tmp"), Path(tempfile.gettempdir())]
-    return Settings(root, uid, now, scan)
+    return Settings(root, uid, now, scan, command, owner)
 
 
 def check_private(path: Path, uid: int) -> None:
@@ -184,8 +206,93 @@ def identity_of(record: Dict[str, object]) -> Tuple[str, int, int]:
     return path, device, inode
 
 
+def unavailable(reason: str) -> Keep:
+    return Keep("paseo-unavailable", reason)
+
+
+def error_code(text: bytes) -> str:
+    try:
+        code = json.loads(text)["error"]["code"]
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return ""
+    return code if isinstance(code, str) and re.fullmatch(r"[A-Z_]{1,60}", code) else ""
+
+
+def archive_times(answer: object) -> Dict[str, Optional[float]]:
+    """Each agent's archive time, `None` while it is not archived."""
+    if not isinstance(answer, list):
+        raise unavailable("unexpected output")
+    times: Dict[str, Optional[float]] = {}
+    for agent in answer:
+        if not (isinstance(agent, dict) and isinstance(agent.get("id"), str) and "archivedAt" in agent):
+            raise unavailable("unexpected output")
+        try:
+            times[agent["id"]] = None if agent["archivedAt"] is None else seconds_of(agent["archivedAt"])
+        except Keep:
+            raise unavailable("unexpected output") from None
+    return times
+
+
+def ask_paseo(settings: Settings, home: Optional[str]) -> Dict[str, Optional[float]]:
+    """List the agents of the Paseo at `home`, or its default. It never starts one."""
+    if not settings.paseo:
+        raise unavailable("no paseo command")
+    args = [settings.paseo, "ls", "-g", "-a", "--json"] + (["--home", home] if home else [])
+    environment = {key: value for key, value in os.environ.items() if key not in (HOME, "PASEO_HOST")}
+    try:
+        # Files, not pipes: a child left behind by the command cannot hold the wait open.
+        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+            process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=output, stderr=errors,
+                                       env=environment, start_new_session=True)
+            try:
+                status = process.wait(settings.timeout)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+                raise unavailable("no answer in time") from None
+            if status:
+                errors.seek(0)
+                raise unavailable(error_code(errors.read()) or f"the command exited {status}")
+            output.seek(0)
+            return archive_times(json.loads(output.read()))
+    except (OSError, ValueError, RecursionError) as error:
+        raise unavailable(type(error).__name__) from None
+
+
+class Paseo:
+    """Asks once for each home, and only when a record needs the answer."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.answers: Dict[Optional[str], Union[Dict[str, Optional[float]], Keep]] = {}
+
+    def agents(self, home: Optional[str]) -> Dict[str, Optional[float]]:
+        if home not in self.answers:
+            try:
+                self.answers[home] = ask_paseo(self.settings, home)
+            except Keep as kept:
+                self.answers[home] = kept
+        answer = self.answers[home]
+        if isinstance(answer, Keep):
+            raise unavailable(answer.detail)
+        return answer
+
+
+def maker_of(record: Dict[str, object]) -> Tuple[Optional[str], Optional[str]]:
+    """The recorded agent and Paseo home; a folder made outside Paseo has no agent."""
+    own = record["temp"]
+    assert isinstance(own, dict)
+    agent, home = own.get(AGENT), own.get(HOME)
+    if AGENT in own and not (isinstance(agent, str) and agent):
+        raise Keep("unreadable-record", "the agent id is not a name")
+    if HOME in own and not (isinstance(home, str) and os.path.isabs(home)):
+        raise Keep("unreadable-record", "the Paseo home is not an absolute path")
+    return agent, home
+
+
 # see docs/adr/0041-remove-only-recorded-scratch.md
-def judge(record: Dict[str, object], settings: Settings, lstat: Lstat = os.lstat) -> Row:
+def judge(record: Dict[str, object], settings: Settings, paseo: Paseo,
+          lstat: Lstat = os.lstat) -> Row:
     """`due`, `gone`, or the reason the recorded folder is kept."""
     path, device, inode = identity_of(record)
     if "hold" in record:
@@ -203,16 +310,38 @@ def judge(record: Dict[str, object], settings: Settings, lstat: Lstat = os.lstat
         raise Keep("other-device", path)
     if (found.st_dev, found.st_ino) != (device, inode):
         raise Keep("another-folder", "not the folder that was recorded")
+    agent, home = maker_of(record)
     used = seconds_of(record.get("last_used"))
-    idle = settings.now - max(newest_change(path, lstat), used)
-    return Row("due" if idle > DAY else "changed", path, f"last change {max(idle, 0) / 3600:.0f}h ago")
+    newest = max(newest_change(path, lstat), used)
+    agents: Dict[str, Optional[float]] = {}
+    if agent and settings.now - newest > DAY:
+        agents = paseo.agents(home)
+        # A change made while Paseo was answering counts.
+        newest = max(newest_change(path, lstat), used)
+    idle = settings.now - newest
+    age = f"last change {max(idle, 0) / 3600:.0f}h ago"
+    if idle <= DAY:
+        return Row("changed", path, age)
+    if not agent:
+        return Row("due", path, age)
+    archived = agents.get(agent)
+    if archived is not None:
+        since = settings.now - archived
+        if since > DAY:
+            return Row("due", path, age)
+        return Row("agent-archived", path, f"archived {max(since, 0) / 3600:.0f}h ago, kept for a day")
+    if idle > UNARCHIVED:
+        return Row("due", path, age)
+    return Row("agent-open" if agent in agents else "agent-unknown", path,
+               f"{age}, kept until 14 days unchanged")
 
 
-def judge_file(file: Path, settings: Settings, lstat: Lstat = os.lstat) -> Tuple[Row, Dict[str, object]]:
+def judge_file(file: Path, settings: Settings, paseo: Paseo,
+               lstat: Lstat = os.lstat) -> Tuple[Row, Dict[str, object]]:
     record: Dict[str, object] = {}
     try:
         record = read_record(file)
-        return judge(record, settings, lstat), record
+        return judge(record, settings, paseo, lstat), record
     except Keep as kept:
         path = record.get("path")
         return Row(kept.code, path if isinstance(path, str) else str(file), kept.detail), record
@@ -276,8 +405,8 @@ def log(settings: Settings, action: str, row: Row, record: Dict[str, object]) ->
         handle.write(json.dumps(line) + "\n")
 
 
-def sweep_record(file: Path, settings: Settings, lstat: Lstat) -> Row:
-    row, record = judge_file(file, settings, lstat)
+def sweep_record(file: Path, settings: Settings, paseo: Paseo, lstat: Lstat) -> Row:
+    row, record = judge_file(file, settings, paseo, lstat)
     if row.code not in ("due", "gone"):
         return row
     if row.code == "due":
@@ -298,9 +427,10 @@ def sweep(settings: Settings, lstat: Lstat = os.lstat) -> List[Row]:
         if not alone:
             return []
         rows = []
+        paseo = Paseo(settings)
         for file in record_files(settings):
             try:
-                rows.append(sweep_record(file, settings, lstat))
+                rows.append(sweep_record(file, settings, paseo, lstat))
             except OSError as error:
                 rows.append(Row("cannot-remove", str(file), str(error)))
         return rows
@@ -311,7 +441,7 @@ def write_record(settings: Settings, folder: str, task: str) -> None:
     name = os.path.basename(folder)
     record = {"version": 1, "kind": "temp", "id": name, "path": folder,
               "made": stamp(settings.now), "last_used": stamp(settings.now), "task": task,
-              "temp": {"dev": found.st_dev, "ino": found.st_ino}}
+              "temp": {"dev": found.st_dev, "ino": found.st_ino, **settings.owner}}
     registry = settings.root / "registry"
     staged = registry / f".{name}.tmp"
     try:
@@ -385,7 +515,8 @@ def unrecorded(settings: Settings, recorded: Set[str]) -> List[Row]:
 def listing(settings: Settings) -> List[Row]:
     rows = []
     if open_root(settings, create=False):
-        rows = [judge_file(file, settings)[0] for file in record_files(settings)]
+        paseo = Paseo(settings)
+        rows = [judge_file(file, settings, paseo)[0] for file in record_files(settings)]
     return rows + unrecorded(settings, {row.path for row in rows})
 
 
@@ -393,8 +524,9 @@ def command_new(plugin_root: Path, args: List[str]) -> int:
     if len(args) != 1:
         print("Usage: de temp new <task>", file=sys.stderr)
         return 1
-    print(new(settings_from(dict(os.environ)), args[0]))
-    print(NOTICE, file=sys.stderr)
+    settings = settings_from(dict(os.environ))
+    print(new(settings, args[0]))
+    print(AGENT_NOTICE if AGENT in settings.owner else NOTICE, file=sys.stderr)
     return 0
 
 
