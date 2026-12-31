@@ -38,6 +38,8 @@ const empty = { purposes: [], tickets: [], questions: [], people: {} };
 export class WorkCommand {
   private tool: Tool;
   private kept = new Map<string, Kept>();
+  // Expiring or removing a cached result cannot cancel the command that is producing it.
+  private running = new Map<string, Promise<Read>>();
   private next = new Map<string, Promise<Read>>();
 
   constructor(tool: Tool) {
@@ -77,7 +79,7 @@ export class WorkCommand {
   fresh(root: string) {
     const found = this.next.get(root);
     if (found) return found;
-    const going = this.kept.get(`${root}\nboards`)?.read;
+    const going = this.running.get(`${root}\nboards`);
     const next = Promise.all([going, wait(50)]).then(() => {
       this.next.delete(root);
       this.kept.delete(`${root}\nboards`);
@@ -98,6 +100,8 @@ export class WorkCommand {
 
   private part(root: string, part: Part, agents?: string): Promise<Read> {
     const key = `${root}\n${part}`;
+    const pending = this.running.get(key) ?? (part === 'boards' && this.next.get(root));
+    if (pending) return pending;
     const now = Date.now();
     const found = this.kept.get(key);
     if (found && found.until > now) return found.read;
@@ -125,8 +129,10 @@ export class WorkCommand {
       ),
     };
     this.kept.set(key, entry);
+    this.running.set(key, entry.read);
     void entry.read.then(({ ok }) => {
-      entry.until = ok && keeps ? Date.now() + keep[part] : 0;
+      this.running.delete(key);
+      entry.until = ok && keeps ? Math.min(entry.until, Date.now() + keep[part]) : 0;
     });
     return entry.read;
   }
