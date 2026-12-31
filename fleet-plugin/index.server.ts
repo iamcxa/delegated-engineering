@@ -45,7 +45,7 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
   if (progress?.unread) unread.push('這台機器的 Progress');
 
   const permits = new Map<string, { agentId: string; title: string | null; since: string | null }>();
-  const errors = new Map<string, string>();
+  const errors = new Map<string, string | null>();
   const eventClock = new Date(now);
   const events: FleetEvent[] = [];
   const location = (workspace: NonNullable<ReturnType<typeof open.get>>) => ({
@@ -70,8 +70,14 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
           at, title: agent.title || (workspace.title || workspace.name), kind: 'finished', unread: agent.requiresAttention });
       }
       if (agent.lastError) {
+        const updated = Date.parse(agent.updatedAt);
         const current = errors.get(agent.workspaceId);
-        if (!current || current < agent.updatedAt) errors.set(agent.workspaceId, agent.updatedAt);
+        // Viewing clears attention while leaving the errored agent's updatedAt intact.
+        if (Number.isFinite(updated) && updated <= now) {
+          if (!current || updated > Date.parse(current)) errors.set(agent.workspaceId, agent.updatedAt);
+        } else if (current === undefined) {
+          errors.set(agent.workspaceId, null);
+        }
       }
       if (agent.status === 'closed' || !agent.pendingPermissions?.length) continue;
       const parent = parentId ? byId.get(parentId) : undefined;
@@ -101,10 +107,9 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
     } else if (permit) {
       state = 'waiting';
       rows.push({ ...base, title: permit.title, since: permit.since, target: { kind: 'permission', agentId: permit.agentId } });
-    } else if (ws.status === 'failed' || errorTime) {
+    } else if (ws.status === 'failed' || errorTime !== undefined) {
       state = 'stuck';
-      const since = (ws.status === 'failed' ? ws.statusEnteredAt : null) ?? errorTime ?? null;
-      rows.push({ ...base, title: null, since, target: { kind: 'stuck' } });
+      rows.push({ ...base, title: null, since: errorTime ?? null, target: { kind: 'stuck' } });
     } else {
       state = ['running', 'waiting', 'needs_input'].includes(ws.status) ? 'running' : 'parked';
     }

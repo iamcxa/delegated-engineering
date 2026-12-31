@@ -51,6 +51,29 @@ test('an unarchived closed worker error keeps the idle workspace stuck until the
   assert.equal((await readMachine(api({ ...worker, lastError: 'Fixture failed' }), machine)).rows[0].target.kind, 'permission');
 });
 
+test('a stuck row uses the same agent error time before and after the workspace loses failed status', async () => {
+  const agent = { ...parent, status: 'error', lastError: 'Fixture failed' };
+  const before = await readMachine(api(agent, undefined, 'failed'), machine);
+  const after = await readMachine(api(agent), machine);
+  assert.equal(before.rows[0].since, at);
+  assert.equal(after.rows[0].since, at);
+  assert.equal(before.workspaces[0].state, 'stuck');
+  assert.equal(after.workspaces[0].state, 'stuck');
+});
+
+test('a stuck row keeps its place without an age when no trustworthy error time is available', async () => {
+  const host = api(parent, undefined, 'failed');
+  const { rows } = await readMachine(host, machine);
+  assert.equal(rows[0].target.kind, 'stuck');
+  assert.equal(rows[0].since, null);
+  for (const updatedAt of ['invalid', '2025-01-02T00:00:00Z']) {
+    const agent = { ...parent, updatedAt, lastError: 'Fixture failed' };
+    const result = await readMachine(api(agent), machine, Date.parse(at));
+    assert.equal(result.rows[0].target.kind, 'stuck');
+    assert.equal(result.rows[0].since, null);
+  }
+});
+
 test('the inventory RPC renders a synthetic waiting workspace without calling GitHub', async t => {
   const home = await mkdtemp(join(tmpdir(), 'fleet-inventory-'));
   const previousHome = process.env.HOME;
