@@ -304,6 +304,10 @@ VALUE_FLAGS = frozenset("""
     --restore-save --restore-check-url --restore-check-text --restore-check-fn
     --session-name --state
 """.split())
+# 0.32.0 does not recognise these flags and can parse their next token as an option.
+NEWER_VALUE_FLAGS = frozenset((
+    "--capture", "--input-mode", "--max-sessions", "--ca-cert", "--cdp-headers", "--capabilities",
+))
 # Union of GLOBAL_BOOL_FLAGS in agent-browser v0.32.0 and v0.45.1
 # cli/src/flags.rs; checked against each release's --help.
 BOOL_FLAGS = frozenset("""--json --headed --webgpu --smooth-scrolling --no-webmcp
@@ -334,7 +338,8 @@ def value_option(args: list[str], index: int, tail: Any, name: str, separator: s
             (name == "--capabilities" and command in ("plugin", "plugins")
              and plugin_subcommand in ("add", "install"))):
         return
-    if not separator and index + 1 < len(args):
+    if (not separator and index + 1 < len(args)
+            and not (name in NEWER_VALUE_FLAGS and args[index + 1].startswith("-"))):
         value = args[next(tail)]
     if name == "--args" and "--user-data-dir" in value:
         raise ValueError("use a temporary browser profile")

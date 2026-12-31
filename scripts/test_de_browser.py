@@ -397,6 +397,9 @@ class BrowserTests(unittest.TestCase):
         for args in (("fill", "@e1", "connect"), ("type", "@e1", "-p"),
                      ("fill", "@e1", "--profile=example"),
                      ("fill", "@e1", "--", "ordinary"),
+                     ("wait", "@e1", "--state", "visible"),
+                     ("plugin", "add", "example", "--capabilities", "read"),
+                     ("--capture", "flow", "open", "--max-sessions", "2"),
                      ("--headers", "connect", "fill", "@e1", "--profile")):
             with self.subTest(args=args):
                 result = self.run_de("--idle", ".02", *args)
@@ -416,6 +419,21 @@ class BrowserTests(unittest.TestCase):
                 result = self.run_de(*args, caller="never-starts")
                 self.assertEqual(result.returncode, 1)
                 self.assertFalse(result.stdout)
+
+    def test_newer_value_flags_do_not_hide_attachment_options(self):
+        config = self.root / "connection.json"
+        config.write_text(json.dumps({"cdp": "12345"}))
+        attachments = (("--cdp", "12345"), ("--provider", "example"),
+                       ("-p", "example"), ("--profile", "example"),
+                       ("--auto-connect",), ("--config", str(config)))
+        with patch.dict(os.environ, self.env, clear=True):
+            for flag in ("--capture", "--input-mode", "--max-sessions", "--ca-cert",
+                         "--cdp-headers", "--capabilities"):
+                for attachment in attachments:
+                    for args in ([flag, *attachment, "open"], ["open", flag, *attachment]):
+                        with self.subTest(args=args):
+                            with self.assertRaises(ValueError):
+                                de_browser.browser_settings(args)
 
     def test_all_global_flags_cannot_hide_connect(self):
         for flag in de_browser.VALUE_FLAGS | de_browser.BOOL_FLAGS:

@@ -28,3 +28,5 @@ Apply the limit to headless sessions opened with `de browser`, including when th
 ## Consequences
 
 A caller can begin a new session after the old one closes. A wrapped test can keep running and gets cleanup on exit. A managed browser inside it still closes after the idle limit between browser commands. Cleanup depends on identifying processes by ownership. Recheck briefly when a process is unreadable while starting; leave it alone if ownership still cannot be read.
+
+DE's cleanup ends only processes it started. The [`de browser` command reference](../reference/de-command.md#de-browser---idle-minutes-agent-browser-arguments) lists the ordinary connection methods it refuses. Deliberate workarounds can still reach another running browser through commands issued by `mcp` or `chat`, `--restore <word> connect`, a `--config` file named after `--`, or a page request to the other browser's debug port that can close one of its tabs.
