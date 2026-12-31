@@ -1,9 +1,9 @@
 import { useNews } from './following.tsx';
 import { useLayoutEffect, useEffect, useRef, useState, type RefObject } from 'react';
 import { View, Platform } from 'react-native';
-import { revealPermission, stopWords } from './reveal.ts';
+import { revealPermission } from './reveal.ts';
 import { Icon } from '@getpaseo/plugin/client/ui';
-import { IconButton, IconSign } from './acts.tsx';
+import { IconButton, IconSign, waitAction } from './acts.tsx';
 import { useConversation } from './who.tsx';
 import { ago, calledOf, nameOf, pieceNumber, pieceTitle, stepLine } from './model.ts';
 import { his, Words, useScreen } from './parts.tsx';
@@ -66,51 +66,64 @@ export function useReveal() {
 }
 
 function useStop(row: Halt, on?: boolean) {
-  const { say, work, conversation } = useScreen();
+  const { say, work } = useScreen();
   const { here, press, reveal } = useConversation(row.id);
   const name = useStoppedName()(row);
   const { visit, hint } = useReveal();
-  const words = stopWords(say, row.why, conversation === row.id, name);
-  const open = words.allow ? reveal : press;
+  const words = say(row.why === 'permission' ? 'seeCommand' : 'seeWhy');
+  const open = reveal ?? press;
   const go = !on && open ? () => visit(row.id, row.why === 'permission', open) : undefined;
   const piece = row.unit && pieceTitle(row.unit.row, row.unit.record);
   const title = on ? piece || name : whyOf(row, say);
   const bits = [
-    piece || name,
-    !!piece && row.why === 'error' && name,
+    name,
+    row.unit && !row.unit.record && !pieceNumber(row.unit.row) && piece,
     say('waited', { time: ago(row.since, work.at, say) }),
     row.command ?? row.parent?.command,
-    row.parent?.failed && parentLine(row, say),
+    row.parent && parentLine(row, say),
   ];
   return { here, go, name, words, bits, title, hint: hint(row.id) };
 }
-export function StoppedRow({ row, lead, on, drawer }: { row: Halt; lead?: boolean; on?: boolean; drawer?: number }) {
-  const { say, colors, shut } = useScreen();
+function stopReason(permission: boolean, id: string | undefined, say: Say) {
+  return {
+    text: say(permission ? 'permissionStops' : 'errorStops', { id: id ?? say('whole') }),
+    tone: 'plain' as const,
+  };
+}
+export function StoppedRow({ row, lead, on, stopped }: { row: Halt; lead?: boolean; on?: boolean; stopped?: boolean }) {
+  const { say, colors } = useScreen();
   const { here, go, name, words, bits, title, hint } = useStop(row, on);
   const piece = row.unit;
   const permission = row.why === 'permission';
+  const id = piece && pieceNumber(piece.row, piece.record);
+  const shown = stopped ? [stopReason(permission, id, say), ...bits] : bits;
   return (
     <Row
       testID={`work-stopped-${row.id}`}
-      drawer={drawer}
+      waiting
+      id={id}
+      tone="his"
       lead={
-        <View style={{ width: shut ? 28 : 50, height: 21, justifyContent: 'center' }}>
-          <Icon name={permission ? 'Hand' : 'TriangleAlert'} size={16} color={his?.fill} />
-        </View>
+        id ? undefined : (
+          <View style={{ width: 40, height: 21, justifyContent: 'center' }}>
+            <Icon name={permission ? 'Hand' : 'TriangleAlert'} size={16} color={his?.fill} />
+          </View>
+        )
       }
       title={title}
       quiet={on}
       under={[!on && !go && here, hint]}
-      bits={on ? [say('wentOn'), row.unit && name] : bits}
+      bits={on ? [say('wentOn'), row.unit && name] : shown}
       act={
         go && (
           <IconButton
-            act="talk"
+            act="inspect"
+            style={waitAction}
             testID={`work-chat-${row.id}`}
             onPress={go}
-            look={lead || shut ? 'lead' : 'end'}
-            word={words.word}
-            short={words.short}
+            look={lead ? 'lead' : 'end'}
+            word={words}
+            short={words}
           />
         )
       }

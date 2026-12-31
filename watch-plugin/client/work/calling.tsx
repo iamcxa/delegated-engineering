@@ -1,24 +1,18 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Platform, StyleSheet, View, type ViewStyle } from 'react-native';
 import { useCalm } from './calm.ts';
-import { Words, his, useScreen } from './parts.tsx';
+import { useScreen } from './parts.tsx';
 
-// The sign that questions wait for him: a frame that breathes for as long as one does, and a filled number in his colour.
-// A new one slides in, light runs over it twice and the number jumps once. Nothing else moves for as long as it lasts but
-// the light on what an agent works on.
 const once = (animationKeyframes: object, animationDuration: string, more: object = {}) =>
   (Platform.OS === 'web'
     ? { animationKeyframes: [animationKeyframes], animationDuration, animationFillMode: 'both', ...more }
     : {}) as ViewStyle;
 const moves = StyleSheet.create({
-  breathes: once({ '0%': { opacity: 0.08 }, '50%': { opacity: 1 }, '100%': { opacity: 0.08 } }, '3.2s', {
-    ...{ animationIterationCount: 'infinite', animationTimingFunction: 'ease-in-out' },
-  }),
-  arrives: once({ '0%': { opacity: 0, transform: [{ translateY: -8 }] } }, '0.42s', {
+  arrives: once({ '0%': { opacity: 0, transform: [{ translateY: -8 }] } }, '0.32s', {
     animationTimingFunction: 'cubic-bezier(.2,.8,.2,1)',
   }),
-  shines: once({ '100%': { transform: [{ translateX: '100%' }] } }, '1.1s', {
-    ...{ animationDelay: '0.3s', animationIterationCount: 2, animationTimingFunction: 'ease-out' },
+  shines: once({ '100%': { transform: [{ translateX: '100%' }] } }, '0.9s', {
+    ...{ animationDelay: '0.35s', animationIterationCount: 2, animationTimingFunction: 'ease-out' },
   }),
   jumps: once({ '40%': { transform: [{ scale: 1.28 }] } }, '0.5s', {
     ...{ animationDelay: '0.2s', animationTimingFunction: 'cubic-bezier(.3,1.6,.5,1)' },
@@ -45,29 +39,8 @@ export function useNew(keys: string[]) {
 }
 
 const all = { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, pointerEvents: 'none' } as const;
-// The frame around it, one layer of which the opacity alone moves; its glow goes beyond the ground.
-export function CallingFrame() {
-  const calm = useCalm();
-  const glow = { boxShadow: 'inset 0 0 0 2px #e8a878, 0 0 22px 3px #c98d6299', borderRadius: 14, opacity: 0.5 };
-  return <View aria-hidden testID="work-calls" style={[all, glow, !calm && moves.breathes]} />;
-}
-
-// A filled number that a new question makes jump once.
+// Only the pill over the conversation signals a new count.
 export const jumps = moves.jumps;
-
-export function CallingCount({ count, fresh }: { count: number; fresh: boolean }) {
-  const calm = useCalm();
-  const { incomplete } = useScreen();
-  if (!count) return incomplete ? null : <Words bold>0</Words>;
-  const pill = { minWidth: 24, height: 24, paddingHorizontal: 7, borderRadius: 12, alignItems: 'center' } as const;
-  return (
-    <View style={[{ ...pill, backgroundColor: his.fill }, fresh && !calm && moves.jumps]}>
-      <Words bold style={{ lineHeight: 24, color: his.on, fontVariant: ['tabular-nums'] }}>
-        {count}
-      </Words>
-    </View>
-  );
-}
 
 // The row of a question that just came.
 export function Arrives({ fresh, children }: { fresh: boolean; children: ReactNode }) {

@@ -378,7 +378,7 @@ test('all rows are reachable, conversations open for stops and reports open the 
   const first = cardRows();
   assert.deepEqual(
     first.map(r => r.id || r.text || r.title),
-    [zh('permissionWhy'), zh('errorWhy'), 'T2', 'T1'],
+    [zh('permissionWhy'), 'T3', 'T2', 'T1'],
   );
   assert.ok(first[2].bits?.includes(`reply ${first[2].pop?.id}`));
   first[0].onPress?.();
@@ -609,13 +609,14 @@ test('only the chat button on a mapped permission or error opens the conversatio
   for (const why of ['permission', 'error'] as const) {
     const { cardRows, visits } = await rowFixture(work, [stop('a', why)]);
     const [row] = cardRows();
-    assert.deepEqual([row.pop?.id, row.onPress, row.act?.props.act], ['shared#T2', undefined, 'talk']);
+    assert.deepEqual([row.pop?.id, row.onPress, row.act?.props.act], ['shared#T2', undefined, 'inspect']);
+    assert.equal(row.act?.props.short, why === 'permission' ? '看指令' : '看原因');
     row.act?.props.onPress();
     assert.deepEqual(visits, ['a']);
   }
 });
 
-test('the piece and drawer both offer Allow for the open chat', async () => {
+test('the permission button shows the command and the piece keeps Allow', async () => {
   const { page, cardRows } = await rowFixture(
     workOf({ tickets: [loneOf('T1', 'working', { by: 'a' })] }),
     [stop('a')],
@@ -623,7 +624,7 @@ test('the piece and drawer both offer Allow for the open chat', async () => {
     'a',
   );
   assert.ok((await page()).buttons.includes('去按允許'));
-  assert.equal(cardRows()[0].act?.props.short, '去按允許');
+  assert.equal(cardRows()[0].act?.props.short, '看指令');
 });
 
 test('a worker asks in plain words with the command in the small line only as a fallback', async () => {

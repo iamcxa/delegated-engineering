@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { compiled, paneHooks } from './compiled.ts';
+import { piecesOf } from '../client/work/view.ts';
+import { stopsOf } from '../client/work/halts.ts';
+import { at, question, workOf, stepOf, purposeOf, loneOf } from './work-harness.ts';
+
+const waiting = () => import('../client/work/waiting-order.ts');
+const early = question({ id: 'Q2', key: 'garden#Q2', asked: at(1) });
+const late = question({ id: 'Q3', key: 'shared#Q3', asked: at(8) });
+const free = question({ asked: at(0) });
+const work = workOf({
+  tickets: [loneOf('T5', 'waiting', { questions: [late.key] }), loneOf('T6', 'working', { by: 'a' })],
+  purposes: [purposeOf('garden', [stepOf('waiting', { questions: [early.key] }), stepOf('working')])],
+});
+const { agents, halted } = stopsOf(work, [
+  { id: 'a', workspaceId: 'garden', name: 'Painter', since: at(4), why: 'error' },
+  { id: 'b', workspaceId: 'garden', name: 'Potter', since: at(2), why: 'permission' },
+]);
+const pieces = piecesOf(
+  work,
+  { kind: 'all', missing: false },
+  { asks: new Set([late.key, early.key]), agents, halted },
+);
+
+test('only whole pieces that are stopped move their questions and agents ahead of older rows', async () => {
+  const { waitingOrder } = await waiting();
+  const { items, targets } = waitingOrder([early, late, free], agents, pieces);
+  assert.deepEqual(
+    items.map(item => item.key),
+    ['a', late.key, free.key, early.key, 'b'],
+  );
+  assert.equal(targets.get('shared#T5')?.key, late.key);
+  assert.equal(targets.has('garden'), false);
+  assert.equal(items[1].piece?.unit.row.id, 'T5');
+  assert.equal(items[4].piece, undefined);
+});
+
+test('a registered wait names the question and its occurrence, even on a piece with no steps', async () => {
+  const { waitingOrder } = await waiting();
+  const row = { id: 'T7', title: 'Bake', order: 1, legacy: false, place: 'waiting' as const, at: at(5), owner: 'a' };
+  const base = pieces[0];
+  const only = (asked: string) => ({
+    ...base,
+    steps: [],
+    unit: { ...base.unit, id: row.id, record: { ...row, wait: { question: early.key, asked } } },
+  });
+  assert.equal(waitingOrder([free, early], [], [only(at(0))]).targets.size, 0);
+  const queue = waitingOrder([free, early], [], [only(early.asked)]);
+  assert.equal(queue.targets.get(row.id), early);
+  assert.equal(queue.items[0].key, early.key);
+});
+
+async function scrollFixture() {
+  const hooks = paneHooks();
+  const { useWaitScroll } = (await compiled('waiting-scroll.ts', {
+    react: hooks.react,
+    './calm.ts': { useCalm: () => true },
+  })) as typeof import('../client/work/waiting-scroll.ts');
+  return { hooks, useWaitScroll };
+}
+
+test('the header follows the bottom of the section and a jump uses the measured row on the main scroll', async () => {
+  const { hooks, useWaitScroll } = await scrollFixture();
+  const draw = () => {
+    hooks.begin();
+    return useWaitScroll();
+  };
+  const view = draw();
+  const positions: number[] = [];
+  Object.assign(view.scroll, { current: { scrollTo: ({ y }: { y: number }) => positions.push(y) } });
+  view.section(10, 500);
+  view.locate(late.key, 300);
+  view.move(509);
+  assert.equal(draw().hidden, false);
+  view.move(510);
+  assert.equal(draw().hidden, true);
+  view.go(late.key);
+  assert.equal(draw().lit, late.key);
+  view.go();
+  assert.deepEqual(positions, [258, 0]);
+});
+
+test('a sent answer gives the next still-open question the piece, and the last receipt gives it back', async () => {
+  const { waitingOrder } = await waiting();
+  const piece = pieces.find(p => p.unit.id === 'shared#T5')!;
+  const both = { ...piece, steps: [{ ...piece.steps[0], questions: [early.key, late.key] }] };
+  const order = (sent: Set<string>) => waitingOrder([late, early], [], [both], sent).targets.get(both.unit.id);
+  assert.equal(order(new Set()), early);
+  assert.equal(order(new Set([early.key])), late);
+  assert.equal(order(new Set([early.key, late.key])), undefined);
+});
+
+test('a receipt leaving above the viewport keeps the same line of progress in view', async () => {
+  const { useWaitScroll } = await scrollFixture();
+  const view = useWaitScroll();
+  const positions: number[] = [];
+  Object.assign(view.scroll, { current: { scrollTo: ({ y }: { y: number }) => positions.push(y) } });
+  view.section(10, 240);
+  view.move(370);
+  view.section(10, 140);
+  view.section(10, 0);
+  assert.deepEqual(positions, [270, 118]);
+});

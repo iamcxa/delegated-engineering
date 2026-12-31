@@ -19,7 +19,7 @@ function useTime() {
   return (until: number) => dayTime(new Date(until).toISOString(), new Date(resting.now).toISOString(), say);
 }
 
-export function RestLine({ rows, shut }: { rows: Later[]; shut?: boolean }) {
+export function RestLine({ rows }: { rows: Later[] }) {
   const { colors, phone, open, say } = useScreen();
   const time = useTime()(rows[0].rest.until);
   const { lost, acknowledge } = useAnswering().resting;
@@ -37,20 +37,19 @@ export function RestLine({ rows, shut }: { rows: Later[]; shut?: boolean }) {
       hover={colors.surface2}
       style={{
         flexDirection: 'row',
-        alignSelf: shut ? 'center' : 'flex-start',
+        alignSelf: 'flex-start',
         alignItems: 'center',
         gap: 6,
-        paddingHorizontal: shut ? 0 : 8,
+        paddingHorizontal: 8,
         borderRadius: 9,
         minHeight: phone ? 44 : 32,
       }}
     >
       <Icon name={icons.later} size={14} color={colors.foregroundMuted} />
-      {!shut && (
-        <Words as="note" tone={failed ? 'danger' : 'muted'}>
-          {failed ? label : say('drawerLater', { count: rows.length })}
-        </Words>
-      )}
+
+      <Words as="note" tone={failed ? 'danger' : 'muted'}>
+        {failed ? label : say('laterCount', { count: rows.length })}
+      </Words>
     </Press>
   );
 }

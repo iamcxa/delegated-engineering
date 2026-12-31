@@ -126,22 +126,13 @@ async function rowsOf(
       isRunning: (ways: string[]) => ways.some(way => way !== 'missed' && way !== 'unsure'),
       AnswerRow: ({ question }: { question: Question }) => question.id,
     },
-    './drain.tsx': {
-      Folds: ({ away, children }: { away: boolean; children: unknown }) => [away ? 'folds' : [], children],
-      foldTime: 350,
-    },
-    './card.tsx': {
-      Card: ({
-        count,
+    './waiting-order.ts': await import('../client/work/waiting-order.ts'),
+    './waiting-section.tsx': {
+      WaitingItem: 'item',
+      WaitingGroup: ({ count, children }: { count: number; children: unknown }) => [
+        count ? `waiting ${count}` : [],
         children,
-        later,
-        empty,
-      }: {
-        count: number;
-        children: unknown[];
-        later: (shut: boolean) => unknown;
-        empty: string;
-      }) => [count ? 'it calls' : [], `waiting ${count}`, children.length ? children : empty, later(false)],
+      ],
     },
     './needing.tsx': { useNeeding: () => ({ told: new Set() }) },
     './taking.tsx': {
@@ -157,14 +148,18 @@ async function rowsOf(
       RestLine: ({ rows }: { rows: unknown[] }) => `later ${rows.length}`,
       RestCount: () => 'counting down',
     },
-    './pieces.ts': { usePieces: () => ({ his: [] }) },
+    './pieces.ts': {
+      usePieces: () => ({
+        open: view.piecesOf(work, everywhere, { asks: new Set(questions.map(q => q.key)) }),
+        blocks: stuck,
+      }),
+    },
     './stuck.tsx': {
       ...{ useStuck: () => stuck, useWent: () => [], useOthersNeed: () => [], OthersNeed: nothing, StuckCard: nothing },
       StoppedRow: ({ row }: { row: { id: string } }) => `stopped ${row.id}`,
     },
     './calling.tsx': {
       ...{ Arrives: 'Arrives', useNew: () => [] },
-      CallingCount: ({ count }: { count: number }) => `waiting ${count}`,
     },
     './section.tsx': {
       Section: ({ name, count, children }: { name: string; count?: number; children: unknown }) => [
@@ -205,7 +200,7 @@ async function rowsOf(
     effects = [];
     round = RoundProvider({ still, over }).props.value;
     for (const effect of effects) effect();
-    return shown('WaitingCard');
+    return shown('WaitingSection', { queue: views.useQueue({}) });
   };
   const answered = () => {
     for (const one of work.boards.questions) one.waits = false;
@@ -322,15 +317,16 @@ test('a question he wrote back on stays in sight and counts when it is his again
     ['at work', wrote, true, people, 'waiting 0', 'noting', 'agentReads'],
     ['stopped', wrote, false, people, 'waiting 1', 'his', 'stillWaits'],
     ['gone', wrote, true, {}, 'waiting 1', 'his', 'stillWaits'],
-    ['an option', { ...wrote, said: 'Dark red', choice: 'A' }, false, people, 'waiting 0', 'told', 'waitingEmpty'],
+    ['an option', { ...wrote, said: 'Dark red', choice: 'A' }, false, people, 'waiting 0', 'told', ''],
   ];
   for (const [name, given, atWork, there, head, state, told] of cases) {
     const work = workOf({ purposes, questions: [row], people: there });
     const reach = reaches.reachIn(work, row, given, atWork);
     const shown = await rowsOf([row], everywhere, { reach, given }, { purposes, people: there });
     const page = shown.page();
-    assert.ok(page.includes(head), name);
-    assert.ok(page.includes(told), name);
+    assert.equal(numberIn(page, 'waiting'), Number(head.split(' ')[1]), name);
+    if (state === 'told') assert.deepEqual(page, []);
+    else assert.ok(page.includes(told), name);
     assert.equal(page.includes('youWroteBack Why red?'), given.choice === null, name);
     assert.equal(view.piecesOf(work, everywhere, shown.asked())[0].state, state, name);
   }
@@ -479,10 +475,10 @@ test('one that comes while he looks stands last in its group, so that no row mov
   assert.deepEqual(heads, ['askedByName painter 2', 'Q1', 'Q3', 'otherAgents 1', 'Q2'], 'the page says who asked');
   const work = { kind: 'work', unit: { kind: 'purpose', row: purposeOf('gate', []) } } as unknown as Place;
   const alone = await rowsOf([mine], work);
-  assert.deepEqual(alone.page(), ['waiting 0', 'waitingEmpty']);
+  assert.deepEqual(alone.page(), []);
 });
 
-test('every row that counted down stays on the card until all of them fold together', async t => {
+test('each receipt leaves independently, even under a stationary pointer', async t => {
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   const four = ['Q1', 'Q2', 'Q3', 'Q4'].map(id => question({ id, key: `shed#${id}` }));
   const shown = await rowsOf([]);
@@ -498,17 +494,11 @@ test('every row that counted down stays on the card until all of them fold toget
   assert.deepEqual(idsAfter([], ['Q1', 'Q2', 'Q3']), all);
   assert.deepEqual(idsAfter(['Q1'], ['Q2', 'Q3']), all);
   assert.deepEqual(idsAfter(['Q1', 'Q2', 'Q3'], []), all);
-  t.mock.timers.tick(5000);
-  assert.deepEqual(idsAfter(['Q1', 'Q2', 'Q3'], []), all, 'the pointer is over the panel');
-  over.current = false;
-  t.mock.timers.tick(900);
-  const folding = shown.page(false, over).filter(text => text === 'folds' || /^Q\d$/.test(text));
-  assert.deepEqual(folding, ['folds', 'Q1', 'folds', 'Q2', 'folds', 'Q3', 'Q4']);
-  t.mock.timers.tick(350);
+  t.mock.timers.tick(1200);
   assert.deepEqual(idsAfter(['Q1', 'Q2', 'Q3'], []), ['Q4']);
 });
 
-test('the drawer leaves out another agent’s stop even when no question waits', async () => {
+test('the section leaves out another agent’s stop even when no question waits', async () => {
   const shown = await rowsOf([]);
   shown.stuck.others.push({ id: 'far' });
   assert.equal(numberIn(shown.page(), 'otherAgents'), 0);
@@ -580,15 +570,15 @@ test('the pane and pill count the open conversation and its workers and group th
   }
 });
 
-test('only a stopped agent in scope leads before questions', async () => {
+test('an agent without a known piece follows older questions', async () => {
   const shown = await rowsOf([row, twin]);
   const leads = () => shown.page().includes('first: answerOne Q41');
   assert.equal(leads(), true);
   shown.stuck.others.push({ id: 'far' });
   assert.deepEqual([leads(), shown.page().includes('stopped far')], [true, false]);
   for (const kind of ['agents', 'pieces'] as const) {
-    shown.stuck[kind].push({ id: 'near' });
-    assert.equal(leads(), kind === 'pieces', kind);
+    shown.stuck[kind].push({ id: 'near', since: at(2) } as { id: string });
+    assert.equal(leads(), true, kind);
     assert.equal(numberIn(shown.page(), 'waiting'), kind === 'agents' ? 3 : 2, 'count actionable rows');
     shown.stuck[kind].pop();
   }
@@ -598,7 +588,7 @@ test('it calls him for as long as a question waits, and not for the row of one h
   t.mock.timers.enable({ apis: ['setInterval'] });
   const one = question({ id: 'Q1', key: 'shed#Q1' });
   const shown = await rowsOf([one]);
-  const calls = () => shown.page(false, { current: true }).includes('it calls');
+  const calls = () => shown.page(false, { current: true }).includes('waiting 1');
   assert.equal(calls(), true);
   shown.count('Q1');
   shown.become({ questions: [one] }, () => ({ reach: 'held' }));
@@ -606,7 +596,7 @@ test('it calls him for as long as a question waits, and not for the row of one h
   shown.count();
   shown.become({ questions: [{ ...one, waits: false }] }, () => ({ reach: 'sent' }));
   const page = shown.page(false, { current: true });
-  assert.deepEqual([page.includes('Q1'), page.includes('it calls')], [true, false]);
+  assert.deepEqual([page.includes('Q1'), page.includes('waiting 1')], [true, false]);
   const offers = (question: Question) => shown('WaitingRow', { question }).includes('answerOne Q1');
   assert.equal(offers({ ...one, waits: false }), false, 'it is on record');
   shown.become({ questions: [one] }, () => ({ reach: 'sent' }));
@@ -732,7 +722,7 @@ test('an answer of which nobody knows whether it arrived keeps its question and 
   const shown = await rowsOf([]);
   shown.become(boards, standsOf);
   const page = shown.page();
-  assert.ok(page.includes('waiting 2') && page.includes('it calls'));
+  assert.ok(page.includes('waiting 2'));
   const line = shown('WaitingRow', { question: questions[0] });
   assert.deepEqual([line.includes('unsureRow'), line.includes('answerOne Q1')], [true, false]);
   assert.ok(page.includes('first: answerOne Q2'), 'he begins with one he can answer');
@@ -904,9 +894,7 @@ test('only what he can take back keeps the finished rows standing', async t => {
   };
   assert.deepEqual(idsAfter('held', 'open', 'Q1'), ['Q1', 'Q2']);
   assert.deepEqual(idsAfter('sent', 'unheard', 'Q2 unheard'), ['Q1', 'Q2']);
-  t.mock.timers.tick(900);
-  shown.page();
-  t.mock.timers.tick(350);
+  t.mock.timers.tick(1200);
   assert.deepEqual(idsAfter('sent', 'unheard', 'Q2 unheard'), ['Q2']);
 });
 
@@ -972,7 +960,7 @@ test('a deadline cannot bring back a question that was taken away, answered or l
     }
     const absent = () => {
       const page = shown.page();
-      assert.ok(!page.includes('later 1') && page.includes('waiting 0'), reason);
+      assert.ok(!page.includes('later 1') && !page.includes('waiting 0'), reason);
       assert.deepEqual(idsIn(shown('AsksView')), [], reason);
       assert.equal(shown.asked().asks.size, 0, reason);
     };
@@ -1254,21 +1242,54 @@ test('a stuck step counts from the stop and a finished one keeps its estimate', 
   );
 });
 
-test('the drawer puts the answer state before the piece and asker', async () => {
+test('an unresolved ticket gives no reason to call the whole piece blocked or clear', async () => {
   const q = { ...row, ticket: 'T1', ticket_title: 'Gate' };
-  const shown = await rowsOf([q], everywhere, { reach: 'taking' });
-  const bits = shown('WaitingRow', { question: q, drawer: 1 });
-  assert.ok(
-    bits.includes('taking') &&
-      bits.indexOf('taking') < bits.indexOf('Gate') &&
-      bits.indexOf('Gate') < bits.indexOf('painter'),
-    JSON.stringify(bits),
-  );
+  const shown = await rowsOf([q]);
+  const bits = shown.page();
+  assert.ok(!bits.some(line => /questionStops|blocksNothing|Gate/.test(line)));
+  assert.ok(bits.includes('waited hours 1'));
 });
 
 test('no record means this conversation has nothing waiting even when another has a question', async () => {
   const shown = await rowsOf([twin], { kind: 'all', missing: true });
   const page = shown.page();
-  assert.ok(page.includes('waitingNone'), JSON.stringify(page));
+  assert.deepEqual(page, []);
   assert.deepEqual(shown.round().waits, []);
+});
+
+test('no waiting section or count for an empty queue', async () => {
+  assert.deepEqual((await rowsOf([])).page(), []);
+});
+
+test('a confirmed answer shows its receipt before the row leaves', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const shown = await rowsOf([row], everywhere, { reach: 'held' });
+  shown.count(row.id);
+  shown.page();
+  shown.count();
+  const sent = recordsOf(['an option']);
+  shown.become({ questions: [row] }, () => sent.standsOf(sent.questions[0]));
+  const page = shown.page();
+  assert.ok(page.includes('answerSent'), JSON.stringify(page));
+});
+
+test('a slow delivery cannot give a sent receipt while the host is sending it', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const shown = await rowsOf([]);
+  const held = recordsOf(['held']);
+  shown.become(held.boards, held.standsOf);
+  shown.count('Q1');
+  shown.page();
+  shown.count();
+  const sent = recordsOf(['an option']);
+  shown.become(sent.boards, q => ({ reach: 'sent', given: { ...sent.standsOf(q).given!, state: 'sending' } }));
+  const page = shown.page();
+  assert.ok(page.includes('Q1') && !page.includes('answerSent'));
+  assert.ok(page.includes('going'), JSON.stringify(page));
+  t.mock.timers.tick(10_000);
+  assert.ok(shown.page().includes('Q1'));
+  shown.become(sent.boards, sent.standsOf);
+  assert.ok(shown.page().includes('answerSent'));
+  t.mock.timers.tick(1200);
+  assert.deepEqual(shown.page(), []);
 });

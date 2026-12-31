@@ -129,7 +129,6 @@ const round = {
   sent: [],
   putting: [],
   resting: [],
-  leaving: new Set(),
   counted: new Set(),
   over: { current: false },
 };
@@ -203,9 +202,18 @@ class NativeView {
 const seen = new Set<string>();
 const release: (() => void)[] = [];
 let sheetKeys: unknown;
-let pressHandle: (event: object) => void;
+const texts: string[] = [];
+const presses = new Map<string, () => void>();
+
+function observe(props: Record<string, unknown>) {
+  if ((props.style as { backgroundColor?: string })?.backgroundColor === '#bc815f38') seen.add('lit-piece');
+  if (props.testID) seen.add(String(props.testID));
+  if (props.testID && typeof props.onPress === 'function')
+    presses.set(String(props.testID), props.onPress as () => void);
+}
 
 function mount(node: unknown): void {
+  if (typeof node === 'string') texts.push(node);
   if (Array.isArray(node)) {
     node.forEach(mount);
     return;
@@ -229,8 +237,7 @@ function mount(node: unknown): void {
     mount(type(props));
     return;
   }
-  if (props.testID) seen.add(String(props.testID));
-  if (props.testID === 'work-handle') pressHandle = props.onPointerDown as typeof pressHandle;
+  observe(props);
   const ref = props.ref;
   if (ref) {
     const view = new NativeView();
@@ -274,10 +281,6 @@ for (const [page, pop] of pages)
     setup(screenFor(pop), page === 'taken');
     changing = page === 'change';
     const kept = page === 'large picture' ? { picture: 0 } : {};
-    if (page === 'waiting') {
-      const { Card } = load('./card.tsx') as { Card: (props: object) => unknown };
-      mount(Card({ count: 1, fresh: 0, arrival: -1, first: 0, children: ['Question'], later: empty, height: 800 }));
-    }
     mount(PopUp({ stack: [{ id: 1, pop, kept }], scrolled: { current: 0 } }));
     assert.ok(seen.has('work-sheet'));
     assert.ok(seen.has('work-pop'));
@@ -294,11 +297,61 @@ for (const [page, pop] of pages)
     }
     assert.equal(NativeView.calls, 0);
     assert.equal(sheetKeys, undefined);
-    if (page === 'waiting') {
-      const captured: number[] = [];
-      const currentTarget = { setPointerCapture: (id: number) => captured.push(id) };
-      pressHandle({ currentTarget, nativeEvent: { pointerId: 1 } });
-      pressHandle({ currentTarget, pointerId: 2 });
-      assert.deepEqual(captured, [2]);
-    }
   });
+
+for (const width of [310, 390, 580]) {
+  test(`native waiting section at ${width} has full rows and one piece target including the bar`, t => {
+    const screen = screenFor({ kind: 'question', question: picture });
+    const q = question({ ...picture, ticket: 'plant', board, key: board + '#Q1', holds: [] });
+    screen.work.boards.questions = [q];
+    screen.work.boards.purposes = [
+      purposeOf(board, [stepOf('waiting', { id: 'plant', questions: [q.key] })], { piece_id: 'T4' }),
+    ];
+    const opened: Pop[] = [];
+    const jumps: string[] = [];
+    const chinese = width === 390;
+    const panel = { ...screen, width, wide: width > 440, say: sayIn(chinese), open: (pop: Pop) => opened.push(pop) };
+    setup(panel, false);
+    provide('waiting-list', 'RoundCarrier', { ...round, waits: [q] });
+    seen.clear();
+    presses.clear();
+    texts.length = 0;
+    effects.length = 0;
+    t.after(() => {
+      for (const cleanup of release.splice(0).reverse()) cleanup();
+    });
+    const { WaitingSection, useQueue } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
+    const { PieceRow } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+    const queue = useQueue();
+    const waiting = { targets: queue.targets, go: (key: string) => jumps.push(key) };
+    provide('parts', 'ScreenProvider', { ...panel, waiting });
+    mount(WaitingSection({ queue }));
+    assert.ok(queue.items[0].piece);
+    mount(PieceRow({ piece: queue.items[0].piece, active: true }));
+    for (const run of effects) run()?.();
+    assert.ok(seen.has('work-waiting'));
+    assert.ok(texts.includes('Which red?') && texts.includes(chinese ? '回答' : 'Answer'));
+    const lines = texts.join(' ').replaceAll(' ', ' ');
+    assert.ok(lines.includes(chinese ? 'T4 停著，等這題' : 'T4 is waiting for this answer'), lines);
+    assert.ok(lines.includes(chinese ? '停著，等你 Q1' : 'Stopped, waiting for you on Q1'), lines);
+    assert.equal(seen.has('work-handle'), false);
+    assert.ok(seen.has('Drawn') && !seen.has('Moving') && !seen.has('work-blocks'));
+    presses.get('work-unit-garden')?.();
+    assert.deepEqual(jumps, [q.key]);
+    assert.deepEqual(opened, []);
+    presses.get('work-question-Q1')?.();
+    assert.deepEqual(opened, [{ kind: 'question', question: q, fromWaiting: true }]);
+  });
+}
+
+test('the receipt can light a piece in Doing without opening it', () => {
+  const screen = screenFor({ kind: 'question', question: picture });
+  setup({ ...screen, waiting: { bright: new Set([board]), targets: new Map() } }, false);
+  const { ProgressPart } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+  effects.length = 0;
+  seen.clear();
+  mount(ProgressPart());
+  assert.ok(seen.has('work-unit-garden'));
+  assert.ok(seen.has('lit-piece'));
+  for (const cleanup of release.splice(0).reverse()) cleanup();
+});

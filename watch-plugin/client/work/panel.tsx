@@ -25,7 +25,8 @@ import { useTalks } from './talks.tsx';
 import { TimelinePart } from './timeline.tsx';
 import { AwayButton } from './away.tsx';
 import { namedOf, placeOf } from './view.ts';
-import { WaitingCard } from './waiting-list.tsx';
+import { useWaitScroll } from './waiting-scroll.ts';
+import { WaitingSection, useQueue } from './waiting-list.tsx';
 import { isChinese, sayIn, words } from './words.ts';
 import { lineOf, whoseOf } from './whose.ts';
 
@@ -118,8 +119,8 @@ function Explanation() {
     </Words>
   ) : null;
 }
-function Header({ setOff, children }: { setOff: (v: boolean) => void; children: ReactNode }) {
-  const { wide, work, colors, practices, say, open, phone } = useScreen();
+function Header({ setOff, children, count }: { count: number; setOff: (v: boolean) => void; children: ReactNode }) {
+  const { wide, work, colors, practices, say, open, phone, waiting } = useScreen();
   const [more, set] = useState(false);
   const fresh = practices?.fresh.length;
   return (
@@ -130,6 +131,18 @@ function Header({ setOff, children }: { setOff: (v: boolean) => void; children: 
         <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start' }}>
           <Filter setOff={setOff} />
         </View>
+        {!!count && waiting?.hidden && (
+          <Press
+            testID="work-waiting-head"
+            onPress={() => waiting.go()}
+            hover={colors.surface2}
+            style={{ minHeight: phone ? 44 : 32, justifyContent: 'center', paddingHorizontal: 4 }}
+          >
+            <Words bold tone="his">
+              {say('waitingHead', { count })}
+            </Words>
+          </Press>
+        )}
         {practices && (
           <Press
             testID="work-practices"
@@ -193,28 +206,33 @@ function Pages({
   children: ReactNode;
   retry: () => void;
 }) {
-  const { place, say, wide, line, off, incomplete } = useScreen();
-  const [height, set] = useState(800);
-  const [room, measure] = useState<number>();
+  const screen = useScreen();
+  const { place, say, wide, incomplete } = screen;
+  const queue = useQueue();
+  const waiting = { ...useWaitScroll(), targets: queue.targets, bright: queue.bright };
   const all = useCounts();
   const counts = alone ? all : [];
   const missing = place.kind === 'all' && place.missing;
   const talks = useTalks(20, !missing);
   const name = say('onlyClear');
   return (
-    <View style={{ flex: 1 }} onLayout={e => set(e.nativeEvent.layout.height)}>
-      <Refusal />
-      <Notice retry={retry} talks={talks} />
-      <Header setOff={setOff}>{children}</Header>
-      <Sight
-        names={counts.map(({ name }) => name)}
-        style={{ flex: 1 }}
-        foot={out => <FootRows counts={counts} out={out} style={{ paddingHorizontal: 12 }} />}
-      >
-        <View style={{ flex: 1 }} onLayout={e => measure(e.nativeEvent.layout.height)}>
+    <ScreenProvider value={{ ...screen, waiting }}>
+      <View style={{ flex: 1 }}>
+        <Refusal />
+        <Notice retry={retry} talks={talks} />
+        <Header setOff={setOff} count={queue.count}>
+          {children}
+        </Header>
+        <Sight
+          names={counts.map(({ name }) => name)}
+          style={{ flex: 1 }}
+          foot={out => <FootRows counts={counts} out={out} style={{ paddingHorizontal: 12 }} />}
+        >
           <ScrollView
-            key={line[0] + String(off)}
             testID="work-scroll"
+            ref={waiting.scroll}
+            scrollEventThrottle={32}
+            onScroll={e => waiting.move(e.nativeEvent.contentOffset.y)}
             role="region"
             accessibilityLabel={say('progress')}
             tabIndex={0}
@@ -225,6 +243,7 @@ function Pages({
               paddingBottom: 38,
             }}
           >
+            <WaitingSection queue={queue} />
             {missing ? (
               <View style={{ alignItems: 'flex-start' }}>
                 {!incomplete && <Words>{say('agentEmpty')}</Words>}
@@ -246,10 +265,9 @@ function Pages({
               </>
             )}
           </ScrollView>
-          <WaitingCard height={height} room={room} />
-        </View>
-      </Sight>
-    </View>
+        </Sight>
+      </View>
+    </ScreenProvider>
   );
 }
 function usePlace(
@@ -300,7 +318,6 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
   const wide = width > 440;
   const told = {
     old: old ?? (query.isError ? work?.at : undefined),
-    covered: stack.length > 0,
     colors,
     say,
     chinese,
@@ -342,7 +359,12 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
           over={over}
         >
           <HintSurface style={{ flex: 1 }}>
-            <Pages setOff={shown.filter} alone={!stack.length} retry={() => void query.refetch()}>
+            <Pages
+              key={line[0] + String(shown.off)}
+              setOff={shown.filter}
+              alone={!stack.length}
+              retry={() => void query.refetch()}
+            >
               <Aside stack={aside} comeBack={comeBack} putAway={putAway} />
             </Pages>
           </HintSurface>

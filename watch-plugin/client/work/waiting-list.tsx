@@ -4,14 +4,16 @@ import { RestCount, RestLine } from './later.tsx';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { boxOf, type Given } from '../../shared/answer.ts';
 import type { Question, Step } from '../../shared/work.ts';
-import { IconSign } from './acts.tsx';
+import { IconSign, waitAction } from './acts.tsx';
 import { useAnswering, useReach } from './answering.tsx';
 import { Arrives, useNew } from './calling.tsx';
-import { Card } from './card.tsx';
+import { WaitingGroup, WaitingItem } from './waiting-section.tsx';
+import { waitingOrder } from './waiting-order.ts';
+import { usePieces } from './pieces.ts';
+import type { Piece } from './view.ts';
 import { AnswerRow, useWays } from './counting.tsx';
-import { Folds, foldTime } from './drain.tsx';
 import { PopView } from './frame.tsx';
-import { ago, calledOf, dayTime, recordIn, questionPiece } from './model.ts';
+import { ago, calledOf, dayTime, recordIn, pieceNumber } from './model.ts';
 import { useScreen } from './parts.tsx';
 import { isAnswered, isBack, isHis, isListed, isNoted, standingOf, type Noted, type Reach } from './reach.ts';
 import { Empty, QuestionRow, type Bit } from './rows.tsx';
@@ -25,14 +27,13 @@ import { belongsTo } from './view.ts';
 import { asItIs, isGone, isUnread, placed, roundOf, type Round, type Seen } from './whose.ts';
 import type { Say, Word } from './words.ts';
 
-// `counted`, `leaving`: see below. `over`: the pointer is over the pane. `unread`: those that waited when their board was
+// `counted`: see below. `over`: the pointer is over the pane. `unread`: those that waited when their board was
 // last read, and it cannot be read now.
 type Later = { question: Question; rest: Rest };
 type Held = Round & {
   resting: Later[];
   putting: Later[];
   counted: Set<string>;
-  leaving: Set<string>;
   over: RefObject<boolean>;
   unread: Question[];
 };
@@ -43,33 +44,45 @@ export function useRound() {
   if (!round) throw new Error('This part stands outside the work panel');
   return round;
 }
-// How long the rows of what he sent stay after the last of them stopped counting.
-const linger = 900;
-// Whether they still stand there: for as long as one counts, a moment more, and while the pointer is where they would
-// move under it; then those that leave fold away.
-function useStays(running: boolean, over: RefObject<boolean>) {
-  const stays = useRef<false | 'stand' | 'fold'>(false);
-  const [, again] = useState(0);
-  if (running) stays.current = 'stand';
+// Each confirmation stays briefly, independently of later presses. A send still in flight
+// has no receipt yet, and taking the answer back cancels its timer.
+function useClosing(reach: ReturnType<typeof useReach>, resting: Later[]) {
+  const held = useWays().filter(({ ways }) => ways.includes('held'));
+  const shown = useRef(new Map<string, Question>()).current;
+  const [, redraw] = useState(0);
+  for (const { question } of held) shown.set(question.key, question);
+  for (const { question } of resting) shown.delete(question.key);
+  const closing = [...shown.values()].filter(q => {
+    const { given } = reach(q);
+    return !held.some(h => h.question.key === q.key) && given?.state !== 'sending';
+  });
+  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>()).current;
   useEffect(() => {
-    if (running || !stays.current) return;
-    const turn = (to: false | 'fold') => {
-      stays.current = to;
-      again(count => count + 1);
-    };
-    let folding: ReturnType<typeof setTimeout>;
-    const timer = setInterval(() => {
-      if (over.current) return;
-      clearInterval(timer);
-      turn('fold');
-      folding = setTimeout(() => turn(false), foldTime);
-    }, linger);
-    return () => {
-      clearInterval(timer);
-      clearTimeout(folding);
-    };
-  }, [running, over]);
-  return stays.current;
+    for (const [key, timer] of timers) {
+      if (closing.some(q => q.key === key)) continue;
+      clearTimeout(timer);
+      timers.delete(key);
+    }
+    for (const { key } of closing) {
+      if (timers.has(key)) continue;
+      timers.set(
+        key,
+        setTimeout(() => {
+          shown.delete(key);
+          timers.delete(key);
+          redraw(n => n + 1);
+        }, 1200),
+      );
+    }
+  });
+  useEffect(
+    () => () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    },
+    [timers],
+  );
+  return new Set(shown.keys());
 }
 // Resting questions stay among the timeline entries, beside answered ones.
 function groupsOf(rows: Question[], reach: ReturnType<typeof useReach>) {
@@ -88,8 +101,7 @@ function groupsOf(rows: Question[], reach: ReturnType<typeof useReach>) {
 }
 
 // What waits for him now. While a pop-up is open, or something he sent can be taken back, the rows keep their places,
-// so that the order does not change under his hands. `counted`: the questions whose answers counted down since the rows
-// last folded; those stay until all of them do. `over`: the pointer is over the pane.
+// so that the order does not change under his hands. `counted`: questions with a countdown or a brief confirmation. `over`: the pointer is over the pane.
 export function RoundProvider({
   still,
   over,
@@ -115,27 +127,11 @@ export function RoundProvider({
     rows.filter(row => !reach(row).given?.kind && isBack(row, reach(row).given)).map(row => row.key),
   );
   const now = roundOf(work, rows, sent, shown, wrote);
-  const counting = useWays().filter(({ ways }) => ways.includes('held'));
-  const stays = useStays(counting.length > 0, over);
-  const counted = useRef(new Set<string>());
-  counted.current = new Set(stays ? [...counted.current, ...counting.map(({ question }) => question.key)] : []);
-  // Undoing an answer from rest moves its row straight back into the separate group.
-  for (const { question } of resting) counted.current.delete(question.key);
-  const busy = still || stays || putting.length > 0;
-  const round = placed(now, busy ? kept.current : undefined, counted.current, row => asItIs(work, row));
+  const counted = useClosing(reach, resting);
+  const busy = still || counted.size > 0 || putting.length > 0;
+  const round = placed(now, busy ? kept.current : undefined, counted, row => asItIs(work, row));
   kept.current = busy ? round : undefined;
-  const left = new Set([...now.waits, ...now.others].map(({ key }) => key));
-  const folds = stays === 'fold' && !still;
-  const leaving = new Set(folds ? [...counted.current].filter(key => !left.has(key)) : []);
-  const held = {
-    ...round,
-    resting,
-    putting,
-    counted: new Set([...counted.current, ...putting.map(({ question }) => question.key)]),
-    leaving,
-    over,
-    unread,
-  };
+  const held = { ...round, resting, putting, counted, over, unread };
   return <RoundContext.Provider value={held}>{children}</RoundContext.Provider>;
 }
 
@@ -315,78 +311,84 @@ export function useAsker() {
   };
 }
 
+function waited(time: string, say: Say) {
+  return time === say('now') ? say('justNow') : say('waited', { time });
+}
+function unrelated(q: Question, work: ReturnType<typeof useScreen>['work']) {
+  if (q.ticket || q.holds !== null || work.register?.cut) return false;
+  return !work.register?.pieces.some(p => p.wait?.question === q.key);
+}
+
 // A question that waits for him, by its number in his colour until he has answered it. `lead`: the one to begin with.
 function useWaitingBits(
   question: Question,
   states: Bit[],
-  asker: string,
   over: boolean,
   returned: boolean,
-  drawer?: number,
+  first?: { piece?: Piece },
   local?: boolean,
 ): Bit[] {
-  const { say, place, work } = useScreen();
+  const { say, work, incomplete } = useScreen();
+  const asker = useAsker()(question);
   const time = ago(question.asked, work.at, say);
   const waiting: Bit = { text: say('waiting'), tone: 'his' };
-  if (drawer === undefined)
+  if (!first && !local)
     return [
       ...(returned || !states.some(Boolean) ? [waiting] : states),
       asker,
       !over && time,
       ...(returned ? states : []),
     ];
+  const unit = first?.piece?.unit;
+  const number = unit && (pieceNumber(unit.row, unit.record) ?? say('whole'));
+  if (over) return states;
+  const free = !incomplete && unrelated(question, work);
   return [
+    number && { text: say('questionStops', { id: number }), tone: 'plain' },
+    first && !unit && free && say('blocksNothing'),
+    waited(time, say),
     ...states,
-    !local && questionPiece(work, question),
-    isGone(work, question) ? say('askedGone') : place.kind === 'all' && question.by && asker,
-    !over && say('waited', { time }),
+    isGone(work, question) && say('askedGone'),
   ];
 }
 export function WaitingRow({
   question,
   lead,
-  drawer,
+  first,
   local,
 }: {
   question: Question;
   lead?: boolean;
-  drawer?: number;
+  first?: { piece?: Piece; sent?: boolean };
   local?: boolean;
 }) {
-  const { say, shut } = useScreen();
+  const { say } = useScreen();
   const read = useReach()(question);
   const standing = standingOf(question, read);
-  const states = useWaitBit()(question);
+  const status = useWaitBit()(question);
+  const states = first && read.given?.state === 'sending' ? [say('going')] : status;
   const under = useWordsUnder()(question);
-  const asker = useAsker()(question);
   const counts = useWays().some(row => row.question.key === question.key);
   const over = !isHis(standing);
-  const bits = useWaitingBits(
-    question,
-    states,
-    asker,
-    over,
-    standing === 'open' && read.rest?.state === 'back',
-    drawer,
-    local,
-  );
+  const bits = useWaitingBits(question, states, over, standing === 'open' && read.rest?.state === 'back', first, local);
   const going = useTaking().of(questionThing(question));
   if (going?.state === 'held') return <AwayCount last={going} id={question.id} out="away" />;
   if (standing === 'putOff' && read.rest) return <RestCount question={question} rest={read.rest} />;
-  if (counts) return <AnswerRow question={question} drawer={drawer} />;
+  if (counts) return <AnswerRow question={question} waitingRow={!!first} />;
   return (
     <QuestionRow
       question={question}
       tone={over ? 'muted' : 'his'}
       quiet={over}
-      drawer={drawer}
-      bits={bits}
+      waiting={!!first}
+      bits={first?.sent ? [say('answerSent'), ...(!question.waits ? states : [])] : bits}
       under={[under]}
       act={
         (standing === 'open' || standing === 'rests') && (
           <IconSign
             act="reply"
-            look={shut || lead ? 'lead' : 'end'}
+            style={first && waitAction}
+            look={lead ? 'lead' : 'end'}
             word={say('answerOne', { id: question.id })}
             short={say('answer')}
           />
@@ -405,7 +407,7 @@ export function AskBlock({ questions }: { questions: Question[] }) {
   return (
     <Section testID="work-ask" name={say('waiting')} count={questions.length}>
       {questions.map(question => (
-        <WaitingRow key={question.key} question={question} lead={question === lead} local drawer={questions.length} />
+        <WaitingRow key={question.key} question={question} lead={question === lead} local />
       ))}
     </Section>
   );
@@ -437,88 +439,99 @@ function useOthersWords() {
 export const arrivalOf = (row: Question, rest?: Rest) =>
   rest?.state === 'back' ? `${row.key} ${rest.until}` : row.key;
 
-// Keep just the outgoing row for its closing animation. Its number and the list have already changed.
-function useFolding(rows: Question[]) {
-  const { putting, resting } = useRound();
-  const last = useRef<{ row: Later; at: number }[]>([]);
-  const [, redraw] = useState(0);
-  const leaving = last.current.filter(({ row }) =>
-    resting.some(other => other.question.key === row.question.key && other.rest.until === row.rest.until),
-  );
-  const current = putting.flatMap(row => {
-    const at = rows.findIndex(question => question.key === row.question.key);
-    return at < 0 ? [] : [{ row, at }];
-  });
-  last.current = [...leaving, ...current];
-  const keys = leaving.map(({ row }) => row.question.key).join('\n');
-  useEffect(() => {
-    if (!keys) return;
-    const timer = setTimeout(() => {
-      last.current = last.current.filter(({ row }) => !keys.split('\n').includes(row.question.key));
-      redraw(n => n + 1);
-    }, foldTime);
-    return () => clearTimeout(timer);
-  }, [keys]);
-  const shown: { question: Question; out?: Later }[] = rows.map(question => ({ question }));
-  for (const { row, at } of leaving) shown.splice(at, 0, { question: row.question, out: row });
-  return shown;
-}
-
-// What waits for him in what the panel shows, and in a part of its own what others wait for: every open question stands
-// in one of the two, however old it is and whether its asker is still there or not.
 function useWaitingCount(rows: Question[]) {
   const reach = useReach();
   return rows.filter(row => isHis(standingOf(row, reach(row)))).length;
 }
 
-export function WaitingCard({ height = 900, room }: { height?: number; room?: number } = {}) {
-  const { say, place, incomplete } = useScreen();
-  const { waits, resting, leaving, over, counted } = useRound();
-  const lead = useLead();
-  const { agents } = useStuck();
-  const missing = place.kind === 'all' && place.missing;
-  const went = useWent(over, agents);
+// Keep the piece number through a board refresh that removes the wait. Light it once
+// when its receipt goes away, even if another answer is still counting down.
+function useBright(links: Map<string, string[]>, sent: Set<string>, counted: Set<string>) {
+  const previous = useRef(new Map<string, string[]>());
+  const receipts = useRef(new Set<string>());
+  const [bright, light] = useState(new Set<string>());
+  useEffect(() => {
+    const finished = [...receipts.current].filter(key => !sent.has(key));
+    const ids = finished.flatMap(key => previous.current.get(key) ?? []);
+    if (ids.length) light(new Set(ids));
+    const keep = new Map(links);
+    for (const [key, pieces] of previous.current) {
+      if (counted.has(key)) keep.set(key, pieces);
+    }
+    previous.current = keep;
+    receipts.current = sent;
+  });
+  useEffect(() => {
+    if (!bright.size) return;
+    const timer = setTimeout(() => light(new Set()), 1200);
+    return () => clearTimeout(timer);
+  }, [bright]);
+  return bright;
+}
+
+export function useQueue() {
+  const { waits, counted } = useRound();
+  const {
+    open,
+    blocks: { agents },
+  } = usePieces();
   const reach = useReach();
-  const waiting = useWaitingCount(waits);
-  const count = waiting + agents.length;
-  const arrivals = waits.map(row => arrivalOf(row, reach(row).rest));
+  const sent = new Set(
+    waits
+      .filter(row => {
+        const { given } = reach(row);
+        return counted.has(row.key) && given?.state === 'sent' && !given.unsure && given.kind !== 'ask';
+      })
+      .map(q => q.key),
+  );
+  const { items, targets, links } = waitingOrder(waits, agents, open, sent);
+  const bright = useBright(links, sent, counted);
+  const lead = items.find(item => 'stop' in item || standingOf(item.question, reach(item.question)) === 'open');
+  return { items, lead, targets, sent, bright, count: useWaitingCount(waits) + agents.length, agents };
+}
+
+export function WaitingSection({ queue }: { queue: ReturnType<typeof useQueue> }) {
+  const { place, waiting } = useScreen();
+  const { resting, over } = useRound();
+  const { items, lead, count, agents, sent } = queue;
+  const went = useWent(over, agents);
+  const visible = items.length > 0 || went.length > 0;
+  useEffect(() => {
+    if (!visible) waiting?.section(0, 0);
+  }, [visible, waiting]);
+  const reach = useReach();
+  const arrivals = items.map(item =>
+    'question' in item ? arrivalOf(item.question, reach(item.question).rest) : item.key + item.since,
+  );
   const arrived = useNew(arrivals);
-  const fresh = new Set(waits.filter((_, i) => arrived.includes(arrivals[i])).map(q => q.key));
   const here = belongsTo(place);
-  const later = missing ? [] : resting.filter(({ question }) => here(question));
-  const empty = say(incomplete ? 'waitingUnknown' : missing || place.kind === 'mine' ? 'waitingNone' : 'waitingEmpty');
-  const rows = useFolding(waits);
-  const indexOf = (keys: Set<string>) => rows.findIndex(({ question }) => keys.has(question.key));
-  const arrival = indexOf(fresh);
-  const undo = indexOf(counted);
-  const first = undo < 0 ? arrival : undo;
+  const later = resting.filter(({ question }) => here(question));
   return (
-    <Card
-      count={count}
-      fresh={fresh.size}
-      arrival={arrival < 0 ? -1 : agents.length + arrival}
-      first={first < 0 ? 0 : agents.length + first}
-      height={height}
-      room={room}
-      empty={empty}
-      later={shut => later.length > 0 && <RestLine rows={later} shut={shut} />}
-    >
-      {[
-        ...agents.map((row, i) => <StoppedRow key={row.id} row={row} drawer={count} lead={!i} />),
-        ...rows.map(({ question: row, out }) => (
-          <Folds key={row.key} away={!!out || leaving.has(row.key)}>
-            <Arrives fresh={fresh.has(row.key)}>
-              {out ? (
-                <RestCount {...out} />
-              ) : (
-                <WaitingRow question={row} lead={row === lead} drawer={counted.has(row.key) ? count + 1 : count} />
-              )}
-            </Arrives>
-          </Folds>
-        )),
-        ...went.map(row => <StoppedRow key={row.id} row={row} on />),
-      ]}
-    </Card>
+    <>
+      {visible && (
+        <WaitingGroup count={count}>
+          {items.map((item, i) => (
+            <WaitingItem key={item.key} id={item.key}>
+              <Arrives fresh={arrived.includes(arrivals[i])}>
+                {'stop' in item ? (
+                  <StoppedRow row={item.stop} stopped={!!item.piece} lead={item === lead} />
+                ) : (
+                  <WaitingRow
+                    question={item.question}
+                    lead={item === lead}
+                    first={{ piece: item.piece, sent: sent.has(item.key) }}
+                  />
+                )}
+              </Arrives>
+            </WaitingItem>
+          ))}
+          {went.map(row => (
+            <StoppedRow key={row.id} row={row} on />
+          ))}
+        </WaitingGroup>
+      )}
+      {later.length > 0 && <RestLine rows={later} />}
+    </>
   );
 }
 

@@ -222,7 +222,7 @@ function Apart({ way: { rows }, board }: { way: Way; board: string }) {
   ));
 }
 
-function Drawn({ way: { id, rows, there } }: { way: Way }) {
+export function Drawn({ way: { id, rows, there } }: { way: Way }) {
   return (
     <>
       {rows.map(row => (

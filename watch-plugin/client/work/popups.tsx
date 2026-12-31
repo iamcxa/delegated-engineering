@@ -334,7 +334,7 @@ export function PopUp({
           <FrameProvider
             value={{
               turnTo,
-              goOn,
+              goOn: pop.kind === 'question' && pop.fromWaiting ? (_, left) => goOn(null, left) : goOn,
               on: before?.pop.kind,
               previous: before?.pop,
               at: pop.kind,

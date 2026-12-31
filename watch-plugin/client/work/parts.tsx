@@ -23,7 +23,7 @@ import type { Say } from './words.ts';
 export type AskedOf = { of?: string; by?: string; find?: string; limit?: number };
 // What stands in the one pop-up. `id` of a piece of work is its unit; of activity, its board and number.
 export type Pop =
-  | { kind: 'question'; question: Question; among?: AskedOf }
+  | { kind: 'question'; question: Question; among?: AskedOf; fromWaiting?: boolean }
   // `block`: he pressed its block, not its row.
   | { kind: 'step'; board: string; id: string; block?: boolean }
   // `write`: focus the box for the piece (true) or the step he came from.
@@ -70,9 +70,10 @@ export type Screen = {
   chinese: boolean;
   wide: boolean;
   width?: number;
-  shut?: boolean;
-  covered?: boolean;
-  drawer?: boolean;
+  waiting?: ReturnType<typeof import('./waiting-scroll.ts').useWaitScroll> & {
+    targets: Map<string, Question>;
+    bright: Set<string>;
+  };
   timeline?: boolean;
   incomplete?: boolean;
   // Paseo's narrow layout: nothing hovers there, and a pop-up is a sheet.

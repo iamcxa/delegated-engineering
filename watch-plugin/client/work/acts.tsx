@@ -3,7 +3,7 @@ import { Platform, Pressable, View, type ViewStyle } from 'react-native';
 import { Icon, copyText } from '@getpaseo/plugin/client/ui';
 import { Drain } from './drain.tsx';
 import { useHint, type Side } from './hints.tsx';
-import { Words, his, isDark, softGround, useScreen, type Tone } from './parts.tsx';
+import { Words, his, softGround, useScreen, type Tone } from './parts.tsx';
 import type { Word } from './words.ts';
 
 // Every action has one icon, wherever it stands.
@@ -21,6 +21,7 @@ export const icons = {
   fold: 'ChevronUp',
   give: 'Forward',
   keep: 'Bookmark',
+  inspect: 'Eye',
   large: 'Maximize2',
   list: 'List',
   later: 'AlarmClock',
@@ -80,18 +81,23 @@ const onPhone = {
 const isHis = (look: Look) => look === 'main' || look === 'lead';
 
 function useGround(look: Look, off?: boolean): ViewStyle {
-  const { colors, phone, drawer } = useScreen();
+  const { colors, phone } = useScreen();
   return {
     ...middle,
     ...(phone ? onPhone : wide)[look],
     ...(isHis(look) && { backgroundColor: off ? softGround(colors) : his.fill }),
     ...(look === 'row' && { backgroundColor: colors.surface0 }),
-    ...(look === 'end' && { backgroundColor: drawer && !isDark(colors.surface0) ? '#fff' : softGround(colors) }),
+    ...(look === 'end' && { backgroundColor: softGround(colors) }),
   };
 }
 
 // The icon with its word beside it. `alone`: without it, where everybody knows the icon. No `act`: the word is all there
 // is room for.
+export const waitAction = { paddingHorizontal: 12, gap: 4, borderRadius: 8 };
+function buttonText(look: Look, act?: Act) {
+  if (act === 'inspect' || (act === 'reply' && (look === 'end' || look === 'lead'))) return 'body';
+  return look === 'main' ? 'body' : 'note';
+}
 function Face(props: { act?: Act; look: Look; short: string; tone?: Tone; alone?: boolean; off?: boolean }) {
   const { act, look, short, tone, alone, off } = props;
   const { colors } = useScreen();
@@ -110,7 +116,7 @@ function Face(props: { act?: Act; look: Look; short: string; tone?: Tone; alone?
       )}
       {!alone && (
         <Words
-          as={look === 'main' ? 'body' : 'note'}
+          as={buttonText(look, act)}
           tone={tone ?? (look === 'end' ? 'plain' : 'soft')}
           bold={own || look === 'row' || look === 'end'}
           lines={1}

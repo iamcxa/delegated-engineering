@@ -15,9 +15,9 @@ import { useTaking } from './taking.tsx';
 import { nameOf, pieceNumber, stepLine, pieceTitle } from './model.ts';
 import { AskMe, NeedCount } from './need.tsx';
 import { useNeedIn, useNeeding } from './needing.tsx';
-import { Arrow, Press, Words, useScreen, type Pop } from './parts.tsx';
+import { Arrow, Press, Words, faded, his, useScreen, type Pop } from './parts.tsx';
 import { usePieces } from './pieces.ts';
-import { Course, useWay, Since } from './course.tsx';
+import { Course, useWay, Since, Drawn } from './course.tsx';
 import { Stretch } from './track.tsx';
 import { useLive } from './live.ts';
 import { servedBy } from './served.ts';
@@ -36,7 +36,7 @@ export const pieceAsPop = ({ unit }: Piece): Pop => ({ kind: 'work', id: unit.id
 type PieceProps = { piece: Piece; active?: boolean; bet?: string };
 export function PieceRow({ piece, active, bet }: PieceProps) {
   const { unit } = piece;
-  const { say, work, wide } = useScreen();
+  const { say, work, wide, waiting } = useScreen();
   const news = useNews(unit.row.board, unit.id);
   const missed = useWorkAsk(unit.row).failed && { text: say('missedRow'), tone: 'danger' as const };
   const record = unit.record;
@@ -44,6 +44,11 @@ export function PieceRow({ piece, active, bet }: PieceProps) {
   const stands = usePieceStands();
   const id = pieceNumber(unit.row, unit.record) ?? say('whole');
   const pop = pieceAsPop(piece);
+  const target = waiting?.targets.get(unit.id);
+  if (waiting && target)
+    return (
+      <StoppedFor piece={piece} question={target.id} go={() => waiting.go(target.key)} extra={[missed, news, bet]} />
+    );
   if (record && ((!active && record.place !== 'done') || record.requested || canMove(work, record))) {
     const message = pending(record);
     return (
@@ -60,6 +65,32 @@ export function PieceRow({ piece, active, bet }: PieceProps) {
   }
 
   return <BoardRow piece={piece} active={active} bet={bet} news={news} missed={missed} />;
+}
+function StoppedFor({ piece, question, go, extra }: { piece: Piece; question: string; go: () => void; extra: Bit[] }) {
+  const { say, colors, phone } = useScreen();
+  const { unit, steps } = piece;
+  const way = useWay(unit.row.board, unit.id, unit.kind === 'purpose' ? steps : []);
+  return (
+    <Press
+      testID={`work-unit-${unit.id}`}
+      onPress={go}
+      hover={colors.surface2}
+      style={{ minHeight: phone ? 44 : 32, paddingVertical: 8 }}
+    >
+      <View style={{ flexDirection: 'row', gap: 12 }}>
+        <PieceNumber unit={unit} />
+        <View style={{ flex: 1 }}>
+          <Words bold>{nameOf(unit.row)}</Words>
+          <Small wrap bits={[{ text: say('stoppedFor', { id: question }), tone: 'his' }, ...extra]} />
+        </View>
+      </View>
+      {!!way.rows.length && (
+        <View style={{ flexDirection: 'row' }}>
+          <Drawn way={way} />
+        </View>
+      )}
+    </Press>
+  );
 }
 function showMoving({ state, unit }: Piece) {
   return state === 'moving' || (unit.record?.place === 'doing' && ['his', 'lost'].includes(state));
@@ -257,16 +288,25 @@ function Reason({ piece }: { piece: Piece }) {
   );
 }
 function Preview({ piece, line }: { piece: Piece; line: Line }) {
-  const { say, wide, phone } = useScreen();
+  const { say, wide, phone, waiting } = useScreen();
   const goal = useGoal();
   const stands = usePieceStands();
-  const reason = ['waiting', 'paused'].includes(line) && stands(piece).state;
+  const target = waiting?.targets.get(piece.unit.id);
+  const reason = target
+    ? say('stoppedFor', { id: target.id })
+    : ['waiting', 'paused'].includes(line) && stands(piece).state;
   const unchecked = line === 'today' && goal(piece).untried && say('untried');
   const text = (typeof reason === 'object' ? reason?.text : reason) || unchecked;
-  const tone = typeof reason === 'object' && reason?.tone === 'danger' ? 'danger' : 'muted';
+  const tone = target ? 'his' : typeof reason === 'object' && reason?.tone === 'danger' ? 'danger' : 'muted';
   const side = wide || phone;
   return (
-    <View style={{ flexDirection: side ? 'row' : 'column', gap: side ? 10 : 0 }}>
+    <View
+      style={{
+        flexDirection: side ? 'row' : 'column',
+        gap: side ? 10 : 0,
+        ...lightOf(waiting?.bright.has(piece.unit.id)),
+      }}
+    >
       <Words tone="soft" lines={wide ? 1 : 2} style={{ flexShrink: 1 }}>
         {pieceTitle(piece.unit.row, piece.unit.record)}
       </Words>
@@ -287,6 +327,9 @@ function useBetLabel(bets: Set<string | undefined>, showFirst: boolean) {
     return showFirst ? say('namedBet', { name: nameOf(bet) }) : nameOf(bet);
   };
 }
+function lightOf(bright?: boolean) {
+  return bright ? { backgroundColor: faded(his.fill, '38'), borderRadius: 8 } : undefined;
+}
 function Fold({
   line,
   rows,
@@ -298,7 +341,7 @@ function Fold({
   rows: Piece[];
   bets: Set<string | undefined>;
 }) {
-  const { say, phone, colors, wide } = useScreen();
+  const { say, phone, colors, wide, waiting } = useScreen();
   const [open, set] = useState(false);
   const label = useBetLabel(bets, showFirst);
   const visible = open ? rows : rows.slice(0, showFirst ? 1 : 0);
@@ -327,7 +370,9 @@ function Fold({
         {!single && <Arrow to={open ? 'up' : 'down'} />}
       </Press>
       {visible.map(piece => (
-        <PieceRow key={piece.unit.id} piece={piece} bet={label(piece)} />
+        <View key={piece.unit.id} style={lightOf(waiting?.bright.has(piece.unit.id))}>
+          <PieceRow piece={piece} bet={label(piece)} />
+        </View>
       ))}
     </View>
   );
@@ -420,7 +465,7 @@ function Heading({ agent, active }: { agent?: string; active: Piece[] }) {
   );
 }
 function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
-  const { work, say, colors, incomplete, place } = useScreen();
+  const { work, say, colors, incomplete, place, waiting } = useScreen();
   const goal = useGoal();
   const groups = byLine(work, pieces);
   const active = groups.get('doing') ?? [];
@@ -445,11 +490,14 @@ function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
                 paddingHorizontal: 8,
                 marginHorizontal: -9,
               }),
+              ...lightOf(waiting?.bright.has(piece.unit.id)),
             }}
           >
             {(!prev || prev !== goal(piece).bet) && <Reason piece={piece} />}
             <PieceRow piece={piece} active />
-            {!showMoving(piece) && piece.unit.kind === 'purpose' && <RestCourse piece={piece} />}
+            {!waiting?.targets.has(piece.unit.id) && !showMoving(piece) && piece.unit.kind === 'purpose' && (
+              <RestCourse piece={piece} />
+            )}
           </View>
         );
       })}

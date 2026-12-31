@@ -20,11 +20,13 @@ const together =
 export function Small({
   bits,
   lines,
+  wrap,
   tone: plain = 'muted',
   as = 'small',
 }: {
   bits: Bit[];
   lines?: number;
+  wrap?: boolean;
   tone?: Tone;
   as?: 'small' | 'note' | 'body';
 }) {
@@ -37,7 +39,7 @@ export function Small({
         <Words key={text} as={as} tone={plain}>
           {index > 0 && ' · '}
           <Words as={as} tone={tone} style={together}>
-            {wide ? text : text.replaceAll(' ', '\u00a0').replaceAll('／', '\u2060／\u2060')}
+            {wide || wrap ? text : text.replaceAll(' ', '\u00a0').replaceAll('／', '\u2060／\u2060')}
           </Words>
         </Words>
       ))}
@@ -52,14 +54,14 @@ export function Numeral({
   id,
   tone = 'muted',
   broad,
-  drawer,
+  waiting,
 }: {
   id: string;
   tone?: Tone;
   broad?: boolean;
-  drawer?: number;
+  waiting?: boolean;
 }) {
-  const { shut, timeline } = useScreen();
+  const { wide, timeline } = useScreen();
   return (
     <Words
       as="note"
@@ -67,8 +69,8 @@ export function Numeral({
       tone={tone}
       style={{
         ...column,
-        width: broad ? 66 : shut ? 28 : timeline ? 28 : column.width,
-        alignSelf: shut && !drawer ? 'center' : 'flex-start',
+        width: broad ? 66 : waiting ? (wide ? 48 : 40) : timeline ? 28 : column.width,
+        ...(waiting && { fontSize: 14 }),
         lineHeight: 21,
         fontVariant: ['tabular-nums'],
       }}
@@ -96,9 +98,19 @@ export function Name({ quiet, lines, children }: { quiet?: boolean; lines?: numb
   );
 }
 
-function endBelow(screen: ReturnType<typeof useScreen>, drawer?: number, lineEnd?: 'below' | 'beside') {
+const titleLines = (waiting?: boolean, popped?: boolean) => (waiting || popped ? undefined : 3);
+function useRowSight(pop?: Pop, mark?: string) {
+  const left = useLeft();
+  return useSight(left !== null && left === (pop ? keyOf(pop) : mark));
+}
+function endBelow(screen: ReturnType<typeof useScreen>, lineEnd?: 'below' | 'beside', waiting?: boolean) {
+  if (waiting) return (screen.width ?? 390) < 360;
   if (lineEnd) return lineEnd === 'below';
-  return !(screen.timeline || drawer !== undefined || screen.popped || screen.wide || screen.phone);
+  return !(screen.timeline || screen.popped || screen.wide || screen.phone);
+}
+function waitingStyle(wide: boolean) {
+  const gap = wide ? 12 : 8;
+  return { marginHorizontal: 0, paddingLeft: gap, gap };
 }
 function timelineStyle(wide: boolean, action: boolean) {
   return { minHeight: 48, paddingVertical: 5, paddingRight: action ? 76 : wide ? 92 : 76 };
@@ -124,13 +136,12 @@ function End({ reason, children }: { reason: ReactNode; children: ReactNode }) {
 
 // The one row of every list: the number, the name of the thing itself, a small line with its state, who and when, and at
 // the right end one thing to do. A press opens the pop-up, or does what `onPress` says.
-const titleLines = (shut?: boolean, popped?: boolean) => (shut ? 1 : popped ? undefined : 3);
 export function Row({
   lineEnd,
   id,
   tone,
   broad,
-  drawer,
+  waiting,
   quiet,
   title,
   reason,
@@ -153,7 +164,7 @@ export function Row({
   // The colour of the number.
   tone?: Tone;
   broad?: boolean;
-  drawer?: number;
+  waiting?: boolean;
   quiet?: boolean;
   title: string;
   reason?: ReactNode;
@@ -180,25 +191,25 @@ export function Row({
   testID?: string;
 }) {
   const screen = useScreen();
-  const { open, phone, popped, wide, shut, timeline } = screen;
-  const left = useLeft();
-  const see = useSight(left !== null && left === (pop ? keyOf(pop) : mark));
+  const { open, popped, wide, timeline } = screen;
+  const see = useRowSight(pop, mark);
   const press = onPress ?? (pop && (() => open(pop)));
   const end = act || goEnd(press, beside, does, to);
   // Words at the end take the room of the title in a narrow pane, so they stand under it there.
-  const below = endBelow(screen, drawer, lineEnd) && Boolean(act ?? does);
+  const below = endBelow(screen, lineEnd, waiting) && Boolean(act ?? does);
 
   const action = Boolean(does || beside);
   const body = (
     <>
-      {lead ?? (id !== undefined && <Numeral drawer={drawer} id={id} tone={tone} broad={broad} />)}
+      {lead ?? (id !== undefined && <Numeral waiting={waiting} id={id} tone={tone} broad={broad} />)}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Name quiet={quiet} lines={titleLines(shut, popped)}>
+        <Name quiet={quiet} lines={titleLines(waiting, popped)}>
           {title}
         </Name>
         {reason}
-        <Lines drawer={drawer} bits={bits} sign={sign} under={under} full={!!reason} extend={!action} />
-        {below && <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>{end}</View>}
+        <Detail waiting={waiting} action={below && end}>
+          <Lines bits={bits} sign={sign} under={under} full={waiting || !!reason} extend={!action} />
+        </Detail>
       </View>
       {!below && end && <End reason={reason}>{end}</End>}
     </>
@@ -211,7 +222,7 @@ export function Row({
         style={[
           rowStyle,
           timeline && timelineStyle(wide, action),
-          drawerStyle(drawer, phone, shut),
+          waiting && waitingStyle(wide),
           lit,
           !!beside && { flex: 1, minWidth: 0, marginRight: 0 },
         ]}
@@ -222,18 +233,28 @@ export function Row({
     </View>
   );
 }
+function Detail({ waiting, action, children }: { waiting?: boolean; action: ReactNode; children: ReactNode }) {
+  if (!action) return children;
+  if (!waiting)
+    return (
+      <>
+        {children}
+        <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>{action}</View>
+      </>
+    );
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <View style={{ flex: 1, minWidth: 0 }}>{children}</View>
+      {action}
+    </View>
+  );
+}
+
 function Beside({ children }: { children: ReactNode }) {
   const { timeline } = useScreen();
   if (!children || !timeline) return children;
   return <View style={{ position: 'absolute', top: 23, right: -6 }}>{children}</View>;
 }
-const drawerStyle = (drawer: number | undefined, phone: boolean, shut?: boolean): ViewStyle | false =>
-  drawer !== undefined && {
-    paddingVertical: shut ? 0 : 4,
-    minHeight: shut ? (phone ? 48 : 40) : phone ? 52 : 47,
-    alignItems: shut ? 'center' : undefined,
-    gap: shut ? 6 : 11,
-  };
 function Ground({
   testID,
   press,
@@ -260,16 +281,7 @@ function Ground({
   );
 }
 // The small lines under the title of a row.
-export function MoreQuestions({ count = 0 }: { count?: number }) {
-  const { say } = useScreen();
-  return count > 1 ? (
-    <Words as="small" tone="muted" lines={1}>
-      {say('moreQuestions', { count: count - 1 })}
-    </Words>
-  ) : null;
-}
 function Lines({
-  drawer,
   bits,
   sign,
   under,
@@ -278,20 +290,18 @@ function Lines({
 }: {
   full: boolean;
   extend?: boolean;
-  drawer?: number;
   bits: Bit[];
   sign?: ReactNode;
   under: (string | false | null | undefined)[];
 }) {
-  const { popped, timeline, shut } = useScreen();
-  if (shut && drawer !== undefined) return <MoreQuestions count={drawer} />;
+  const { popped, timeline } = useScreen();
   const lines = popped && timeline ? 2 : 1;
   return (
     <>
       <View style={{ flexDirection: 'row', gap: 6, paddingRight: timeline && !extend ? 20 : 0 }}>
         {sign && <View style={{ height: 18, justifyContent: 'center' }}>{sign}</View>}
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Small bits={bits} lines={full ? undefined : 2} />
+          <Small bits={bits} wrap={full} lines={full ? undefined : 2} />
         </View>
       </View>
       {under.map(
@@ -325,7 +335,7 @@ export function QuestionRow({
   ...row
 }: { question: Question } & Pick<
   Parameters<typeof Row>[0],
-  'tone' | 'quiet' | 'drawer' | 'bits' | 'under' | 'act' | 'pop'
+  'tone' | 'quiet' | 'waiting' | 'bits' | 'under' | 'act' | 'pop'
 >) {
   const { id, title, question: text } = question;
   return (
@@ -333,7 +343,7 @@ export function QuestionRow({
       testID={`work-question-${id}`}
       id={id}
       title={title ?? text ?? id}
-      pop={{ kind: 'question', question }}
+      pop={{ kind: 'question', question, fromWaiting: row.waiting }}
       {...row}
     />
   );

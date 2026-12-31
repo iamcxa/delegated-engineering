@@ -101,27 +101,6 @@ test('what counts down stands at the foot only while less than half of its row i
   assert.equal(isSeen({ top: 0, bottom: 0 }, { top: 0, bottom: 0 }), false, 'a row that is not drawn');
 });
 
-test('the drawer edge reveals the first hidden row or the new question farther down', async () => {
-  const { nextRows } = (await compiled('card.tsx', {})) as typeof import('../client/work/card.tsx');
-  const ends = [47, 94, 141, 188, 235];
-  assert.deepEqual(nextRows(ends, 0, 141, -1), { remaining: 2, hidden: false, top: 141 });
-  assert.deepEqual(nextRows(ends, 0, 141, 4), { remaining: 2, hidden: true, top: 188 });
-  assert.deepEqual(nextRows(ends, 94, 141, 4), { remaining: 0, hidden: false, top: 0 });
-  assert.deepEqual(nextRows(ends, 94, 141, 1), { remaining: 0, hidden: true, top: 47 });
-});
-
-test('the handle pulls in either direction and skips the high rest for a short list', async () => {
-  const { restAfter, wholeRows } = (await compiled('card.tsx', {})) as typeof import('../client/work/card.tsx');
-  assert.equal(wholeRows([48, 102, 150], 127), 102);
-  assert.equal(wholeRows([120], 100), 100);
-  assert.equal(restAfter('shut', true, 1), 'open');
-  assert.equal(restAfter('open', true, 1), 'full');
-  assert.equal(restAfter('full', true, -1), 'open');
-  assert.equal(restAfter('open', false, 0), 'shut');
-  assert.equal(restAfter('open', false, 1), 'open');
-  assert.equal(restAfter('open', true, -1), 'shut');
-});
-
 test('up to four files stand open; of more a beginning stands there, and pictures come before other files', async () => {
   const { shownOf } = (await compiled('files-part.tsx', { react, 'react/jsx-runtime': jsx })) as {
     shownOf: (pictures: number[], others: number[], open: boolean) => { pictures: number[]; others: number[] };
@@ -275,17 +254,6 @@ test('a discussion opened by its piece title leads to the original run', async (
   assert.deepEqual(props.pop.talk.where, where);
 });
 
-test('prepending a stop keeps the measured question without another layout', async () => {
-  const { rowEnds, nextRows } = (await compiled('card.tsx', {})) as typeof import('../client/work/card.tsx');
-  const heights = new Map([['question', 48]]);
-  assert.deepEqual(rowEnds(['question'], heights), [48]);
-  heights.set('permission', 48);
-  const ends = rowEnds(['permission', 'question'], heights);
-  assert.deepEqual(ends, [48, 96]);
-  assert.equal(nextRows(ends, 0, 48, -1).remaining, 1);
-  assert.deepEqual(rowEnds(['question'], heights), [48]);
-});
-
 test('reverse tab from the sheet itself stays inside it', async () => {
   const { sheetKeys } = (await compiled('popups.tsx', { react, 'react/jsx-runtime': jsx })) as {
     sheetKeys: (e: object, close: () => void) => void;
@@ -345,17 +313,6 @@ test('the all agents filter has a distinct dark and light edge', async () => {
   assert.equal(edge(), '#5a605e');
   colors.surface0 = '#fff';
   assert.equal(edge(), '#c2c2c8');
-});
-
-test('the open drawer takes a third of the pane and the full drawer fits below notices', async () => {
-  const { drawerStyle } = (await compiled('card.tsx', {
-    './parts.tsx': { isDark: () => false },
-  })) as typeof import('../client/work/card.tsx');
-  for (const phone of [true, false]) {
-    const screen = { phone, colors: {} } as Parameters<typeof drawerStyle>[0];
-    const max = (rest: 'full' | 'open') => drawerStyle(screen, rest, () => {}, 1100, 900, 680).limit;
-    assert.deepEqual([max('open'), max('full')], [300, 676]);
-  }
 });
 
 test('the reason carries only one pair of quotation marks', async () => {

@@ -8,7 +8,7 @@ import { Folds } from './drain.tsx';
 import { useShow } from './frame.tsx';
 import { calledOf, recordIn } from './model.ts';
 import { Press, Words, useScreen } from './parts.tsx';
-import { Name, Numeral, Small, MoreQuestions, rowStyle, type Bit } from './rows.tsx';
+import { Name, Numeral, Small, rowStyle, type Bit } from './rows.tsx';
 import { useStand } from './sight.tsx';
 import { asItIs } from './whose.ts';
 
@@ -57,7 +57,7 @@ export function Counting({
   style?: ViewStyle;
   testID: string;
 }) {
-  const { say, shut } = useScreen();
+  const { say } = useScreen();
   const stand = useStand(name);
   const soon = { text: say('inSeconds', { count: holdFor / 1000 }), tone: 'plain' as const };
   const { until, over } = useEnd(counts ?? { left: 0 });
@@ -65,7 +65,7 @@ export function Counting({
   const button = running && (
     <IconButton
       act="undo"
-      look={shut ? 'lead' : 'row'}
+      look="row"
       side="left"
       testID={`${testID}-back`}
       word={back.word}
@@ -162,8 +162,16 @@ function useTold() {
 
 // The row of a question while something is to be said of the answer he gave: the same in every list, on the page of the
 // question (`alone`) and at the foot.
-export function AnswerRow({ question, alone, drawer }: { question: Question; drawer?: number; alone?: boolean }) {
-  const { popped, say, work, shut } = useScreen();
+export function AnswerRow({
+  question,
+  alone,
+  waitingRow,
+}: {
+  question: Question;
+  waitingRow?: boolean;
+  alone?: boolean;
+}) {
+  const { popped, say, work } = useScreen();
   const { leftOf, takeBack } = useAnswering();
   const { given, ways } = useWayOf()(question);
   const told = useTold();
@@ -178,23 +186,25 @@ export function AnswerRow({ question, alone, drawer }: { question: Question; dra
     over && !question.waits && recordIn(say, question),
     ways.includes('taking') && say('taking'),
     ways.includes('unheard') && say('unheard'),
-    soon,
-    !alone && calledOf(work, question.by, say),
-    held && told(held),
+    soon && waitingRow ? say('answerSoon', { count: holdFor / 1000 }) : soon,
+    !alone && !waitingRow && calledOf(work, question.by, say),
+    !waitingRow && held && told(held),
   ];
   const { id, title, question: text } = question;
   const press = () => {
     if (held) takeBack(held);
-    go();
+    if (!waitingRow) go();
   };
   const back = { word: say('takeBackOne', { id }), press };
-  const subtitle = (soon: Bit) =>
-    shut ? <MoreQuestions count={drawer} /> : <Small bits={bits(soon)} lines={popped || over ? 2 : 1} />;
-  const lines = shut ? 1 : popped ? undefined : 3;
+  const subtitle = (soon: Bit) => (
+    <Small bits={bits(soon)} wrap={waitingRow} lines={waitingRow ? undefined : popped || over ? 2 : 1} />
+  );
+  const lines = waitingRow || popped ? undefined : 3;
   return (
     <Counting
       testID={`work-count-${id}`}
       name={nameOfCount(question)}
+      style={waitingRow ? { marginHorizontal: 0 } : undefined}
       counts={held ? { left: leftOf(held.due), grows: true } : undefined}
       back={back}
       alone={alone}
@@ -205,7 +215,7 @@ export function AnswerRow({ question, alone, drawer }: { question: Question; dra
           </View>
         ) : (
           <NumberedLine
-            drawer={drawer}
+            waitingRow={waitingRow}
             id={id}
             title={title ?? text ?? id}
             waits={over && !held}
@@ -237,7 +247,7 @@ export function AnswerRow({ question, alone, drawer }: { question: Question; dra
 // A number and what it names, with a small line under it, as every row of the lists has them. `waits`: it is still his to
 // do, so it is as loud as those.
 export function NumberedLine({
-  drawer,
+  waitingRow,
   id,
   title,
   waits,
@@ -245,7 +255,7 @@ export function NumberedLine({
   onPress,
   children,
 }: {
-  drawer?: number;
+  waitingRow?: boolean;
   id?: string;
   title: string;
   waits?: boolean;
@@ -255,7 +265,7 @@ export function NumberedLine({
 }) {
   return (
     <Press onPress={onPress} hover="transparent" style={{ ...rowStyle, flex: 1, minWidth: 0, marginHorizontal: 0 }}>
-      {id && <Numeral drawer={drawer} id={id} tone={waits ? 'his' : 'muted'} />}
+      {id && <Numeral waiting={waitingRow} id={id} tone={waits ? 'his' : 'muted'} />}
       <View style={{ flex: 1, minWidth: 0 }}>
         <Name quiet={!waits} lines={lines}>
           {title}
