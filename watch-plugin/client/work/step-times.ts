@@ -94,7 +94,7 @@ export function foldWords(finished: Step[], now: string, say: Say, tight: boolea
   const label = say('foldedDone', { done: finished.length - count }) + (count ? say('foldedSkipped', { count }) : '');
   const starts = finished.flatMap(s => s.started ?? s.ended ?? []);
   const first = starts.sort((a, b) => Date.parse(a) - Date.parse(b))[0];
-  const last = finished.at(-1)?.ended;
+  const last = finished.flatMap(s => s.ended ?? []).at(-1);
   if (!first || !last) return { label };
   const to = say('endedBy', { end: dayTime(last, now, say) });
   return {

@@ -220,3 +220,14 @@ test('the row distinguishes elapsed and finished time and keeps the estimate', (
   assert.equal(range.label, '做完 1 步，跳過 1 步');
   assert.equal(range.range, model.clock(at(10)).split(' ')[0] + ' 到今天 ' + model.timeOf(at(42)));
 });
+
+test('the folded range ends at the last recorded finish even with undated steps', () => {
+  const say = sayIn(true);
+  const undated = stepOf('done', { id: 'soil', started: at(2) });
+  const steps = [stepOf('done', { id: 'plant', ended: at(40) }), undated, stepOf('skipped', { ended: at(10) })];
+  const { finished } = stepList([...steps, stepOf('working')], false, false);
+  const end = `到今天 ${model.timeOf(at(40))}`;
+  assert.equal(foldWords(finished, at(60), say, false).exact, `今天 ${model.timeOf(at(2))} ${end}`);
+  assert.equal(foldWords(finished, at(60), say, true).range, end);
+  assert.deepEqual(foldWords([undated, stepOf('done')], at(60), say, false), { label: '做完 2 步' });
+});
