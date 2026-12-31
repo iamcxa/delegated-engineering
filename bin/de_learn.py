@@ -41,7 +41,6 @@ GateAttempt = TypedDict("GateAttempt", {"application": Application, "resolution"
 GateRecord = TypedDict("GateRecord", {"stage": str, "attempts": Optional[list[GateAttempt]]}, total=False)
 Gates = TypedDict("Gates", {"records": Optional[list[GateRecord]]}, total=False)
 StatusRow = TypedDict("StatusRow", {"slug": str, "title": str})
-StatusRows = TypedDict("StatusRows", {"entities": list[StatusRow]})
 
 class LearnPaths(Protocol):
     progress_state: Path | None
@@ -262,7 +261,7 @@ def set_question_wait(root: Path, card: Path, slug: str, asked: str) -> bool:
 
 def proposal_digest(root: Path, card: Path, slug: str, reason: str = "") -> str:
     """Hash of the title and body, less what this command wrote on a waiting card."""
-    rows = cast(StatusRows, json.loads(read_command(root, spacedock_binary(), "status", "--where", f"slug={slug}",
+    rows = cast(dict[Literal["entities"], list[StatusRow]], json.loads(read_command(root, spacedock_binary(), "status", "--where", f"slug={slug}",
                                                    "--fields", "slug,title", "--json", *WORKFLOW)))["entities"]
     if not (rows and rows[0]["title"]):
         raise ValueError(f"{slug}: Spacedock reads no title; write it as one line of text")
@@ -537,8 +536,8 @@ def learn(package: Path, args: Sequence[str], action: str) -> int:
         parser.add_argument("--option-a", metavar="LABEL | CONSEQUENCE")
         parser.add_argument("--option-b", metavar="LABEL | CONSEQUENCE")
     parsed = parser.parse_args(args)
-    options = cast(ProgressOptions, parsed)
-    if action == "progress" and options.ask is not None:
+    paths = cast(LearnPaths, parsed)
+    if action == "progress" and (options := cast(ProgressOptions, parsed)).ask is not None:
         if not re.fullmatch(SLUG, options.ask) or not (options.title and options.question and options.background
                                                        and options.recommend and options.option_a and options.option_b):
             parser.error("--ask requires a slug, --title, --question, --background, --recommend, --option-a and --option-b")
@@ -554,10 +553,10 @@ def learn(package: Path, args: Sequence[str], action: str) -> int:
         cast(bool, anchor_on(root, workflow)) for workflow in ("dev", "plan")
     ):
         raise ValueError("Learning runs require the learning workflow and a project that lists dev or plan anchor")
-    if bool(options.progress_state) != bool(options.progress_cli):
+    if bool(paths.progress_state) != bool(paths.progress_cli):
         parser.error("use --progress-state and --progress-cli together")
     progress = []
-    progress_state, progress_cli = options.progress_state, options.progress_cli
+    progress_state, progress_cli = paths.progress_state, paths.progress_cli
     if progress_state:
         progress_state = (root / progress_state).resolve()
         progress_cli = (root / cast(Path, progress_cli)).resolve()
@@ -578,7 +577,7 @@ def learn(package: Path, args: Sequence[str], action: str) -> int:
     directory = Path(read_command(root, "git", "rev-parse", "--absolute-git-dir").strip())
     with (directory / "de-learn-progress.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        if options.ask:
+        if (options := cast(ProgressOptions, parsed)).ask:
             ask = AskOptions(options.ask, cast(str, options.title), cast(str, options.question),
                              cast(str, options.background), cast(Literal["A", "B"], options.recommend),
                              cast(str, options.option_a), cast(str, options.option_b), progress_cli)

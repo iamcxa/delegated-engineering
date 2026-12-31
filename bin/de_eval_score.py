@@ -35,7 +35,7 @@ AgentRecord = TypedDict("AgentRecord", {"provider": str, "persistence": AgentPer
 Check = TypedDict("Check", {"case": str, "detail": str, "pass": bool, "exit_code": int}, total=False)
 ManifestArm = TypedDict("ManifestArm", {"ledger": str, "project": str, "arm": str, "agents": list[Participant],
                                        "check": Optional[Check], "participants_complete": bool}, total=False)
-Manifest = TypedDict("Manifest", {"case": str, "roots": dict[str, str], "arms": dict[str, ManifestArm]}, total=False)
+Manifest = TypedDict("Manifest", {"case": Optional[str], "roots": dict[str, str], "arms": dict[str, ManifestArm]}, total=False)
 ModelCounts = dict[str, dict[str, float]]
 ScoreArm = TypedDict("ScoreArm", {"tokens": dict[str, ModelCounts], "claude_usd_without_advisor": float,
                                  "claude_usd_with_advisor": float, "wall_minutes": float, "blocked_minutes": float,
@@ -291,7 +291,7 @@ def score_eval(plugin_root: Path, args: Sequence[str]) -> int:
             from de_eval import check_eval
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
-                code: int = check_eval(plugin_root, [str(run / config['case']), str(run / project)])
+                code: int = check_eval(plugin_root, [str(run / cast(str, config['case'])), str(run / project)])
             check = cast(Check, json.loads(output.getvalue()))
             check['exit_code'] = code
         scored = score_arm(run / arm['ledger'], arm.get('agents', []), roots, prices, check)
