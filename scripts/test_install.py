@@ -18,7 +18,9 @@ FAKE_PASEO = textwrap.dedent("""\
     echo "paseo $*" >> "$CALLS"
     case "$1 $2" in
       "plugin ls") [ -f "$LS_JSON" ] && cat "$LS_JSON" && exit 0; echo '[]'; exit 0 ;;
-      "plugin install") case "$3" in git:*:paseo-plugin) exit 0 ;; git:*) [ -n "${FAIL_GIT:-}" ] && exit 1 ;; *) [ -d "$3" ] || exit 1 ;; esac ;;
+      "plugin remove") if [ "$3" = watcher-activity ]; then rm -f "$CALLS.enabled"; fi ;;
+      "plugin disable") if [ "$3" = watcher-activity ] && [ -f "$CALLS.enabled" ]; then echo false > "$CALLS.enabled"; fi ;;
+      "plugin install") case "$3" in git:*:paseo-plugin) echo true > "$CALLS.enabled"; exit 0 ;; git:*) [ -n "${FAIL_GIT:-}" ] && exit 1 ;; *) [ -d "$3" ] || exit 1 ;; esac ;;
     esac
     exit 0
     """)
@@ -357,8 +359,12 @@ class Install(unittest.TestCase):
         old = dict(self.former_panel(), enabled=False)
         run, calls = self.run_script(json.dumps([old]), fail_git=True)
         self.assertNotEqual(run.returncode, 0)
-        self.assertEqual(calls[-1], "paseo plugin disable watcher-activity")
+        self.assertEqual(shlex.split(calls[-2]), ["paseo", "plugin", "install",
+                                                 "git:iamcxa/delegated-engineering:paseo-plugin",
+                                                 "--ref", old["installation"]["currentRevision"]])
+        self.assertEqual(shlex.split(calls[-1]), ["paseo", "plugin", "disable", old["id"]])
         self.assertIn(calls[-1], run.stderr.splitlines())
+        self.assertIs(json.loads(Path(self.env["CALLS"] + ".enabled").read_text()), False)
 
     def test_non_json_plugin_list_stops_in_one_line(self):
         # Use the test interpreter directly. The system launcher can add sandbox warnings to stderr.
