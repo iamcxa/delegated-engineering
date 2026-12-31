@@ -103,6 +103,18 @@ export default function contribute(client: PluginClientContext) {
           if (target.kind === 'progress') {
             const workspace = client.workspaceLayout(workspaceId);
             workspace.open({ panelId: 'progress/progress' }, { placement: { type: 'explorer' } });
+            if (layout.compact) {
+              navigation.openWorkspace({ workspaceId, serverId });
+              // The phone's shared Explorer closes as navigation changes screens.
+              requestAnimationFrame(() => requestAnimationFrame(() => {
+                try {
+                  workspace.explorer.show();
+                } catch {
+                  setFailed(serverId + '/' + workspaceId);
+                }
+              }));
+              return;
+            }
             workspace.explorer.show();
           }
           navigation.openWorkspace({ workspaceId, serverId });
@@ -132,7 +144,7 @@ export default function contribute(client: PluginClientContext) {
         </Text>}
         {items.map((row, index) => {
           const key = row.serverId + '/' + row.workspaceId;
-          const unverified = row.remote || !navigation || (compact && row.target.kind === 'progress');
+          const unverified = row.remote || !navigation;
           const filled = waits && index === 0 && !unverified;
           const label = actionLabel[row.target.kind];
           const questionTitle = waits ? row.title : null;

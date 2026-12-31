@@ -33,6 +33,9 @@ export default function contribute(server: PluginServerContext) {
               listener({ type: 'session.permission', sessionId, request: {
                 id: 'fixture-permission', kind: 'tool', name: 'sample', title: '核對尺寸',
               } });
+            } else if (input.prompt.input.type === 'message' && input.prompt.input.content.some(part =>
+              part.type === 'text' && part.text === 'Complete the synthetic recovery.')) {
+              listener({ type: 'session.turn', sessionId, turnId, state: 'completed' });
             } else {
               listener({ type: 'session.turn', sessionId, turnId, state: 'failed', error: { message: '樣品測試中止' } });
             }

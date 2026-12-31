@@ -22,10 +22,12 @@ async function allPages<T>(list: (cursor?: string) => Promise<Page<T>>) {
   return entries;
 }
 
-async function readMachine(api: Paseo, machine: Machine): Promise<{ rows: Row[]; unread: string[] }> {
+export async function readMachine(api: Paseo, machine: Machine, now = Date.now()): Promise<{ rows: Row[]; unread: string[] }> {
   const [workspaces, agents] = await Promise.allSettled([
     allPages(cursor => api.workspaces.list({ includeBackground: true, page: { limit: 100, cursor } })),
-    allPages(cursor => api.agents.list({ includeBackground: true, page: { limit: 100, cursor } })),
+    allPages(cursor => api.agents.list({
+      includeBackground: true, filter: { includeInternal: true }, page: { limit: 100, cursor },
+    })),
   ]);
   if (workspaces.status === 'rejected') return { rows: [], unread: [machine.machine] };
   const open = new Map(workspaces.value.filter(ws => !ws.archivingAt).map(ws => [ws.id, ws]));
@@ -35,13 +37,21 @@ async function readMachine(api: Paseo, machine: Machine): Promise<{ rows: Row[];
   if (progress?.unread) unread.push('這台機器的 Progress');
 
   const permits = new Map<string, { agentId: string; title: string | null; since: string | null }>();
-  const now = Date.now();
+  const errors = new Map<string, string>();
   if (agents.status === 'fulfilled') {
+    const byId = new Map(agents.value.map(({ agent }) => [agent.id, agent]));
     for (const { agent } of agents.value) {
-      if (!agent.workspaceId || agent.archivedAt || agent.internal || agent.status === 'closed') continue;
-      if (!agent.pendingPermissions?.length || !open.has(agent.workspaceId)) continue;
-      const since = agent.attentionReason === 'permission' ? agent.attentionTimestamp ?? null : null;
-      if (!permissionIsHis(agent.labels?.['paseo.parent-agent-id'], since, now)) continue;
+      if (!agent.workspaceId || !open.has(agent.workspaceId) || agent.archivedAt || agent.internal) continue;
+      if (agent.lastError) {
+        const current = errors.get(agent.workspaceId);
+        if (!current || current < agent.updatedAt) errors.set(agent.workspaceId, agent.updatedAt);
+      }
+      if (agent.status === 'closed' || !agent.pendingPermissions?.length) continue;
+      const parentId = agent.labels?.['paseo.parent-agent-id'];
+      const parent = parentId ? byId.get(parentId) : undefined;
+      const liveParent = parent && !parent.archivedAt && parent.status !== 'closed' ? parent.id : undefined;
+      const since = (agent.attentionReason === 'permission' ? agent.attentionTimestamp : null) ?? agent.updatedAt;
+      if (!permissionIsHis(liveParent, since, now)) continue;
       const current = permits.get(agent.workspaceId);
       if (current && (current.since ?? '') <= (since ?? '')) continue;
       permits.set(agent.workspaceId, { agentId: agent.id, title: agent.title, since });
@@ -56,12 +66,14 @@ async function readMachine(api: Paseo, machine: Machine): Promise<{ rows: Row[];
     };
     const question = progress?.questions.get(ws.id);
     const permit = permits.get(ws.id);
+    const errorTime = errors.get(ws.id);
     if (question && isHis(standingOf({ waits: true }, { reach: 'open' }))) {
       rows.push({ ...base, ...question, target: { kind: 'progress' } });
-    } else if (permit && ws.status === 'needs_input') {
+    } else if (permit) {
       rows.push({ ...base, title: permit.title, since: permit.since, target: { kind: 'permission', agentId: permit.agentId } });
-    } else if (ws.status === 'failed') {
-      rows.push({ ...base, title: null, since: ws.statusEnteredAt ?? null, target: { kind: 'stuck' } });
+    } else if (ws.status === 'failed' || errorTime) {
+      const since = (ws.status === 'failed' ? ws.statusEnteredAt : null) ?? errorTime ?? null;
+      rows.push({ ...base, title: null, since, target: { kind: 'stuck' } });
     }
   }
   return { rows, unread };
