@@ -284,14 +284,15 @@ class Sweep(Stand):
         folder.rename(self.outside / "original")
         (self.outside / "victim").mkdir()
         (self.outside / "victim" / "file").write_text("stays")
-        for swap in (lambda: folder.symlink_to(self.outside / "victim"),
-                     lambda: (self.outside / "victim").rename(folder)):
+        aside = Path(de_temp.aside_of(str(folder)))
+        for swap in (lambda: aside.symlink_to(self.outside / "victim"),
+                     lambda: (self.outside / "victim").rename(aside)):
             swap()
             with self.assertRaises(OSError):
                 de_temp.remove_folder(self.settings(time.time()), record)
-            self.assertEqual((folder / "file").read_text(), "stays")
-            if folder.is_symlink():
-                folder.unlink()
+            self.assertEqual((aside / "file").read_text(), "stays")
+            if aside.is_symlink():
+                aside.unlink()
 
     def test_a_write_after_it_was_judged_keeps(self):
         folder = self.make("late")
@@ -368,6 +369,8 @@ class Sweep(Stand):
             rows = de_temp.sweep(settings._replace(scan=[]))
         self.assertIn("cannot-remove", [row.code for row in rows])
         self.assertTrue(self.record(folder).exists())
+        self.assertTrue(folder.is_dir())
+        self.assertFalse(os.path.lexists(de_temp.aside_of(str(folder))))
         self.assertNotIn(folder.name, log.read_text() if log.exists() else "")
         self.assertEqual([row.code for row in de_temp.sweep(self.settings(time.time() + 96 * HOUR))
                           if Path(row.path) == folder], ["removed"])
@@ -519,6 +522,14 @@ class Owners(Stand):
         self.assertTrue(record.exists())
         self.assertEqual(len(self.asked()), 1)
 
+    def test_list_sees_a_change_made_while_paseo_answers(self):
+        start = self.made("busy")
+        inside = self.folders["busy"] / "a" / "new"
+        answer = json.dumps([{"id": "busy", "archivedAt": paseo_time(start - 100 * HOUR)}])
+        self.stand_in(f"time.sleep(1)\nopen({str(inside)!r}, 'w').close()\nprint({answer!r})")
+        rows = de_temp.listing(self.settings(start + DAY + 0.5))
+        self.assertEqual(self.rows(rows), {self.folders["busy"].name: "changed"})
+
     def test_while_paseo_cannot_be_asked_every_agent_folder_is_kept(self):
         start = self.made("mine")
         later = start + 30 * DAY
@@ -583,6 +594,192 @@ class Owners(Stand):
         self.assertEqual([row.code for row in rows], ["unreadable-record"])
         self.assertEqual(self.asked(), [])
         self.assertTrue(folder.is_dir())
+
+
+class Aside(Stand):
+    """The last check happens after the folder has been moved off its path."""
+
+    def due(self, name="case"):
+        folder = self.make(name)
+        return folder, Path(de_temp.aside_of(str(folder)))
+
+    def during_check(self, aside, action):
+        """An lstat that runs `action` once, when the last look reaches the deepest file."""
+        done = []
+
+        def lstat(path):
+            if not done and str(path) == str(aside / "a" / "b" / "c" / "file"):
+                done.append(True)
+                action()
+            return os.lstat(path)
+
+        self.addCleanup(lambda: self.assertTrue(done, "the last look was not reached"))
+        return lstat
+
+    def logged(self):
+        log = self.root / "removed.log"
+        return [json.loads(line)["action"] for line in log.read_text().splitlines()] if log.exists() else []
+
+    def run_sweep(self, lstat=os.lstat, now=None):
+        rows = de_temp.sweep(self.settings(now or time.time() + 48 * HOUR), lstat)
+        return [row.code for row in rows], [row.detail for row in rows]
+
+    def assert_put_back(self, folder, aside):
+        self.assertTrue(folder.is_dir())
+        self.assertFalse(os.path.lexists(aside))
+        self.assertTrue(self.record(folder).exists())
+        self.assertEqual(self.logged(), [])
+
+    def test_a_write_by_the_old_path_fails_during_the_last_look(self):
+        folder, aside = self.due()
+        refused = []
+
+        def write():
+            try:
+                (folder / "a" / "b" / "c" / "file").write_text("late")
+            except FileNotFoundError:
+                refused.append(True)
+
+        codes, _ = self.run_sweep(self.during_check(aside, write))
+        self.assertEqual((codes, refused), (["removed"], [True]))
+
+    def test_a_hold_set_during_the_last_look_keeps(self):
+        folder, aside = self.due()
+        codes, _ = self.run_sweep(self.during_check(aside, lambda: self.edit(folder, hold=True)))
+        self.assertEqual(codes, ["changed"])
+        self.assert_put_back(folder, aside)
+
+    def test_a_write_through_an_open_file_not_yet_looked_at_keeps(self):
+        folder, aside = self.due()
+        with (folder / "a" / "b" / "c" / "file").open("a") as handle:
+            codes, _ = self.run_sweep(self.during_check(aside, lambda: (handle.write("-more"), handle.flush())))
+        self.assertEqual(codes, ["changed"])
+        self.assert_put_back(folder, aside)
+        self.assertEqual((folder / "a" / "b" / "c" / "file").read_text(), "first-more")
+
+    def test_the_limit_a_write_to_a_file_already_looked_at_is_lost(self):
+        folder, aside = self.due()
+        (folder / "early").write_text("first")
+        with (folder / "early").open("a") as handle:
+            codes, _ = self.run_sweep(self.during_check(aside, lambda: (handle.write("-more"), handle.flush())))
+        self.assertEqual(codes, ["removed"])
+        self.assertFalse(os.path.lexists(aside) or folder.exists())
+
+    def test_moving_a_folder_aside_does_not_count_as_a_change(self):
+        for name, stopped in (("in one sweep", False), ("left by a stopped sweep", True)):
+            with self.subTest(name):
+                folder, aside = self.due("moved")
+                newest = newest_time(folder)
+                time.sleep(0.6)
+                if stopped:
+                    folder.rename(aside)
+                # A day past the last change, and not yet a day past the move.
+                codes, _ = self.run_sweep(now=newest + DAY + 0.3)
+                self.assertEqual(codes, ["removed"])
+                self.assertFalse(os.path.lexists(aside) or folder.exists())
+
+    def test_a_read_only_folder_is_moved_and_removed(self):
+        folder, aside = self.due()
+        folder.chmod(0o500)
+        codes, _ = self.run_sweep()
+        self.assertEqual(codes, ["removed"])
+        self.assertFalse(os.path.lexists(aside) or folder.exists())
+
+    def kill(self, at):
+        """Run a sweep in another process that dies, with no cleanup, at `at`."""
+        script = ("import os, sys\n"
+                  f"sys.path.insert(0, {str(ROOT / 'bin')!r})\n"
+                  "import de_temp\n"
+                  f"{at}\n"
+                  "de_temp.main(['sweep-now'])\n")
+        ran = subprocess.run([sys.executable, "-B", "-c", script], env=self.environment(time.time() + 48 * HOUR),
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual((ran.returncode, ran.stderr), (9, ""))
+
+    def test_a_sweep_killed_after_the_move_leaves_a_folder_a_later_one_finds(self):
+        folder, aside = self.due()
+        (folder / "web" / "node_modules").mkdir(parents=True)
+        self.kill("de_temp.check_again = lambda *a: os._exit(9)")
+        self.assertEqual((folder.exists(), aside.is_dir(), self.record(folder).exists()), (False, True, True))
+
+        rows = de_temp.listing(self.settings(time.time()))
+        self.assertEqual([(row.code, row.path) for row in rows], [("changed", str(folder))])
+        self.assertIn(str(aside), rows[0].detail)
+
+        codes, _ = self.run_sweep(now=time.time())
+        self.assertEqual(codes, ["changed"])
+        self.assert_put_back(folder, aside)
+
+        self.kill("de_temp.check_again = lambda *a: os._exit(9)")
+        codes, _ = self.run_sweep()
+        self.assertEqual(codes, ["removed"])
+        self.assertFalse(os.path.lexists(aside) or folder.exists() or self.record(folder).exists())
+
+    def test_an_empty_folder_left_at_the_path_does_not_hide_the_one_set_aside(self):
+        folder, aside = self.due()
+        self.kill("de_temp.check_again = lambda *a: os._exit(9)")
+        folder.mkdir()
+        claim = os.lstat(folder).st_ino
+        codes, details = self.run_sweep(now=time.time())
+        self.assertEqual(codes, ["changed"])
+        self.assertIn(str(aside), details[0])
+        self.assertTrue((aside / "a" / "b" / "c" / "file").exists())
+        codes, _ = self.run_sweep()
+        self.assertEqual(codes, ["removed"])
+        self.assertEqual((os.path.lexists(aside), os.lstat(folder).st_ino, os.listdir(folder)), (False, claim, []))
+
+    def test_a_sweep_killed_during_removal_leaves_the_rest_findable(self):
+        folder, aside = self.due()
+        self.kill("unlink = os.unlink\n"
+                  "os.unlink = lambda path, *, dir_fd=None: os._exit(9) if dir_fd is not None else unlink(path)")
+        self.assertEqual((folder.exists(), aside.is_dir(), self.record(folder).exists()), (False, True, True))
+        codes, _ = self.run_sweep()
+        self.assertEqual(codes, ["removed"])
+        self.assertFalse(os.path.lexists(aside) or self.record(folder).exists())
+
+    def test_what_took_the_path_meanwhile_is_not_overwritten(self):
+        takers = {"an empty folder": lambda path: path.mkdir(),
+                  "a full folder": lambda path: (path.mkdir(), (path / "theirs").write_text("x")),
+                  "a file": lambda path: path.write_text("theirs"),
+                  "a link": lambda path: path.symlink_to(self.outside)}
+        for index, (name, take) in enumerate(takers.items()):
+            with self.subTest(name):
+                folder, aside = self.due(f"taken{index}")
+                taken = []
+
+                def interfere():
+                    take(folder)
+                    taken.append(os.lstat(folder).st_ino)
+                    (aside / "a" / "b" / "c" / "file").write_text("second")
+
+                codes, details = self.run_sweep(self.during_check(aside, interfere))
+                self.assertEqual(codes[-1:], ["changed"])
+                self.assertIn(str(aside), details[-1])
+                self.assertEqual(os.lstat(folder).st_ino, taken[0])
+                self.assertEqual((aside / "a" / "b" / "c" / "file").read_text(), "second")
+                self.assertTrue(self.record(folder).exists())
+                self.assertEqual(self.logged(), [])
+                self.record(folder).unlink()
+
+    def test_something_else_at_the_aside_name_is_left_and_nothing_goes(self):
+        folder, aside = self.due()
+        aside.mkdir()
+        (aside / "theirs").write_text("x")
+        codes, _ = self.run_sweep()
+        self.assertEqual(codes, ["cannot-remove"])
+        self.assertEqual((aside / "theirs").read_text(), "x")
+        self.assertTrue((folder / "a" / "b" / "c" / "file").exists())
+        self.assertEqual(self.logged(), [])
+
+    @unittest.skipIf(os.getuid() == 0, "root writes everywhere")
+    def test_a_record_that_cannot_be_dropped_leaves_no_line(self):
+        folder, _ = self.due()
+        shutil.rmtree(folder)
+        self.registry.chmod(0o500)
+        codes, _ = self.run_sweep()
+        self.assertEqual(codes, ["cannot-remove"])
+        self.assertTrue(self.record(folder).exists())
+        self.assertEqual(self.logged(), [])
 
 
 class Commands(Stand):
@@ -653,9 +850,21 @@ class Commands(Stand):
         git("init", "-q", str(self.outside / "elsewhere"))
         (self.scan / "linked").mkdir()
         (self.scan / "linked" / "to").symlink_to(self.outside)
-        rows = de_temp.listing(self.settings(time.time()))
-        self.assertEqual({Path(row.path).name: row.detail for row in rows},
-                         {"deep": "git clone", "packages": "installed packages", "stops": "git clone"})
+        visited = []
+        scandir = os.scandir
+
+        def noted(path):
+            visited.append(str(path))
+            return scandir(path)
+
+        with mock.patch.object(os, "scandir", noted):
+            rows = de_temp.listing(self.settings(time.time()))
+        self.assertEqual(sorted(row.path for row in rows),
+                         [str(self.scan / name) for name in ("deep", "packages", "stops")])
+        self.assertIn(str(self.scan / "deep" / "projects" / "app" / "web"), visited)
+        for beyond in (self.scan / "stops" / "repository" / "web", self.scan / "linked" / "to", self.outside):
+            self.assertEqual([path for path in visited if path == str(beyond)
+                              or path.startswith(str(beyond) + os.sep)], [])
 
     def test_the_session_start_hook_sweeps_in_the_background(self):
         folder = self.make("dead-session")

@@ -41,6 +41,8 @@ AGENT_NOTICE = ("de: this folder is removed, whole, a day after your Paseo agent
                 "and nothing inside has changed for a day, or, while it is not archived, after "
                 "14 days with no change inside; push or move out what you need to keep.")
 Lstat = Callable[[str], os.stat_result]
+# What a look through a folder saw, one entry for each thing in it.
+Entries = Dict[str, Tuple[int, ...]]
 
 
 class Settings(NamedTuple):
@@ -138,7 +140,7 @@ def read_nofollow(path: str) -> str:
         return handle.read()
 
 
-def check_worktrees(git_directory: str, folder: str) -> None:
+def check_worktrees(git_directory: str, folders: Tuple[str, ...]) -> None:
     """Keep the folder when a repository inside it has a worktree outside it."""
     listing = os.path.join(git_directory, "worktrees")
     try:
@@ -154,14 +156,33 @@ def check_worktrees(git_directory: str, folder: str) -> None:
         except (FileNotFoundError, NotADirectoryError):
             continue
         target = os.path.realpath(os.path.join(entry, text))
-        if not target.startswith(folder + os.sep):
+        if not target.startswith(tuple(folder + os.sep for folder in folders)):
             raise Keep("outside-worktree", os.path.dirname(target))
 
 
-def newest_change(folder: str, lstat: Lstat = os.lstat) -> float:
-    """The newest modification or change time of anything inside, links not followed."""
+def aside_of(path: str) -> str:
+    """Where a sweep moves a due folder before the last check of it."""
+    return os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.aside")
+
+
+def whereabouts(path: str, device: int, inode: int, lstat: Lstat) -> str:
+    """Where the recorded folder is: at its path, or where a sweep left it."""
+    aside = aside_of(path)
+    try:
+        found = lstat(aside)
+    except FileNotFoundError:
+        return path
+    ours = (found.st_dev, found.st_ino) == (device, inode)
+    return aside if ours or not os.path.lexists(path) else path
+
+
+def look(folder: str, home: str, lstat: Lstat = os.lstat) -> Tuple[float, Entries]:
+    """The newest change of anything inside, and what was seen; links are not followed."""
     top = lstat(folder)
-    newest = max(top.st_mtime_ns, top.st_ctime_ns)
+    # Moving a folder aside changes its own ctime, so that is left out of what is
+    # compared, and out of its age while it is away from `home`.
+    seen: Entries = {"": (top.st_mode, top.st_ino, top.st_mtime_ns)}
+    newest = max(top.st_mtime_ns, top.st_ctime_ns if folder == home else 0)
     pending = [folder]
     while pending:
         directory = pending.pop()
@@ -172,11 +193,13 @@ def newest_change(folder: str, lstat: Lstat = os.lstat) -> float:
             if found.st_dev != top.st_dev:
                 raise Keep("other-device", path)
             newest = max(newest, found.st_mtime_ns, found.st_ctime_ns)
+            seen[os.path.relpath(path, folder)] = (found.st_mode, found.st_ino, found.st_size,
+                                                   found.st_mtime_ns, found.st_ctime_ns)
             if stat.S_ISDIR(found.st_mode):
                 pending.append(path)
         if "HEAD" in names:
-            check_worktrees(directory, folder)
-    return newest / 1e9
+            check_worktrees(directory, (folder, home))
+    return newest / 1e9, seen
 
 
 def read_record(file: Path) -> Dict[str, object]:
@@ -294,7 +317,7 @@ def maker_of(record: Dict[str, object]) -> Tuple[Optional[str], Optional[str]]:
 
 # see docs/adr/0041-remove-only-recorded-scratch.md
 def judge(record: Dict[str, object], name: str, settings: Settings, paseo: Paseo,
-          lstat: Lstat = os.lstat) -> Row:
+          lstat: Lstat = os.lstat, seen: Optional[Entries] = None) -> Row:
     """`due`, `gone`, or the reason the recorded folder is kept."""
     path, device, inode = identity_of(record)
     if "hold" in record:
@@ -305,8 +328,9 @@ def judge(record: Dict[str, object], name: str, settings: Settings, paseo: Paseo
     # `new` gives all three one name; a record that has drifted from it names nothing.
     if record.get("id") != name or os.path.basename(path) != name:
         raise Keep("unreadable-record", "its id, file and folder names differ")
+    current = whereabouts(path, device, inode, lstat)
     try:
-        found = lstat(path)
+        found = lstat(current)
     except FileNotFoundError:
         return Row("gone", path)
     if stat.S_ISLNK(found.st_mode) or not stat.S_ISDIR(found.st_mode):
@@ -317,11 +341,15 @@ def judge(record: Dict[str, object], name: str, settings: Settings, paseo: Paseo
         raise Keep("another-folder", "not the folder that was recorded")
     agent, home = maker_of(record)
     used = seconds_of(record.get("last_used"))
-    newest = max(newest_change(path, lstat), used)
+    changed, entries = look(current, path, lstat)
     agents: Dict[str, Optional[float]] = {}
-    if agent and settings.now - newest > DAY:
+    if agent and settings.now - max(changed, used) > DAY:
         agents = paseo.agents(home)
-    idle = settings.now - newest
+        # A change made while Paseo was answering counts.
+        changed, entries = look(current, path, lstat)
+    if seen is not None:
+        seen.update(entries)
+    idle = settings.now - max(changed, used)
     age = f"last change {max(idle, 0) / 3600:.0f}h ago"
     if idle <= DAY:
         return Row("changed", path, age)
@@ -339,12 +367,12 @@ def judge(record: Dict[str, object], name: str, settings: Settings, paseo: Paseo
                f"{age}, kept until 14 days unchanged")
 
 
-def judge_file(file: Path, settings: Settings, paseo: Paseo,
-               lstat: Lstat = os.lstat) -> Tuple[Row, Dict[str, object]]:
+def judge_file(file: Path, settings: Settings, paseo: Paseo, lstat: Lstat = os.lstat,
+               seen: Optional[Entries] = None) -> Tuple[Row, Dict[str, object]]:
     record: Dict[str, object] = {}
     try:
         record = read_record(file)
-        return judge(record, file.stem, settings, paseo, lstat), record
+        return judge(record, file.stem, settings, paseo, lstat, seen), record
     except Keep as kept:
         path = record.get("path")
         return Row(kept.code, path if isinstance(path, str) else str(file), kept.detail), record
@@ -380,7 +408,7 @@ def remove_folder(settings: Settings, record: Dict[str, object]) -> None:
     path, device, inode = identity_of(record)
     work = os.open(settings.root / "work", DIRECTORY)
     try:
-        remove_at(work, os.path.basename(path), device, inode)
+        remove_at(work, os.path.basename(aside_of(path)), device, inode)
     finally:
         os.close(work)
 
@@ -420,25 +448,101 @@ def log_then(settings: Settings, action: str, row: Row, record: Dict[str, object
         os.close(descriptor)
 
 
-def sweep_record(file: Path, settings: Settings, paseo: Paseo, lstat: Lstat) -> Row:
-    row, record = judge_file(file, settings, paseo, lstat)
-    if row.code not in ("due", "gone"):
-        return row
-    # Judged again just before removing: a change or a `hold` since then keeps the
-    # folder. Paseo's answer is the one already held, so it is not asked again.
+def put_back(aside: str, path: str) -> None:
+    # A rename would silently replace an empty folder that took the path meanwhile,
+    # so the path is first claimed with one of our own.
+    os.mkdir(path, 0o700)
+    try:
+        os.rename(aside, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.rmdir(path)
+        raise
+
+
+def go_back(settings: Settings, file: Path, record: Dict[str, object]) -> str:
+    """Return a folder found aside to its path; says where it is when it cannot."""
+    try:
+        path, device, inode = identity_of(record)
+    except Keep:
+        return ""
+    if os.path.dirname(path) != str(settings.root / "work") or os.path.basename(path) != file.stem:
+        return ""
+    aside = aside_of(path)
+    try:
+        found = os.lstat(aside)
+        if (found.st_dev, found.st_ino) != (device, inode):
+            return ""
+        put_back(aside, path)
+    except FileNotFoundError:
+        return ""
+    except OSError:
+        return f"left at {aside}: its path cannot be taken back"
+    return ""
+
+
+def check_again(file: Path, record: Dict[str, object], path: str, seen: Entries,
+                lstat: Lstat) -> None:
+    """The last check, of the folder where it was moved, and then of its record."""
+    try:
+        _, entries = look(aside_of(path), path, lstat)
+        if entries != seen:
+            raise Keep("changed", "changed while it was being removed")
+        if read_record(file) != record:
+            raise Keep("changed", "the record changed while it was judged")
+    except (ValueError, OverflowError) as error:
+        raise Keep("cannot-read", type(error).__name__) from None
+
+
+def remove_due(file: Path, settings: Settings, row: Row, record: Dict[str, object],
+               seen: Entries, lstat: Lstat) -> Row:
+    """Move the folder aside, check it there, and only then remove it."""
+    path, device, inode = identity_of(record)
+    aside = aside_of(path)
+    try:
+        if whereabouts(path, device, inode, lstat) != aside:
+            if os.path.lexists(aside):
+                raise OSError(errno.EEXIST, "something else is where it would be moved", aside)
+            os.rename(path, aside)
+        check_again(file, record, path, seen, lstat)
+        log_then(settings, "removed", row, record, lambda: remove_folder(settings, record))
+        outcome = Row("removed", path, row.detail)
+    except Keep as kept:
+        outcome = Row(kept.code, path, kept.detail)
+    except (OSError, RecursionError) as error:
+        outcome = Row("cannot-remove", path, str(error))
+    finally:
+        # Nothing to do once the folder is gone.
+        left = go_back(settings, file, record)
+    if outcome.code == "removed":
+        file.unlink()
+    return outcome._replace(detail=left or outcome.detail)
+
+
+def drop_record(file: Path, settings: Settings, paseo: Paseo, row: Row,
+                record: Dict[str, object], lstat: Lstat) -> Row:
     again, fresh = judge_file(file, settings, paseo, lstat)
     if fresh != record:
         return Row("changed", row.path, "the record changed while it was judged")
     if again.code != row.code:
         return again
-    action = "removed" if row.code == "due" else "dropped"
     try:
-        log_then(settings, action, row, record,
-                 (lambda: remove_folder(settings, record)) if row.code == "due" else lambda: None)
+        log_then(settings, "dropped", row, record, file.unlink)
     except (OSError, RecursionError) as error:
         return Row("cannot-remove", row.path, str(error))
-    file.unlink()
-    return Row(action, row.path, row.detail)
+    return Row("dropped", row.path, row.detail)
+
+
+def sweep_record(file: Path, settings: Settings, paseo: Paseo, lstat: Lstat) -> Row:
+    seen: Entries = {}
+    row, record = judge_file(file, settings, paseo, lstat, seen)
+    if row.code == "gone":
+        return drop_record(file, settings, paseo, row, record, lstat)
+    if row.code == "due":
+        return remove_due(file, settings, row, record, seen, lstat)
+    # What a sweep that was stopped left aside, and is not due, goes back.
+    left = go_back(settings, file, record)
+    return row._replace(detail=left or row.detail)
 
 
 def sweep(settings: Settings, lstat: Lstat = os.lstat) -> List[Row]:
@@ -542,7 +646,10 @@ def listing(settings: Settings) -> List[Row]:
     if open_root(settings, create=False):
         paseo = Paseo(settings)
         rows = [judge_file(file, settings, paseo)[0] for file in record_files(settings)]
-    return rows + unrecorded(settings, {row.path for row in rows})
+    asides = {aside_of(row.path) for row in rows}
+    rows = [row._replace(detail=f"{row.detail}; now at {aside_of(row.path)}".lstrip("; "))
+            if os.path.lexists(aside_of(row.path)) else row for row in rows]
+    return rows + unrecorded(settings, {row.path for row in rows} | asides)
 
 
 def command_new(plugin_root: Path, args: List[str]) -> int:
