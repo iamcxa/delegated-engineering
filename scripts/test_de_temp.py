@@ -91,10 +91,10 @@ class Stand(unittest.TestCase):
         self.command.chmod(0o700)
 
     def answer(self, **archived):
-        """Paseo lists these agents; `None` is one that is not archived."""
+        """Paseo lists these agents (`None`: not archived) and refuses any other home."""
         agents = [{"id": name, "archivedAt": None if at is None else paseo_time(at)}
                   for name, at in archived.items()]
-        self.stand_in(f"print({json.dumps(agents)!r})")
+        self.stand_in(f"if '--home' in sys.argv:\n    sys.exit(1)\nprint({json.dumps(agents)!r})")
 
     def asked(self):
         if not self.calls.exists():
@@ -349,26 +349,49 @@ class Sweep(Stand):
 class Owners(Stand):
     """Folders made by a Paseo agent, judged against what the stand-in says of it."""
 
-    def made(self, *agents):
+    def made(self, *agents, elsewhere=()):
         self.folders = {name: self.make(name, PASEO_AGENT_ID=name) for name in agents}
+        for name in elsewhere:
+            self.folders[name] = self.make(name, PASEO_AGENT_ID=name, PASEO_HOME=str(self.base / "closed"))
         return newest_time(self.root)
 
-    def codes(self, now, **settings):
+    def codes(self, now, written=(), **settings):
+        """Sweep, and check that nothing but the folders it says it removed, and their records, went."""
+        def logged():
+            log = self.root / "removed.log"
+            lines = log.read_text().splitlines() if log.exists() else []
+            return [(line["action"], Path(line["path"]).name) for line in map(json.loads, lines)]
+
+        apart = {"paseo-calls", "stand-in/removed.log"}
+        apart.update(str(path.relative_to(self.base)) for path in written)
+        before, lines = manifest(self.base), logged()
         rows = de_temp.sweep(self.settings(now)._replace(**settings))
         names = {folder.name: name for name, folder in self.folders.items()}
-        return {names[Path(row.path).name]: row.code for row in rows}
+        codes = {names[Path(row.path).name]: row.code for row in rows}
+        removed = [self.folders[name] for name, code in codes.items() if code == "removed"]
+        gone = [str(path.relative_to(self.base)) for folder in removed
+                for path in (folder, self.record(folder))]
+        expected = {path: found for path, found in before.items() if path not in apart
+                    and not any(path == item or path.startswith(item + os.sep) for item in gone)}
+        after = {path: found for path, found in manifest(self.base).items() if path not in apart}
+        self.assertEqual(after, expected)
+        self.assertEqual(sorted(logged()[len(lines):]), sorted(("removed", folder.name) for folder in removed))
+        return codes
 
     def test_an_archived_agent_gives_a_day_and_an_open_or_unknown_one_fourteen(self):
-        start = self.made("open", "long-archived", "just-archived", "archived-before", "unknown")
+        start = self.made("open", "long-archived", "just-archived", "archived-before", "unknown",
+                          elsewhere=("unasked",))
         self.answer(**{"open": None, "long-archived": start + HOUR, "just-archived": start + 47 * HOUR,
                        "archived-before": start - 100 * HOUR})
         self.assertEqual(self.codes(start + 2 * DAY), {
             "open": "agent-open", "long-archived": "removed", "just-archived": "agent-archived",
-            "archived-before": "removed", "unknown": "agent-unknown"})
-        self.assertEqual(len(self.asked()), 1)
+            "archived-before": "removed", "unknown": "agent-unknown", "unasked": "paseo-unavailable"})
+        self.assertEqual(len(self.asked()), 2)
         self.assertEqual(self.codes(start + 13 * DAY), {
-            "open": "agent-open", "just-archived": "removed", "unknown": "agent-unknown"})
-        self.assertEqual(self.codes(start + 15 * DAY), {"open": "removed", "unknown": "removed"})
+            "open": "agent-open", "just-archived": "removed", "unknown": "agent-unknown",
+            "unasked": "paseo-unavailable"})
+        self.assertEqual(self.codes(start + 15 * DAY), {
+            "open": "removed", "unknown": "removed", "unasked": "paseo-unavailable"})
 
     def test_a_change_within_the_day_keeps_and_paseo_is_not_asked(self):
         start = self.made("archived")
@@ -381,7 +404,7 @@ class Owners(Stand):
         inside = self.folders["busy"] / "a" / "new"
         answer = json.dumps([{"id": "busy", "archivedAt": paseo_time(start - 100 * HOUR)}])
         self.stand_in(f"time.sleep(1)\nopen({str(inside)!r}, 'w').close()\nprint({answer!r})")
-        self.assertEqual(self.codes(start + DAY + 0.5), {"busy": "changed"})
+        self.assertEqual(self.codes(start + DAY + 0.5, written=[inside]), {"busy": "changed"})
         self.assertTrue(inside.exists())
 
     def test_while_paseo_cannot_be_asked_every_agent_folder_is_kept(self):
