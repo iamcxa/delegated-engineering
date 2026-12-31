@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AccessibilityInfo, Animated, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useRpc, type PluginClientContext, type PluginScreenProps, type PluginSidebarItemProps } from '@getpaseo/plugin/client';
 import { SidebarRow } from '@getpaseo/plugin/client/ui';
@@ -7,6 +7,7 @@ import { inventory, projects, type Row } from './shared/inventory.ts';
 import { githubReadTime, groupProducts, Products, useProductReads } from './client/products.tsx';
 import type { Presentation } from './client/presentation.tsx';
 import { Flow } from './client/flow.tsx';
+import { Events } from './client/events.tsx';
 
 function Entry({ openScreen }: PluginSidebarItemProps) {
   return <SidebarRow icon="ListChecks" label="Fleet" onPress={() => openScreen({ screenId: 'fleet' })} />;
@@ -80,6 +81,7 @@ export default function contribute(client: PluginClientContext) {
     const productsList = groupProducts(isError ? [] : data?.workspaces ?? [],
       projectQuery.isError ? [] : projectQuery.data?.projects ?? []);
     const productReads = useProductReads(host.id, productsList);
+    const queryClient = useQueryClient();
     const [failed, setFailed] = useState<string | null>(null);
     const colors = theme.colors;
     const light = theme.appearance === 'light';
@@ -115,6 +117,7 @@ export default function contribute(client: PluginClientContext) {
     const productsPending = (!data && !isError) || projectQuery.isPending;
     const productsIncomplete = unread.length > 0 || projectUnread;
     const empty = !productsPending && !productsIncomplete && !productsList.length;
+    const sideBySide = !compact && width >= 1500;
 
     function open(row: Row) {
       if (!navigation) return;
@@ -216,21 +219,33 @@ export default function contribute(client: PluginClientContext) {
           </Text>}
           {empty && <Text style={[small, { color: mutedOn(canvas) }]}>還沒有登記工作區</Text>}
         </View>
-        <Pressable accessibilityRole="button" disabled={isFetching} onPress={() => void refetch()}>
+        <Pressable accessibilityRole="button" disabled={isFetching} onPress={() => {
+          void refetch();
+          void projectQuery.refetch();
+          void queryClient.invalidateQueries({ queryKey: ['fleet', 'github', host.id] });
+        }}>
           <Text style={[small, { color: mutedOn(canvas), lineHeight: compact ? 44 : 32 }]}>{isFetching ? '讀取中…' : '↻ 重新讀取'}</Text>
         </Pressable>
       </View>
-      <Flow ui={ui} reads={productReads} stacked={compact || width < 900} empty={empty}
-        incomplete={productsIncomplete || productsList.some(product => product.repositoryUnread)}
-        pending={productsPending} answers={data?.answers} answersUnread={isError || Boolean(data?.answersUnread)} />
-      <View style={{ flexDirection: compact ? 'column' : 'row', gap: 16 }}>
-        {group('等你', waiting, true)}
-        {group('卡住', stuck, false)}
+      <View style={{ flexDirection: sideBySide ? 'row' : 'column', alignItems: 'stretch', gap: 16 }}>
+        <View style={{ flex: sideBySide ? 1 : undefined, minWidth: 0, gap: 16 }}>
+          <Flow ui={ui} reads={productReads} stacked={compact || width < 900} empty={empty}
+            incomplete={productsIncomplete || productsList.some(product => product.repositoryUnread)}
+            pending={productsPending} answers={data?.answers} answersUnread={isError || Boolean(data?.answersUnread)} />
+          <View style={{ flexDirection: compact ? 'column' : 'row', gap: 16 }}>
+            {group('等你', waiting, true)}
+            {group('卡住', stuck, false)}
+          </View>
+          <Products items={productsList} reads={productReads} ui={ui}
+            wide={!compact && width >= (sideBySide ? 1950 : 1200)}
+            pending={productsPending} unread={productsIncomplete}
+            onOpen={navigation && (ws => navigation.openWorkspace({ workspaceId: ws.workspaceId, serverId: ws.serverId }))} />
+        </View>
+        <View style={sideBySide ? { width: '30%', maxWidth: 660 } : undefined}>
+          <Events ui={ui} internal={isError ? [] : data?.events ?? []} products={productsList} reads={productReads}
+            pending={productsPending} workspaceUnread={unread.length > 0} catalogUnread={isError || projectUnread} />
+        </View>
       </View>
-      <Products items={productsList} reads={productReads} ui={ui} wide={!compact && width >= 1200}
-        pending={productsPending}
-        unread={productsIncomplete}
-        onOpen={navigation && (ws => navigation.openWorkspace({ workspaceId: ws.workspaceId, serverId: ws.serverId }))} />
       <Text style={[small, { color: mutedOn(canvas) }]}>
         其他機器的「等你」只包含權限請求。{unread.length ? ' 未讀取：' + unread.join('、') : ''}
         {projectQuery.isError ? ' 專案清單未讀取。' : projectQuery.data?.unread.length

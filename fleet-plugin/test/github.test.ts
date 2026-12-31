@@ -16,8 +16,8 @@ test('a failed list stays unknown while successful empty lists count as zero', a
   const read = await readMetrics('example/test', now, async args => {
     assert.equal(args[1], 'list');
     assert.equal(args[3], 'github.com/example/test');
-    if (args[0] === 'pr' && args.includes('merged')) return [{ mergedAt: today }];
-    if (args[0] === 'issue') return [{ createdAt: today, author: { login: 'release-please[bot]' } }];
+    if (args[0] === 'pr' && args.includes('merged')) return [{ mergedAt: today, number: 2, title: 'Align sample' }];
+    if (args[0] === 'issue') return [{ createdAt: today, number: 1, title: 'Prepare a release', author: { login: 'release-please[bot]' } }];
     if (args[0] === 'run') throw new Error('unavailable');
     return [];
   });
@@ -27,6 +27,7 @@ test('a failed list stays unknown while successful empty lists count as zero', a
   assert.equal(read.releases?.at(-1), 0);
   assert.equal(read.releaseBotIssues, 1);
   assert.equal(read.failedRuns, null);
+  assert.deepEqual(read.events.map(event => [event.kind, Boolean(event.releaseBot)]), [['merge', false], ['issue', true]]);
 });
 
 test('concurrent reads of one repository share a cached promise and expire', async () => {

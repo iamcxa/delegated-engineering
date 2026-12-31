@@ -32,11 +32,15 @@ async function rateLimited<T>(read: () => Promise<T>, signal: AbortSignal) {
 }
 
 export function groupProducts(workspaces: Workspace[], projects: Project[]) {
-  const byProject = new Map<string, string>();
+  const byProject = new Map<string, string | null>();
   const occupied = new Set<string>();
   for (const space of workspaces) {
     if (space.projectId) occupied.add(space.serverId + '/' + space.projectId);
-    if (space.projectId && space.repository) byProject.set(space.serverId + '/' + space.projectId, space.repository);
+    if (space.projectId && space.repository) {
+      const id = space.serverId + '/' + space.projectId;
+      const previous = byProject.get(id);
+      byProject.set(id, previous === undefined || previous === space.repository ? space.repository : null);
+    }
   }
   const products = new Map<string, Product>();
   for (const space of workspaces) {
@@ -123,7 +127,7 @@ export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
     const states = <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 8 }}>
       {counts.filter(({ count }) => count).map(({ state, count }) =>
         <Text key={state} style={[ui.small, { color: ui.status[state] }]}>{stateMarks[state]} {stateWords[state]} {count}</Text>)}
-      {!product.workspaces.length && <Text style={ui.small}>{unread ? notRead : '沒有工作區'}</Text>}
+      {!product.workspaces.length && <Text style={ui.small}>{pending ? '讀取中…' : unread ? notRead : '沒有工作區'}</Text>}
       {product.workspaces.some(ws => ws.stateIncomplete) && <Text style={ui.small}>部分未讀取</Text>}
     </View>;
     const cell = (text: string | number | null | undefined) => <Text style={ui.small}>{valueText(text, fallback)}</Text>;
@@ -166,7 +170,7 @@ export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
           </Pressable>)}
         {product.workspaces.some(ws => ws.state === 'waiting' || ws.state === 'stuck') &&
           <Text style={ui.small}>等你和卡住的工作區列在上面。</Text>}
-        {!product.workspaces.length && <Text style={ui.small}>{unread ? notRead : '沒有工作區'}</Text>}
+        {!product.workspaces.length && <Text style={ui.small}>{pending ? '讀取中…' : unread ? notRead : '沒有工作區'}</Text>}
       </View>}
     </View>;
   }

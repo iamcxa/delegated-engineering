@@ -1,14 +1,15 @@
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { z } from 'zod';
+import { inTimeline, type FleetEvent } from '../shared/events.ts';
 import { dayKey, daysThrough, type Metrics } from '../shared/github.ts';
 
 type List = (args: string[]) => Promise<unknown>;
 const limit = 1000;
 const stamp = z.iso.datetime({ offset: true });
-const merge = z.object({ mergedAt: stamp });
-const release = z.object({ publishedAt: stamp });
-const issue = z.object({ createdAt: stamp, author: z.object({ login: z.string() }).nullable() });
+const merge = z.object({ number: z.number(), title: z.string(), mergedAt: stamp });
+const release = z.object({ name: z.string().nullable(), tagName: z.string(), publishedAt: stamp });
+const issue = z.object({ number: z.number(), title: z.string(), createdAt: stamp, author: z.object({ login: z.string() }).nullable() });
 const openPR = z.object({ createdAt: stamp, isDraft: z.boolean() });
 const createdPR = z.object({ createdAt: stamp });
 const run = z.object({ createdAt: stamp });
@@ -62,17 +63,31 @@ export async function readMetrics(repository: string, now: Date, read: List): Pr
   const before = '>=' + padded[0];
   const since7 = days.slice(-7)[0];
   const [merged, releases, issues, open, failures, opened] = await Promise.all([
-    list(read, repository, 'pr', merge, 'mergedAt', ['--state', 'merged', '--search', 'merged:' + before]),
-    list(read, repository, 'release', release, 'publishedAt', ['--exclude-drafts']),
-    list(read, repository, 'issue', issue, 'createdAt,author', ['--state', 'all', '--search', 'created:' + before]),
+    list(read, repository, 'pr', merge, 'number,title,mergedAt', ['--state', 'merged', '--search', 'merged:' + before]),
+    list(read, repository, 'release', release, 'name,tagName,publishedAt', ['--exclude-drafts']),
+    list(read, repository, 'issue', issue, 'number,title,createdAt,author', ['--state', 'all', '--search', 'created:' + before]),
     list(read, repository, 'pr', openPR, 'createdAt,isDraft', ['--state', 'open']),
     list(read, repository, 'run', run, 'createdAt', ['--status', 'failure', '--created', '>=' + padded[7]]),
     list(read, repository, 'pr', createdPR, 'createdAt', ['--state', 'all', '--search', 'created:' + before]),
   ]);
   const past = merged?.length === 0
-    ? await list(read, repository, 'pr', merge, 'mergedAt', ['--state', 'merged'])
+    ? await list(read, repository, 'pr', z.object({ mergedAt: stamp }), 'mergedAt', ['--state', 'merged'])
     : merged;
   const olderThan = now.getTime() - 7 * 86_400_000;
+  const events: FleetEvent[] = [
+    ...(merged ?? []).map(pr => ({
+      kind: 'merge' as const, id: repository + '/pr/' + pr.number,
+      ref: '#' + pr.number, title: pr.title, at: pr.mergedAt,
+    })),
+    ...(issues ?? []).map(item => ({
+      kind: 'issue' as const, id: repository + '/issue/' + item.number,
+      ref: '#' + item.number, title: item.title, at: item.createdAt, releaseBot: isReleaseBot(item.author?.login),
+    })),
+    ...(releases ?? []).map(item => ({
+      kind: 'release' as const, id: repository + '/release/' + item.tagName,
+      title: item.name && item.name !== item.tagName ? item.name + ' · ' + item.tagName : item.tagName, at: item.publishedAt,
+    })),
+  ];
   return {
     repository, readAt: [merged, releases, issues, open, failures, opened].some(result => result !== null) ? new Date().toISOString() : null, days,
     merges: counts(days, merged?.map(pr => pr.mergedAt) ?? null),
@@ -85,6 +100,7 @@ export async function readMetrics(repository: string, now: Date, read: List): Pr
     openPRs: open && { total: open.length, draft: open.filter(pr => pr.isDraft).length,
       older: open.filter(pr => Date.parse(pr.createdAt) < olderThan).length },
     failedRuns: failures?.filter(item => dayKey(new Date(item.createdAt)) >= since7).length ?? null,
+    events: events.filter(event => inTimeline(event.at, now)),
   };
 }
 

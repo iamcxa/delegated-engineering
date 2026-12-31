@@ -1,5 +1,6 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
+import { fleetEvent } from './events.ts';
 
 const row = z.object({
   workspaceId: z.string(),
@@ -35,6 +36,7 @@ export const inventory = defineRpc({
     rows: z.array(row), workspaces: z.array(workspace), unread: z.array(z.string()),
     answers: z.object({ total: z.number(), median: z.number(), p90: z.number() }).nullable(),
     answersUnread: z.boolean(),
+    events: z.array(fleetEvent),
   }),
 });
 

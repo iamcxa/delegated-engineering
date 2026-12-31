@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import type { PluginHandlerContext } from '@getpaseo/plugin/server';
-import { readMachine } from '../index.server.ts';
+import type { PluginHandlerContext, PluginServerContext } from '@getpaseo/plugin/server';
+import contribute, { readMachine } from '../index.server.ts';
+import { inventory } from '../shared/inventory.ts';
 
 const at = '2025-01-01T00:00:00Z';
 const parent = { id: 'parent', workspaceId: 'sample', status: 'idle', updatedAt: at };
@@ -45,4 +49,41 @@ test('an unarchived closed worker error keeps the idle workspace stuck until the
   assert.deepEqual((await readMachine(api({ ...errored, archivedAt: at }), machine)).rows, []);
   assert.deepEqual((await readMachine(api({ ...errored, lastError: null }), machine)).rows, []);
   assert.equal((await readMachine(api({ ...worker, lastError: 'Fixture failed' }), machine)).rows[0].target.kind, 'permission');
+});
+
+test('the inventory RPC renders a synthetic waiting workspace without calling GitHub', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'fleet-inventory-'));
+  const previousHome = process.env.HOME;
+  process.env.HOME = home;
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.HOME;
+    else process.env.HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  });
+  const folder = join(home, '.local', 'state', 'paseo-progress', 'sample');
+  await mkdir(folder, { recursive: true });
+  const ts = new Date(Date.now() - 1000).toISOString();
+  await writeFile(join(folder, 'progress.jsonl'), JSON.stringify({
+    type: 'question.ask', ws: 'sample', ts, id: 'Q1', title: 'Pick a sample',
+  }) + '\n');
+  const handlers = new Map<string, (input: unknown, context: unknown) => Promise<unknown>>();
+  contribute({
+    host: { id: 'local' },
+    handle: (contract: { name: string }, handler: (input: unknown, context: unknown) => Promise<unknown>) => {
+      handlers.set(contract.name, handler);
+    },
+  } as unknown as PluginServerContext);
+  const paseo = {
+    workspaces: { list: async () => ({ entries: [{
+      id: 'sample', name: 'Sample', projectId: 'project', projectDisplayName: 'Fixture',
+      projectKind: 'git', status: 'done', gitRuntime: { remoteUrl: 'git@github.com:example/sample.git' },
+    }] }) },
+    agents: { list: async () => ({ entries: [] }) },
+    hosts: { list: async () => ({ hosts: [{ label: 'Offline fixture', status: 'offline' }] }) },
+  };
+  const response = inventory.output.parse(await handlers.get(inventory.name)!({}, { paseo }));
+  assert.equal(response.rows[0].target.kind, 'progress');
+  assert.equal(response.events[0].kind, 'ask');
+  assert.equal(response.workspaces[0].repository, 'example/sample');
+  assert.deepEqual(response.unread, ['Offline fixture']);
 });

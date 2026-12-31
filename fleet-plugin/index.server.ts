@@ -4,12 +4,16 @@ import { github, githubRepository } from './shared/github.ts';
 import { inventory, projects, type AnswerSummary, type Row, type Workspace } from './shared/inventory.ts';
 import { isHis, permissionIsHis, standingOf } from './shared/standing.ts';
 import { GitHubReader } from './server/github.ts';
+import { inTimeline, type FleetEvent } from './shared/events.ts';
 
 type Paseo = PluginHandlerContext['paseo'];
 type Page<T> = { entries: readonly T[]; pageInfo?: { hasMore: boolean; nextCursor?: string | null } };
 type Machine = Pick<Row, 'serverId' | 'machine' | 'remote'>;
-type MachineRead = { rows: Row[]; workspaces: Workspace[]; unread: string[]; answers?: AnswerSummary | null; answersUnread?: boolean };
-const unreadMachine = (machine: string): MachineRead => ({ rows: [], workspaces: [], unread: [machine] });
+type MachineRead = {
+  rows: Row[]; workspaces: Workspace[]; unread: string[]; events: FleetEvent[];
+  answers?: AnswerSummary | null; answersUnread?: boolean;
+};
+const unreadMachine = (machine: string): MachineRead => ({ rows: [], workspaces: [], unread: [machine], events: [] });
 
 async function allPages<T>(list: (cursor?: string) => Promise<Page<T>>) {
   const entries: T[] = [];
@@ -42,16 +46,34 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
 
   const permits = new Map<string, { agentId: string; title: string | null; since: string | null }>();
   const errors = new Map<string, string>();
+  const eventClock = new Date(now);
+  const events: FleetEvent[] = [];
+  const location = (workspace: NonNullable<ReturnType<typeof open.get>>) => ({
+    project: workspace.projectCustomName || workspace.projectDisplayName || undefined,
+    workspace: workspace.title || workspace.name,
+    machine: machine.remote ? machine.machine : undefined,
+  });
+  for (const { workspaceId, ...event } of progress?.events ?? []) {
+    const workspace = open.get(workspaceId);
+    if (workspace) events.push({ ...event, ...location(workspace) });
+  }
   if (agents.status === 'fulfilled') {
     const byId = new Map(agents.value.map(({ agent }) => [agent.id, agent]));
     for (const { agent } of agents.value) {
-      if (!agent.workspaceId || !open.has(agent.workspaceId) || agent.archivedAt || agent.internal) continue;
+      if (!agent.workspaceId || agent.archivedAt || agent.internal) continue;
+      const workspace = open.get(agent.workspaceId);
+      if (!workspace) continue;
+      const parentId = agent.labels?.['paseo.parent-agent-id'];
+      const at = agent.attentionTimestamp;
+      if (!parentId && agent.status !== 'closed' && agent.attentionReason === 'finished' && at && inTimeline(at, eventClock)) {
+        events.push({ ...location(workspace), id: machine.serverId + '/' + agent.id + '/' + at,
+          at, title: agent.title || (workspace.title || workspace.name), kind: 'finished', unread: agent.requiresAttention });
+      }
       if (agent.lastError) {
         const current = errors.get(agent.workspaceId);
         if (!current || current < agent.updatedAt) errors.set(agent.workspaceId, agent.updatedAt);
       }
       if (agent.status === 'closed' || !agent.pendingPermissions?.length) continue;
-      const parentId = agent.labels?.['paseo.parent-agent-id'];
       const parent = parentId ? byId.get(parentId) : undefined;
       const liveParent = parent && !parent.archivedAt && parent.status !== 'closed' ? parent.id : undefined;
       const since = (agent.attentionReason === 'permission' ? agent.attentionTimestamp : null) ?? agent.updatedAt;
@@ -91,7 +113,7 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
       repositoryUnread: ws.projectKind === 'git' && remote === undefined,
       stateIncomplete: state !== 'waiting' && (Boolean(progress?.unread) || agents.status === 'rejected') });
   }
-  return { rows, workspaces: spaces, unread, answers: progress?.answers, answersUnread: progress?.unread };
+  return { rows, workspaces: spaces, unread, events, answers: progress?.answers, answersUnread: progress?.unread };
 }
 
 async function acrossMachines<T>(paseo: Paseo, localId: string, read: (api: Paseo, machine: Machine) => Promise<T>,
@@ -137,6 +159,7 @@ export default function contribute(server: PluginServerContext) {
       unread: results.flatMap(result => result.unread),
       answers: results[0].answers ?? null,
       answersUnread: results[0].answersUnread ?? true,
+      events: results.flatMap(result => result.events),
     };
   });
   server.handle(projects, async (_, { paseo }) => {

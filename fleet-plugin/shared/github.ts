@@ -1,5 +1,7 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
+import { fleetEvent } from './events.ts';
+export { dayKey, daysThrough } from './github-day.ts';
 
 const slug = /^[a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+$/i;
 
@@ -25,6 +27,7 @@ const metrics = z.object({
   releaseBotIssues: tally,
   openPRs: z.object({ total: z.number(), draft: z.number(), older: z.number() }).nullable(),
   failedRuns: tally,
+  events: z.array(fleetEvent),
 });
 
 export type Metrics = z.infer<typeof metrics>;
@@ -36,18 +39,6 @@ export const github = defineRpc({
     .refine(value => !value.endsWith('/.') && !value.endsWith('/..')) }),
   output: metrics,
 });
-
-export function dayKey(date: Date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-export function daysThrough(today: Date, length: number) {
-  return Array.from({ length }, (_, index) =>
-    dayKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() + index - length + 1)));
-}
 
 export const sum = (numbers: number[]) => numbers.reduce((total, number) => total + number, 0);
 export const average7 = (numbers: number[]) => (sum(numbers.slice(-7)) / 7).toFixed(1).replace(/\.0$/, '');
