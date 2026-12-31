@@ -65,9 +65,13 @@ def text(row, name):
     return row[name]
 
 
+def map_path(root):
+    return root / "docs" / "plan" / ".spacedock-state" / "blueprint" / "map.json"
+
+
 def read_map(root, failed):
     """The map's cards, and the board and the rank of each."""
-    path = root / "docs" / "plan" / ".spacedock-state" / "blueprint" / "map.json"
+    path = map_path(root)
     cells, parent, rank = {}, {}, {}
 
     def card(row):
