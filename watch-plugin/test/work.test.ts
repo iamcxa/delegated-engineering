@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { test } from 'node:test';
+import { test, type TestContext } from 'node:test';
 import {
   answerText,
   backgroundOf,
@@ -119,6 +119,89 @@ test('registering other work never completes an ended run with an unfinished tic
     assert.equal(standOf(work, gate), undefined);
     assert.equal(lineOfPiece(work, gate), undefined);
   }
+});
+
+function slowBoards(t: TestContext) {
+  const root = process.cwd();
+  const work = new WorkCommand(async () => ({ de: 'true' }));
+  let release!: () => void;
+  const held = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let starts = 0;
+  let running = 0;
+  let peak = 0;
+  t.mock.method(work, 'command' as never, async (_root: string, part: string) => {
+    if (part !== 'boards') return { ok: true, data: workOf() };
+    const number = ++starts;
+    peak = Math.max(peak, ++running);
+    await held;
+    running--;
+    return { ok: true, data: workOf({}, { at: at(number) }) };
+  });
+  const poll = () => {
+    work.lookAgain(root);
+    return work.read(root);
+  };
+  return { root, work, release, poll, counts: () => ({ starts, peak }) };
+}
+
+test('polls after a reply share the running boards command', async t => {
+  const { work, root, release, poll, counts } = slowBoards(t);
+  const reads = [work.read(root), poll(), poll(), work.boards(root), poll()];
+  release();
+  await Promise.all(reads);
+  assert.deepEqual(counts(), { starts: 1, peak: 1 });
+  await work.boards(root);
+  assert.equal(counts().starts, 2, 'the next poll rechecks immediately');
+});
+
+test('two polls and a fresh read wait for the running boards command', async t => {
+  const { work, root, release, poll, counts } = slowBoards(t);
+  const first = work.boards(root);
+  const one = poll();
+  const fresh = work.fresh(root);
+  const two = poll();
+  release();
+  await Promise.all([first, one, two]);
+  const next = await fresh;
+  assert.deepEqual(counts(), { starts: 2, peak: 1 });
+  assert.equal(next.ok && next.data.at, at(2));
+});
+
+test('a fresh read after a move waits for the earlier command and starts its own', async t => {
+  const { work, root, release, counts } = slowBoards(t);
+  const first = work.boards(root);
+  await work.move(root, { act: 'first', owner: agent, id: 'P1' });
+  const next = work.fresh(root);
+  assert.equal(work.fresh(root), next);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  release();
+  const [, result] = await Promise.all([first, next]);
+  assert.deepEqual(counts(), { starts: 2, peak: 1 });
+  assert.equal(result.ok && result.data.at, at(2));
+});
+
+test('a poll in the fresh read delay cannot start a competing command', async t => {
+  const { work, root, release, counts } = slowBoards(t);
+  const fresh = work.fresh(root);
+  const poll = work.read(root);
+  await new Promise(resolve => setTimeout(resolve, 80));
+  release();
+  await Promise.all([poll, fresh]);
+  assert.deepEqual(counts(), { starts: 1, peak: 1 });
+});
+
+test('moving a piece invalidates the boards without losing a running command', async t => {
+  const { work, root, release, counts } = slowBoards(t);
+  const first = work.boards(root);
+  await work.move(root, { act: 'first', owner: agent, id: 'P1' });
+  const second = work.boards(root);
+  release();
+  await Promise.all([first, second]);
+  assert.deepEqual(counts(), { starts: 1, peak: 1 });
+  await work.boards(root);
+  assert.equal(counts().starts, 2);
 });
 
 function countedWork() {
