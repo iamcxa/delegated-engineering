@@ -1,3 +1,4 @@
+import { attachRecordTools } from './server/record-tools.ts';
 import { PiecePresses, changePiece } from './server/piece-press.ts';
 import { background, Senders } from './server/senders.ts';
 import { watchStops } from './server/stopped.ts';
@@ -92,6 +93,7 @@ export default function contribute(server: PluginServerContext) {
   const pane = join(homedir(), '.local', 'state', 'delegated-engineering', 'pane');
   const senders = new Senders(server);
   const stopWatching = watchStops(server, senders);
+  const stopTools = attachRecordTools(server);
   const membership = new Membership();
   const command = new DeTool();
   const rootsOf = (context: PluginHandlerContext, workspaceId: string) => {
@@ -478,6 +480,7 @@ export default function contribute(server: PluginServerContext) {
     stopped = true;
     presses.stop();
     stopWatching();
+    stopTools();
     try {
       keptAnswers?.stop();
     } finally {
