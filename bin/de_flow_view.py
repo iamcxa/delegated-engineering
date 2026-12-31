@@ -4,7 +4,6 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Optional
 
 from de_flow import NAME, PageError, Refuse, SHOW_SCHEMA, cannot_read, read_workflows, root_folder, with_tells
 
@@ -32,8 +31,7 @@ def flow_view(plugin_root: Path, args: list[str]) -> int:
         print("The command opens a local HTML page in your browser. Select a step to inspect its return destination.")
         print("Use --no-open --out dev.html to save a page for another browser.")
         return 0
-    out: Optional[str] = None
-    opening, rest, i = True, [], 0
+    out, opening, rest, i = None, True, [], 0
     while i < len(args):
         if args[i] == "--no-open":
             opening = False
