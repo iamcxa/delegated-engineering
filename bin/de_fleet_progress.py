@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from functools import cache
 from pathlib import Path
 
-from de_fleet_boards import board_file, each, read_agents, read_boards, read_events, when
+from de_fleet_boards import agent_rows, board_file, each, read_agents, read_boards, read_events, when
 from de_fleet_says import read_says, tell
 from de_piece_record import snapshot
 from de_walk import read_walks
@@ -242,6 +242,49 @@ def identify(boards, pieces):
                 step["piece_id"] = key
 
 
+def watch_roster(progress, folders):
+    """Only the Watch child exchanges IDs on stderr and stdin. The host list starts while the boards replay."""
+    projects = {board_file(Path.home(), folder).parent.name for folder in folders}
+    ids = set(progress.owners)
+    for name, told in progress.boards.items():
+        if name.partition(":")[0] in projects:
+            ids.update(q.get("by") for q in told.questions.values())
+            if told.runs:
+                ids.update(told.runs[-1].signers)
+    if progress.owners:
+        for _, _, signers in progress.old:
+            ids.update(signers)
+    print("watch-agents " + json.dumps(sorted(filter(None, ids))), file=sys.stderr, flush=True)
+    wrong = []
+    rows = json.loads(sys.stdin.readline())
+    if not isinstance(rows, list):
+        return None
+    roster = agent_rows(rows, wrong)
+    return None if wrong else roster
+
+
+def records(w, folders, events, now, failed, watch):
+    roster = {}
+    whole = False
+
+    def prepare(progress):
+        nonlocal whole
+        result = None
+        if watch:
+            try:
+                result = watch_roster(progress, folders)
+            except (ValueError, OSError):
+                pass
+        if result is None:
+            result, whole = all_agents(w, failed)
+        else:
+            whole = True
+        roster.update(result)
+
+    register, paths = snapshot(roster, now, events, prepare)
+    return roster, whole, register, paths
+
+
 def collect(w, root, plugin_root, only, now):
     """`only`: "boards" skips the cards' history, which is most of the time a full read takes."""
     failed = []
@@ -259,7 +302,8 @@ def collect(w, root, plugin_root, only, now):
     if only != "work":
         # The register also visits the project boards. Share their replay only within this collection.
         events = cache(read_events)
-        roster, whole = all_agents(w, failed)
+        watch = only == "boards" and os.getenv("DE_WATCH_ROSTER") == "1"
+        roster, whole, register, paths = records(w, folders, events, now, failed, watch)
         agents = {key: a for key, a in roster.items() if not a.get("archivedAt")}
         boards = read_boards(Path.home(), folders, cards, lambda key: top_of(cards, key), now, agents, events)
         failed += boards.pop("failed")
@@ -279,7 +323,6 @@ def collect(w, root, plugin_root, only, now):
     data = {"root": str(root), "at": now.isoformat(timespec="seconds"), "outcomes": outcomes, "loose": loose, "boards": boards, "failed": failed,
             "sources": sources(root, folders, only)}
     if boards is not None:
-        register, paths = snapshot(roster, now, events)
         identify(boards, register["pieces"])
         data["register"] = register
         data["issues"] = boards.pop("issues")

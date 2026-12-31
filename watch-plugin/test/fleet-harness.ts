@@ -41,9 +41,14 @@ esac
 export function endpoint(roots: string[]) {
   const calls = new Map<unknown, (body: object, ctx: object) => Promise<unknown>>();
   contribute({ handle: (rpc: unknown, fn: never) => calls.set(rpc, fn) } as never);
-  const list = async () => ({ entries: roots.map((projectRootPath, i) => ({ id: `ws${i}`, projectRootPath })) });
-  return async <T>(rpc: { output: { parse(value: unknown): T } }, body: object = { workspaceId: 'ws0' }) => {
-    const result = await calls.get(rpc)!(body, { paseo: { workspaces: { list } } });
+  return async <T>(
+    rpc: { output: { parse(value: unknown): T } },
+    body: object = { workspaceId: 'ws0' },
+    sessionId?: string,
+    visible = roots,
+  ) => {
+    const list = async () => ({ entries: visible.map((projectRootPath, i) => ({ id: `ws${i}`, projectRootPath })) });
+    const result = await calls.get(rpc)!(body, { origin: { sessionId }, paseo: { workspaces: { list } } });
     return rpc.output.parse(result);
   };
 }

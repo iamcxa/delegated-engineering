@@ -46,9 +46,10 @@ def when(text):
 
 
 def zoned(text):
-    if when(text).tzinfo is None:
+    value = when(text)
+    if value.tzinfo is None:
         raise ValueError("a time without a zone")
-    return when(text)
+    return value
 
 
 def board_file(home, folder):
@@ -57,9 +58,13 @@ def board_file(home, folder):
 
 
 # What is taken of an event, of an agent that `paseo ls` lists, and of their parts, by kind.
-EVENT = {str: ("id", "ws", "by", "ts", "title", "stage", "status", "note", "text", "ticket", "waitsFor", "question", "background", "recommend", "big",
-               "choice", "words", "path", "url", "letter", "label", "consequence", "eta", "detail"), (int, float): ("estimateMin",), dict: ("source",), list: ("options", "files")}
-AGENT = {str: ("id", "name", "cwd", "status", "createdAt", "archivedAt", "workspaceId", "seat", "task", "ticket", "paseo.parent-agent-id"), dict: ("labels",)}
+def kinds(spec):
+    return {name: kind for kind, names in spec.items() for name in names}
+
+
+EVENT = kinds({str: ("id", "ws", "by", "ts", "title", "stage", "status", "note", "text", "ticket", "waitsFor", "question", "background", "recommend", "big",
+               "choice", "words", "path", "url", "letter", "label", "consequence", "eta", "detail"), (int, float): ("estimateMin",), dict: ("source",), list: ("options", "files")})
+AGENT = kinds({str: ("id", "name", "cwd", "status", "createdAt", "archivedAt", "workspaceId", "seat", "task", "ticket", "paseo.parent-agent-id"), dict: ("labels",)})
 KINDS = ("run.start", "run.finish", "ticker.set", "ticker.clear", "ticket.add", "ticket.update", "ticket.remove", "stuck.set", "stuck.clear",
          "activity.add", "activity.update", "activity.remove", "deliverable.add", "deliverable.remove", "question.ask", "question.update",
          "question.answer", "question.remove")
@@ -84,16 +89,23 @@ def left_out(where, what, wrong):
 
 def check(part, takes, *needed):
     """Raises unless what is taken of a record is of its kind, in its parts too, and what is `needed` is there."""
-    for kind, names in takes.items():
-        for name in names:
-            value = part.get(name)
-            if value is None and name in needed or value is not None and (value is True or value is False or not isinstance(value, kind)):
+    for name in needed:
+        if part.get(name) is None:
+            raise ValueError("no usable `%s`" % name)
+    for name, value in part.items():
+        if value is None:
+            continue
+        kind = takes.get(name)
+        if kind:
+            if value is True or value is False or not isinstance(value, kind):
                 raise ValueError("no usable `%s`" % name)
-            for inner in {dict: [value], list: value}.get(kind, []) if value else []:
-                check(inner, takes)
-    # Python reads numbers without an end, and nobody else reads what it prints then.
-    if not all(math.isfinite(value) for value in part.values() if isinstance(value, (int, float))):
-        raise ValueError("a number without an end")
+            if kind is dict:
+                check(value, takes)
+            elif kind is list:
+                for inner in value:
+                    check(inner, takes)
+        if isinstance(value, (int, float)) and not math.isfinite(value):
+            raise ValueError("a number without an end")
 
 
 def usable(line):
@@ -110,8 +122,9 @@ def usable(line):
     check(event, EVENT)
     if not event["type"].startswith(("run.", "ticker.")) and not event.get("id"):
         raise ValueError("no usable `id`")
-    for time in (event["ts"], event.get("eta") or event["ts"]):
-        zoned(time)
+    zoned(event["ts"])
+    if event.get("eta"):
+        zoned(event["eta"])
     return event
 
 
@@ -128,7 +141,11 @@ def asked_in(line):
 
 def read_agents(w, flags, failed):
     """Agent ID -> its row of `paseo ls`. A listing that cannot be read raises."""
-    rows, wrong = w.tool_json(["paseo", "ls", "-g", *flags, "--json"]), []
+    return agent_rows(w.tool_json(["paseo", "ls", "-g", *flags, "--json"]), failed)
+
+
+def agent_rows(rows, failed):
+    wrong = []
 
     def take(row):
         check(row, AGENT, "id")

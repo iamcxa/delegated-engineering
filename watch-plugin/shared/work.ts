@@ -265,7 +265,9 @@ export type Activity = z.infer<typeof activity>;
 
 // `open`: the questions he has open, wanted also when they no longer wait. `agents`: another text whenever another
 // agent is there, or one has another name or work.
+const pending = z.enum(['boards', 'work', 'refresh']);
 const workRequest = z.object({
+  phase: pending.or(z.literal('open')).optional(),
   workspaceId: z.string(),
   open: z.array(z.string()).optional(),
   agents: z.string().optional(),
@@ -287,10 +289,14 @@ export const pieceState = defineRpc({
   output: pressState,
 });
 
+export function joined(boards: Work, history: Work): Work {
+  return { ...boards, outcomes: history.outcomes, loose: history.loose, failed: [...boards.failed, ...history.failed] };
+}
+
 export const workRead = defineRpc({
   name: 'work.read',
   input: workRequest,
-  output: z.object({ work: work.nullable(), why: z.string().nullable() }),
+  output: z.object({ work: work.nullable(), why: z.string().nullable(), pending: pending.optional() }),
 });
 
 // The answer that the record holds for a question while no line asks it. A board may give its number to another one, so

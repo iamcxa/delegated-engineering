@@ -12,7 +12,7 @@ import { DeTool } from './server/de.ts';
 import { homedir } from 'node:os';
 import { dropFor } from './server/replies.ts';
 import { Answers } from './server/answers.ts';
-import { wroteSince, isAtWork, mayFollow, sendAnswer } from './server/send-answer.ts';
+import { wroteSince, isAtWork, mayFollow, sendAnswer, type Paseo } from './server/send-answer.ts';
 import {
   spokeAfter,
   currentAnswer,
@@ -97,7 +97,8 @@ export default function contribute(server: PluginServerContext) {
   const rootsOf = (context: PluginHandlerContext, workspaceId: string) => {
     return membership.projectRoots(workspaceId, context);
   };
-  const work = new WorkCommand(() => command.tool());
+  const service = (server as PluginServerContext & { paseo?: Paseo }).paseo;
+  const work = new WorkCommand(() => command.tool(), service?.agents);
   // A call may still be going on when the plugin is cleaned up; it opens no file any more.
   let stopped = false;
   const mustRun = () => {
@@ -258,7 +259,7 @@ export default function contribute(server: PluginServerContext) {
     press.start(input, changePiece(work, project.root, background(server, context.paseo), send, closed));
     return press.read() ?? null;
   });
-  server.handle(workRead, async ({ workspaceId, open = [], agents }, context) => {
+  server.handle(workRead, async ({ workspaceId, open = [], agents, phase }, context) => {
     const [project] = await rootsOf(context, workspaceId);
     if (!project) return { work: null, why: null };
     // Without his answers the work itself can still be shown.
@@ -266,13 +267,20 @@ export default function contribute(server: PluginServerContext) {
       .read()
       .catch(() => ({ given: [] }));
     // The receipt of one that went out lately is worth looking for.
-    if (given.some(row => row.state === 'sent' && Date.now() - row.due < 5 * 60_000)) work.lookAgain(project.root);
-    const read = await work.read(project.root, agents);
+    if (
+      phase !== 'work' &&
+      phase !== 'boards' &&
+      given.some(row => row.state === 'sent' && Date.now() - row.due < 5 * 60_000)
+    )
+      work.lookAgain(project.root);
+    const read = await work.read(project.root, agents, phase);
     if (!read.ok) return { work: null, why: read.why };
-    if (!stopped) rests.settle(read.data.boards);
+    const { pending } = read;
+    if (phase === 'work' || pending === 'boards') return { work: read.data, why: null, pending };
+    if (!stopped && pending !== 'refresh') rests.settle(read.data.boards);
     const data = forScreen(read.data, [...open, ...given.map(row => row.key)]);
     const questions = await withPictures(data.boards.questions);
-    return { work: { ...data, boards: { ...data.boards, questions } }, why: null };
+    return { work: { ...data, boards: { ...data.boards, questions } }, why: null, pending };
   });
   server.handle(askedRead, async ({ workspaceId, of, by, find, limit }, context) => {
     const [project] = await rootsOf(context, workspaceId);

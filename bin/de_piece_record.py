@@ -205,7 +205,7 @@ class Record:
         return dict(pieces=pieces, events=list(self.events), cut=self.cut, failed=self.errors, warnings=warnings)
 
 
-def snapshot(agents, now, events=read_events):
+def snapshot(agents, now, events=read_events, prepare=None):
     record = Record()
     try:
         with locked(False) as stream:
@@ -213,4 +213,6 @@ def snapshot(agents, now, events=read_events):
     except OSError as error:
         record.errors.append(f"{location()}: {error}. Check the file owner and mode 0600. {RECOVERY}")
     progress = Progress(agents, record.owners, now, events)
+    if prepare:
+        prepare(progress)
     return record.view(progress, now), [str(p) for p in [location(), *progress.paths]]

@@ -1,8 +1,10 @@
 import { statSync } from 'node:fs';
 import { setTimeout as wait } from 'node:timers/promises';
 import type { AnswerTarget, Said } from '../shared/answer.ts';
-import { hasReader, work, type PieceMove, type Question, type Work } from '../shared/work.ts';
+import { hasReader, joined, work, type PieceMove, type Question, type Work } from '../shared/work.ts';
 import type { Answer } from './answers.ts';
+import { roster } from './roster.ts';
+import type { Paseo } from './send-answer.ts';
 import { run } from './de.ts';
 export async function movePiece(de: string, root: string, { act, id, owner }: PieceMove, execute = run) {
   const env = { ...process.env, PASEO_AGENT_ID: owner, DE_WATCH_ACT: 'person' };
@@ -14,6 +16,7 @@ export async function movePiece(de: string, root: string, { act, id, owner }: Pi
 type Tool = () => Promise<{ de: string } | { why: string }>;
 type Part = 'boards' | 'work';
 type Read = { ok: true; data: Work } | { ok: false; why: string };
+type ScreenRead = Read & { pending?: Part | 'refresh' };
 // Read anew no sooner than `keep` after the last time. Then only when something it was read from changed, or after
 // `most`, because time passes too and the command does not name all that it looks at.
 const keep: Record<Part, number> = { boards: 10_000, work: 120_000 };
@@ -43,17 +46,50 @@ export class WorkCommand {
   private next = new Map<string, Promise<Read>>();
   private lastQuestions = new Map<string, Question[]>();
 
-  constructor(tool: Tool) {
+  private service?: Paseo['agents'];
+  private settled = new Map<string, Work>();
+
+  constructor(tool: Tool, service?: Paseo['agents']) {
     this.tool = tool;
+    this.service = service;
   }
 
-  // `agents`: how the open agents stand, as the screen has it from Paseo.
-  async read(root: string, agents?: string): Promise<Read> {
-    const [boards, rest] = await Promise.all([this.part(root, 'boards', agents), this.part(root, 'work')]);
-    if (!boards.ok) return boards;
-    if (!rest.ok) return rest;
-    const { outcomes, loose, failed } = rest.data;
-    return { ok: true, data: { ...boards.data, outcomes, loose, failed: [...boards.data.failed, ...failed] } };
+  private start(root: string, agents?: string) {
+    const start = Date.now();
+    const timed = async (part: Part) => {
+      const read = await this.part(root, part, part === 'boards' ? agents : undefined, true);
+      return { read, ms: Date.now() - start };
+    };
+    const boards = timed('boards');
+    const history = timed('work');
+    const full = Promise.all([boards, history]).then(([left, right]): Read => {
+      console.info(`Watch read boards=${left.ms}ms work=${right.ms}ms`);
+      if (!left.read.ok) return left.read;
+      if (!right.read.ok) return right.read;
+      const data = joined(left.read.data, right.read.data);
+      if (!data.failed.length && data.boards.agents_read && !data.register?.failed.length) this.settled.set(root, data);
+      return { ok: true, data };
+    });
+    return { boards, history, full };
+  }
+
+  async open(root: string, agents?: string): Promise<ScreenRead> {
+    const data = this.settled.get(root);
+    if (data) return { ok: true, data, pending: 'refresh' };
+    const { boards, history } = this.start(root, agents);
+    const first = await Promise.race([
+      boards.then(({ read }) => ({ ...read, pending: 'work' as const })),
+      history.then(({ read }) => ({ ...read, pending: 'boards' as const })),
+    ]);
+    if (first.ok) return first;
+    const other = await (first.pending === 'boards' ? boards : history);
+    return { ...other.read, pending: first.pending === 'boards' ? 'work' : 'boards' };
+  }
+
+  read(root: string, agents?: string, phase?: 'open' | 'refresh' | Part): Promise<ScreenRead> {
+    if (phase === 'open') return this.open(root, agents);
+    if (phase === 'boards' || phase === 'work') return this.part(root, phase, agents, true);
+    return this.start(root, agents).full;
   }
 
   boards(root: string) {
@@ -108,7 +144,7 @@ export class WorkCommand {
     );
   }
 
-  private part(root: string, part: Part, agents?: string): Promise<Read> {
+  private part(root: string, part: Part, agents?: string, display = false): Promise<Read> {
     const key = `${root}\n${part}`;
     const pending = this.running.get(key) ?? (part === 'boards' && this.next.get(root));
     if (pending) return pending;
@@ -126,7 +162,7 @@ export class WorkCommand {
     let keeps = true;
     const entry: Kept = {
       ...{ until: Number.POSITIVE_INFINITY, last: now + most[part], agents: agents ?? found?.agents },
-      read: this.command(root, part).then(
+      read: this.command(root, part, display).then(
         ({ sources, ...read }) => {
           // Who is there may be known the next time.
           const whole = read.ok && (part === 'work' || read.data.boards.agents_read);
@@ -148,10 +184,14 @@ export class WorkCommand {
     return entry.read;
   }
 
-  private async command(root: string, part: Part): Promise<Read & { sources?: string[] }> {
+  private async command(root: string, part: Part, display = false): Promise<Read & { sources?: string[] }> {
+    const agents = display && part === 'boards' && this.service ? roster(this.service) : undefined;
     const tool = await this.tool();
     if (!('de' in tool)) return { ok: false, why: `the tool is not usable (${tool.why})` };
-    const done = await run(tool.de, ['fleet', 'progress', '--json', '--only', part, '--root', root]);
+    const args = ['fleet', 'progress', '--json', '--only', part, '--root', root];
+    const done = agents
+      ? await run(tool.de, args, undefined, { ...process.env, DE_WATCH_ROSTER: '1' }, agents)
+      : await run(tool.de, args);
     if (done.exit !== 0) return { ok: false, why: done.stderr.trim().split('\n').at(-1) ?? `exit ${done.exit}` };
     const raw = JSON.parse(done.stdout);
     return {
