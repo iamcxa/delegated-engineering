@@ -813,6 +813,12 @@ class Aside(Stand):
                  if row.path == str(folder)]
         return row
 
+    def forget_unlogged(self, folder):
+        """The record is still there and nothing was logged; drop it before the next case."""
+        self.assertTrue(self.record(folder).exists())
+        self.assertEqual(self.logged(), [])
+        self.record(folder).unlink()
+
     def test_what_appears_at_the_aside_name_just_before_the_move_is_not_replaced(self):
         for index, kind in enumerate(self.TAKERS):
             with self.subTest(kind):
@@ -824,9 +830,7 @@ class Aside(Stand):
                 self.assertEqual(codes[-1:], ["cannot-remove"])
                 self.assertEqual([os.lstat(aside).st_ino], theirs)
                 self.assertEqual((folder / "a" / "b" / "c" / "file").read_text(), "first")
-                self.assertTrue(self.record(folder).exists())
-                self.assertEqual(self.logged(), [])
-                self.record(folder).unlink()
+                self.forget_unlogged(folder)
 
     def test_what_appears_at_the_path_just_before_the_return_is_not_replaced(self):
         for index, kind in enumerate(self.TAKERS):
@@ -846,9 +850,7 @@ class Aside(Stand):
                 self.assertIn(str(aside), details[-1])
                 self.assertEqual([os.lstat(folder).st_ino], theirs)
                 self.assertEqual((aside / "a" / "b" / "c" / "file").read_text(), "first")
-                self.assertTrue(self.record(folder).exists())
-                self.assertEqual(self.logged(), [])
-                self.record(folder).unlink()
+                self.forget_unlogged(folder)
 
     def test_what_appears_at_the_path_before_a_swapped_file_goes_back_is_not_replaced(self):
         for index, kind in enumerate(self.TAKERS):
@@ -869,9 +871,7 @@ class Aside(Stand):
                 self.assertIn(str(aside), details[-1])
                 self.assertEqual([os.lstat(folder).st_ino], theirs)
                 self.assertEqual(aside.read_text(), "first-save")
-                self.assertTrue(self.record(folder).exists())
-                self.assertEqual(self.logged(), [])
-                self.record(folder).unlink()
+                self.forget_unlogged(folder)
                 aside.unlink()
 
     def test_a_held_folder_left_by_a_killed_sweep_waits_for_its_path(self):
