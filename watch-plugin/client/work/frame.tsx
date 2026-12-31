@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode, type RefObject } from 'react';
-import { View, type ScrollView as Scroll } from 'react-native';
+import { Platform, View, type ScrollView as Scroll } from 'react-native';
 import { ScrollView } from '@getpaseo/plugin/client/ui';
 import { IconButton } from './acts.tsx';
 import { Words, useScreen, type Pop } from './parts.tsx';
@@ -83,7 +83,7 @@ export function PopView({
   useEffect(() => {
     // Without a scroll: a phone's sheet is still on its way up, and would be pushed too high.
     const title = top.current as { focus: (how: { preventScroll: boolean }) => void } | null;
-    if (stood?.current) title?.focus({ preventScroll: true });
+    if (Platform.OS === 'web' && stood?.current) title?.focus({ preventScroll: true });
   }, [stood]);
   // Back on this one, it stands where he left it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, when it comes

@@ -1,5 +1,14 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AppState, Pressable, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import {
+  AppState,
+  Platform,
+  Pressable,
+  Text,
+  View,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
 import type { PluginTheme } from '@getpaseo/plugin';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Talk } from '../../shared/discussion.ts';
@@ -268,7 +277,7 @@ export function useSight(wanted: boolean) {
   const seen = useRef(false);
   if (!wanted) seen.current = false;
   return (node: View | null) => {
-    if (!node || !wanted || seen.current) return;
+    if (Platform.OS !== 'web' || !node || !wanted || seen.current) return;
     seen.current = true;
     const place = node as unknown as Shown;
     setTimeout(() => {
