@@ -1,5 +1,6 @@
 """`de temp`: every case runs on a stand-in root under a temporary folder, with the test's clock."""
 import contextlib
+import ctypes
 from datetime import datetime, timezone
 import errno
 import fcntl
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -724,14 +726,14 @@ class Aside(Stand):
         folder, aside = self.due()
         self.kill("de_temp.check_again = lambda *a: os._exit(9)")
         folder.mkdir()
-        claim = os.lstat(folder).st_ino
+        theirs = os.lstat(folder).st_ino
         codes, details = self.run_sweep(now=time.time())
         self.assertEqual(codes, ["changed"])
         self.assertIn(str(aside), details[0])
         self.assertTrue((aside / "a" / "b" / "c" / "file").exists())
         codes, _ = self.run_sweep()
         self.assertEqual(codes, ["removed"])
-        self.assertEqual((os.path.lexists(aside), os.lstat(folder).st_ino, os.listdir(folder)), (False, claim, []))
+        self.assertEqual((os.path.lexists(aside), os.lstat(folder).st_ino, os.listdir(folder)), (False, theirs, []))
 
     def test_a_sweep_killed_during_removal_leaves_the_rest_findable(self):
         folder, aside = self.due()
@@ -766,6 +768,206 @@ class Aside(Stand):
                 self.assertEqual(self.logged(), [])
                 self.record(folder).unlink()
 
+    TAKERS = ("an empty folder", "a full folder", "a file", "a link")
+
+    def take(self, path, kind):
+        """Put something of `kind` at `path`, and return its inode."""
+        if kind == "a file":
+            path.write_text("theirs")
+        elif kind == "a link":
+            path.symlink_to(self.outside)
+        else:
+            path.mkdir()
+            if kind == "a full folder":
+                (path / "theirs").write_text("x")
+        return os.lstat(path).st_ino
+
+    def just_before(self, action):
+        """Run `action(source, target)` immediately before each move the sweep makes.
+
+        A plain `os.rename` counts as a move too, so a sweep that uses one meets the same.
+        """
+        busy = []
+
+        def watched(real):
+            def rename(source, target, *args, **kwargs):
+                if not busy:
+                    busy.append(True)
+                    try:
+                        action(Path(source), Path(target))
+                    finally:
+                        busy.clear()
+                return real(source, target, *args, **kwargs)
+            return rename
+
+        @contextlib.contextmanager
+        def both():
+            with mock.patch.object(de_temp, "move", watched(de_temp.move)), \
+                    mock.patch.object(os, "rename", watched(os.rename)):
+                yield
+
+        return both()
+
+    def listed(self, folder, now=None):
+        [row] = [row for row in de_temp.listing(self.settings(now or time.time()))
+                 if row.path == str(folder)]
+        return row
+
+    def test_what_appears_at_the_aside_name_just_before_the_move_is_not_replaced(self):
+        for index, kind in enumerate(self.TAKERS):
+            with self.subTest(kind):
+                folder, aside = self.due(f"forward{index}")
+                theirs = []
+                with self.just_before(lambda source, target: target == aside and not theirs
+                                      and theirs.append(self.take(target, kind))):
+                    codes, _ = self.run_sweep()
+                self.assertEqual(codes[-1:], ["cannot-remove"])
+                self.assertEqual([os.lstat(aside).st_ino], theirs)
+                self.assertEqual((folder / "a" / "b" / "c" / "file").read_text(), "first")
+                self.assertTrue(self.record(folder).exists())
+                self.assertEqual(self.logged(), [])
+                self.record(folder).unlink()
+
+    def test_what_appears_at_the_path_just_before_the_return_is_not_replaced(self):
+        for index, kind in enumerate(self.TAKERS):
+            with self.subTest(kind):
+                folder, aside = self.due(f"back{index}")
+                theirs = []
+
+                def interleave(source, target):
+                    if target == aside:
+                        self.edit(folder, hold=True)
+                    elif target == folder:
+                        theirs.append(self.take(target, kind))
+
+                with self.just_before(interleave):
+                    codes, details = self.run_sweep()
+                self.assertEqual(codes[-1:], ["changed"])
+                self.assertIn(str(aside), details[-1])
+                self.assertEqual([os.lstat(folder).st_ino], theirs)
+                self.assertEqual((aside / "a" / "b" / "c" / "file").read_text(), "first")
+                self.assertTrue(self.record(folder).exists())
+                self.assertEqual(self.logged(), [])
+                self.record(folder).unlink()
+
+    def test_what_appears_at_the_path_before_a_swapped_file_goes_back_is_not_replaced(self):
+        for index, kind in enumerate(self.TAKERS):
+            with self.subTest(kind):
+                folder, aside = self.due(f"again{index}")
+                theirs = []
+
+                def interleave(source, target):
+                    if target == aside:
+                        folder.rename(self.outside / f"ours{index}")
+                        folder.write_text("first save")
+                    elif target == folder:
+                        theirs.append(self.take(target, kind))
+
+                with self.just_before(interleave):
+                    codes, details = self.run_sweep()
+                self.assertEqual(codes[-1:], ["another-folder"])
+                self.assertIn(str(aside), details[-1])
+                self.assertEqual([os.lstat(folder).st_ino], theirs)
+                self.assertEqual(aside.read_text(), "first save")
+                self.assertTrue(self.record(folder).exists())
+                self.assertEqual(self.logged(), [])
+                self.record(folder).unlink()
+                aside.unlink()
+
+    def test_a_held_folder_left_by_a_killed_sweep_waits_for_its_path(self):
+        folder, aside = self.due()
+        self.kill("move = de_temp.move\n"
+                  "de_temp.move = lambda source, target: (move(source, target), os._exit(9))")
+        self.edit(folder, hold=True)
+        folder.mkdir()
+        (folder / "new").write_text("user")
+        self.run_sweep()
+        self.assertTrue(self.listed(folder).detail.partition(str(aside))[2])
+        self.assertEqual((folder / "new").read_text(), "user")
+        self.assertEqual((aside / "a" / "b" / "c" / "file").read_text(), "first")
+        folder.rename(self.outside / "users")
+        self.assertTrue(self.listed(folder).detail.endswith(str(aside)))
+        self.run_sweep()
+        self.assert_put_back(folder, aside)
+        self.assertEqual((folder / "a" / "b" / "c" / "file").read_text(), "first")
+
+    def refusing(self, number, when=lambda: True):
+        """A system whose no-replace rename is missing (`None`) or refused with `number`."""
+        real = ctypes.CDLL
+
+        def refused(*args):
+            ctypes.set_errno(number)
+            return -1
+
+        def library(*args, **kwargs):
+            if not when():
+                return real(*args, **kwargs)
+            calls = {} if number is None else {"renamex_np": refused, "renameat2": refused}
+            return types.SimpleNamespace(**calls)
+
+        return mock.patch.object(de_temp.ctypes, "CDLL", library)
+
+    REFUSALS = (None, errno.ENOSYS, errno.EINVAL, errno.ENOTSUP)
+
+    def test_where_no_replace_rename_is_unavailable_nothing_moves(self):
+        folder, aside = self.due()
+        inode = os.lstat(folder).st_ino
+        for number in self.REFUSALS:
+            with self.subTest(number), self.refusing(number):
+                codes, details = self.run_sweep()
+                self.assertEqual(codes, ["cannot-remove"])
+                self.assertIn("without replacing", details[0])
+                self.assertEqual(os.lstat(folder).st_ino, inode)
+                self.assertFalse(os.path.lexists(aside))
+                self.assertEqual(self.logged(), [])
+                row = self.listed(folder, time.time() + 48 * HOUR)
+                self.assertEqual(row.code, "due")
+        available = self.listed(folder, time.time() + 48 * HOUR).detail
+        for number in self.REFUSALS:
+            with self.subTest(listed=number), self.refusing(number):
+                refused = self.listed(folder, time.time() + 48 * HOUR).detail
+                self.assertTrue(refused.startswith(available))
+                self.assertGreater(len(refused), len(available))
+
+    def test_where_the_return_is_refused_the_folder_stays_aside_and_is_named(self):
+        for index, number in enumerate(self.REFUSALS):
+            with self.subTest(number):
+                folder, aside = self.due(f"refused{index}")
+                held = []
+
+                def interleave(source, target):
+                    if target == aside:
+                        self.edit(folder, hold=True)
+                    elif target == folder:
+                        held.append(True)
+
+                with self.just_before(interleave), self.refusing(number, lambda: bool(held)):
+                    codes, details = self.run_sweep()
+                self.assertEqual(codes[-1:], ["changed"])
+                self.assertTrue(details[-1].partition(str(aside))[2])
+                self.assertFalse(os.path.lexists(folder))
+                self.assertEqual((aside / "a" / "b" / "c" / "file").read_text(), "first")
+                self.assertEqual(self.logged(), [])
+                self.assertTrue(self.listed(folder).detail.endswith(str(aside)))
+                with self.refusing(number):
+                    self.assertTrue(self.listed(folder).detail.partition(str(aside))[2])
+                self.record(folder).unlink()
+
+    def test_each_system_is_asked_for_a_rename_that_does_not_replace(self):
+        for platform, name, flags in (("darwin", "renamex_np", (b"from", b"to", 0x4)),
+                                      ("linux", "renameat2", (-100, b"from", -100, b"to", 1))):
+            asked = []
+
+            def call(*args):
+                asked.append(args)
+                return 0
+
+            library = types.SimpleNamespace(**{name: call})
+            with self.subTest(platform), mock.patch.object(de_temp.sys, "platform", platform), \
+                    mock.patch.object(de_temp.ctypes, "CDLL", lambda *a, **k: library):
+                de_temp.move("from", "to")
+                self.assertEqual(asked, [flags])
+
     def test_something_else_at_the_aside_name_is_left_and_nothing_goes(self):
         folder, aside = self.due()
         aside.mkdir()
@@ -779,6 +981,8 @@ class Aside(Stand):
                 self.assertEqual(os.lstat(aside).st_ino, theirs)
                 self.assertTrue((folder / "a" / "b" / "c" / "file").exists())
                 self.assertEqual(self.logged(), [])
+                # The recorded folder is at its path: the list claims nothing more of it.
+                self.assertTrue(self.listed(folder).detail.endswith(str(aside)))
 
     def test_a_gone_record_is_looked_at_again_before_it_is_dropped(self):
         folder, _ = self.due()

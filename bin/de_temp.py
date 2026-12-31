@@ -5,6 +5,7 @@
 session-start hook runs this file with `sweep`, which starts `sweep-now` detached.
 """
 import contextlib
+import ctypes
 import errno
 import fcntl
 import json
@@ -174,6 +175,63 @@ def whereabouts(path: str, device: int, inode: int, lstat: Lstat) -> str:
         return path
     ours = (found.st_dev, found.st_ino) == (device, inode)
     return aside if ours or not os.path.lexists(path) else path
+
+
+def move(source: str, target: str) -> None:
+    """Rename, and refuse to replace whatever is at `target`; a plain rename would."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    paths = os.fsencode(source), os.fsencode(target)
+    call = None
+    if sys.platform == "darwin":
+        call = getattr(libc, "renamex_np", None)
+        types = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+        args: Tuple[object, ...] = (*paths, 0x4)  # RENAME_EXCL
+    elif sys.platform.startswith("linux"):
+        call = getattr(libc, "renameat2", None)
+        types = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        args = (-100, paths[0], -100, paths[1], 1)  # AT_FDCWD, RENAME_NOREPLACE
+    number = errno.ENOSYS
+    if call is not None:
+        call.argtypes = types
+        if call(*args) == 0:
+            return
+        number = ctypes.get_errno()
+    reason = os.strerror(number)
+    if number in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+        reason = "this system or filesystem cannot rename without replacing"
+    raise OSError(number, reason, source, None, target)
+
+
+def why_unmovable(settings: Settings) -> str:
+    """The reason no folder can be moved here; empty when one can. Moves nothing."""
+    nothing = str(settings.root / "work" / ".nothing")
+    try:
+        move(nothing, nothing)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        return str(error.strerror)
+    return ""
+
+
+def held_up(row: Row, record: Dict[str, object], unmovable: str) -> Row:
+    """Add to a listed row what is at its aside name, and what stops a move."""
+    notes = [row.detail]
+    aside = aside_of(row.path)
+    try:
+        found: Optional[os.stat_result] = os.lstat(aside)
+    except FileNotFoundError:
+        found = None
+    own = record.get("temp")
+    if found and isinstance(own, dict) and (own.get("dev"), own.get("ino")) == (found.st_dev, found.st_ino):
+        notes.append(f"now at {aside}")
+        notes.append("its path is taken" if os.path.lexists(row.path) else unmovable)
+    else:
+        if row.code == "due":
+            notes.append(unmovable)
+        if found:
+            notes.append(f"something else is at {aside}")
+    return row._replace(detail="; ".join(note for note in notes if note))
 
 
 def look(folder: str, home: str, lstat: Lstat = os.lstat) -> Tuple[float, Entries]:
@@ -449,22 +507,6 @@ def log_then(settings: Settings, action: str, row: Row, record: Dict[str, object
         os.close(descriptor)
 
 
-def put_back(aside: str, path: str) -> None:
-    # A rename would silently replace an empty folder or a file that took the path
-    # meanwhile, so the path is first claimed with one of our own, of the same kind.
-    folder = stat.S_ISDIR(os.lstat(aside).st_mode)
-    if folder:
-        os.mkdir(path, 0o700)
-    else:
-        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-    try:
-        os.rename(aside, path)
-    except OSError:
-        with contextlib.suppress(OSError):
-            (os.rmdir if folder else os.unlink)(path)
-        raise
-
-
 def go_back(settings: Settings, file: Path, record: Dict[str, object]) -> str:
     """Return a folder found aside to its path; says where it is when it cannot."""
     try:
@@ -478,11 +520,11 @@ def go_back(settings: Settings, file: Path, record: Dict[str, object]) -> str:
         found = os.lstat(aside)
         if (found.st_dev, found.st_ino) != (device, inode):
             return ""
-        put_back(aside, path)
+        move(aside, path)
     except FileNotFoundError:
         return ""
-    except OSError:
-        return f"left at {aside}: its path cannot be taken back"
+    except OSError as error:
+        return f"left at {aside}: {error.strerror}"
     return ""
 
 
@@ -506,9 +548,9 @@ def move_back_another(path: str, device: int, inode: int, lstat: Lstat) -> None:
     if (found.st_dev, found.st_ino) == (device, inode):
         return
     try:
-        put_back(aside, path)
-    except OSError:
-        raise Keep("another-folder", f"not the recorded folder, and left at {aside}") from None
+        move(aside, path)
+    except OSError as error:
+        raise Keep("another-folder", f"not the recorded folder, and left at {aside}: {error.strerror}") from None
     raise Keep("another-folder", "not the folder that was recorded")
 
 
@@ -519,9 +561,7 @@ def remove_due(file: Path, settings: Settings, row: Row, record: Dict[str, objec
     aside = aside_of(path)
     try:
         if whereabouts(path, device, inode, lstat) != aside:
-            if os.path.lexists(aside):
-                raise OSError(errno.EEXIST, "something else is where it would be moved", aside)
-            os.rename(path, aside)
+            move(path, aside)
             move_back_another(path, device, inode, lstat)
         check_again(file, record, path, seen, lstat)
         log_then(settings, "removed", row, record, lambda: remove_folder(settings, record))
@@ -664,10 +704,10 @@ def listing(settings: Settings) -> List[Row]:
     rows = []
     if open_root(settings, create=False):
         paseo = Paseo(settings)
-        rows = [judge_file(file, settings, paseo)[0] for file in record_files(settings)]
+        judged = [judge_file(file, settings, paseo) for file in record_files(settings)]
+        unmovable = why_unmovable(settings)
+        rows = [held_up(row, record, unmovable) for row, record in judged]
     asides = {aside_of(row.path) for row in rows}
-    rows = [row._replace(detail=f"{row.detail}; now at {aside_of(row.path)}".lstrip("; "))
-            if os.path.lexists(aside_of(row.path)) else row for row in rows]
     return rows + unrecorded(settings, {row.path for row in rows} | asides)
 
 
