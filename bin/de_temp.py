@@ -140,7 +140,7 @@ def read_nofollow(path: str) -> str:
         return handle.read()
 
 
-def check_worktrees(git_directory: str, folders: Tuple[str, ...]) -> None:
+def check_worktrees(git_directory: str, folder: str) -> None:
     """Keep the folder when a repository inside it has a worktree outside it."""
     listing = os.path.join(git_directory, "worktrees")
     try:
@@ -156,7 +156,7 @@ def check_worktrees(git_directory: str, folders: Tuple[str, ...]) -> None:
         except (FileNotFoundError, NotADirectoryError):
             continue
         target = os.path.realpath(os.path.join(entry, text))
-        if not target.startswith(tuple(folder + os.sep for folder in folders)):
+        if not target.startswith(folder + os.sep):
             raise Keep("outside-worktree", os.path.dirname(target))
 
 
@@ -198,7 +198,8 @@ def look(folder: str, home: str, lstat: Lstat = os.lstat) -> Tuple[float, Entrie
             if stat.S_ISDIR(found.st_mode):
                 pending.append(path)
         if "HEAD" in names:
-            check_worktrees(directory, (folder, home))
+            # A worktree inside records the path the folder was made at.
+            check_worktrees(directory, home)
     return newest / 1e9, seen
 
 

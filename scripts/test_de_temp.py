@@ -766,12 +766,45 @@ class Aside(Stand):
     def test_something_else_at_the_aside_name_is_left_and_nothing_goes(self):
         folder, aside = self.due()
         aside.mkdir()
-        (aside / "theirs").write_text("x")
-        codes, _ = self.run_sweep()
-        self.assertEqual(codes, ["cannot-remove"])
-        self.assertEqual((aside / "theirs").read_text(), "x")
-        self.assertTrue((folder / "a" / "b" / "c" / "file").exists())
-        self.assertEqual(self.logged(), [])
+        theirs = os.lstat(aside).st_ino
+        for filled in (False, True):
+            with self.subTest(filled=filled):
+                if filled:
+                    (aside / "theirs").write_text("x")
+                codes, _ = self.run_sweep()
+                self.assertEqual(codes, ["cannot-remove"])
+                self.assertEqual(os.lstat(aside).st_ino, theirs)
+                self.assertTrue((folder / "a" / "b" / "c" / "file").exists())
+                self.assertEqual(self.logged(), [])
+
+    def test_a_gone_record_is_looked_at_again_before_it_is_dropped(self):
+        folder, _ = self.due()
+        away = self.outside / "away"
+        changes = {"a hold": (lambda: self.edit(folder, hold=True), "changed"),
+                   "the folder back": (lambda: away.rename(folder), "due")}
+        for name, (change, code) in changes.items():
+            with self.subTest(name):
+                folder.rename(away)
+                done = []
+
+                def lstat(path):
+                    try:
+                        return os.lstat(path)
+                    except FileNotFoundError:
+                        if not done and str(path) == str(folder):
+                            done.append(True)
+                            change()
+                        raise
+
+                codes, _ = self.run_sweep(lstat)
+                self.assertEqual(codes, [code])
+                self.assertTrue(self.record(folder).exists())
+                self.assertEqual(self.logged(), [])
+                if away.exists():
+                    away.rename(folder)
+                record = json.loads(self.record(folder).read_text())
+                record.pop("hold", None)
+                self.record(folder).write_text(json.dumps(record))
 
     @unittest.skipIf(os.getuid() == 0, "root writes everywhere")
     def test_a_record_that_cannot_be_dropped_leaves_no_line(self):
