@@ -501,11 +501,16 @@ class Owners(Stand):
         self.assertEqual(self.codes(start + 12 * HOUR), {"archived": "changed"})
         self.assertEqual(self.asked(), [])
 
-    def test_a_change_while_paseo_answers_keeps(self):
+    def changes_while_asked(self):
+        """A folder that is written into while Paseo is answering about its agent."""
         start = self.made("busy")
         inside = self.folders["busy"] / "a" / "new"
         answer = json.dumps([{"id": "busy", "archivedAt": paseo_time(start - 100 * HOUR)}])
         self.stand_in(f"time.sleep(1)\nopen({str(inside)!r}, 'w').close()\nprint({answer!r})")
+        return start, inside
+
+    def test_a_change_while_paseo_answers_keeps(self):
+        start, inside = self.changes_while_asked()
         self.assertEqual(self.codes(start + DAY + 0.5, written=[inside]), {"busy": "changed"})
         self.assertTrue(inside.exists())
 
@@ -523,10 +528,7 @@ class Owners(Stand):
         self.assertEqual(len(self.asked()), 1)
 
     def test_list_sees_a_change_made_while_paseo_answers(self):
-        start = self.made("busy")
-        inside = self.folders["busy"] / "a" / "new"
-        answer = json.dumps([{"id": "busy", "archivedAt": paseo_time(start - 100 * HOUR)}])
-        self.stand_in(f"time.sleep(1)\nopen({str(inside)!r}, 'w').close()\nprint({answer!r})")
+        start, _ = self.changes_while_asked()
         rows = de_temp.listing(self.settings(start + DAY + 0.5))
         self.assertEqual(self.rows(rows), {self.folders["busy"].name: "changed"})
 
