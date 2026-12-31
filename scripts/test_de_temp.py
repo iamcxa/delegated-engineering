@@ -806,6 +806,45 @@ class Aside(Stand):
                 record.pop("hold", None)
                 self.record(folder).write_text(json.dumps(record))
 
+    def test_what_is_swapped_in_just_before_the_move_goes_back(self):
+        swaps = {"another folder": lambda path: (path.mkdir(), (path / "theirs").write_text("x")),
+                 "a file": lambda path: path.write_text("theirs"),
+                 "a link": lambda path: path.symlink_to(self.outside)}
+        for index, (name, swap) in enumerate(swaps.items()):
+            with self.subTest(name):
+                folder, aside = self.due(f"swap{index}")
+                looked, theirs = [], []
+
+                def lstat(path):
+                    if str(path) == str(aside):
+                        looked.append(True)
+                        # The second look for the aside name comes just before the move.
+                        if len(looked) == 2:
+                            folder.rename(self.outside / f"ours{index}")
+                            swap(folder)
+                            theirs.append(os.lstat(folder).st_ino)
+                    return os.lstat(path)
+
+                codes, _ = self.run_sweep(lstat)
+                self.assertEqual(codes[-1:], ["another-folder"])
+                self.assertEqual(os.lstat(folder).st_ino, theirs[0])
+                self.assertFalse(os.path.lexists(aside))
+                self.assertTrue(self.record(folder).exists())
+                self.assertEqual(self.logged(), [])
+                self.record(folder).unlink()
+
+    def test_a_worktree_inside_recorded_by_a_relative_path_is_not_outside(self):
+        folder, aside = self.due()
+        repository = folder / "repository"
+        git("init", "-q", str(repository))
+        git("-C", str(repository), "commit", "-q", "--allow-empty", "-m", "first")
+        git("-C", str(repository), "worktree", "add", "-q", str(folder / "tree"))
+        entry = repository / ".git" / "worktrees" / "tree"
+        (entry / "gitdir").write_text(os.path.relpath(folder / "tree" / ".git", entry) + "\n")
+        codes, _ = self.run_sweep()
+        self.assertEqual(codes, ["removed"])
+        self.assertFalse(os.path.lexists(aside) or folder.exists())
+
     @unittest.skipIf(os.getuid() == 0, "root writes everywhere")
     def test_a_record_that_cannot_be_dropped_leaves_no_line(self):
         folder, _ = self.due()

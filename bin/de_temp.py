@@ -140,7 +140,7 @@ def read_nofollow(path: str) -> str:
         return handle.read()
 
 
-def check_worktrees(git_directory: str, folder: str) -> None:
+def check_worktrees(git_directory: str, folders: Tuple[str, ...]) -> None:
     """Keep the folder when a repository inside it has a worktree outside it."""
     listing = os.path.join(git_directory, "worktrees")
     try:
@@ -156,7 +156,7 @@ def check_worktrees(git_directory: str, folder: str) -> None:
         except (FileNotFoundError, NotADirectoryError):
             continue
         target = os.path.realpath(os.path.join(entry, text))
-        if not target.startswith(folder + os.sep):
+        if not target.startswith(tuple(folder + os.sep for folder in folders)):
             raise Keep("outside-worktree", os.path.dirname(target))
 
 
@@ -198,8 +198,8 @@ def look(folder: str, home: str, lstat: Lstat = os.lstat) -> Tuple[float, Entrie
             if stat.S_ISDIR(found.st_mode):
                 pending.append(path)
         if "HEAD" in names:
-            # A worktree inside records the path the folder was made at.
-            check_worktrees(directory, home)
+            # A worktree inside records the path the folder was made at, or one relative to here.
+            check_worktrees(directory, (folder, home))
     return newest / 1e9, seen
 
 
@@ -450,14 +450,18 @@ def log_then(settings: Settings, action: str, row: Row, record: Dict[str, object
 
 
 def put_back(aside: str, path: str) -> None:
-    # A rename would silently replace an empty folder that took the path meanwhile,
-    # so the path is first claimed with one of our own.
-    os.mkdir(path, 0o700)
+    # A rename would silently replace an empty folder or a file that took the path
+    # meanwhile, so the path is first claimed with one of our own, of the same kind.
+    folder = stat.S_ISDIR(os.lstat(aside).st_mode)
+    if folder:
+        os.mkdir(path, 0o700)
+    else:
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     try:
         os.rename(aside, path)
     except OSError:
         with contextlib.suppress(OSError):
-            os.rmdir(path)
+            (os.rmdir if folder else os.unlink)(path)
         raise
 
 
@@ -495,6 +499,19 @@ def check_again(file: Path, record: Dict[str, object], path: str, seen: Entries,
         raise Keep("cannot-read", type(error).__name__) from None
 
 
+def move_back_another(path: str, device: int, inode: int, lstat: Lstat) -> None:
+    """Undo a move that took something else, put at the path since it was judged."""
+    aside = aside_of(path)
+    found = lstat(aside)
+    if (found.st_dev, found.st_ino) == (device, inode):
+        return
+    try:
+        put_back(aside, path)
+    except OSError:
+        raise Keep("another-folder", f"not the recorded folder, and left at {aside}") from None
+    raise Keep("another-folder", "not the folder that was recorded")
+
+
 def remove_due(file: Path, settings: Settings, row: Row, record: Dict[str, object],
                seen: Entries, lstat: Lstat) -> Row:
     """Move the folder aside, check it there, and only then remove it."""
@@ -505,6 +522,7 @@ def remove_due(file: Path, settings: Settings, row: Row, record: Dict[str, objec
             if os.path.lexists(aside):
                 raise OSError(errno.EEXIST, "something else is where it would be moved", aside)
             os.rename(path, aside)
+            move_back_another(path, device, inode, lstat)
         check_again(file, record, path, seen, lstat)
         log_then(settings, "removed", row, record, lambda: remove_folder(settings, record))
         outcome = Row("removed", path, row.detail)
