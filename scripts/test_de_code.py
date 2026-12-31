@@ -383,11 +383,11 @@ class CodeChecks(unittest.TestCase):
 
     def test_test_copy_cannot_hide_a_program_pair(self):
         self.write(".code-checks.json", settings("jscpd"))
-        self.write("a.py", copy_sample())
+        self.write("m.py", copy_sample())
         base = self.commit()
-        self.write("test_a.py", copy_sample())
+        self.write("a_test.py", copy_sample())
         self.check(0, base, self.commit())
-        self.write("b.py", copy_sample())
+        self.write("z.py", copy_sample())
         self.check(1, base, self.commit())
 
     def test_edits_to_existing_copies_pass(self):
@@ -1004,6 +1004,9 @@ class CodeChecks(unittest.TestCase):
              f'"biome-old@npm:{package}@2.2.0":\n  version "2.2.0"\n', "2.6.12"),
             ("pre-release beside a release", "package-lock.json", json.dumps({"packages": {npm_path: direct,
                 f"node_modules/child/{npm_path}": {"version": "2.0.0-beta.1"}}}), "2.6.12"),
+            ("npm v1", "package-lock.json", json.dumps({"dependencies": {package: direct}}), "2.3.11"),
+            ("yarn 4", "yarn.lock", f'"{package}@npm:2.3.11":\n  version: 2.3.11\n  resolution: "{package}@npm:2.3.11"\n', "2.3.11"),
+            ("lone pre-release", "package-lock.json", json.dumps({"packages": {npm_path: {"version": "2.0.0-beta.1"}}}), "2.6.12"),
         ):
             with self.subTest(label):
                 self.write(lock, content)
