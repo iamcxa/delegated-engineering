@@ -18,22 +18,20 @@ from typing import Any, Literal, NamedTuple, Optional, TypedDict
 Pull = TypedDict("Pull", {"head": str, "author": str})
 User = TypedDict("User", {"login": str})
 CommentId = TypedDict("CommentId", {"id": int, "user": User})
-class CommentFields(CommentId, total=False):
-    body: Optional[str]
-    author_association: Optional[str]
+CommentFields = TypedDict("CommentFields", {"body": Optional[str], "author_association": Optional[str]}, total=False)
+CreatedComment = TypedDict("CreatedComment", {"created_at": str})
+ReviewFields = TypedDict("ReviewFields", {"submitted_at": Optional[str], "commit_id": Optional[str]}, total=False)
+LineFields = TypedDict("LineFields", {"commit_id": Optional[str], "path": Optional[str],
+                                      "line": Optional[int], "original_line": Optional[int]}, total=False)
 
-class ConversationComment(CommentFields):
-    created_at: str
+class ConversationComment(CommentId, CommentFields, CreatedComment):
+    pass
 
-class ReviewComment(CommentFields, total=False):
-    submitted_at: Optional[str]
-    commit_id: Optional[str]
+class ReviewComment(CommentId, CommentFields, ReviewFields):
+    pass
 
-class LineComment(ConversationComment, total=False):
-    commit_id: Optional[str]
-    path: Optional[str]
-    line: Optional[int]
-    original_line: Optional[int]
+class LineComment(ConversationComment, LineFields):
+    pass
 
 Row = NamedTuple("Row", [("at", str), ("who", str), ("ref", str), ("where", str),
                          ("on_head", Literal["unknown", "yes", "no"]), ("body", str), ("standing", str)])

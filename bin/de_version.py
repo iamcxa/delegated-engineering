@@ -7,9 +7,9 @@ from typing import Literal, Optional, TypedDict
 CodexEntry = TypedDict("CodexEntry", {"pluginId": str, "version": str, "enabled": bool})
 CodexRegistry = TypedDict("CodexRegistry", {"installed": list[CodexEntry]})
 InstallVersion = TypedDict("InstallVersion", {"version": str})
-class ClaudeEntry(InstallVersion, total=False):
-    projectPath: Optional[str]
-    scope: Optional[str]
+ClaudeFields = TypedDict("ClaudeFields", {"projectPath": Optional[str], "scope": Optional[str]}, total=False)
+class ClaudeEntry(InstallVersion, ClaudeFields):
+    pass
 
 ClaudeRegistry = TypedDict("ClaudeRegistry", {"plugins": dict[str, list[ClaudeEntry]]}, total=False)
 SCOPE: Literal["scope"] = "scope"
