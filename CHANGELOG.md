@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.20.0](https://github.com/iamcxa/delegated-engineering/compare/v0.19.0...v0.20.0) (2026-12-31)
+
+
+### Features
+
+* **browser:** close idle test browsers and notify callers ([#450](https://github.com/iamcxa/delegated-engineering/issues/450)) ([ea89352](https://github.com/iamcxa/delegated-engineering/commit/ea89352921df2a7c829becb108ec235fe8d88af1))
+* **design:** a design round opens its browsers with de browser ([#459](https://github.com/iamcxa/delegated-engineering/issues/459)) ([b518726](https://github.com/iamcxa/delegated-engineering/commit/b518726eb4c0aaf28a69c0a528bc57ef8cb9b9c0))
+* **product-map:** remove the two old journey skills ([#465](https://github.com/iamcxa/delegated-engineering/issues/465)) ([4081780](https://github.com/iamcxa/delegated-engineering/commit/4081780aa76a7b680f8b4dd6e2b153bfd2b04844))
+
+
+### Bug Fixes
+
+* **code:** honor project biome and scan copies in program files ([#464](https://github.com/iamcxa/delegated-engineering/issues/464)) ([bf28b64](https://github.com/iamcxa/delegated-engineering/commit/bf28b644d8241ae7791d6dfe75e25256489e80ca))
+* **eval:** score finds agents in Paseo's database ([#463](https://github.com/iamcxa/delegated-engineering/issues/463)) ([c4b46de](https://github.com/iamcxa/delegated-engineering/commit/c4b46de20ea8f2d35fe2af1fe5db389c8499f2f7))
+* **product-map:** the list checks launch a test browser, not installed Chrome ([#458](https://github.com/iamcxa/delegated-engineering/issues/458)) ([d1a4d9e](https://github.com/iamcxa/delegated-engineering/commit/d1a4d9ecddf9b4001a29571959f03132c1d71855))
+
 ## [0.19.0](https://github.com/iamcxa/delegated-engineering/compare/v0.18.0...v0.19.0) (2026-12-30)
 
 
