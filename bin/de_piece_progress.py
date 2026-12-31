@@ -81,7 +81,7 @@ def legacy(board, told, now):
 
 
 class Progress:
-    def __init__(self, agents, owners, now):
+    def __init__(self, agents, owners, now, events=read_events):
         self.now, self.unreadable = now, []
         self.old, self.boards, self.warnings = [], {}, []
         self.agents, self.owners = agents, owners
@@ -97,7 +97,7 @@ class Progress:
         for folder in folders:
             try:
                 if folder.is_dir():
-                    self.read(folder / "progress.jsonl")
+                    self.read(folder / "progress.jsonl", events)
             except OSError as error:
                 self.failed_read(folder, error)
 
@@ -110,10 +110,10 @@ class Progress:
             raise ValueError(f"Cannot count running work because {self.unreadable[0]} is unreadable. "
                              "Restore read access to the Progress file and its folder, then retry.")
 
-    def read(self, path):
+    def read(self, path, events):
         self.paths.append(path)
         try:
-            boards, wrong = read_events(path)
+            boards, wrong = events(path)
             if wrong:
                 first = wrong[0].partition(":")[0]
                 self.warnings.append(f"{path}: skipped {len(wrong)} invalid Progress line(s), starting at {first}.")

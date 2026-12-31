@@ -194,6 +194,7 @@ class Run:
         self.starter = event.get("by") if event["type"] == "run.start" else None
         self.words = {}  # ticket ID -> the last thing an agent said of it: when, who and what
         self.signers = {}  # every agent that signed an event -> whether one of them was about a step
+        self.open_by_ticket = {}
 
     def add_ticket(self, event, still_open):
         status = event.get("status") or "not_started"
@@ -256,6 +257,7 @@ class Told:
 
     def lose(self, asked, why):
         if self.runs and self.questions.get(asked, {}).get("run") is not self.runs[-1]:
+            self.close(asked)
             self.questions.pop(asked, None)  # one of an earlier run, whose number this one has now
             self.lost[asked] = why
             self.closed.pop(asked, None)
@@ -273,6 +275,7 @@ class Told:
             self.freed.clear()
         elif kind in ("question.ask", "question.answer", "question.remove"):
             self.lost.pop(asked, None)
+            self.close(asked)
             known = self.questions.get(asked)
             if known:
                 reason = {"question.ask": "replaced", "question.remove": "removed", "question.answer": "answered"}[kind]
@@ -285,8 +288,14 @@ class Told:
             elif not known:
                 self.closed[asked] = receipt(answer_in(event), self.freed.get(asked) or (self.runs[-1].started if self.runs else None))
 
+    def close(self, number):
+        previous = self.questions.get(number)
+        if previous:
+            previous["run"].open_by_ticket[previous.get("ticket")].discard(number)
+
     def open_about(self, run, ticket):
-        return {q["id"] for q in self.questions.values() if q["run"] is run and q["answer"] is None and q.get("ticket") == ticket}
+        # A step keeps the set as it was when it entered this stage.
+        return set(run.open_by_ticket.get(ticket, ()))
 
     def add(self, event):
         kind, questions = event["type"], self.questions
@@ -317,6 +326,7 @@ class Told:
             things[event["id"]] = event
         elif kind == "question.ask":
             questions[event["id"]] = {**event, "run": run, "answer": None}
+            run.open_by_ticket.setdefault(event.get("ticket"), set()).add(event["id"])
             if about in run.tickets:
                 run.tickets[about]["settled"].add(event["id"])
         elif things and event["id"] in things:
@@ -402,6 +412,11 @@ class Board:
         self.folder, self.workspace, self.cards, self.now = folder, workspace, cards, now
         self.starters = {run.starter for run in told.runs if run.starter}
         self.run, self.questions = told.runs[-1], told.questions
+        # Group once in board order. Re-asking a number can change its ticket without changing its place.
+        self.by_ticket = {}
+        for question in self.questions.values():
+            if question["run"] is self.run:
+                self.by_ticket.setdefault(question.get("ticket"), []).append(question)
         # The one name of a board, in every ID built on it. Two projects can have folders of one name, so it is by the whole folder.
         self.key = "%s:%s" % (board_file("", folder).parent.name, workspace)
         self.where = "%s, %s" % (folder, workspace)  # for a person to read
@@ -414,7 +429,7 @@ class Board:
         self.tickets = [t for t in tickets if t["by"]] if self.shared else tickets
 
     def asked(self, ticket):
-        return [q for q in self.questions.values() if q["run"] is self.run and q.get("ticket") == ticket["id"]]
+        return self.by_ticket.get(ticket["id"], [])
 
     def word(self, ticket):
         """The last thing an agent said of a step: when, who and what."""
@@ -564,7 +579,7 @@ def question_row(board, question, root_of):
     return row
 
 
-def read_boards(home, folders, cards, top_of, now, agents):
+def read_boards(home, folders, cards, top_of, now, agents, events=read_events):
     """`cards`: (workflow, slug) -> card with `head`; `top_of`: a card's key -> the card of its purpose; `agents`: every
     open agent by its ID.
 
@@ -577,7 +592,7 @@ def read_boards(home, folders, cards, top_of, now, agents):
         path = board_file(home, folder)
         name = Path(folder).name
         try:
-            boards, wrong = read_events(path)
+            boards, wrong = events(path)
         except FileNotFoundError:
             return
         except OSError:

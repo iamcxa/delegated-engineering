@@ -86,6 +86,39 @@ class Pieces(unittest.TestCase):
     def fleet(self):
         return collect(Host, self.home, BIN.parent, "boards", datetime.now().astimezone())
 
+    def test_project_and_register_replay_each_file_once_per_read(self):
+        other = board_file(self.home, self.home / "other")
+        self.event("ticket.add", id="T1", status="working")
+        self.event("ticket.add", id="T1", status="working", path=other)
+        with patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as read:
+            first = self.fleet()
+            self.event("ticket.update", id="T1", status="done")
+            second = self.fleet()
+        self.assertEqual([p["place"] for p in first["register"]["pieces"]], ["doing", "doing"])
+        self.assertCountEqual([p["place"] for p in second["register"]["pieces"]], ["doing", "done"])
+        self.assertCountEqual([call.args[0] for call in read.call_args_list], [self.board, other] * 2)
+
+    def test_ticket_questions_match_board_order_and_open_state_after_each_event(self):
+        from de_fleet_boards import Board, Told
+
+        told = Told()
+        second = NUMBER + "1"
+        for kind, key, ticket in [
+            ("run.start", None, None), ("question.ask", NUMBER, "T1"), ("question.ask", second, "T2"),
+            ("question.answer", NUMBER, None), ("question.answer", NUMBER, None), ("question.ask", NUMBER, "T2"),
+            ("question.remove", NUMBER, None), ("question.ask", NUMBER, "T2"), ("question.ask", second, None),
+            ("run.finish", None, None), ("run.start", None, None), ("question.ask", second, "T2"),
+            ("question.answer", NUMBER, None), ("question.ask", NUMBER, "T2"),
+        ]:
+            row = dict(type=kind, ts=datetime.now().astimezone().isoformat(), id=key, ticket=ticket)
+            told.settle(row)
+            told.add(row)
+            board = Board(str(self.home), "lake", told, {}, datetime.now().astimezone())
+            for name in ("T1", "T2"):
+                expected = [q for q in told.questions.values() if q["run"] is board.run and q.get("ticket") == name]
+                self.assertEqual(board.asked({"id": name}), expected)
+                self.assertEqual(told.open_about(board.run, name), {q["id"] for q in expected if not q["answer"]})
+
     def busy(self):
         self.add("ink", "paper", "press", "bind")
         for key in ("P1", "P2"):

@@ -8,9 +8,10 @@ import re
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
+from functools import cache
 from pathlib import Path
 
-from de_fleet_boards import board_file, each, read_agents, read_boards, when
+from de_fleet_boards import board_file, each, read_agents, read_boards, read_events, when
 from de_fleet_says import read_says, tell
 from de_piece_record import snapshot
 from de_walk import read_walks
@@ -256,9 +257,11 @@ def collect(w, root, plugin_root, only, now):
         return place(card["cells"] if card else [thing], cells, parent)
 
     if only != "work":
+        # The register also visits the project boards. Share their replay only within this collection.
+        events = cache(read_events)
         roster, whole = all_agents(w, failed)
         agents = {key: a for key, a in roster.items() if not a.get("archivedAt")}
-        boards = read_boards(Path.home(), folders, cards, lambda key: top_of(cards, key), now, agents)
+        boards = read_boards(Path.home(), folders, cards, lambda key: top_of(cards, key), now, agents, events)
         failed += boards.pop("failed")
         for row in boards["purposes"] + boards["tickets"] + boards["questions"]:
             named = row.get("card") or row.get("root") or ""
@@ -276,7 +279,7 @@ def collect(w, root, plugin_root, only, now):
     data = {"root": str(root), "at": now.isoformat(timespec="seconds"), "outcomes": outcomes, "loose": loose, "boards": boards, "failed": failed,
             "sources": sources(root, folders, only)}
     if boards is not None:
-        register, paths = snapshot(roster, now)
+        register, paths = snapshot(roster, now, events)
         identify(boards, register["pieces"])
         data["register"] = register
         data["issues"] = boards.pop("issues")

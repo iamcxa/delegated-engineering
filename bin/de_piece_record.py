@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 
-from de_fleet_boards import zoned
+from de_fleet_boards import read_events, zoned
 from de_piece_progress import Progress, released_at
 
 KINDS = {"add", "link", "start", "first", "request", "hand", "pause", "wait", "done", "refused"}
@@ -205,12 +205,12 @@ class Record:
         return dict(pieces=pieces, events=list(self.events), cut=self.cut, failed=self.errors, warnings=warnings)
 
 
-def snapshot(agents, now):
+def snapshot(agents, now, events=read_events):
     record = Record()
     try:
         with locked(False) as stream:
             record.read(stream)
     except OSError as error:
         record.errors.append(f"{location()}: {error}. Check the file owner and mode 0600. {RECOVERY}")
-    progress = Progress(agents, record.owners, now)
+    progress = Progress(agents, record.owners, now, events)
     return record.view(progress, now), [str(p) for p in [location(), *progress.paths]]
