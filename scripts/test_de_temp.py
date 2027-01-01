@@ -1599,13 +1599,45 @@ class BrowserRows(Stand):
         del after["lock"]
         self.assertEqual(after, before)
 
+    @contextlib.contextmanager
+    def renaming(self, linked):
+        """With `linked`, the filesystem cannot rename without replacing, so a hard link is used."""
+        refused = OSError(errno.ENOTSUP, "planted")
+        with mock.patch.object(de_temp, "move", side_effect=refused) if linked else contextlib.nullcontext():
+            yield
+
+    def test_a_row_is_written_once(self):
+        for linked in (False, True):
+            with self.subTest(linked=linked), self.renaming(linked):
+                folder = self.outside / f"session-{linked}"
+                self.browser_row(folder, True, DE_SCRATCH_NOW="1000000")
+                name = "browser-" + hashlib.sha256(os.fsencode(str(folder))).hexdigest()[:16] + ".json"
+                written = (self.registry / name).read_bytes()
+                self.browser_row(folder, True, DE_SCRATCH_NOW="2000000")
+                self.assertEqual((self.registry / name).read_bytes(), written)
+                self.assertEqual(self.row_files(), [name])
+                self.browser_row(folder, False)
+                self.assertEqual(self.row_files(), [])
+
+    def test_what_is_already_at_a_row_name_is_not_replaced(self):
+        folder = self.outside / "session"
+        name = "browser-" + hashlib.sha256(os.fsencode(str(folder))).hexdigest()[:16] + ".json"
+        de_temp.open_root(self.settings(0), create=True)
+        (self.registry / name).write_text("not ours")
+        before = manifest(self.registry)
+        for linked in (False, True):
+            with self.subTest(linked=linked), self.renaming(linked):
+                self.browser_row(folder, True)
+                self.assertEqual(manifest(self.registry), before)
+
     def test_a_failing_write_or_removal_raises_nothing(self):
         folder = self.outside / "session"
-        for name in ("mkdir", "lstat", "open", "replace", "unlink"):
+        for name in ("mkdir", "lstat", "open", "link", "unlink"):
             for live in (True, False):
                 with self.subTest(name=name, live=live):
                     env = self.environment()
-                    with mock.patch.dict(os.environ, env), \
+                    # A link is tried only where the rename cannot be made.
+                    with mock.patch.dict(os.environ, env), self.renaming(name == "link"), \
                             mock.patch.object(de_temp, "settings_from",
                                               return_value=de_temp.settings_from(env)), \
                             mock.patch.object(de_temp, "canonical", return_value=folder), \

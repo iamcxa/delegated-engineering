@@ -761,24 +761,20 @@ def browser_row(folder: Path, live: bool) -> None:
         if not live:
             os.unlink(file)
             return
-        made = stamp(settings.now)
-        # An earlier row that cannot be read is replaced, and its time with it.
-        with contextlib.suppress(Keep):
-            earlier = read_record(file)[1].get("made")
-            if isinstance(earlier, str):
-                made = earlier
+        now = stamp(settings.now)
         record = {"version": 1, "kind": "browser", "id": name, "path": path,
-                  "made": made, "last_used": stamp(settings.now)}
+                  "made": now, "last_used": now}
         staged = registry / f".{name}.{secrets.token_hex(8)}.tmp"
         descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 handle.write(json.dumps(record))
-            os.replace(staged, file)
-        except OSError:
+            # What is already at the name stays: FileExistsError.
+            publish(str(staged), str(file))
+        finally:
+            # Still there when nothing was published, or a hard link did it.
             with contextlib.suppress(OSError):
                 os.unlink(staged)
-            raise
 
 
 def discard(folder: str, made: os.stat_result) -> None:

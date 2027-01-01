@@ -519,8 +519,9 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(made.returncode, 0, made.stderr)
         scratch = Path(made.stdout.rstrip("\n"))
         self.open_session("--session", "kept", "--headed", DE_SCRATCH_NOW="1000000")
-        first, = (row for row in self.rows().values() if row["kind"] == "browser")
-        # A caller uses the scratch folder; the row keeps when it was made.
+        row_file, = (self.root / "scratch" / "registry").glob("browser-*.json")
+        written = row_file.read_bytes()
+        # A caller uses the scratch folder: `record.json` is written again.
         self.run_de("--session", "kept", "screenshot", str(scratch / "kept.png"), DE_SCRATCH_NOW="2000000")
         self.open_session("--session", "ended", "--headed")
         self.assertEqual(len([name for name in self.rows() if name.startswith("browser-")]), 2)
@@ -533,11 +534,10 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(list(rows), [f"{name}.json"])
         self.assertEqual(rows[f"{name}.json"], {
             "version": 1, "kind": "browser", "id": name, "path": str(folder),
-            "made": first["made"], "last_used": de_temp.stamp(2000000)})
-        self.assertEqual(first["made"], de_temp.stamp(1000000))
+            "made": de_temp.stamp(1000000), "last_used": de_temp.stamp(1000000)})
+        self.assertEqual(row_file.read_bytes(), written)
 
         browser_root = folder.parent
-        row_file = self.root / "scratch" / "registry" / f"{name}.json"
         before = self.contents(browser_root), row_file.read_bytes()
         later = de_temp.settings_from({**self.env, "DE_SCRATCH_NOW": repr(time.time() + 48 * 3600)})
         swept = {row.path: row.code for row in de_temp.sweep(later)}
