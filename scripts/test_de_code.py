@@ -551,7 +551,15 @@ class CodeChecks(unittest.TestCase):
             ("value: int = 'x'  #type:ignore", 1),
             ("value: int = 'x'  #  type:  ignore", 1),
             ("value: int = '#'  # type: ignore[assignment]", 1),
+            ('# mypy: ignore-errors\r', 1),
             ("# mypy: ignore-errors", 1),
+            ('value: int = """a\nb"""  # type: ignore', 1),
+            ('value: int = """a\nb"""  # type: ignore[assignment]', 1),
+            ('value: int = """a\nb"""  # type: ignore_me', 0),
+            ('value: int = """a\nb"""  # why # type: ignore', 0),
+            ('value: int = """a\nb # type: ignore\nc"""', 0),
+            ('value: int = """a # type: ignore\nb"""', 0),
+            ("value: int = 'x'  # type: ignore_me", 0),
             ("# mypy: ignore_errors", 1),
             ("# mypy: ignore-errors=True", 1),
             ("# mypy: strict, ignore-errors", 1),
@@ -977,6 +985,9 @@ class CodeChecks(unittest.TestCase):
             (("Python", "types"), "mypy", "/opt/bin/python3.12 -m mypy ."),
             (("Python", "types"), "mypy", "'/opt/my env/bin/python' -I -B -m mypy"),
             (("Python", "types"), "mypy", 'time "$RUNNER_TEMP/mypy/bin/python" -m mypy'),
+            (("Python", "types"), "mypy", '"$VENV"/bin/python -m mypy'),
+            (("Python", "types"), "mypy", 'time "$RUNNER_TEMP"/mypy/bin/python -m mypy'),
+            (("Python", "types"), "mypy", '"${{ runner.temp }}"/venv/bin/python -m mypy'),
             (("Python", "types"), "mypy", "MODE=ci python -m mypy"),
             (("Python", "faults"), "ruff", "python -m ruff check ."),
             (("JavaScript", "unused code"), "knip", "NODE_ENV=ci npx knip"),
@@ -1001,6 +1012,35 @@ class CodeChecks(unittest.TestCase):
             "CHECK='example && npx knip'",
         )
         for line in mentions:
+            with self.subTest(line=line):
+                self.write(workflow, steps + f"          {line}\n")
+                self.assertEqual(self.show_rows(), baseline)
+
+    def test_show_keeps_checks_in_quoted_command_substitutions(self):
+        self.write("entry.py", "value = 1\n")
+        self.write("mypy.ini", "[mypy]\n")
+        self.commit()
+        row, workflow = ("Python", "types"), ".github/workflows/check.yml"
+        steps = "jobs:\n  check:\n    steps:\n      - run: |\n"
+        baseline = self.show_rows()
+        self.assertNotIn(row, ci_checks(baseline))
+        for line in (
+            'OUT="$(cd backend && mypy .)"',
+            'LOG="$(cd src; mypy .)" || exit 1',
+            'OUT="`cd src && mypy .`"',
+            'ERRORS="$(mypy . 2>&1 || mypy src)"',
+            'MODE=ci OUT="$(cd app && mypy .)"',
+        ):
+            with self.subTest(line=line):
+                self.write(workflow, steps + f"          {line}\n")
+                self.assertEqual(ci_checks(self.show_rows()).get(row), ("mypy", workflow, ()))
+
+        for line in (
+            'OUT="cd backend && mypy ."',
+            "OUT='$(cd src; mypy .)'",
+            r'OUT="\$(cd src; mypy .)"',
+            'OUT="cd src; mypy ." BUILD="$(echo ok)"',
+        ):
             with self.subTest(line=line):
                 self.write(workflow, steps + f"          {line}\n")
                 self.assertEqual(self.show_rows(), baseline)

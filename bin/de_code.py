@@ -4,9 +4,11 @@ import os
 import re
 import shutil
 import subprocess
+import tokenize
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 from fnmatch import fnmatchcase
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Collection, Iterable, Iterator, Literal, NamedTuple, Optional, TypedDict, Union, cast
@@ -101,10 +103,27 @@ CONFIGS = {"ruff.toml": RUFF, "biome.json": json.dumps(BIOME, indent=2) + "\n",
 IGNORES = re.compile(
     rb"(?m)(?i:#[ \t]*(?:(?:(?:ruff|flake8):[ \t]*)?noqa\b|shellcheck[ \t]+[^\r\n]*\bdisable[ \t]*=)"
     rb"|(?:#|//|/\*+|\*|^)[ \t]*(?:biome-ignore\b|jscpd:(?:ignore|off)\b))"
-    rb"""|^(?:[^#'"\r\n]|'(?:[^'\\\r\n]|\\.)*'|"(?:[^"\\\r\n]|\\.)*")*#[ \t]*type:[ \t]*ignore\b"""
     rb"""|^# mypy: (?:(?:[^",\r\n]|"[^"\r\n]*")*,)*[ \t]*"""
     rb"ignore[-_]errors(?:[ \t]*=[ \t]*(?i:true))?[ \t]*(?=,|\r?$)"
 )
+
+TYPE_IGNORE = r"#[ \t]*type:[ \t]*ignore\b"
+TYPE_IGNORE_LINE = re.compile(
+    rb"""(?m)^(?:[^#'"\r\n]|'(?:[^'\\\r\n]|\\.)*'|"(?:[^"\\\r\n]|\\.)*")*""" + TYPE_IGNORE.encode()
+)
+
+def ignore_count(data: bytes, language: Language) -> int:
+    count = len(IGNORES.findall(data))
+    if b"type:" not in data:
+        return count
+    if language == "Python":
+        try:
+            return count + sum(token.type == tokenize.COMMENT and re.match(TYPE_IGNORE, token.string) is not None
+                               for token in tokenize.tokenize(BytesIO(data).readline))
+        except (SyntaxError, UnicodeError, tokenize.TokenError):
+            pass
+    return count + len(TYPE_IGNORE_LINE.findall(data))
+
 
 def git(*args: str, data: Optional[bytes] = None) -> bytes:
     return subprocess.run(["git", *args], input=data, capture_output=True, check=True).stdout
@@ -387,8 +406,8 @@ def compare(base: str, head: str, settings: Settings, configs: Files) -> tuple[l
                       "-z", base, head).split(b"\0")
         renames = {os.fsdecode(new_path): os.fsdecode(old_path)
                    for old_path, new_path in zip(entries[1::3], entries[2::3])}
-    adds = Counter({path: len(IGNORES.findall(data)) - len(IGNORES.findall(old.get(path, b"")))
-                    for path, data in new.items() if path in changed and kind(path, data)})
+    adds = Counter({path: ignore_count(data, language) - ignore_count(old.get(path, b""), language)
+                    for path, data in new.items() if path in changed and (language := kind(path, data))})
     return [*new_faults(before, after), *copy_faults(old_copies, new_copies, old, new, renames)], +adds
 def check_code(_plugin: Path, args: list[str]) -> int:
     base, head = revisions(args)
@@ -450,18 +469,27 @@ def biome_formatter(data: bytes) -> Optional[bool]:
         return None
     return block.get("enabled") is not False if isinstance(block, dict) else None
 
+def mask_assignment(value: bytes, quoted: bytes) -> bytes:
+    for part in re.findall(quoted + rb"|\\.|\$\(|`", value):
+        if part in (b"$(", b"`") or re.match(rb'"(?:\\.|[^"\\])*?(?:\$\(|`)', part):
+            return value
+    return re.sub(rb"[;&|]", b"_", value)
+
+
 def command_in(text: bytes, pattern: bytes) -> bool:
     quoted = rb"""(?:'[^'\r\n]*'|"(?:[^"\\\r\n]|\\.)*")"""
     assignment = rb"""[A-Za-z_][A-Za-z_0-9]*=(?:[^\s'";&|]|""" + quoted + rb")*"
     start = rb"""(?:^|[;&|])[ \t]*(?:(?:commands\s*=|(?:-\s*)?(?:id|entry):)\s*)?[\s\["']*"""
     assigned_start = start + rb"(?:" + assignment + rb"[ \t]+)*"
     runner = rb"(?:npx|uvx|npm exec|pnpm(?: exec| dlx)?|yarn|bunx|bun|uv run)\s+(?:--[\w-]+(?:[ =][\w.-]+)?\s+)*"
-    python = (rb"""(?:time[ \t]+)?(?:["'](?:[^"'\r\n]*/)?|[^"'\s;&|]*/)?"""
-              rb"""python(?:[0-9]+(?:\.[0-9]+)*)?["']?[ \t]+(?:-[bBdEiIOPqRsSuvx][ \t]+)*-m[ \t]+""")
+    path = rb"""(?:(?:[^"'\s;&|]|""" + quoted + rb""")*/|["'](?:[^"'\r\n]*/)?)?"""
+    python = (rb"(?:time[ \t]+)?" + path
+              + rb"""python(?:[0-9]+(?:\.[0-9]+)*)?["']?[ \t]+(?:-[bBdEiIOPqRsSuvx][ \t]+)*-m[ \t]+""")
     end = rb"(?=$|[\s'\",;|&])"
     assignments = rb"(?:" + assignment + rb"(?:[ \t]+|(?=$|[;&|])))+"
     commands = re.sub(b"(" + start + b")(" + assignments + b")",
-                      lambda match: match[1] + re.sub(rb"[;&|]", b"_", match[2]), text, flags=re.M)
+                      lambda match: match[1] + re.sub(assignment, lambda part: mask_assignment(part[0], quoted), match[2]),
+                      text, flags=re.M)
     # Strip a version only from a package name immediately after a runner.
     package_version = rb"((?:@[\w.-]+/)?[\w.-]+)@v?[0-9][\w.+-]*"
     commands = re.sub(b"(" + assigned_start + runner + b")" + package_version + end, rb"\1\2", commands, flags=re.M)
