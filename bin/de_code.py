@@ -452,9 +452,25 @@ def inventory() -> tuple[Path, Files, Packages, Settings]:
             continue
     return root, files, packages, load_settings(config.read_bytes()) if config.exists() else {"tools": {}, "leave": {}}
 
-def yaml_values(data: bytes, key: bytes) -> list[bytes]:
+class CommandSource(NamedTuple):
+    text: bytes
+    kind: Literal["shell", "inline_run", "fields"] = "shell"
+
+
+class WorkflowCommands(NamedTuple):
+    text: bytes
+    sources: tuple[CommandSource, ...]
+
+
+def yaml_sources(data: bytes, key: bytes) -> Iterator[CommandSource]:
     fields: list[tuple[bytes, bytes, bytes]] = re.findall(rb"(?m)^([ \t]*)(?:-[ \t]+)?" + key + rb":[ \t]*([^\n]*)(\n(?:\1[ \t]+[^\n]*\n?)*)", data + b"\n")
-    return [block if not value.strip() or value[:1] in (b"|", b">") else value.strip() for _, value, block in fields]
+    for _, value, block in fields:
+        value = value.strip()
+        if not value or value[:1] in (b"|", b">"):
+            yield CommandSource(block)
+        else:
+            yield CommandSource(value, "inline_run")
+
 
 def jsonc_object(data: bytes) -> dict[str, object]:
     tokens = re.compile(rb'"(?:\\.|[^"\\])*"|//[^\r\n]*|/\*[\s\S]*?\*/')
@@ -478,21 +494,21 @@ def mask_assignment(value: bytes, quoted: bytes) -> bytes:
     return re.sub(rb"[;&|]", b"_", value)
 
 
-def executable_lines(text: bytes, assignment: bytes) -> Iterator[bytes]:
+def executable_lines(sources: Iterable[CommandSource], assignment: bytes) -> Iterator[bytes]:
     single = rb"'[^'\r\n]*'"
     double = rb'"(?:[^"\\\r\n]|\\.)*"'
     backticks = rb"`(?:[^`\\\r\n]|\\.)*`"
     substitution = (rb"""\$\((?:[^()'"\x60\\\r\n]|\\.|""" + single + b"|" + double
                     + b"|" + backticks + rb")*\)|" + backticks)
     quoted = single + rb'|"(?:' + substitution + rb'|[^"$\x60\\\r\n]|\$(?!\()|\\.)*"' + b"|" + double
-    fields = rb"^[ \t]*(?:commands[ \t]*=|(?:-[ \t]*)?(?:id|entry|run):)[ \t]*"
+    fields = rb"^[ \t]*(?:(commands)[ \t]*=|(?:-[ \t]*)?(id|entry|run):)[ \t]*"
     tokens = quoted + b"|" + substitution + rb"|\\.|(?:(?<!\S)|(?<=[;&|]))#[^\r\n]*"
     shell = (rb"(?:^|[;&|])[ \t]*(?:" + assignment + rb"[ \t]+)*"
              rb"(?:docker[ \t]+run[ \t]+(?:-\S+[ \t]+)*\S+[ \t]+)?"
              rb"(?:ba)?sh[ \t]+-c[ \t]+(" + quoted + rb")(?=$|[\s;&|])")
 
-    pending = [(line, True) for line in text.splitlines()]
-    seen: set[tuple[bytes, bool]] = set()
+    pending = [CommandSource(line, source.kind) for source in sources for line in source.text.splitlines()]
+    seen: set[CommandSource] = set()
 
     def hide_token(match: re.Match[bytes]) -> bytes:
         token = match[0]
@@ -503,16 +519,20 @@ def executable_lines(text: bytes, assignment: bytes) -> Iterator[bytes]:
             for sub in re.finditer(rb"\\.|" + substitution, content):
                 if sub[0].startswith((b"$(", b"`")):
                     offset = 2 if sub[0].startswith(b"$(") else 1
-                    pending.append((sub[0][offset:-1], False))
+                    pending.append(CommandSource(sub[0][offset:-1]))
         return re.sub(rb"[;&|]", b"_", token)
 
     while pending:
-        line, workflow_value = pending.pop()
-        if (line, workflow_value) in seen:
+        source = pending.pop()
+        if source in seen:
             continue
-        seen.add((line, workflow_value))
-        line = (re.sub(fields, b"", line) if workflow_value else line).strip()
-        if workflow_value and (scalar := re.fullmatch(b"(" + quoted + rb")(?:[ \t]+#.*)?", line)):
+        seen.add(source)
+        line = source.text.strip()
+        inline_value = source.kind == "inline_run"
+        if source.kind == "fields" and (field := re.match(fields, line)):
+            line = line[field.end():]
+            inline_value = field[2] != b"id"
+        if inline_value and (scalar := re.fullmatch(b"(" + quoted + rb")(?:[ \t]+#.*)?", line)):
             line = scalar[1][1:-1]
             if scalar[1].startswith(b'"'):
                 line = re.sub(rb'\\(["\\])', rb"\1", line)
@@ -523,11 +543,11 @@ def executable_lines(text: bytes, assignment: bytes) -> Iterator[bytes]:
             payload = argument[1:-1]
             if argument.startswith(b'"'):
                 payload = re.sub(rb'\\(["$\x60\\])', rb"\1", payload)
-            pending.append((payload, False))
+            pending.append(CommandSource(payload))
         yield visible
 
 
-def command_in(text: bytes, pattern: bytes) -> bool:
+def command_in(text: bytes, pattern: bytes, sources: Optional[tuple[CommandSource, ...]] = None) -> bool:
     quoted = rb"""(?:'[^'\r\n]*'|"(?:[^"\\\r\n]|\\.)*")"""
     assignment = rb"""[A-Za-z_][A-Za-z_0-9]*=(?:[^\s'";&|]|""" + quoted + rb")*"
     start = rb"""(?:^|[;&|])[ \t]*(?:(?:commands\s*=|(?:-\s*)?(?:id|entry):)\s*)?[\s\["']*"""
@@ -553,34 +573,41 @@ def command_in(text: bytes, pattern: bytes) -> bool:
     prefix = boundaries + rb"(?:" + assignment + rb"[ \t]+)*"
     new_form = (prefix + python + b"|" + boundaries
                 + rb"(?:" + assignment + rb"[ \t]+)+(?:" + runner + b")?")
-    for line in executable_lines(text, assignment):
+    for line in executable_lines(sources if sources is not None else (CommandSource(text, "fields"),), assignment):
         line = re.sub(b"(" + prefix + runner + b")" + package_version + end, rb"\1\2", line)
         if re.search(b"(?:" + new_form + b")" + pattern + end, line):
             return True
     return False
 
 
-def workflow_texts(files: Files, packages: Packages) -> Iterator[tuple[str, bytes]]:
+def workflow_texts(files: Files, packages: Packages) -> Iterator[tuple[str, WorkflowCommands]]:
     tox: list[bytes] = re.findall(rb"(?ms)^\[tool\.tox(?:[.\]])[^\n]*\n(.*?)(?=^\[[\w\"]|\Z)", files.get("pyproject.toml", b""))
     extras = {b"pre-commit": files.get(".pre-commit-config.yaml", b""),
               b"tox": b"\n".join([files.get("tox.ini", b""), *tox])}
     sources = ((path, data) for path, data in files.items() if path.startswith(".github/workflows/"))
     for path, source in sorted(sources, key=lambda item: b"pull_request" not in item[1]):
-        pending = [(".", text) for text in yaml_values(source, b"run")]
+        pending = [(".", step) for step in yaml_sources(source, b"run")]
         seen = set()
-        for folder, text in pending:
-            if (folder, text) in seen:
+        for folder, step in pending:
+            if (folder, step) in seen:
                 continue
-            seen.add((folder, text))
+            seen.add((folder, step))
+            text = step.text
             if axis := re.search(rb"\$\{\{\s*matrix\.([\w-]+)\s*\}\}", text):
-                names: list[bytes] = re.findall(rb"[\w][\w:-]*", b" ".join(yaml_values(source, re.escape(axis[1]))))
-                pending.extend((folder, (b"npm run " if text.strip() == axis[0] else b"") + text.replace(axis[0], name)) for name in names)
+                values = b" ".join(value.text for value in yaml_sources(source, re.escape(axis[1])))
+                names: list[bytes] = re.findall(rb"[\w][\w:-]*", values)
+                pending.extend((folder, CommandSource((b"npm run " if text.strip() == axis[0] else b"")
+                                                      + text.replace(axis[0], name), step.kind)) for name in names)
             calls: list[tuple[bytes, bytes, bytes]] = re.findall(rb"\b(?:npm|pnpm|yarn|bun)\s+(?:--prefix\s+(\S+)\s+)?(?:run\s+)?([\w:-]+)(?:\s+--prefix\s+(\S+))?", text)
             for before, name, after in calls:
                 package = os.path.normpath(Path(folder) / os.fsdecode(after or before))
-                pending.append((package, packages.get(package, {}).get("scripts", {}).get(os.fsdecode(name), "").encode()))
-            pending.extend((folder, extra) for name, extra in extras.items() if extra and command_in(text, name))
-        yield path, b"\n".join(text for _, text in seen)
+                script = packages.get(package, {}).get("scripts", {}).get(os.fsdecode(name), "")
+                pending.append((package, CommandSource(script.encode())))
+            pending.extend((folder, CommandSource(extra, "fields")) for name, extra in extras.items()
+                           if extra and command_in(text, name, (step,)))
+        sources_seen = tuple(step for _, step in seen)
+        yield path, WorkflowCommands(b"\n".join(step.text for step in sources_seen), sources_seen)
+
 
 class Coverage(NamedTuple):
     state: Literal["ci", "present", "missing"]
@@ -589,7 +616,7 @@ class Coverage(NamedTuple):
     via_de: bool = False
 
 
-def coverage(files: Files, packages: Packages, workflows: Files, config: Settings,
+def coverage(files: Files, packages: Packages, workflows: dict[str, WorkflowCommands], config: Settings,
              category: CheckKind, tools: tuple[Tool, ...]) -> Coverage:
     found, matches = None, {}
     for tool in tools:
@@ -612,8 +639,8 @@ def coverage(files: Files, packages: Packages, workflows: Files, config: Setting
         enabled = not rule or bool(location and re.search(rule, re.sub(rb"(?m)^[ \t]*(?:#|//).*", b"", files[location]), re.M))
         managed = tool in config["tools"] and category not in ("format", "types")
         for label, commands in workflows.items():
-            via_de = managed and command_in(commands, DE_CHECK)
-            if via_de or command_in(commands, pattern) and (enabled or re.search(cast(bytes, rule), commands, re.M)):
+            via_de = managed and command_in(commands.text, DE_CHECK, commands.sources)
+            if via_de or command_in(commands.text, pattern, commands.sources) and (enabled or re.search(cast(bytes, rule), commands.text, re.M)):
                 if via_de or label not in matches:
                     matches[label] = Coverage("ci", tool, label, via_de)
         dependency = {"biome": "@biomejs/biome", "tsc": "typescript"}.get(tool, tool)
@@ -767,7 +794,7 @@ def install_code(_plugin: Path, args: list[str]) -> int:
             wanted[locations[0]] = CONFIGS[locations[0]]
     workflows = dict(workflow_texts(files, packages))
     script = next((name for name in ("typecheck", "type-check", "check:types") if name in packages.get(".", {}).get("scripts", {})), None)
-    if not any(command_in(commands, DE_CHECK) for commands in workflows.values()):
+    if not any(command_in(commands.text, DE_CHECK, commands.sources) for commands in workflows.values()):
         workflow = CODE_WORKFLOW
         if script and coverage(files, packages, workflows, config, "types", ("tsc",)).state != "ci":
             locks = {"pnpm-lock.yaml": "pnpm", "yarn.lock": "yarn", "bun.lock": "bun", "bun.lockb": "bun"}

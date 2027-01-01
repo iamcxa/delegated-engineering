@@ -1069,6 +1069,40 @@ class CodeChecks(unittest.TestCase):
                 self.write(workflow, steps + line + "\n")
                 self.assertEqual(self.show_rows(), baseline)
 
+    def test_show_keeps_a_quoted_continuation_line_as_a_mention(self):
+        self.write("entry.py", "value = 1\n")
+        self.write("mypy.ini", "[mypy]\n")
+        self.commit()
+        workflow = ".github/workflows/check.yml"
+        baseline = self.show_rows()
+        cases = (
+            '|\n          echo \\\n            "cd app && python -m mypy ."',
+            '|\n          printf \'%s\\n\' \\\n            "cd app && python -m mypy ."',
+            "|\n          echo \\\n            'cd app && python -m mypy .'",
+            "|\n          echo \\\n            'cd app && MODE=ci mypy .'",
+            '|\n          hints=(\n            "cd app && MODE=ci python -m mypy ."\n          )',
+            '>\n          echo\n          "cd app && python -m mypy ."',
+            '|\n          printf \'%s\\n\' \\\n            run: "cd app && python -m mypy ."',
+        )
+        for value in cases:
+            with self.subTest(value=value):
+                self.write(workflow, "jobs:\n  check:\n    steps:\n      - run: " + value + "\n")
+                self.assertEqual(self.show_rows(), baseline)
+
+    def test_show_reads_quoted_hook_entries_and_tox_commands(self):
+        self.write("entry.py", "value = 1\n")
+        self.write("mypy.ini", "[mypy]\n")
+        self.commit()
+        row, workflow = ("Python", "types"), ".github/workflows/check.yml"
+        self.assertNotIn(row, ci_checks(self.show_rows()))
+        self.write(".pre-commit-config.yaml", "repos:\n  - repo: local\n    hooks:\n"
+                   "      - id: types\n        entry: 'cd app && MODE=ci python -m mypy .'\n")
+        self.write("tox.ini", '[testenv]\ncommands = "cd app && python -m mypy ."\n')
+        for run in ("pre-commit run --all-files", "tox run"):
+            with self.subTest(run=run):
+                self.write(workflow, f"jobs:\n  check:\n    steps:\n      - run: {run}\n")
+                self.assertEqual(ci_checks(self.show_rows()).get(row), ("mypy", workflow, ()))
+
     def test_show_keeps_checks_in_quoted_command_substitutions(self):
         self.write("entry.py", "value = 1\n")
         self.write("mypy.ini", "[mypy]\n")
