@@ -654,7 +654,14 @@ class BrowserTests(unittest.TestCase):
         (base / "a" / "b").mkdir(parents=True)
         (base / "a" / "r").mkdir()
         (base / "link").symlink_to("a/b")
-        return base, Path(os.path.realpath(base / "a" / "r"))
+        runtime = Path(os.path.realpath(base / "a" / "r"))
+        # `clean_sessions` looks only at the top: a case that stops early stops its daemon here.
+        self.addCleanup(self.stop_session, self.session_folder(runtime))
+        return base, runtime
+
+    def stop_session(self, folder):
+        if (folder / "record.json").exists():
+            stop_marked(self.process, read_record(folder).token)
 
     def test_a_session_row_names_the_folder_opened_through_a_link_and_dots(self):
         base, runtime = self.linked_runtime()
