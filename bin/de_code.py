@@ -116,13 +116,15 @@ def ignore_count(data: bytes, language: Language) -> int:
     count = len(IGNORES.findall(data))
     if b"type:" not in data:
         return count
+    count += len(TYPE_IGNORE_LINE.findall(data))
     if language == "Python":
         try:
             return count + sum(token.type == tokenize.COMMENT and re.match(TYPE_IGNORE, token.string) is not None
+                               and TYPE_IGNORE_LINE.match(token.line.encode()) is None
                                for token in tokenize.tokenize(BytesIO(data).readline))
         except (SyntaxError, UnicodeError, tokenize.TokenError):
             pass
-    return count + len(TYPE_IGNORE_LINE.findall(data))
+    return count
 
 
 def git(*args: str, data: Optional[bytes] = None) -> bytes:

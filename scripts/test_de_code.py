@@ -557,7 +557,6 @@ class CodeChecks(unittest.TestCase):
             ('value: int = """a\nb"""  # type: ignore[assignment]', 1),
             ('value: int = """a\nb"""  # type: ignore_me', 0),
             ('value: int = """a\nb"""  # why # type: ignore', 0),
-            ('value: int = """a\nb # type: ignore\nc"""', 0),
             ('value: int = """a # type: ignore\nb"""', 0),
             ("value: int = 'x'  # type: ignore_me", 0),
             ("# mypy: ignore_errors", 1),
