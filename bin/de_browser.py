@@ -962,7 +962,7 @@ def run_wrapped(args: list[str], delivery: Optional[LinuxSignals] = None) -> int
             notice(f"cannot tell whether all wrapped browser processes ended in {folder}; left them alone")
         else:
             shutil.rmtree(folder)
-            browser_row(made, False)
+            browser_row(made, False, only_if_gone=True)
 
     def capture_children() -> None:
         try:
@@ -976,7 +976,7 @@ def run_wrapped(args: list[str], delivery: Optional[LinuxSignals] = None) -> int
         child = subprocess.Popen(args[1:], env=env)
     except OSError:
         shutil.rmtree(folder)
-        browser_row(made, False)
+        browser_row(made, False, only_if_gone=True)
         raise
     if delivery is not None:
         return wait_linux_child(child, delivery, cleanup, reap_orphans=True)

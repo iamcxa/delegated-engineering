@@ -563,6 +563,40 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(self.run_de("run", "--", str(self.root / "no-such-command")).returncode, 1)
         self.assertEqual(self.rows(), {})
 
+    def test_a_run_row_stays_while_the_folder_it_names_exists_whatever_cleanup_removed(self):
+        # The name `de` got for its run folder is here another folder than the one made.
+        script = (
+            "import os, sys, tempfile\n"
+            "import de_browser\n"
+            "other = sys.argv.pop(1)\n"
+            "made = tempfile.mkdtemp\n"
+            "def apart(*args, **kwargs):\n"
+            "    return os.path.join(other, os.path.basename(made(*args, **kwargs)))\n"
+            "tempfile.mkdtemp = apart\n"
+            "if sys.platform == 'linux':\n"
+            "    de_browser.stop_adopted = lambda *args, **kwargs: False\n"
+            "else:\n"
+            "    de_browser.stop_marked = lambda *args, **kwargs: ([], [])\n"
+            "sys.exit(de_browser.command(None, ['run', '--', sys.executable, '-c', sys.argv[1]]))\n"
+        )
+        runtime = Path(os.path.realpath(self.root))
+        makes = "import os, sys; os.mkdir(os.environ['AGENT_BROWSER_SOCKET_DIR']); sys.exit(7)"
+        kept = set()
+        for case, command, code in (("the command makes the other folder", makes, 7),
+                                    ("nothing is at the other name", "pass", 1)):
+            with self.subTest(case):
+                other = self.root / f"other-{code}"
+                other.mkdir()
+                ran = subprocess.run([sys.executable, "-B", "-c", script, str(other), command],
+                                     env={**self.env, "PYTHONPATH": str(BIN)},
+                                     capture_output=True, text=True, timeout=12)
+                self.assertEqual(ran.returncode, code, ran.stderr)
+                self.assertEqual(list(other.iterdir()), [])
+                folder, = set(map(str, runtime.glob("de-browser-*/run-*"))) - kept
+                kept.add(folder)
+                self.assertEqual({row["path"] for row in self.rows().values()}, kept)
+                self.assertEqual(self.listed(), {path: "browser" for path in kept})
+
     def test_a_run_folder_whose_cleanup_is_incomplete_stays_listed(self):
         result = self.run_wrapper(sys.executable, "-c", "pass", incomplete=True)
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -1565,9 +1565,10 @@ class Aside(Stand):
 
 
 class BrowserRows(Stand):
-    def browser_row(self, folder, live, **shell):
+    def browser_row(self, folder, live, only_if_gone=False, **shell):
         with mock.patch.dict(os.environ, self.environment(**shell)):
-            de_temp.browser_row(folder, live)
+            # Left out where not asked for, as the session's callers leave it out.
+            de_temp.browser_row(folder, live, **({"only_if_gone": True} if only_if_gone else {}))
 
     def row_files(self):
         return sorted(file.name for file in self.registry.iterdir())
@@ -1605,6 +1606,57 @@ class BrowserRows(Stand):
         refused = OSError(errno.ENOTSUP, "planted")
         with mock.patch.object(de_temp, "move", side_effect=refused) if linked else contextlib.nullcontext():
             yield
+
+    def test_a_retirement_that_waits_for_the_folder_keeps_the_row_while_anything_is_there(self):
+        plants = {"the folder": Path.mkdir, "a file": Path.touch,
+                  "a link to nothing": lambda path: path.symlink_to(self.outside / "none")}
+        for number, (case, plant) in enumerate(plants.items()):
+            with self.subTest(case):
+                folder = self.outside / f"run-{number}"
+                folder.mkdir()
+                self.browser_row(folder, True)
+                rows = self.row_files()
+                if case != "the folder":
+                    folder.rmdir()
+                    plant(folder)
+                self.browser_row(folder, False, only_if_gone=True)
+                self.assertEqual(self.row_files(), rows)
+                # Without the condition, as for a session, the row goes while the folder stays.
+                if case != "a link to nothing":
+                    self.browser_row(folder, False)
+                    self.assertEqual(len(self.row_files()), len(rows) - 1)
+
+    def test_a_retirement_that_waits_for_the_folder_removes_the_row_once_it_is_gone(self):
+        for case in ("nothing at the path", "a file where its parent was"):
+            with self.subTest(case):
+                parent = self.outside / case
+                folder = parent / "run"
+                folder.mkdir(parents=True)
+                self.browser_row(folder, True)
+                self.assertEqual(len(self.row_files()), 1)
+                folder.rmdir()
+                if case != "nothing at the path":
+                    parent.rmdir()
+                    parent.touch()
+                self.browser_row(folder, False, only_if_gone=True)
+                self.assertEqual(self.row_files(), [])
+
+    @unittest.skipIf(os.getuid() == 0, "root looks into any folder")
+    def test_a_retirement_that_waits_for_the_folder_keeps_the_row_of_a_path_it_cannot_look_at(self):
+        parent = self.outside / "closed"
+        folder = parent / "run"
+        folder.mkdir(parents=True)
+        self.browser_row(folder, True)
+        rows = self.row_files()
+        folder.rmdir()
+        parent.chmod(0)
+        try:
+            self.browser_row(folder, False, only_if_gone=True)
+            self.assertEqual(self.row_files(), rows)
+        finally:
+            parent.chmod(0o700)
+        self.browser_row(folder, False, only_if_gone=True)
+        self.assertEqual(self.row_files(), [])
 
     def test_a_row_is_written_once(self):
         for linked in (False, True):

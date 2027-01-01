@@ -752,8 +752,11 @@ def folder_opened(spelled: Path) -> str:
     return os.path.realpath(spelled)
 
 
-def browser_row(folder: Path, live: bool) -> None:
+def browser_row(folder: Path, live: bool, only_if_gone: bool = False) -> None:
     """Keep a `de browser` folder's row while it is `live`, and take it away after.
+
+    With `only_if_gone` it is taken away only when nothing is seen at the row's own
+    path. A run folder needs that: what was removed can be another name than this one.
 
     No exception comes out, whatever its type: the row is a note beside the browser
     command, which goes on without it. There is no lock here; the caller holds the
@@ -768,6 +771,11 @@ def browser_row(folder: Path, live: bool) -> None:
         registry = settings.root / "registry"
         file = registry / f"{name}.json"
         if not live:
+            if only_if_gone:
+                # Any other error leaves through the guard above, and the row stays.
+                with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                    os.lstat(path)
+                    return
             os.unlink(file)
             return
         now = stamp(settings.now)
