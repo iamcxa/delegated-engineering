@@ -193,12 +193,64 @@ while not report.with_suffix(".release").exists():
     time.sleep(.02)
 """
 
+ADOPTED_EXIT = r"""
+import os
+from pathlib import Path
+import signal
+import sys
+import time
+
+report, mode = sys.argv[1:]
+report = Path(report)
+reader, writer = os.pipe()
+parent = os.fork()
+if parent == 0:
+    os.close(reader)
+    os.setsid()
+    leaf = os.fork()
+    if leaf == 0:
+        os.close(writer)
+        os.close(1)
+        os.close(2)
+        signal.alarm(12)
+        signal.pause()
+        os._exit(0)
+    os.write(writer, str(leaf).encode())
+    os._exit(0)
+os.close(writer)
+leaf = int(os.read(reader, 32))
+os.close(reader)
+os.waitpid(parent, 0)
+report.with_suffix('.tmp').write_text(f'{os.getpid()} {leaf}')
+report.with_suffix('.tmp').replace(report)
+
+if mode == 'reap':
+    os.kill(leaf, signal.SIGKILL)
+    deadline = time.monotonic() + 1
+    while time.monotonic() < deadline:
+        try:
+            os.kill(leaf, 0)
+        except ProcessLookupError:
+            sys.exit(0)
+        time.sleep(.01)
+    sys.exit(42)
+
+deadline = time.monotonic() + 8
+while time.monotonic() < deadline:
+    if report.with_suffix('.release').exists():
+        sys.exit(int(mode))
+    time.sleep(.005)
+sys.exit(43)
+"""
+
 SIGNAL_DRIVER = r"""
 import fcntl
 import os
 from pathlib import Path
 import signal
+import subprocess
 import sys
+import time
 import de_browser
 
 mode, ready, *args = sys.argv[1:]
@@ -215,6 +267,21 @@ elif mode == "double":
             os.kill(os.getpid(), signal.SIGTERM)
         return set_handler(sig, handler)
     signal.signal = repeat_during_cleanup
+elif mode == "poll":
+    poll = subprocess.Popen.poll
+    report = Path(ready)
+    paused = report.with_suffix(".polled")
+
+    def pause_after_poll(child):
+        code = poll(child)
+        if code is None and report.exists() and not paused.exists():
+            paused.touch()
+            deadline = time.monotonic() + 5
+            while not paused.with_suffix(".resume").exists() and time.monotonic() < deadline:
+                time.sleep(.005)
+        return code
+
+    subprocess.Popen.poll = pause_after_poll
 sys.exit(de_browser.command(Path.cwd(), args))
 """
 
@@ -544,6 +611,126 @@ class BrowserTests(unittest.TestCase):
         if child.poll() is None:
             child.terminate()
         child.communicate(timeout=4)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_run_reaps_killed_orphan_before_the_command_exits(self):
+        report = self.root / "reap"
+        result = self.run_de("run", "--", sys.executable, "-c", ADOPTED_EXIT, str(report), "reap")
+        self.assertEqual(result.returncode, 0, "42 means kill -0 still saw the child after one second")
+
+    def proc_state(self, pid):
+        try:
+            return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except FileNotFoundError:
+            return None
+
+    def adopted_exit_pids(self, report, runner):
+        self.wait_until(report.exists)
+        script, leaf = map(int, report.read_text().split())
+        worker = self.process.info(script)[1]
+        self.assertEqual(self.process.info(worker)[1], runner.pid)
+        self.assertEqual(self.process.info(leaf)[1], worker)
+        return script, leaf, worker
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_plain_browser_keeps_its_exited_orphan_until_client_exit(self):
+        report = self.root / "direct-reap"
+        tool = self.root / "agent-browser"
+        tool.write_text(f"#!{sys.executable}\nimport sys\n"
+                        "if sys.argv[1:] == ['--version']:\n"
+                        "    print('agent-browser 0.45.1')\n    sys.exit(0)\n"
+                        f"sys.argv[1:] = [{str(report)!r}, '17']\n" + ADOPTED_EXIT)
+        runner = self.start("--idle", ".01", "open")
+        try:
+            script, leaf, _ = self.adopted_exit_pids(report, runner)
+            self.signal_identity((leaf, self.process.start(leaf)), signal.SIGKILL)
+            self.wait_until(lambda: self.proc_state(leaf) == "Z")
+            time.sleep(.2)
+            self.assertEqual(self.proc_state(leaf), "Z")
+            self.assertIsNotNone(self.process.start(script))
+            report.with_suffix(".release").touch()
+            _, err = runner.communicate(timeout=6)
+            self.assertEqual(runner.returncode, 17, err)
+        finally:
+            self.stop_child(runner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_run_preserves_status_when_an_adopted_child_exits(self):
+        for trial in range(6):
+            for ending, expected in ((None, 0), (None, 17), (signal.SIGKILL, 137),
+                                     (signal.SIGTERM, 143), (signal.SIGINT, 130)):
+                with self.subTest(trial=trial, ending=ending, expected=expected):
+                    self.check_adopted_exit(trial, ending, expected)
+
+    def check_adopted_exit(self, trial, ending, expected):
+        report = self.root / f"race-{trial}-{expected}"
+        check_signal = ending in (signal.SIGTERM, signal.SIGINT)
+        driver = None if check_signal else ("poll", str(report))
+        runner = self.start_signal_case("run", "--", sys.executable, "-c", ADOPTED_EXIT,
+                                        str(report), str(expected), driver=driver)
+        try:
+            script, leaf, worker = self.adopted_exit_pids(report, runner)
+            worker_key = (worker, self.process.start(worker))
+            if check_signal:
+                self.signal_identity(worker_key, signal.SIGSTOP)
+            else:
+                # The Popen poll has already seen a running command. Make both
+                # exits available before any following collection can run.
+                self.wait_until(report.with_suffix(".polled").exists)
+            try:
+                if check_signal:
+                    self.wait_until(lambda: self.proc_state(worker) == "T")
+                self.signal_identity((leaf, self.process.start(leaf)), signal.SIGKILL)
+                if ending is None:
+                    report.with_suffix(".release").touch()
+                    self.wait_until(lambda: self.proc_state(script) == "Z")
+                elif ending == signal.SIGKILL:
+                    self.signal_identity((script, self.process.start(script)), ending)
+                    self.wait_until(lambda: self.proc_state(script) == "Z")
+                else:
+                    runner.send_signal(ending)
+                    self.wait_until(lambda: self.pending_signal(worker, ending))
+                self.wait_until(lambda: self.proc_state(leaf) == "Z")
+            finally:
+                if check_signal:
+                    self.signal_identity(worker_key, signal.SIGCONT)
+                else:
+                    report.with_suffix(".resume").touch()
+            _, err = runner.communicate(timeout=6)
+            self.assertEqual(runner.returncode, expected, err)
+            self.assertIsNone(self.proc_state(leaf))
+        finally:
+            self.stop_child(runner)
+
+    def pending_signal(self, pid, sig):
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if line.startswith("ShdPnd:"):
+                return int(line.split()[1], 16) & (1 << (sig - 1))
+        return 0
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux wrapper CPU sample")
+    def test_idle_wrapper_cpu_sample(self):
+        report = self.root / "idle-wrapper"
+        script = "import os, time; from pathlib import Path; " \
+                 f"Path({str(report)!r}).write_text(str(os.getpid())); time.sleep(75)"
+        runner = self.start("run", "--", sys.executable, "-c", script)
+        try:
+            self.wait_until(lambda: report.exists() and report.read_text())
+            worker = self.process.info(int(report.read_text()))[1]
+            self.assertEqual(self.process.info(worker)[1], runner.pid)
+
+            def ticks(pid):
+                fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+                return int(fields[11]) + int(fields[12])
+
+            started = time.monotonic()
+            before = ticks(runner.pid) + ticks(worker)
+            time.sleep(60)
+            after = ticks(runner.pid) + ticks(worker)
+            print(f"Linux idle wrapper over {time.monotonic() - started:.2f}s: "
+                  f"{(after - before) / os.sysconf('SC_CLK_TCK'):.3f}s user + system CPU", flush=True)
+        finally:
+            self.stop_child(runner)
 
     def test_wrapped_interrupt_and_killed_script_clean_detached_browser(self):
         for sig, code in ((signal.SIGINT, 130), (signal.SIGKILL, 137)):
