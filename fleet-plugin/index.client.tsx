@@ -3,7 +3,8 @@ import { AccessibilityInfo, Animated, Pressable, ScrollView, StyleSheet, Text, u
 import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps } from '@getpaseo/plugin/client';
 import { SidebarRow } from '@getpaseo/plugin/client/ui';
 import { longestWaitFirst, type Row } from './shared/inventory.ts';
-import { githubReadTime, groupProducts, Products, useProductReads } from './client/products.tsx';
+import { groupProducts } from './shared/products.ts';
+import { githubReadTime, Products, useProductReads } from './client/products.tsx';
 import type { Presentation } from './client/presentation.tsx';
 import { Flow } from './client/flow.tsx';
 import { Events } from './client/events.tsx';
@@ -104,6 +105,16 @@ export default function contribute(client: PluginClientContext) {
     const productsIncomplete = countsPartial || projectsUnread.length > 0;
     const empty = !productsPending && !productsIncomplete && !productsList.length;
     const sideBySide = !compact && width >= 1500;
+    const eventSection = <Events ui={ui} internal={scan.data.flatMap(result => result.events)}
+      products={productsList} reads={productReads} wide={sideBySide}
+      pending={productsPending} internalPending={scan.pending}
+      workspaceUnread={unread.length > 0 || scan.data.some(result => result.progressUnread)}
+      catalogUnread={unread.length > 0 || projectsUnread.length > 0} />;
+    const footer = [
+      unread.length ? '未讀取：' + unread.join('、') : null,
+      projectsUnread.length ? '專案清單未讀取：' + projectsUnread.join('、') : null,
+      githubReadTime(productReads),
+    ].filter(Boolean).join(' · ');
 
     function open(row: Row) {
       if (!navigation) return;
@@ -174,8 +185,9 @@ export default function contribute(client: PluginClientContext) {
             <Text style={[body, { color: accent, width: compact ? 12 : 48 }]}>{waits ? '●' : '▲'}</Text>
             <View style={{ minWidth: 0, flex: 1 }}>
               <Text style={[body, { fontWeight: '600' }]}>{headline}</Text>
+              {row.target.kind === 'stuck' && <Text numberOfLines={1} style={[small, { color: accent }]}>{row.target.reason}</Text>}
               <Text numberOfLines={compact ? undefined : 2} style={small}>
-                {[row.remote ? row.machine : null, stateLabel[row.target.kind], waits ? null : row.title, row.project,
+                {[row.remote ? row.machine : null, waits ? stateLabel[row.target.kind] : null, row.project,
                   questionTitle !== null ? row.workspace : null, row.remote ? null : row.machine,
                   elapsed(row.since)].filter(Boolean).join(' · ')}
               </Text>
@@ -191,6 +203,7 @@ export default function contribute(client: PluginClientContext) {
             </View>
           </Pressable>;
         })}
+        {waits && <Text style={[small, { color: mutedOn(groupGround) }]}>其他機器的「等你」只包含權限請求。</Text>}
       </View>;
     }
 
@@ -215,9 +228,6 @@ export default function contribute(client: PluginClientContext) {
       </View>
       <View style={{ flexDirection: sideBySide ? 'row' : 'column', alignItems: 'stretch', gap: 16 }}>
         <View style={{ flex: sideBySide ? 1 : undefined, minWidth: 0, gap: 16 }}>
-          <Flow ui={ui} reads={productReads} stacked={compact || width < 900} empty={empty}
-            incomplete={productsIncomplete || productsList.some(product => product.repositoryUnread)}
-            pending={productsPending} answers={scan.local?.answers} answersUnread={scan.localError || Boolean(scan.local?.answersUnread)} />
           <View style={{ flexDirection: compact ? 'column' : 'row', gap: 16 }}>
             {group('等你', waiting, true)}
             {group('卡住', stuck, false)}
@@ -226,19 +236,14 @@ export default function contribute(client: PluginClientContext) {
             wide={!compact && width >= (sideBySide ? 1950 : 1200)}
             pending={productsPending} unread={productsIncomplete}
             onOpen={navigation && (ws => navigation.openWorkspace({ workspaceId: ws.workspaceId, serverId: ws.serverId }))} />
+          {!sideBySide && eventSection}
+          <Flow ui={ui} reads={productReads} stacked={compact || width < 900} empty={empty}
+            incomplete={productsIncomplete || productsList.some(product => product.repositoryUnread)}
+            pending={productsPending} answers={scan.local?.answers} answersUnread={scan.localError || Boolean(scan.local?.answersUnread)} />
         </View>
-        <View style={sideBySide ? { width: '30%', maxWidth: 660 } : undefined}>
-          <Events ui={ui} internal={scan.data.flatMap(result => result.events)} products={productsList} reads={productReads}
-            pending={productsPending} internalPending={scan.pending}
-            workspaceUnread={unread.length > 0 || scan.data.some(result => result.progressUnread)}
-            catalogUnread={unread.length > 0 || projectsUnread.length > 0} />
-        </View>
+        {sideBySide && <View style={{ width: '30%', maxWidth: 660 }}>{eventSection}</View>}
       </View>
-      <Text style={[small, { color: mutedOn(canvas) }]}>
-        其他機器的「等你」只包含權限請求。{unread.length ? ' 未讀取：' + unread.join('、') : ''}
-        {projectsUnread.length ? ' 專案清單未讀取：' + projectsUnread.join('、') : ''}
-        {githubReadTime(productReads) ? ' · ' + githubReadTime(productReads) : ''}
-      </Text>
+      {footer && <Text style={[small, { color: mutedOn(canvas) }]}>{footer}</Text>}
     </ScrollView>;
   }
 

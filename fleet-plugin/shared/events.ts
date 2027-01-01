@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { dayKey, daysThrough } from './github-day.ts';
+import { unassignedProduct, type Product } from './products.ts';
 
 const timestamp = z.iso.datetime({ offset: true });
 export const fleetEvent = z.object({
@@ -9,6 +10,8 @@ export const fleetEvent = z.object({
   title: z.string(),
   ref: z.string().optional(),
   workspace: z.string().optional(),
+  workspaceId: z.string().optional(),
+  serverId: z.string().optional(),
   project: z.string().optional(),
   repository: z.string().optional(),
   machine: z.string().optional(),
@@ -17,6 +20,28 @@ export const fleetEvent = z.object({
 });
 
 export type FleetEvent = z.infer<typeof fleetEvent>;
+
+export function groupEvents(events: FleetEvent[], products: Product[]) {
+  const byWorkspace = new Map<string, Product>();
+  const byRepository = new Map<string, Product>();
+  for (const product of products) {
+    if (product.repository) byRepository.set(product.repository, product);
+    for (const ws of product.workspaces) byWorkspace.set(ws.serverId + '/' + ws.workspaceId, product);
+  }
+  const groups = new Map<string, { id: string; name: string; repository: string | null; events: FleetEvent[] }>();
+  for (const event of events) {
+    const workspace = event.serverId && event.workspaceId ? byWorkspace.get(event.serverId + '/' + event.workspaceId) : undefined;
+    const product = workspace ?? (event.repository ? byRepository.get(event.repository) : undefined);
+    const id = product?.id ?? (event.repository ? 'repo:' + event.repository : unassignedProduct.id);
+    const group = groups.get(id) ?? { id, name: product?.name ?? event.repository ?? unassignedProduct.name,
+      repository: product?.repository ?? event.repository ?? null, events: [] };
+    group.events.push(event);
+    groups.set(id, group);
+  }
+  const ordered = [...products.flatMap(product => groups.get(product.id) ?? [])];
+  for (const product of products) groups.delete(product.id);
+  return [...ordered, ...groups.values()];
+}
 
 export function inTimeline(at: string, now: Date) {
   if (!timestamp.safeParse(at).success) return false;

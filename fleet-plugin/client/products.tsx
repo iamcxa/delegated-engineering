@@ -4,16 +4,10 @@ import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { Pressable, Text, View } from 'react-native';
 import { useRpc } from '@getpaseo/plugin/client';
 import { average7, github, githubRefreshMs, sum, type Metrics } from '../shared/github.ts';
-import { workspaceStates, type Project, type Workspace } from '../shared/inventory.ts';
+import { workspaceStates, type Workspace } from '../shared/inventory.ts';
+import { unassignedProduct, type Product } from '../shared/products.ts';
 import { noRecord, notRead, readTime, Sparkline, stateMarks, stateWords, type Presentation } from './presentation.tsx';
 
-export type Product = {
-  id: string;
-  name: string;
-  repository: string | null;
-  repositoryUnread: boolean;
-  workspaces: Workspace[];
-};
 type ProductRead = { metrics?: Metrics; pending: boolean; unread: boolean };
 const waitingReads: Array<() => void> = [];
 let activeReads = 0;
@@ -29,38 +23,6 @@ async function rateLimited<T>(read: () => Promise<T>, signal: AbortSignal) {
     if (next) next();
     else activeReads--;
   }
-}
-
-export function groupProducts(workspaces: Workspace[], projects: Project[]) {
-  const byProject = new Map<string, string | null>();
-  const occupied = new Set<string>();
-  for (const space of workspaces) {
-    if (space.projectId) occupied.add(space.serverId + '/' + space.projectId);
-    if (space.projectId && space.repository) {
-      const id = space.serverId + '/' + space.projectId;
-      const previous = byProject.get(id);
-      byProject.set(id, previous === undefined || previous === space.repository ? space.repository : null);
-    }
-  }
-  const products = new Map<string, Product>();
-  for (const space of workspaces) {
-    const project = space.projectId ? space.serverId + '/' + space.projectId : null;
-    const repository = space.repository ?? (project && byProject.get(project)) ?? null;
-    const id = repository ? 'repo:' + repository : project ?? 'unassigned';
-    const product = products.get(id) ?? {
-      id, name: space.project ?? repository ?? '未歸屬', repository, repositoryUnread: false, workspaces: [],
-    };
-    product.workspaces.push(space);
-    product.repositoryUnread ||= !repository && space.repositoryUnread;
-    products.set(id, product);
-  }
-  for (const project of projects) {
-    const id = project.serverId + '/' + project.projectId;
-    if (!occupied.has(id)) products.set(id, {
-      id, name: project.name, repository: null, repositoryUnread: project.git, workspaces: [],
-    });
-  }
-  return [...products.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-TW'));
 }
 
 export function useProductReads(host: string, products: Product[]) {
@@ -106,6 +68,7 @@ const columns = [
   { title: 'CI 失敗 7 天', weight: 0.82 },
   { title: '上次合併', weight: 0.9 },
 ];
+const metricsWeight = sum(columns.slice(2).map(column => column.weight));
 
 export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
   items: Product[];
@@ -119,6 +82,7 @@ export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
   const [expanded, setExpanded] = useState<string[]>([]);
 
   function row(product: Product) {
+    const unassigned = product.id === unassignedProduct.id;
     const read = product.repository ? reads.get(product.repository) : undefined;
     const metrics = read?.metrics;
     const fallback = read?.pending ? '讀取中…' : product.repository || product.repositoryUnread ? notRead : noRecord;
@@ -129,11 +93,15 @@ export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
         <Text key={state} style={[ui.small, { color: ui.status[state] }]}>{stateMarks[state]} {stateWords[state]} {count}</Text>)}
       {!product.workspaces.length && <Text style={ui.small}>{pending ? '讀取中…' : unread ? notRead : '沒有工作區'}</Text>}
       {product.workspaces.some(ws => ws.stateIncomplete) && <Text style={ui.small}>部分未讀取</Text>}
+      {unassigned && product.workspaces.length > 0 && <Text style={ui.small}>共 {product.workspaces.length} 個</Text>}
     </View>;
     const cell = (text: string | number | null | undefined) => <Text style={ui.small}>{valueText(text, fallback)}</Text>;
     const cells: ReactNode[] = [
       <Text style={[ui.text, { fontWeight: '600' }]}>{product.name}</Text>,
       states,
+    ];
+    if (unassigned) cells.push(<Text style={ui.small}>沒有 GitHub 遠端，點開看工作區</Text>);
+    else cells.push(
       metrics?.merges ? <Sparkline values={metrics.merges} days={metrics.days} ui={ui} /> : cell(null),
       cell(metrics?.merges && average7(metrics.merges)),
       cell(metrics?.releases && sum(metrics.releases)),
@@ -142,7 +110,7 @@ export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
       cell(metrics?.failedRuns),
       cell(metrics?.lastMerge ? new Date(metrics.lastMerge).toLocaleDateString('zh-TW') :
         metrics && !metrics.lastMergeUnread ? noRecord : null),
-    ];
+    );
     return <View key={product.id}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: opened }}
         accessibilityLabel={`${product.name}，${opened ? '收合' : '展開'}`}
@@ -150,15 +118,15 @@ export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
         style={{ flexDirection: 'row', alignItems: 'center', flexWrap: wide ? 'nowrap' : 'wrap',
           gap: wide ? 8 : 12, paddingVertical: 12, borderTopWidth: 1, borderTopColor: ui.border, minHeight: 44 }}>
         {cells.map((content, index) => <View key={columns[index].title} style={wide
-          ? { flex: columns[index].weight, minWidth: 0 }
+          ? { flex: unassigned && index === 2 ? metricsWeight : columns[index].weight, minWidth: 0 }
           : { minWidth: 0, flexBasis: index < 3 ? '88%' : '42%', flexGrow: 1 }}>
-          {!wide && index > 1 && <Text style={ui.small}>{columns[index].title}</Text>}
+          {!wide && !unassigned && index > 1 && <Text style={ui.small}>{columns[index].title}</Text>}
           {content}
         </View>)}
         <Text style={ui.small}>{opened ? '⌃' : '⌄'}</Text>
       </Pressable>
       {opened && <View style={{ paddingBottom: 8, gap: 4 }}>
-        {product.workspaces.filter(ws => ws.state === 'running' || ws.state === 'parked' || !ws.state).map(ws =>
+        {product.workspaces.filter(ws => unassigned || ws.state === 'running' || ws.state === 'parked' || !ws.state).map(ws =>
           <Pressable key={ws.serverId + '/' + ws.workspaceId} accessibilityRole="button" disabled={!onOpen}
             onPress={() => onOpen?.(ws)} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8 }}>
             <Text style={[ui.small, ws.state && { color: ui.status[ws.state] }]}>
@@ -170,7 +138,7 @@ export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
               {(ws.remote || !onOpen) && <Text style={ui.small}>還沒試過能不能開</Text>}
             </View>
           </Pressable>)}
-        {product.workspaces.some(ws => ws.state === 'waiting' || ws.state === 'stuck') &&
+        {!unassigned && product.workspaces.some(ws => ws.state === 'waiting' || ws.state === 'stuck') &&
           <Text style={ui.small}>等你和卡住的工作區列在上面。</Text>}
         {!product.workspaces.length && <Text style={ui.small}>{pending ? '讀取中…' : unread ? notRead : '沒有工作區'}</Text>}
       </View>}

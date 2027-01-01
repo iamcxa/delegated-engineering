@@ -50,10 +50,10 @@ test('missing, closed and archived parents leave the worker permission to the us
   }
 });
 
-test('an unarchived closed worker error keeps the idle workspace stuck until the error clears', async () => {
-  const errored = { ...worker, status: 'closed', pendingPermissions: [], lastError: 'Fixture failed' };
+test('an unarchived closed worker error shows its first line until the error clears', async () => {
+  const errored = { ...worker, status: 'closed', pendingPermissions: [], lastError: '  Fixture failed  \r\nMore details' };
   const { rows } = await readMachine(api(errored), machine);
-  assert.deepEqual(rows[0].target, { kind: 'stuck' });
+  assert.deepEqual(rows[0].target, { kind: 'stuck', reason: '代理停在錯誤：Fixture failed' });
   assert.equal(rows[0].since, at);
   assert.deepEqual((await readMachine(api({ ...errored, archivedAt: at }), machine)).rows, []);
   assert.deepEqual((await readMachine(api({ ...errored, lastError: null }), machine)).rows, []);
@@ -64,6 +64,8 @@ test('a stuck row uses the same agent error time before and after the workspace 
   const agent = { ...parent, status: 'error', lastError: 'Fixture failed' };
   const before = await readMachine(api(agent, undefined, 'failed'), machine);
   const after = await readMachine(api(agent), machine);
+  assert.deepEqual(before.rows[0].target, { kind: 'stuck', reason: '代理停在錯誤：Fixture failed' });
+  assert.deepEqual(after.rows[0].target, { kind: 'stuck', reason: '代理停在錯誤：Fixture failed' });
   assert.equal(before.rows[0].since, at);
   assert.equal(after.rows[0].since, at);
   assert.equal(before.workspaces[0].state, 'stuck');
@@ -73,7 +75,7 @@ test('a stuck row uses the same agent error time before and after the workspace 
 test('a stuck row keeps its place without an age when no trustworthy error time is available', async () => {
   const host = api(parent, undefined, 'failed');
   const { rows } = await readMachine(host, machine);
-  assert.equal(rows[0].target.kind, 'stuck');
+  assert.deepEqual(rows[0].target, { kind: 'stuck', reason: '工作區建立失敗' });
   assert.equal(rows[0].since, null);
   for (const updatedAt of ['invalid', '2025-01-02T00:00:00Z']) {
     const agent = { ...parent, updatedAt, lastError: 'Fixture failed' };
@@ -81,6 +83,15 @@ test('a stuck row keeps its place without an age when no trustworthy error time 
     assert.equal(result.rows[0].target.kind, 'stuck');
     assert.equal(result.rows[0].since, null);
   }
+});
+
+test('an explicitly absent Git remote is different from unread repository data', async () => {
+  const git = { ...workspace, projectKind: 'git' };
+  const host = { ...api(parent), workspaces: { list: async () => ({ entries: [
+    { ...git, gitRuntime: { remoteUrl: null } }, { ...git, id: 'unread' },
+  ] }) } } as unknown as PluginHandlerContext['paseo'];
+  const { workspaces } = await readMachine(host, machine);
+  assert.deepEqual(workspaces.map(space => [space.repository, space.repositoryUnread]), [[null, false], [null, true]]);
 });
 
 test('remote inventory completes per machine and marks missing Progress states and events unread', async () => {
@@ -167,6 +178,8 @@ test('the inventory RPC renders a synthetic waiting workspace without calling Gi
   const response = inventory.output.parse(await handlers.get(inventory.name)!({}, { paseo }));
   assert.equal(response.rows[0].target.kind, 'progress');
   assert.equal(response.events[0].kind, 'ask');
+  assert.equal(response.events[0].serverId, 'local');
+  assert.equal(response.events[0].workspaceId, 'sample');
   assert.equal(response.workspaces[0].repository, 'example/sample');
   assert.deepEqual(response.unread, ['Offline fixture']);
 

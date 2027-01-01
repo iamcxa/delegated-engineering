@@ -47,10 +47,11 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
   if (progress?.unread) unread.push('這台機器的 Progress');
 
   const permits = new Map<string, { agentId: string; title: string | null; since: string | null }>();
-  const errors = new Map<string, string | null>();
+  const errors = new Map<string, { since: string | null; reason: string }>();
   const eventClock = new Date(now);
   const events: FleetEvent[] = [];
   const location = (workspace: NonNullable<ReturnType<typeof open.get>>) => ({
+    workspaceId: workspace.id, serverId: machine.serverId,
     project: workspace.projectCustomName || workspace.projectDisplayName || undefined,
     workspace: workspace.title || workspace.name,
     machine: machine.remote ? machine.machine : undefined,
@@ -74,11 +75,13 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
       if (agent.lastError) {
         const updated = Date.parse(agent.updatedAt);
         const current = errors.get(agent.workspaceId);
+        const firstLine = agent.lastError.split(/\r\n?|\n/, 1)[0].trim();
+        const reason = firstLine ? '代理停在錯誤：' + firstLine : '代理停在錯誤';
         // Viewing clears attention while leaving the errored agent's updatedAt intact.
         if (Number.isFinite(updated) && updated <= now) {
-          if (!current || updated > Date.parse(current)) errors.set(agent.workspaceId, agent.updatedAt);
+          if (!current?.since || updated > Date.parse(current.since)) errors.set(agent.workspaceId, { since: agent.updatedAt, reason });
         } else if (current === undefined) {
-          errors.set(agent.workspaceId, null);
+          errors.set(agent.workspaceId, { since: null, reason });
         }
       }
       if (agent.status === 'closed' || !agent.pendingPermissions?.length) continue;
@@ -101,7 +104,9 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
     };
     const question = progress?.questions.get(ws.id);
     const permit = permits.get(ws.id);
-    const errorTime = errors.get(ws.id);
+    const error = errors.get(ws.id);
+    // Paseo can also mark the workspace failed when one of its agents errors.
+    const reason = error?.reason ?? (ws.status === 'failed' ? '工作區建立失敗' : undefined);
     let state: Workspace['state'];
     if (question && isHis(standingOf({ waits: true }, { reach: 'open' }))) {
       state = 'waiting';
@@ -109,15 +114,17 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
     } else if (permit) {
       state = 'waiting';
       rows.push({ ...base, title: permit.title, since: permit.since, target: { kind: 'permission', agentId: permit.agentId } });
-    } else if (ws.status === 'failed' || errorTime !== undefined) {
+    } else if (reason) {
       state = 'stuck';
-      rows.push({ ...base, title: null, since: errorTime ?? null, target: { kind: 'stuck' } });
+      rows.push({ ...base, title: null, since: error?.since ?? null, target: { kind: 'stuck', reason } });
     } else {
       state = stateIncomplete ? null : ['running', 'waiting', 'needs_input'].includes(ws.status) ? 'running' : 'parked';
     }
-    const remote = ws.gitRuntime?.remoteUrl ?? ws.project?.checkout.remoteUrl;
+    const checkoutRemote = ws.project?.checkout.remoteUrl;
+    const runtimeRemote = ws.gitRuntime?.remoteUrl;
+    const remote = runtimeRemote ?? checkoutRemote;
     spaces.push({ ...base, state, projectId: ws.projectId, repository: githubRepository(remote),
-      repositoryUnread: ws.projectKind === 'git' && remote === undefined,
+      repositoryUnread: ws.projectKind === 'git' && runtimeRemote === undefined && checkoutRemote === undefined,
       stateIncomplete: state !== 'waiting' && stateIncomplete });
   }
   return { rows, workspaces: spaces, unread, events, answers: progress?.answers, answersUnread: progress?.unread, progressUnread };

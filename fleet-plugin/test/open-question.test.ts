@@ -11,13 +11,13 @@ test('a registered Watch panel wins even without a question lookup', () => {
   assert.deepEqual(panels, ['watch/work']);
 });
 
-test('an unavailable Watch panel falls back to Progress in Explorer', () => {
+test('an unavailable Watch panel surfaces its error without opening Progress', () => {
   const panels: string[] = [];
-  openQuestionPanel({ open: ({ panelId }, options) => {
+  const failure = new Error('Watch panel is not registered');
+  assert.throws(() => openQuestionPanel({ open: ({ panelId }, options) => {
     panels.push(panelId);
     assert.equal(options?.placement?.type, 'explorer');
-    if (panelId === 'watch/work') throw new Error('Watch panel is not registered');
-    return { tabId: 'fixture', paneId: null };
-  } });
-  assert.deepEqual(panels, ['watch/work', 'progress/progress']);
+    throw failure;
+  } }), error => error === failure);
+  assert.deepEqual(panels, ['watch/work']);
 });

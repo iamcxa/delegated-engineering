@@ -14,7 +14,7 @@ const row = z.object({
   target: z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('progress') }),
     z.object({ kind: z.literal('permission'), agentId: z.string() }),
-    z.object({ kind: z.literal('stuck') }),
+    z.object({ kind: z.literal('stuck'), reason: z.string() }),
   ]),
 });
 

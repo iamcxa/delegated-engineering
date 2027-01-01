@@ -1,4 +1,5 @@
-import { Text, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, Text, View } from 'react-native';
 import { average7, sum, type Metrics } from '../shared/github.ts';
 import type { AnswerSummary } from '../shared/inventory.ts';
 import type { ProductReads } from './products.tsx';
@@ -32,6 +33,7 @@ export function Flow({ ui, reads, stacked, pending, incomplete, empty, answers, 
   answers?: AnswerSummary | null;
   answersUnread: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const sources = [...reads.values()];
   const available = sources.flatMap(source => source.metrics ?? []);
   const days = available.map(read => read.days).sort((a, b) => b[13].localeCompare(a[13]))[0] ?? [];
@@ -43,6 +45,10 @@ export function Flow({ ui, reads, stacked, pending, incomplete, empty, answers, 
   const bots = sumMetric(sameDay, 'releaseBotIssues');
   const failed = sumMetric(sameDay, 'failedRuns');
   const open = sameDay.flatMap(read => read.openPRs ?? []);
+  const issueTotal = issue && sum(issue);
+  const openTotal = open.length ? sum(open.map(item => item.total)) : null;
+  const todayMerges = merges?.at(-1);
+  const todayReleases = releases?.at(-1);
   const fallback = pending || sources.some(source => source.pending) ? '讀取中…' :
     sources.length || incomplete ? notRead : noRecord;
   const partial = incomplete || sources.some(source => source.unread) || sources.length !== sameDay.length ||
@@ -63,11 +69,11 @@ export function Flow({ ui, reads, stacked, pending, incomplete, empty, answers, 
     { title: '出', content: <Text style={ui.small}>這裡會顯示合併與發版。</Text> },
   ] : [
     { title: '進', content: <>
-      {stat('個 issue／14 天', issue && sum(issue), issue)}
+      {stat('個 issue／14 天', issueTotal, issue)}
       <Text style={ui.small}>發版機器人開的 issue {show(bots)} · 你交辦的要求：{noRecord}</Text>
     </> },
     { title: '做', content: <>
-      {stat('個 PR 開著', open.length ? sum(open.map(item => item.total)) : null, opened)}
+      {stat('個 PR 開著', openTotal, opened)}
       <Text style={ui.small}>草稿 {show(open.length ? sum(open.map(item => item.draft)) : null)} · 超過 7 天 {show(open.length ? sum(open.map(item => item.older)) : null)}
         {' · CI 失敗 '}{show(failed)} 次／7 天</Text>
       <Text style={ui.small}>長條是每天新開的 PR，今天 {show(opened?.at(-1))} · 審查退回：{noRecord}</Text>
@@ -77,15 +83,27 @@ export function Flow({ ui, reads, stacked, pending, incomplete, empty, answers, 
     </> },
     { title: '出', content: <>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-        {stat('個合併（今天）', merges?.at(-1), merges)}
-        {stat('次發版（今天）', releases?.at(-1), releases)}
+        {stat('個合併（今天）', todayMerges, merges)}
+        {stat('次發版（今天）', todayReleases, releases)}
       </View>
       <Text style={ui.small}>合併 7 日平均 {show(merges && average7(merges))}／天 · 發版 14 天 {show(releases && sum(releases))} 次</Text>
     </> },
   ];
 
+  const total = (value: number | null | undefined) => <Text style={[ui.text, { fontWeight: '600' }]}>{show(value)}</Text>;
   return <View style={{ gap: 8 }}>
-    <View style={{ flexDirection: stacked ? 'column' : 'row', gap: 16 }}>
+    <View style={ui.group}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+        accessibilityLabel={`產出總數，進 ${show(issueTotal)} 個 issue，做 ${show(openTotal)} 個 PR，出 ${show(todayMerges)} 個合併、${show(todayReleases)} 次發版`}
+        onPress={() => setExpanded(open => !open)} style={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap',
+          columnGap: 16, rowGap: 4, minHeight: 44, paddingVertical: 8 }}>
+        <Text style={[ui.text, { fontWeight: '600' }]}>{expanded ? '▾' : '▸'} 產出總數</Text>
+        <Text style={ui.small}>進 {total(issueTotal)} 個 issue／14 天</Text>
+        <Text style={ui.small}>做 {total(openTotal)} 個 PR 開著</Text>
+        <Text style={ui.small}>出 {total(todayMerges)} 個合併（今天）· {total(todayReleases)} 次發版</Text>
+      </Pressable>
+    </View>
+    {expanded && <View style={{ flexDirection: stacked ? 'column' : 'row', gap: 16 }}>
       {cards.map((card, index) => <View key={card.title} style={[ui.group, {
         flex: stacked ? undefined : index === 2 ? 1.25 : 1, flexDirection: stacked ? 'row' : 'column',
       }]}>
@@ -93,7 +111,7 @@ export function Flow({ ui, reads, stacked, pending, incomplete, empty, answers, 
         <Text accessibilityRole="header" style={ui.heading}>{card.title}</Text>
         <View style={{ flex: stacked ? 1 : undefined, gap: 4, minWidth: 0 }}>{card.content}</View>
       </View>)}
-    </View>
+    </View>}
     {!empty && partial && <Text style={ui.small}>{pending || sources.some(source => source.pending)
       ? '部分來源讀取中，數字只含已讀取的資料。' : '有來源未讀取，數字只含已讀取的資料。'}</Text>}
   </View>;
