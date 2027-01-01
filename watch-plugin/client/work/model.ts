@@ -10,7 +10,9 @@ export { ahead, isActive, isAt, isOver, signersOf } from '../../shared/signers.t
 
 export const stepOwner = (work: Work, step: Step) => ownership(work).responsible(step);
 export const handlingBy = (work: Work, step: Step) =>
-  step.mark && step.mirror_owner === undefined ? step.mark.by : stepOwner(work, step);
+  step.mark && step.mirror_owner === undefined && stepOwner(work, step) === step.by
+    ? step.mark.by
+    : stepOwner(work, step);
 export const ownersOf = (work: Work, row: Purpose | Lone) => signersOf(row, ownership(work).responsible);
 
 type Named = { name: string | null; title: string };

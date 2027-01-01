@@ -643,6 +643,74 @@ for (const owner of ['grower', null]) {
   });
 }
 
+function useStandingPiece(screen: ReturnType<typeof screenFor>) {
+  setup(screen, false);
+  const { piecesOf } = load('./view.ts') as typeof import('../client/work/view.ts');
+  const { useAsked } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
+  const { usePieceStands } = load('./stands.tsx') as typeof import('../client/work/stands.tsx');
+  const [piece] = piecesOf(screen.work, { kind: 'all', missing: false }, useAsked());
+  return { piece, row: usePieceStands()(piece) };
+}
+
+for (const mirror_owner of [null, 'gone', 'grower']) {
+  test(`a waiting piece keeps the missing asker note with mirror owner ${mirror_owner}`, () => {
+    const ask = question({ board, by: 'asker', ticket: 'plant' });
+    const screen = screenFor({ kind: 'question', question: ask });
+    const by = mirror_owner === 'grower' ? ask.by : 'grower';
+    const step = stepOf('waiting', { id: 'plant', by, mirror_owner, questions: [ask.key] });
+    screen.work = workOf({
+      questions: [ask],
+      purposes: [purposeOf(board, [step])],
+      people: { grower: { name: 'Grower', seat: null } },
+    });
+    const { piece, row } = useStandingPiece(screen);
+    assert.equal(piece.state, 'lost');
+    assert.ok(row.more.includes(screen.say('askedGone')));
+  });
+}
+
+for (const owner of ['grower', null, undefined]) {
+  test(`a signed stuck mark with register owner ${owner} on the row and step page`, () => {
+    const pop: Pop = { kind: 'step', board, id: 'plant' };
+    const screen = screenFor(pop);
+    const mark = { by: 'scout', text: 'Soil is dry' };
+    const step = stepOf('stuck', { id: pop.id, mark, piece_id: owner === undefined ? undefined : 'P1' });
+    screen.work = workOf({
+      purposes: [purposeOf(board, [step])],
+      starts: { [board]: at(0) },
+      people: {
+        [agent]: { name: 'Signer', seat: null },
+        grower: { name: 'Grower', seat: null },
+        scout: { name: 'Scout', seat: null },
+      },
+    });
+    if (owner !== undefined) {
+      const link = { board, run: at(0), ticket: step.id };
+      screen.work.register = {
+        pieces: [{ id: 'P1', title: 'Plant', at: at(1), owner, place: 'doing', order: 1, link, legacy: false }],
+        events: [],
+        failed: [],
+        cut: false,
+      };
+    }
+    const { piece, row } = useStandingPiece(screen);
+    const { StuckPiece } = load('./stuck.tsx') as typeof import('../client/work/stuck.tsx');
+    output.clear();
+    labels.clear();
+    mount(StuckPiece({ piece }));
+    mount(PopUp({ stack: [{ id: 1, pop, kept: {} }], scrolled: { current: 0 } }));
+    for (const cleanup of release.splice(0).reverse()) cleanup();
+    effects.length = 0;
+    const stuck = labels.get(`work-stuck-${piece.unit.id}`);
+    assert.ok(stuck);
+    const name = owner === undefined ? 'Scout' : owner ? 'Grower' : undefined;
+    assert.deepEqual(
+      [row.who, stuck.find(s => /Grower|Signer|Scout/.test(s)), output.get('HeldBy')?.props.by],
+      [name, name && screen.say('handling', { name }), owner === undefined ? agent : owner],
+    );
+  });
+}
+
 function showState(state: 'done' | 'waiting' | 'stuck' | 'todo', chinese: boolean) {
   const pop: Pop = { kind: 'work', id: board };
   const screen = screenFor(pop);

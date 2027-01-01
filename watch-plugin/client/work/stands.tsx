@@ -17,6 +17,7 @@ import {
   nameOf,
   overWord,
   ownersOf,
+  signersOf,
   stepOwner,
   handlingBy,
   stageName,
@@ -211,7 +212,9 @@ export function usePieceStands() {
     const { board } = unit.row;
     const who = signers(unit) ?? absent(unit);
     if (state === 'resting') return resting(steps, who) ?? { state: say('waiting'), who, more: [] };
-    const there = ownersOf(work, unit.row).signers.some(by => work.boards.agents[by]);
+    const there = [...signersOf(unit.row).signers, ...ownersOf(work, unit.row).signers].some(
+      by => work.boards.agents[by],
+    );
     const step = leadingStep(piece);
     if (state === 'halted' && !step)
       return stopped(
