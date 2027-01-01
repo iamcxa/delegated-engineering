@@ -751,7 +751,14 @@ def wait_linux_child(child: subprocess.Popen[Any], delivery: LinuxSignals,
         if child.poll() is None:
             child.terminate()
             try:
-                child.wait(timeout=2)
+                if reap_orphans:
+                    deadline = time.monotonic() + 2
+                    while child.poll() is None and time.monotonic() < deadline:
+                        reap_exited_orphans(child.pid)
+                        remaining = deadline - time.monotonic()
+                        if remaining > 0:
+                            time.sleep(min(SIGNAL_CHECK_INTERVAL, remaining))
+                child.wait(timeout=0 if reap_orphans else 2)
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
