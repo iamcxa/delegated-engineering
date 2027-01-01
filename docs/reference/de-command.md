@@ -139,6 +139,10 @@ The ordinary ways of driving another browser are refused. These include `connect
 
 DE keeps a private versioned record at `${XDG_RUNTIME_DIR:-/tmp}/de-browser-<uid>/<session key>/record.json`. The session key is derived from the caller, namespace and session name. Inside `de browser run`, the enclosing run supplies the caller identity. The helper checks process ownership and start time before sending a signal. An unreadable process is rechecked for a short time; if it remains unreadable, it is reported as uncertain and left alone. Retry the command after such a report. Once the previous session has no identifiable processes left, DE can start a fresh session while leaving any ambiguous socket files alone. An unreadable record or one with an unknown version is left in place and reported as uncertain.
 
+The folder of an open session, and of each `de browser run`, also has a row in the [scratch registry](#de-temp-new-task), so `de temp list` names it. The row is `registry/browser-<first 16 hex of sha256(folder path, its parents resolved)>.json`, with `version` 1, `kind` `browser`, `id` (the file name without `.json`), `path`, `made` and `last_used`. It is written after each write of `record.json`, over the row already there, and removed once the session is closed; a run's row is written when its folder is made and removed after the folder is removed. The first row makes the scratch root if it is not there. A session that DE cannot tell is closed keeps its row, as does a run folder that DE left alone. A registry that cannot be used is not reported and does not fail the command; a row can then be missing, or stay after its folder is closed. Writing or removing a row takes no lock of its own, runs no sweep and asks Paseo nothing, and what DE closes or removes does not depend on it.
+
+Holds (`scripts/test_de_browser.py`): an open session is listed, a closed one has no row, and a sweep leaves the browser folders and their rows byte for byte (`test_the_registry_shows_open_sessions_and_the_sweep_leaves_them`); a run's row lasts as long as its folder (`test_a_run_folder_is_in_the_registry_while_it_exists`, `test_a_run_folder_whose_cleanup_is_incomplete_stays_listed`); the commands succeed when the registry cannot be used (`test_an_unusable_registry_leaves_the_browser_commands_succeeding`, `test_a_bad_stand_in_clock_leaves_the_browser_commands_succeeding`).
+
 ### `de browser run -- <command> [args ...]`
 
 Gives the command a private browser socket directory. When the command finishes, DE stops the command’s descendants on Linux, even if they detach or their environment is unreadable. The caller's background jobs and their descendants keep running. On macOS, DE uses the run’s mark to find processes left behind. Cleanup can include non-browser processes, such as a test server the command started on purpose. The wrapped command can run longer than the idle limit and its exit status is preserved. Managed sessions started with `de browser` inside the command retain their own idle limit and cleanup helper. Calls to agent-browser itself retain the tool’s own idle settings.
@@ -261,14 +265,14 @@ Prints one tab-separated line per folder: a code, the path (the record file when
 | `agent-archived` | its agent was archived less than a day ago |
 | `paseo-unavailable` | Paseo cannot be asked about its agent; the detail names why |
 | `due` | recorded, the next sweep removes it |
-| `gone` | recorded, nothing at its path or aside name; the next sweep drops the record |
+| `gone` | recorded, nothing at its path or aside name; the next sweep drops the record. For a `browser` row, its folder is not there and the row stays |
 | `hold` | the record has `hold` |
 | `outside-root` | the recorded path is not directly inside `work/` |
 | `replaced`, `another-folder` | a link, a file or another folder is at the recorded path, or at the aside name while nothing is at the path |
 | `outside-worktree` | a repository inside records a worktree that is not counted as inside the folder: one outside it, one deleted and not pruned, one with no plain `.git` file there that names the repository's entry, or one recorded under the folder's path while the folder is aside and something else is at that path; also a repository whose `worktrees` is not a folder |
 | `other-device` | another device is mounted there |
 | `unknown-version`, `unknown-kind`, `unreadable-record` | the record is not understood |
-| `browser` | a `browser` record; the sweep does not judge it |
+| `browser` | a folder of `de browser`, still there; the sweep does not judge it |
 | `cannot-read` | something inside cannot be read |
 | `unrecorded` | not made by `de temp new`: a folder of yours in `/tmp`, the user temp folder or `work/` holding a git clone or installed packages (`node_modules`, `site-packages`, `pyvenv.cfg`), looked for at any depth, following no link and not looking below a folder where either is found |
 

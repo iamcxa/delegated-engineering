@@ -1,11 +1,14 @@
 """Exercise the browser entry point with isolated, disposable processes."""
 from contextlib import contextmanager
 import fcntl
+from functools import partial
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -15,6 +18,7 @@ from unittest.mock import patch
 
 BIN = Path(__file__).resolve().parents[1] / "bin"
 sys.path.insert(0, str(BIN))
+import de_temp
 from de_browser import MARK, Processes, finish_session, read_record, session_record, stop_marked
 import de_browser
 
@@ -308,6 +312,65 @@ sys.exit(de_browser.command(Path.cwd(), args))
 """
 
 
+def root_is_a_file(root, row, outside):
+    root.write_text("in the way")
+
+
+def root_is_a_link(root, row, outside):
+    root.symlink_to(outside)
+
+
+def parent_is_a_file(root, row, outside):
+    root.parent.rmdir()
+    root.parent.write_text("in the way")
+
+
+def bad_folder(root, row, outside, name, kind):
+    """Put `kind` (a file, a link or a mode) where the root (`.`) or a folder of it belongs."""
+    root.mkdir(mode=0o700, exist_ok=True)
+    for part in {"registry", "work"} - {name} if name != "." else ():
+        (root / part).mkdir(mode=0o700)
+    path = root / name
+    if kind == "file":
+        path.write_text("in the way")
+    elif kind == "link":
+        path.symlink_to(outside)
+    else:
+        path.mkdir(exist_ok=True)
+        path.chmod(kind)
+
+
+def bad_row(root, row, outside, kind):
+    for folder in (root, root / "registry", root / "work"):
+        folder.mkdir(mode=0o700)
+    file = root / "registry" / row
+    contents = {"garbage": "{", "deep": "[" * 100000, "list": "[]", "closed": "{}"}
+    if kind == "folder":
+        file.mkdir()
+    elif kind == "link":
+        file.symlink_to(outside / "file")
+    elif kind == "fifo":
+        os.mkfifo(file)
+    else:
+        file.write_text(contents[kind])
+        file.chmod(0 if kind == "closed" else 0o600)
+
+
+def unusable_registries():
+    """Each plants one fault, given the scratch root, the row's file name and a folder outside."""
+    folders = [(name, kind) for name in ("registry", "work") for kind in ("file", "link")]
+    folders.append((".", 0o755))
+    if os.getuid() != 0:
+        folders += [(name, mode) for name in (".", "registry") for mode in (0o500, 0o000)]
+    faults = {"the root is a file": root_is_a_file, "the root is a link": root_is_a_link,
+              "the root's parent is a file": parent_is_a_file}
+    faults.update({f"{name} is {kind}": partial(bad_folder, name=name, kind=kind)
+                   for name, kind in folders})
+    faults.update({f"the row is {kind}": partial(bad_row, kind=kind)
+                   for kind in ("folder", "link", "fifo", "garbage", "deep", "list", "closed")})
+    return faults
+
+
 @unittest.skipUnless(sys.platform in ("darwin", "linux"), "requires a Unix process reader")
 class BrowserTests(unittest.TestCase):
     def setUp(self):
@@ -328,8 +391,13 @@ class BrowserTests(unittest.TestCase):
         self.process = Processes()
         self.env = {
             "PATH": str(self.root), "HOME": str(self.home), "XDG_RUNTIME_DIR": str(self.root),
-            "CODEX_THREAD_ID": "caller-a",
+            "CODEX_THREAD_ID": "caller-a", "DE_SCRATCH_ROOT": str(self.root / "scratch"),
         }
+        # Some cases run the session functions in this process.
+        stand_ins = patch.dict(os.environ, {key: self.env[key]
+                                            for key in ("DE_SCRATCH_ROOT", "XDG_RUNTIME_DIR")})
+        stand_ins.start()
+        self.addCleanup(stand_ins.stop)
         self.addCleanup(self.clean_sessions)
 
     def clean_sessions(self):
@@ -395,6 +463,147 @@ class BrowserTests(unittest.TestCase):
 
         self.addCleanup(cleanup)
         return key
+
+    def rows(self, scratch=None):
+        registry = (scratch or self.root / "scratch") / "registry"
+        return {file.name: json.loads(file.read_text()) for file in registry.glob("*.json")}
+
+    def row_name(self, folder):
+        return "browser-" + hashlib.sha256(os.fsencode(os.path.realpath(folder))).hexdigest()[:16]
+
+    def session_folder(self, runtime, session="default", caller="caller-a"):
+        key = hashlib.sha256(json.dumps((f"codex:{caller}", "", session)).encode()).hexdigest()[:16]
+        return runtime / f"de-browser-{os.getuid()}" / key
+
+    def closed(self, folder):
+        self.wait_until(lambda: read_record(folder).closed, timeout=8)
+
+    def temp(self, *args):
+        return subprocess.run([sys.executable, str(BIN / "de"), "temp", *args], env=self.env,
+                              text=True, capture_output=True, timeout=30)
+
+    def listed(self):
+        ran = self.temp("list")
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        return {path: code for code, path, _ in (line.split("\t") for line in ran.stdout.splitlines())}
+
+    def contents(self, base):
+        seen = {}
+        for current, folders, files in os.walk(base):
+            for name in folders + files:
+                path = os.path.join(current, name)
+                mode = os.lstat(path).st_mode
+                seen[os.path.relpath(path, base)] = (
+                    mode, Path(path).read_bytes() if stat.S_ISREG(mode) else None)
+        return seen
+
+    def run_wrapper(self, *command, incomplete=False, **env):
+        """`de browser run` with its process check answering as told; a busy host cannot change it."""
+        script = (
+            "import sys\n"
+            "import de_browser\n"
+            "incomplete = sys.argv.pop(1) == 'incomplete'\n"
+            "if sys.platform == 'linux':\n"
+            "    de_browser.stop_adopted = lambda *args, **kwargs: incomplete\n"
+            "else:\n"
+            "    de_browser.stop_marked = lambda *args, **kwargs: ([], [1] if incomplete else [])\n"
+            "sys.exit(de_browser.command(None, ['run', '--', *sys.argv[1:]]))\n"
+        )
+        return subprocess.run([sys.executable, "-B", "-c", script, "incomplete" if incomplete else "clean",
+                               *command], env={**self.env, "PYTHONPATH": str(BIN), **env},
+                              capture_output=True, text=True, timeout=12)
+
+    def test_the_registry_shows_open_sessions_and_the_sweep_leaves_them(self):
+        runtime = Path(os.path.realpath(self.root))
+        made = self.temp("new", "used")
+        self.assertEqual(made.returncode, 0, made.stderr)
+        scratch = Path(made.stdout.rstrip("\n"))
+        self.open_session("--session", "kept", "--headed", DE_SCRATCH_NOW="1000000")
+        first, = (row for row in self.rows().values() if row["kind"] == "browser")
+        # A caller uses the scratch folder; the row keeps when it was made.
+        self.run_de("--session", "kept", "screenshot", str(scratch / "kept.png"), DE_SCRATCH_NOW="2000000")
+        self.open_session("--session", "ended", "--headed")
+        self.assertEqual(len([name for name in self.rows() if name.startswith("browser-")]), 2)
+        self.assertEqual(self.run_de("--session", "ended", "close").returncode, 0)
+        self.closed(self.session_folder(runtime, "ended"))
+
+        folder = self.session_folder(runtime, "kept")
+        name = self.row_name(folder)
+        rows = {key: value for key, value in self.rows().items() if key.startswith("browser-")}
+        self.assertEqual(list(rows), [f"{name}.json"])
+        self.assertEqual(rows[f"{name}.json"], {
+            "version": 1, "kind": "browser", "id": name, "path": str(folder),
+            "made": first["made"], "last_used": de_temp.stamp(2000000)})
+        self.assertEqual(first["made"], de_temp.stamp(1000000))
+
+        browser_root = folder.parent
+        row_file = self.root / "scratch" / "registry" / f"{name}.json"
+        before = self.contents(browser_root), row_file.read_bytes()
+        later = de_temp.settings_from({**self.env, "DE_SCRATCH_NOW": repr(time.time() + 48 * 3600)})
+        swept = {row.path: row.code for row in de_temp.sweep(later)}
+        self.assertEqual(swept, {str(Path(os.path.realpath(scratch))): "removed", str(folder): "browser"})
+        self.assertFalse(scratch.exists())
+        self.assertEqual({row.path: row.code for row in de_temp.sweep(later)}, {str(folder): "browser"})
+        self.assertEqual((self.contents(browser_root), row_file.read_bytes()), before)
+        self.assertEqual(self.listed(), {str(folder): "browser"})
+
+    def test_a_run_folder_is_in_the_registry_while_it_exists(self):
+        seen = self.root / "seen.json"
+        script = ("import json, os, sys; from pathlib import Path; "
+                  "registry = Path(os.environ['DE_SCRATCH_ROOT']) / 'registry'; "
+                  "Path(sys.argv[1]).write_text(json.dumps([os.environ['AGENT_BROWSER_SOCKET_DIR'], "
+                  "[json.loads(f.read_text()) for f in registry.glob('*.json')]]))")
+        result = self.run_wrapper(sys.executable, "-c", script, str(seen))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        folder, (row,) = json.loads(seen.read_text())
+        self.assertEqual((row["kind"], row["path"], row["id"]),
+                         ("browser", os.path.realpath(folder), self.row_name(folder)))
+        self.assertFalse(os.path.exists(folder))
+        self.assertEqual(self.rows(), {})
+        self.assertEqual(self.run_de("run", "--", str(self.root / "no-such-command")).returncode, 1)
+        self.assertEqual(self.rows(), {})
+
+    def test_a_run_folder_whose_cleanup_is_incomplete_stays_listed(self):
+        result = self.run_wrapper(sys.executable, "-c", "pass", incomplete=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        folder, = self.root.glob("de-browser-*/run-*")
+        folder = os.path.realpath(folder)
+        self.assertEqual([row["path"] for row in self.rows().values()], [folder])
+        self.assertEqual(self.listed(), {folder: "browser"})
+
+    def test_an_unusable_registry_leaves_the_browser_commands_succeeding(self):
+        for number, (fault, plant) in enumerate(unusable_registries().items()):
+            with self.subTest(fault):
+                case = self.root / str(number)
+                runtime, outside = case / "run", case / "outside"
+                root = case / "parent" / "scratch"
+                for made in (runtime, outside, root.parent):
+                    made.mkdir(mode=0o700, parents=True)
+                (outside / "file").write_text("not ours")
+                folder = self.session_folder(runtime)
+                plant(root, self.row_name(folder) + ".json", outside)
+                untouched = self.contents(outside)
+                env = {"XDG_RUNTIME_DIR": str(runtime), "DE_SCRATCH_ROOT": str(root)}
+                try:
+                    opened = self.run_de("open", "--headed", **env)
+                    self.assertEqual(opened.returncode, 0, opened.stderr)
+                    self.assertIn("pid", json.loads(opened.stdout))
+                    self.assertEqual(self.run_de("close", **env).returncode, 0)
+                    self.closed(folder)
+                    ran = self.run_wrapper(sys.executable, "-c", "pass", **env)
+                    self.assertEqual(ran.returncode, 0, ran.stderr)
+                    self.assertEqual(list(runtime.glob("de-browser-*/run-*")), [])
+                    self.assertEqual(self.contents(outside), untouched)
+                finally:
+                    if (folder / "record.json").exists():
+                        stop_marked(self.process, read_record(folder).token)
+                    for sealed in (root, root / "registry"):
+                        if sealed.is_dir() and not sealed.is_symlink():
+                            sealed.chmod(0o700)
+
+    def test_a_bad_stand_in_clock_leaves_the_browser_commands_succeeding(self):
+        self.open_session("--headed", DE_SCRATCH_NOW="not a time")
+        self.assertEqual(self.run_de("close", DE_SCRATCH_NOW="not a time").returncode, 0)
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS code signing")
     def test_design_look_stops_its_restricted_browser(self):

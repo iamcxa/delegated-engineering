@@ -1564,6 +1564,60 @@ class Aside(Stand):
                 self.record(folder).unlink()
 
 
+class BrowserRows(Stand):
+    def browser_row(self, folder, live, **shell):
+        with mock.patch.dict(os.environ, self.environment(**shell)):
+            de_temp.browser_row(folder, live)
+
+    def row_files(self):
+        return sorted(file.name for file in self.registry.iterdir())
+
+    def test_a_row_is_named_by_the_resolved_folder(self):
+        (self.outside / "session").mkdir()
+        (self.base / "through").symlink_to(self.outside)
+        folder = str(self.outside / "session")
+        name = "browser-" + hashlib.sha256(os.fsencode(folder)).hexdigest()[:16]
+        self.browser_row(self.base / "through" / "session", True)
+        self.assertEqual(self.row_files(), [f"{name}.json"])
+        self.assertEqual(json.loads((self.registry / f"{name}.json").read_text())["path"], folder)
+        self.browser_row(folder, False)
+        self.assertEqual(self.row_files(), [])
+
+    def test_list_marks_a_browser_row_whose_folder_is_gone_and_the_sweep_keeps_it(self):
+        (self.outside / "here").mkdir()
+        (self.outside / "file").write_text("x")
+        folders = {self.outside / "here": "browser", self.outside / "left": "gone",
+                   self.outside / "file" / "under": "gone"}
+        for folder in folders:
+            self.browser_row(folder, True)
+        before = manifest(self.root)
+        now = time.time() + 30 * DAY
+        listed = {row.path: row.code for row in de_temp.listing(self.settings(now))}
+        self.assertEqual(listed, {str(folder): code for folder, code in folders.items()})
+        self.assertEqual([row.code for row in de_temp.sweep(self.settings(now))], ["browser"] * 3)
+        after = manifest(self.root)
+        del after["lock"]
+        self.assertEqual(after, before)
+
+    def test_a_failing_write_or_removal_raises_nothing(self):
+        folder = self.outside / "session"
+        for name in ("mkdir", "lstat", "open", "replace", "unlink"):
+            for live in (True, False):
+                with self.subTest(name=name, live=live):
+                    env = self.environment()
+                    with mock.patch.dict(os.environ, env), \
+                            mock.patch.object(de_temp, "settings_from",
+                                              return_value=de_temp.settings_from(env)), \
+                            mock.patch.object(de_temp, "canonical", return_value=folder), \
+                            mock.patch.object(de_temp.os, name, side_effect=OSError(errno.EIO, "planted")):
+                        de_temp.browser_row(folder, live)
+        # The faults were the planted ones: the same calls work without them.
+        self.browser_row(folder, True)
+        self.assertEqual(len(self.row_files()), 1)
+        self.browser_row(folder, False)
+        self.assertEqual(self.row_files(), [])
+
+
 class Commands(Stand):
     def test_new_records_the_folder_and_sweeps_first(self):
         old = self.make("old")

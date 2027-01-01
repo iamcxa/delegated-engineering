@@ -8,6 +8,7 @@ import contextlib
 import ctypes
 import errno
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -743,6 +744,42 @@ def write_record(settings: Settings, folder: str, found: os.stat_result, task: s
     publish(str(staged), str(registry / f"{name}.json"))
 
 
+def browser_row(folder: Path, live: bool) -> None:
+    """Keep a `de browser` folder's row while it is `live`, and take it away after.
+
+    A registry that cannot be used raises nothing: the browser command goes on. There
+    is no lock here; the caller holds the session's lock, or the run folder is its own.
+    """
+    with contextlib.suppress(OSError, ValueError):
+        settings = settings_from(dict(os.environ))
+        path = str(canonical(str(folder)))
+        name = "browser-" + hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
+        if not open_root(settings, create=True):
+            return
+        registry = settings.root / "registry"
+        file = registry / f"{name}.json"
+        if not live:
+            os.unlink(file)
+            return
+        made = stamp(settings.now)
+        # An earlier row that cannot be read is replaced, and its time with it.
+        with contextlib.suppress(Keep):
+            earlier = read_record(file)[1].get("made")
+            if isinstance(earlier, str):
+                made = earlier
+        record = {"version": 1, "kind": "browser", "id": name, "path": path,
+                  "made": made, "last_used": stamp(settings.now)}
+        staged = registry / f".{name}.{secrets.token_hex(8)}.tmp"
+        descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(record))
+            os.replace(staged, file)
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(staged)
+
+
 def discard(folder: str, made: os.stat_result) -> None:
     """Remove the folder just made, if its name still holds it and it is empty."""
     with contextlib.suppress(OSError):
@@ -823,6 +860,18 @@ def unrecorded(settings: Settings, named: Set[str], recorded: Set[Tuple[str, int
     return rows
 
 
+def mark_gone(row: Row) -> Row:
+    """Say that a browser row's folder is gone. Only `list` does: a sweep drops what is `gone`."""
+    if row.code == "browser":
+        try:
+            os.lstat(row.path)
+        except (FileNotFoundError, NotADirectoryError):
+            return row._replace(code="gone", detail="the browser folder")
+        except (OSError, ValueError):
+            pass
+    return row
+
+
 def listing(settings: Settings) -> List[Row]:
     rows = []
     judged: List[Tuple[Row, Dict[str, object]]] = []
@@ -830,7 +879,7 @@ def listing(settings: Settings) -> List[Row]:
         paseo = Paseo(settings)
         judged = [judge_file(file, settings, paseo)[:2] for file in record_files(settings)]
         unmovable = why_unmovable(settings)
-        rows = [held_up(row, record, unmovable) for row, record in judged]
+        rows = [held_up(mark_gone(row), record, unmovable) for row, record in judged]
     # A recorded folder is left out by what it is, at its path or aside; a name alone is
     # enough only where the record does not say what the folder was.
     named: Set[str] = set()
