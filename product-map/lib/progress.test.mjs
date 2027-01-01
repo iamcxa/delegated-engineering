@@ -91,6 +91,19 @@ test('archive report uses filed counts without changing declarations, acceptance
 	assert.equal(failed.stderr, '')
 })
 
+test('the printed redraw command is accepted with its placeholders filled', (t) => {
+	const f = fixture(t, 'slug')
+	const report = spawnSync(process.execPath, ['lib/journey-progress.mjs', f.path, '--workflow-dir', f.workflow, '--report', 'a'], { cwd: plugin, encoding: 'utf8' })
+	assert.equal(report.status, 0, report.stderr)
+	const printed = /^canvas: .*?\bnode (.+)$/m.exec(report.stdout)
+	assert.ok(printed, report.stdout)
+	const values = { '<journey.yaml>': f.path, '<dir>': f.workflow, '<room>': 'printed-room' }
+	const args = printed[1].split(/\s+/).map((arg) => values[arg] ?? arg)
+	const redraw = spawnSync(process.execPath, args, { cwd: plugin, encoding: 'utf8', env: { ...process.env, JOURNEY_API: 'http://127.0.0.1:9' } })
+	assert.equal(redraw.status, 1, redraw.stderr)
+	assert.equal(JSON.parse(redraw.stderr).drawn, false)
+})
+
 test('report separates release-only tasks and unknown stories and bounds lists', (t) => {
 	const f = fixture(t, 'slug'), many = structuredClone(model)
 	many.steps[0].stories = Array.from({ length: 28 }, (_, i) => ({ id: `story-${i}`, release: 'R1' }))

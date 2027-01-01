@@ -19,7 +19,7 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "KC Journey Map",
-    "shortDescription": "Draw or check a user journey against the code, on an editable canvas",
+    "shortDescription": "Render journeys on an editable canvas and check story evidence",
     "longDescription": "Draw and inspect user journeys on an editable native canvas, with optional release details, evidence checks, and portable tldraw or PNG exports.",
     "developerName": "Kent Chen",
     "category": "Productivity",
@@ -29,8 +29,8 @@
     ],
     "websiteURL": "https://github.com/iamcxa/kc-claude-plugins/tree/main/kc-journey-map",
     "defaultPrompt": [
-      "Draw a journey map for this feature with kc-journey-map",
-      "Check this journey board against the code"
+      "Open a Blueprint map",
+      "Break a product goal into pieces on a Blueprint map"
     ],
     "brandColor": "#0EA5E9"
   }

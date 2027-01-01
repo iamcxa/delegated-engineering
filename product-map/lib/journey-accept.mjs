@@ -24,7 +24,7 @@ export function proposeEdits(model, report) {
 	for (const row of rows) {
 		const status = onRelease.get(row.id).status
 		if (row.result === 'broken' && status === 'exists') proposals.push({ story: row.id, from: status, to: 'unverified', because: 'the walk found it broken, so `exists` is not supported' })
-		if (row.result === 'missing-entry-point' && (status === 'exists' || status === 'unverified')) proposals.push({ story: row.id, from: status, to: 'gap', because: 'the walk found no way in; a handler with no route is `gap` (cell-contract.md)' })
+		if (row.result === 'missing-entry-point' && (status === 'exists' || status === 'unverified')) proposals.push({ story: row.id, from: status, to: 'gap', because: 'the walk found no way in; a handler with no route is `gap`' })
 	}
 	const unreachable = rows.filter((row) => row.result === 'not-reachable').map((row) => row.id)
 	const untested = Array.isArray(report.not_tested) ? report.not_tested.filter((t) => typeof t === 'string' && t.trim()) : []

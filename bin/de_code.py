@@ -27,8 +27,11 @@ class Settings(TypedDict):
 RuffLocation = TypedDict("RuffLocation", {"row": int})
 RuffReport = TypedDict("RuffReport", {"message": str, "code": Optional[str], "filename": str, "location": RuffLocation})
 BiomePosition = TypedDict("BiomePosition", {"line": int, "column": int})
-BiomeLocation = TypedDict("BiomeLocation", {"path": str, "start": BiomePosition, "end": BiomePosition})
-BiomeDiagnostic = TypedDict("BiomeDiagnostic", {"category": str, "severity": str, "location": BiomeLocation, "message": str})
+BiomePath = TypedDict("BiomePath", {"file": str})
+BiomeLocation = TypedDict("BiomeLocation", {"path": Union[str, BiomePath], "start": BiomePosition,
+                                           "end": BiomePosition, "span": Optional[tuple[int, int]]}, total=False)
+BiomeDiagnostic = TypedDict("BiomeDiagnostic", {"category": str, "severity": str, "location": BiomeLocation,
+                                               "message": str, "description": str}, total=False)
 BiomeReport = TypedDict("BiomeReport", {"diagnostics": list[BiomeDiagnostic]})
 ShellCheckComment = TypedDict("ShellCheckComment", {"code": int, "message": str, "file": str, "line": int})
 ShellCheckReport = TypedDict("ShellCheckReport", {"comments": list[ShellCheckComment]})
@@ -60,7 +63,7 @@ TOOLS: dict[ManagedTool, tuple[str, str, tuple[Language, ...], tuple[str, ...]]]
     "jscpd": ("5.5.0", "jscpd", tuple(SUFFIXES), (".jscpd.json",)),
     "vulture": ("2.16", "vulture", ("Python",), ("pyproject.toml",)),
 }
-CONFIG_NAMES = {path for tool in TOOLS.values() for path in tool[3]} | {SETTINGS, "shellcheckrc"}
+CONFIG_NAMES = {path for tool in TOOLS.values() for path in tool[3]} | {SETTINGS}
 CHECK_KINDS: tuple[CheckKind, ...] = ("faults", "complexity", "duplication", "format", "types", "unused code")
 CHECKS: dict[Language, tuple[tuple[Tool, ...], ...]] = {
     "Python": (("ruff", "flake8", "pylint"), ("ruff",), ("jscpd",), ("ruff", "black"), ("mypy", "pyright"), ("vulture",)),
@@ -86,11 +89,10 @@ COMPLEXITY: dict[Tool, bytes] = {
     "ruff": rb"""(?:^\s*(?:extend-)?select\s*=\s*\[[^\]]*["']|--(?:extend-)?select[= ])(?:ALL|C|C9|C90|C901)\b""",
 }
 FORMAT_CONFIG: dict[Tool, bytes] = {
-    "biome": rb'"formatter"\s*:\s*\{(?![^{}]*"enabled"\s*:\s*false\b)',
     "ruff": rb"(?m)^[ \t]*\[(?:tool\.ruff\.)?format(?:\.|\])",
 }
 RUFF = '[lint]\nselect = ["F", "E9", "B", "C901"]\nignore = ["B904", "B905", "B023", "B007"]\n\n[lint.mccabe]\nmax-complexity = 15\n'
-BIOME = {"linter": {"rules": {"preset": "recommended", "complexity": {
+BIOME = {"linter": {"rules": {"complexity": {
     "noExcessiveCognitiveComplexity": {"level": "error", "options": {"maxAllowedComplexity": 15}}
 }}}}
 CONFIGS = {"ruff.toml": RUFF, "biome.json": json.dumps(BIOME, indent=2) + "\n",
@@ -118,7 +120,7 @@ def load_settings(data: bytes) -> Settings:
 def leaving(path: str, leave: Iterable[str]) -> bool:
     return any(path == entry or path.startswith(entry.rstrip("/") + "/") for entry in leave)
 def kind(path: str, data: bytes = b"") -> Optional[Language]:
-    if path.rpartition("/")[2] in CONFIG_NAMES:
+    if path.rpartition("/")[2] in CONFIG_NAMES | {"shellcheckrc"}:
         return None
     for language, suffixes in SUFFIXES.items():
         if path.endswith(suffixes):
@@ -131,19 +133,24 @@ def kind(path: str, data: bytes = b"") -> Optional[Language]:
             return "Shell"
     return None
 
-def python_test(path: str) -> bool:
-    name = Path(path).name
-    return (bool({"test", "tests"}.intersection(Path(path).parts[:-1]))
-            or name == "conftest.py" or fnmatchcase(name, "test_*.py") or fnmatchcase(name, "*_test.py"))
+def is_test_file(path: str, language: Language) -> bool:
+    *folders, name = Path(path).parts
+    if {"test", "tests"}.intersection(folders):
+        return True
+    if language == "Python":
+        return name == "conftest.py" or fnmatchcase(name, "test_*.py") or fnmatchcase(name, "*_test.py")
+    if language == "Shell":
+        return name.endswith(".bats") or name.startswith("test_")
+    return "__tests__" in folders or fnmatchcase(name, "*.test.*") or fnmatchcase(name, "*.spec.*")
 
 def python_library(files: Files) -> bool:
     return "setup.py" in files or re.search(rb"""(?m)^[ 	]*\[[ 	]*(?:build-system|"build-system"|'build-system')[ 	]*\]""",
                                            files.get("pyproject.toml", b"")) is not None
 
-def snapshot(revision: str, paths: Optional[Collection[str]] = None, leave: Iterable[str] = ()) -> Files:
+def snapshot(revision: str, leave: Iterable[str] = (), configs_only: bool = False) -> Files:
     entries = (entry.split(b"\t", 1) for entry in git("ls-tree", "--full-tree", "-rz", revision).split(b"\0") if entry)
     blobs = {os.fsdecode(path): meta.split()[-1] for meta, path in entries
-             if meta.startswith(b"100") and (paths is None or os.fsdecode(path) in paths)
+             if meta.startswith(b"100") and (not configs_only or os.fsdecode(path) in CONFIG_NAMES or path.endswith(b".grit"))
              and not leaving(os.fsdecode(path), leave)}
     objects = git("cat-file", "--batch", data=b"".join(oid + b"\n" for oid in blobs.values()))
     offset, files = 0, {}
@@ -188,11 +195,21 @@ def biome_rows(data: str, root: Path, only: Optional[str] = None) -> Iterator[Fa
         if (only and rule != only) or not (row["severity"] == "error" or rule.startswith("lint/correctness/")):
             continue
         location = row["location"]
-        path, line = location["path"], location["start"]["line"]
+        path = location["path"]
+        if isinstance(path, dict):
+            # Older Biome 2 reporters give a byte offset and a plain description.
+            file = path["file"]
+            offset, _ = location.get("span") or (0, 0)
+            line = (root / file).read_bytes().count(b"\n", 0, offset) + 1
+            yield Fault(rule, row["description"], file, line, 1)
+            continue
+        line = location["start"]["line"]
         message = row["message"]
         score = re.search(r"Excessive complexity of (\d+)", message)
-        start, end = (position["column"] - 1 for position in (location["start"], location["end"]))
-        symbol = (root / path).read_text().splitlines()[line - 1][start:end] if score else message
+        symbol = message
+        if score:
+            start, end = (position["column"] - 1 for position in (location["start"], location["end"]))
+            symbol = (root / path).read_text().splitlines()[line - 1][start:end]
         yield Fault(rule, symbol, path, line, int(score[1]) if score else 1)
 def vulture_rows(data: str) -> Iterator[Fault]:
     for row in data.splitlines():
@@ -216,7 +233,7 @@ def read_rows(name: ManagedTool, version: str, root: Path, paths: list[str], con
         flags = ["lint", "--vcs-enabled=false", "--reporter=json", "--max-diagnostics=none"]
         (root / ".de-complexity.json").write_text(CONFIGS["biome.json"])
         regular = launch(name, version, [*flags, "--skip=" + BIOME_RULE, *files], root)
-        scores = launch(name, version, [*flags, "--config-path=.de-complexity.json", "--only=" + BIOME_RULE, *files], root)
+        scores = launch(name, TOOLS[name][0], [*flags, "--config-path=.de-complexity.json", "--only=" + BIOME_RULE, *files], root)
         return (*biome_rows(regular, root), *biome_rows(scores, root, "lint/" + BIOME_RULE))
     if name == "shellcheck":
         report: ShellCheckReport = json.loads(launch(name, version, ["--rcfile=.shellcheckrc", "--format=json1", *files], root))
@@ -231,7 +248,8 @@ def read_rows(name: ManagedTool, version: str, root: Path, paths: list[str], con
             for row in duplication["duplicates"])
 
 def diagnostics(root: Path, files: Files, settings: Settings, configs: Files, changed: Collection[str]) -> Iterator[Union[Fault, Copy]]:
-    for name, data in ({p: data for p, data in files.items() if kind(p, data)} | configs).items():
+    languages = {path: language for path, data in files.items() if (language := kind(path, data))}
+    for name, data in ({path: files[path] for path in languages} | configs).items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         if name == ".jscpd.json" and "jscpd" in settings["tools"]:
@@ -241,11 +259,21 @@ def diagnostics(root: Path, files: Files, settings: Settings, configs: Files, ch
             data = json.dumps({k: v for k, v in options.items() if k.lower().replace("-", "") not in COPY_RUN_OPTIONS}).encode()
         path.write_bytes(data)
     for name, version in settings["tools"].items():
-        paths = [path for path, data in files.items()
-                 if (name in ("jscpd", "vulture") or path in changed) and kind(path, data) in TOOLS[name][2]
-                 and (name != "vulture" or not python_test(path))]
+        if name == "jscpd":
+            continue
+        paths = [path for path, language in languages.items()
+                 if (name == "vulture" or path in changed) and language in TOOLS[name][2]
+                 and (name != "vulture" or not is_test_file(path, language))]
         if paths:
             yield from read_rows(name, version, root.resolve(), paths, configs)
+    if copy_version := settings["tools"].get("jscpd"):
+        # Keep test files out of the scan itself so they cannot change which pairs jscpd reports.
+        # see docs/adr/0042-scan-program-copies.md
+        tests = [path for path, language in languages.items() if is_test_file(path, language)]
+        for test in tests:
+            (root / test).unlink()
+        if len(tests) < len(languages):
+            yield from read_rows("jscpd", copy_version, root.resolve(), [], configs)
 def grouped(rows: Iterable[Union[Fault, Copy]], files: Files) -> tuple[FaultGroups, list[Copy]]:
     groups: FaultGroups = defaultdict(list)
     copies: list[Copy] = []
@@ -336,7 +364,7 @@ def config_file(files: Files, candidates: Iterable[str], tool: Tool = "ruff") ->
                  and (Path(path).name != "pyproject.toml" or f"[tool.{tool}".encode() in files[path])), None)
 
 def root_configs(revision: str) -> Files:
-    return snapshot(revision, {path for tool in TOOLS.values() for path in tool[3]} | {SETTINGS})
+    return snapshot(revision, configs_only=True)
 
 def compare(base: str, head: str, settings: Settings, configs: Files) -> tuple[list[str], Counter[str]]:
     changed = set(map(os.fsdecode, git("diff", "--name-only", "--no-relative", "--no-renames", "-z", base, head).split(b"\0")[:-1]))
@@ -402,6 +430,21 @@ def yaml_values(data: bytes, key: bytes) -> list[bytes]:
     fields: list[tuple[bytes, bytes, bytes]] = re.findall(rb"(?m)^([ \t]*)(?:-[ \t]+)?" + key + rb":[ \t]*([^\n]*)(\n(?:\1[ \t]+[^\n]*\n?)*)", data + b"\n")
     return [block if not value.strip() or value[:1] in (b"|", b">") else value.strip() for _, value, block in fields]
 
+def jsonc_object(data: bytes) -> dict[str, object]:
+    tokens = re.compile(rb'"(?:\\.|[^"\\])*"|//[^\r\n]*|/\*[\s\S]*?\*/')
+    clean = tokens.sub(lambda token: token[0] if token[0].startswith(b'"') else b" ", data)
+    value: object = json.loads(re.sub(rb'"(?:\\.|[^"\\])*"|,(?=\s*[}\]])',
+                                      lambda token: b"" if token[0] == b"," else token[0], clean))
+    return cast(dict[str, object], value) if isinstance(value, dict) else {}
+
+
+def biome_formatter(data: bytes) -> Optional[bool]:
+    try:
+        block = jsonc_object(data).get("formatter")
+    except ValueError:
+        return None
+    return block.get("enabled") is not False if isinstance(block, dict) else None
+
 def command_in(text: bytes, pattern: bytes) -> bool:
     start = rb"""(?:^|[;&|])[ \t]*(?:(?:commands\s*=|(?:-\s*)?(?:id|entry):)\s*)?[\s\["']*"""
     runner = rb"(?:npx|uvx|npm exec|pnpm(?: exec| dlx)?|yarn|bunx|bun|uv run)\s+(?:--[\w-]+(?:[ =][\w.-]+)?\s+)*"
@@ -445,13 +488,19 @@ def coverage(files: Files, packages: Packages, workflows: Files, config: Setting
     found, matches = None, {}
     for tool in tools:
         patterns: dict[tuple[CheckKind, Tool], bytes] = {("format", "biome"): rb"biome\s+(?:format|check|ci)", ("format", "ruff"): rb"ruff(?:\s+format|-format)",
-                   ("faults", "biome"): rb"biome\s+(?:lint|check)", ("faults", "ruff"): rb"ruff(?:\s+check|-check|$)"}
+                   ("faults", "biome"): rb"biome\s+(?:lint|check|ci)", ("faults", "ruff"): rb"ruff(?:\s+check|-check|$)"}
         pattern = patterns.get(("format" if category == "format" else "faults", tool), tool.encode())
         names = TOOLS[cast(ManagedTool, tool)][3] if tool in TOOLS else TOOL_CONFIGS.get(tool, ())
         paths = (p for p in sorted(files) if any(fnmatchcase(Path(p).name, name) for name in names))
+        biome_format = (tool, category) == ("biome", "format")
         formatter = FORMAT_CONFIG.get(tool) if category == "format" else None
         if formatter:
             paths = (p for p in paths if re.search(formatter, re.sub(rb"(?m)^[ \t]*(?:#|//).*", b"", files[p])))
+        if biome_format:
+            root = config_file(files, names)
+            if root and biome_formatter(files[root]) is False:
+                continue
+            paths = (p for p in paths if biome_formatter(files[p]) is True)
         location = config_file(files, paths, tool)
         rule = COMPLEXITY.get(tool) if category == "complexity" else None
         enabled = not rule or bool(location and re.search(rule, re.sub(rb"(?m)^[ \t]*(?:#|//).*", b"", files[location]), re.M))
@@ -463,7 +512,7 @@ def coverage(files: Files, packages: Packages, workflows: Files, config: Setting
                     matches[label] = Coverage("ci", tool, label, via_de)
         dependency = {"biome": "@biomejs/biome", "tsc": "typescript"}.get(tool, tool)
         package = next((str(Path(p) / "package.json") for p, manifest in packages.items()
-                        if not (rule or formatter) and any(dependency in manifest.get(k, {}) for k in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"))
+                        if not (rule or formatter or biome_format) and any(dependency in manifest.get(k, {}) for k in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"))
                         or any(command_in(script.encode(), pattern) and (enabled or re.search(cast(bytes, rule), script.encode(), re.M)) for script in manifest.get("scripts", {}).values())), None)
         place = (location if enabled else None) or package or (SETTINGS if managed and not rule else None)
         if not found and place:
@@ -533,13 +582,75 @@ jobs:
           "$RUNNER_TEMP/de/bin/de" check code "$BASE..$HEAD"
 """
 
+BIOME_RELEASE = rb"[0-9]+\.[0-9]+\.[0-9]+"
+BIOME_LOCK_VERSION = rb"(" + BIOME_RELEASE + rb"(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)"
+
+
+def npm_biome_versions(lock: dict[str, object], package: str) -> Iterator[str]:
+    packages = lock.get("packages")
+    if isinstance(packages, dict):
+        for path, meta in packages.items():
+            if isinstance(meta, dict) and meta.get("name", path.rsplit("node_modules/", 1)[-1]) == package:
+                if isinstance(version := meta.get("version"), str):
+                    yield version
+        return
+    dependencies = lock.get("dependencies")
+    if not isinstance(dependencies, dict):
+        return
+    for name, meta in dependencies.items():
+        if isinstance(meta, dict):
+            if isinstance(version := meta.get("version"), str):
+                if version.startswith(f"npm:{package}@"):
+                    yield version.removeprefix(f"npm:{package}@")
+                elif name == package:
+                    yield version
+            yield from npm_biome_versions(meta, package)
+
+
+def yarn_biome_versions(lock: bytes, name: bytes) -> Iterator[bytes]:
+    # Classic gives the requested selectors. Modern Yarn also records the resolved identity.
+    entry = (rb"(?m)^(\S[^\r\n]*):\r?\n  version[: ]+['\"]?" + BIOME_LOCK_VERSION
+             + rb"['\"]?\r?\n(?:  resolution: ['\"]?([^\r\n]+))?")
+    classic = rb"(?:^|,\s*)['\"]?(?:[^,\s'\"]+@npm:" + name + rb"@|" + name + rb"@(?!npm:[^,\s'\"]+@))"
+    for selectors, version, resolution in re.findall(entry, lock):
+        if resolution.startswith(name + b"@") or (not resolution and re.search(classic, selectors)):
+            yield version
+
+
+def locked_biome_versions(files: Files) -> set[str]:
+    package = TOOLS["biome"][1]
+    name = re.escape(package.encode())
+    pins = set(re.findall(rb"(?m)^ +['\"]?\/?" + name + rb"[@/]" + BIOME_LOCK_VERSION + rb"(?=[:'\"(\s]|$)",
+                          files.get("pnpm-lock.yaml", b"")))
+    pins.update(yarn_biome_versions(files.get("yarn.lock", b""), name))
+    try:
+        npm = jsonc_object(files.get("package-lock.json", b"{}"))
+        bun = jsonc_object(files.get("bun.lock", b"{}")).get("packages")
+    except ValueError:
+        npm, bun = {}, None
+    if isinstance(bun, dict):
+        for entry in bun.values():
+            if isinstance(entry, list) and entry and isinstance(entry[0], str):
+                match = re.fullmatch(name + rb"@" + BIOME_LOCK_VERSION, entry[0].encode())
+                if match:
+                    pins.add(match[1])
+    pins.update(pin.encode() for pin in npm_biome_versions(npm, package) if re.fullmatch(BIOME_LOCK_VERSION, pin.encode()))
+    return {pin.decode() for pin in pins}
+
+
 def install_code(_plugin: Path, args: list[str]) -> int:
     if args:
         raise ValueError("usage: de code install")
     root, files, packages, config = inventory()
     kinds = {kind(p, data) for p, data in files.items() if not leaving(p, config["leave"])}
     tools = {tool: version for tool, (version, _, languages, _) in TOOLS.items() if kinds.intersection(languages)}
-    if python_library(files) or not any(kind(p, data) == "Python" and not python_test(p)
+    if "biome" in tools and SETTINGS not in files:
+        pins = sorted(locked_biome_versions(files))
+        if len(pins) == 1 and re.fullmatch(BIOME_RELEASE, pins[0].encode()):
+            tools["biome"] = pins[0]
+        elif pins:
+            print(f"Found Biome versions {', '.join(pins)}. `tools.biome` in {SETTINGS} takes one released x.y.z version.")
+    if python_library(files) or not any(kind(p, data) == "Python" and not is_test_file(p, "Python")
                                         and not leaving(p, config["leave"]) for p, data in files.items()):
         tools.pop("vulture", None)
     written: Settings = {"tools": tools, "leave": {}}

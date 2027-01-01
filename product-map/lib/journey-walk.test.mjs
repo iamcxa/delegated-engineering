@@ -9,8 +9,8 @@ import { parse, stringify } from 'yaml'
 import { buildReleaseContract } from './release-contract.mjs'
 
 const walk = fileURLToPath(new URL('./journey-walk.mjs', import.meta.url))
-const EXAMPLE = fileURLToPath(new URL('../skills/kc-journey-map/references/journey.example.yaml', import.meta.url))
-const DOC = fileURLToPath(new URL('../skills/kc-journey-map/references/accept-release.md', import.meta.url))
+const EXAMPLE = fileURLToPath(new URL('../examples/journey.example.yaml', import.meta.url))
+const DOC = fileURLToPath(new URL('../docs/accept-release.md', import.meta.url))
 const node = (...args) => spawnSync(process.execPath, args, { encoding: 'utf8' })
 const scratch = (t) => {
 	const dir = mkdtempSync(join(tmpdir(), 'journey-walk-'))
