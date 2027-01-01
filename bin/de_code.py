@@ -506,8 +506,99 @@ ASSIGNMENT = (ASSIGNMENT_NAME + rb"""(?:[^\s'"\x60\\;&|<>(){}$]|""" + SHELL_ESCA
               + BARE_DOLLAR + b"|" + SHELL_SINGLE + b"|" + ASSIGNMENT_DOUBLE + rb")*")
 ASSIGNED = rb"(?:" + ASSIGNMENT + rb"[ \t]+)*"
 COMMAND_BOUNDARY = rb"(?:^|[;&|])[ \t]*"
-UNKNOWN_ASSIGNMENT = re.compile(COMMAND_BOUNDARY + rb"(?:export[ \t]+)?" + ASSIGNED + b"(?!" + ASSIGNMENT
-                                + rb"(?=$|[ \t;&|]))" + ASSIGNMENT_NAME)
+ASSIGNMENT_START = re.compile(COMMAND_BOUNDARY + rb"(?:export[ \t]+)?")
+ASSIGNMENT_KEY = re.compile(ASSIGNMENT_NAME)
+ASSIGNMENT_REDIRECT = re.compile(rb"(?:<<<|>>|>\||>&|<&|<>|<(?!<)|>)[ \t]*")
+SHELL_GROUPS = {b'"': b'"', b"${": b"}", b"$((": b"))", b"$(": b")", b"(": b")"}
+SHELL_PART = re.compile(rb"""\\.|\$' (?:[^'\\]|\\.)* '|'[^']*'|`(?:[^`\\]|\\.)*`|\$\{\{[^{}]*\}\}""", re.X)
+
+
+def shell_part(line: bytes, pos: int, bodies: list[bytes], depth: int) -> int:
+    if match := SHELL_PART.match(line, pos):
+        if line[pos:pos + 1] == b"`":
+            if shell_group(line, pos + 1, b"`", [], depth + 1) != match.end():
+                raise ValueError("Unknown backtick boundary")
+            bodies.append(match[0][1:-1])
+        return match.end()
+    for opening, closing in SHELL_GROUPS.items():
+        if line.startswith(opening, pos):
+            begin = pos + len(opening)
+            end = shell_group(line, begin, closing, bodies, depth + 1)
+            if opening == b"$(":
+                bodies.append(line[begin:end - 1])
+            return end
+    raise ValueError("Unknown shell word boundary")
+
+
+def shell_group(line: bytes, pos: int, closing: bytes, bodies: list[bytes], depth: int) -> int:
+    if depth > 32:
+        raise ValueError("Shell grouping is too deep")
+    while pos < len(line):
+        if line.startswith(closing, pos):
+            return pos + len(closing)
+        char = line[pos:pos + 1]
+        if closing == b'"' and char == b"'":
+            pos += 1
+        elif char in (b"'", b'"', b"`", b"\\") or line.startswith((b"$(", b"${"), pos) or (char == b"(" and closing != b'"'):
+            pos = shell_part(line, pos, bodies, depth)
+        elif closing in (b")", b"`") and (char == b"#" or line.startswith(b"<<", pos)
+                                  or re.compile(rb"\bcase\b").match(line, pos)):
+            break
+        else:
+            pos += 1
+    raise ValueError("Unknown shell group boundary")
+
+
+def assignment_word(line: bytes, pos: int) -> tuple[int, bool, list[bytes]]:
+    bodies: list[bytes] = []
+    usable = True
+    while pos < len(line):
+        char = line[pos:pos + 1]
+        if char in b" \t\r\n;&|<>":
+            break
+        if char in (b"'", b'"', b"`", b"\\", b"(") or line.startswith((b"$(", b"${", b"$'"), pos):
+            end = shell_part(line, pos, bodies, 0)
+            compound = char in (b"`", b"(") or line.startswith(b"${{", pos)
+            if line.startswith(b"$(", pos) and not line.startswith(b"$((", pos):
+                compound = True
+            usable = usable and not (compound and re.search(rb"\s", line[pos:end]))
+            pos = end
+        elif char == b")":
+            raise ValueError("Unknown assignment boundary")
+        else:
+            pos += 1
+    return pos, usable, bodies
+
+
+def normalize_assignments(line: bytes, visible: bytes, substitutions: list[tuple[int, bytes]]) -> bytes:
+    normalized = bytearray(visible)
+    end = 0
+    added: list[tuple[int, bytes]] = []
+    for start in ASSIGNMENT_START.finditer(visible):
+        pos = start.end()
+        if pos < end:
+            continue
+        while key := ASSIGNMENT_KEY.match(line, pos):
+            try:
+                word_end, usable, bodies = assignment_word(line, key.end())
+                end = word_end
+                while redirect := ASSIGNMENT_REDIRECT.match(line, end):
+                    end, _, redirect_bodies = assignment_word(line, redirect.end())
+                    if end == redirect.end():
+                        raise ValueError("Missing redirection target")
+                    bodies.extend(redirect_bodies)
+            except ValueError:
+                del normalized[pos:]
+                substitutions[:] = [(offset, body) for offset, body in substitutions if offset < pos]
+                substitutions.extend(added)
+                return bytes(normalized)
+            substitutions[:] = [(offset, body) for offset, body in substitutions if not pos <= offset < end]
+            added.extend((pos, body) for body in bodies)
+            normalized[pos:word_end] = (b"A=" + b"x" * (word_end - pos - 2)) if usable else b"x" * (word_end - pos)
+            normalized[word_end:end] = b" " * (end - word_end)
+            pos = len(line) - len(line[end:].lstrip(b" \t"))
+    substitutions.extend(added)
+    return bytes(normalized)
 
 
 def mask_assignment(value: bytes, quoted: bytes) -> bytes:
@@ -569,8 +660,7 @@ def executable_lines(sources: Iterable[CommandSource]) -> Iterator[bytes]:
 
         substitutions.clear()
         visible = re.sub(tokens, hide_token, line)
-        if unknown := UNKNOWN_ASSIGNMENT.search(visible):
-            visible = visible[:unknown.start()]
+        visible = normalize_assignments(line, visible, substitutions)
         pending.extend(CommandSource(body) for position, body in substitutions if position < len(visible))
         for match in re.finditer(shell, visible):
             argument = line[match.start(1):match.end(1)]
