@@ -602,8 +602,12 @@ class BrowserTests(unittest.TestCase):
                             sealed.chmod(0o700)
 
     def test_a_bad_stand_in_clock_leaves_the_browser_commands_succeeding(self):
-        self.open_session("--headed", DE_SCRATCH_NOW="not a time")
-        self.assertEqual(self.run_de("close", DE_SCRATCH_NOW="not a time").returncode, 0)
+        for clock in ("not a time", "1e400", "1e18", "nan"):
+            with self.subTest(clock):
+                self.open_session("--headed", DE_SCRATCH_NOW=clock)
+                self.assertEqual(self.run_de("close", DE_SCRATCH_NOW=clock).returncode, 0)
+                ran = self.run_wrapper(sys.executable, "-c", "pass", DE_SCRATCH_NOW=clock)
+                self.assertEqual(ran.returncode, 0, ran.stderr)
 
     @unittest.skipUnless(sys.platform == "darwin", "macOS code signing")
     def test_design_look_stops_its_restricted_browser(self):

@@ -750,7 +750,7 @@ def browser_row(folder: Path, live: bool) -> None:
     A registry that cannot be used raises nothing: the browser command goes on. There
     is no lock here; the caller holds the session's lock, or the run folder is its own.
     """
-    with contextlib.suppress(OSError, ValueError):
+    with contextlib.suppress(OSError, ValueError, OverflowError):
         settings = settings_from(dict(os.environ))
         path = str(canonical(str(folder)))
         name = "browser-" + hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
@@ -775,9 +775,10 @@ def browser_row(folder: Path, live: bool) -> None:
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 handle.write(json.dumps(record))
             os.replace(staged, file)
-        finally:
+        except OSError:
             with contextlib.suppress(OSError):
                 os.unlink(staged)
+            raise
 
 
 def discard(folder: str, made: os.stat_result) -> None:
