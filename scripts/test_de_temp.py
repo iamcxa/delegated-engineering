@@ -265,6 +265,9 @@ class Sweep(Stand):
             {path for path in before if any(path == item or path.startswith(item + os.sep) for item in gone)})
         retired = {path for path in after if path.startswith("stand-in/registry/.")}
         self.assertEqual(set(after) - set(before) - retired, {"stand-in/removed.log"})
+        # Each record that left the registry is still a file, under a hidden name.
+        self.assertEqual(sorted(after[path] for path in retired),
+                         sorted(before[f"stand-in/registry/{made[name].name}.json"] for name in [*due, "gone"]))
         self.assertEqual({path for path in after if path in before and after[path] != before[path]}, set())
 
         logged = [json.loads(line) for line in (self.root / "removed.log").read_text().splitlines()]
@@ -1145,7 +1148,10 @@ class Aside(Stand):
             real(*args)
             os.replace(fresh, self.record(folder))
 
-        with mock.patch.object(de_temp, "remove_folder", then_replaced):
+        # It is not even moved: a return that fails would then leave it hidden.
+        full = OSError(errno.ENOSPC, "full")
+        with mock.patch.object(de_temp, "remove_folder", then_replaced), \
+                mock.patch.object(de_temp, "publish", side_effect=full):
             codes, _ = self.run_sweep()
         self.assertEqual((codes, self.record(folder).read_bytes()), (["removed"], content))
 
@@ -1258,6 +1264,13 @@ class Aside(Stand):
         self.assertEqual(sorted((row.code, row.path) for row in rows),
                          sorted([("hold", str(folder)), ("unrecorded", str(folder)),
                                  ("changed", str(other)), ("unrecorded", str(beside))]))
+
+    def test_list_names_a_folder_once_when_its_record_is_not_understood(self):
+        folder, _ = self.due()
+        (folder / "node_modules").mkdir()
+        self.edit(folder, version=2)
+        rows = de_temp.listing(self.settings(time.time()))
+        self.assertEqual([(row.code, row.path) for row in rows], [("unknown-version", str(folder))])
 
     def test_what_takes_the_aside_name_just_before_a_return_is_not_carried_to_the_path(self):
         folder, aside = self.due()
