@@ -1009,6 +1009,12 @@ class CodeChecks(unittest.TestCase):
             'CHECK="python -m mypy"',
             'CHECK="example; python -m mypy" echo "$CHECK"',
             "CHECK='example && npx knip'",
+            "VERSION=$(grep mypy requirements.txt | cut -d= -f3)",
+            "PIN=$(grep knip package.json)",
+            "TOOLS=(ruff mypy pyright)",
+            "FOUND=$(echo mypy ruff)",
+            r"MSG=run\ mypy true",
+            "V=`grep mypy requirements.txt`",
         )
         for line in mentions:
             with self.subTest(line=line):

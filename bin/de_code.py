@@ -487,6 +487,29 @@ def biome_formatter(data: bytes) -> Optional[bool]:
         return None
     return block.get("enabled") is not False if isinstance(block, dict) else None
 
+SHELL_SINGLE = rb"'[^'\r\n]*'"
+SHELL_DOUBLE = rb'"(?:[^"\\\r\n]|\\.)*"'
+SHELL_ESCAPE = rb"\\[^\r\n]"
+SHELL_PARAMETER = rb"\$\{[A-Za-z_][A-Za-z_0-9]*\}"
+BARE_DOLLAR = rb"""\$(?![({\['"])|""" + SHELL_PARAMETER
+DOUBLE_DOLLAR = rb"\$(?![({\[])|" + SHELL_PARAMETER
+SHELL_BACKTICKS = rb"`(?:[^`\\\r\n]|\\.)*`"
+SHELL_SUBSTITUTION = (rb"""\$\((?:[^()'"\x60\\\r\n]|""" + SHELL_ESCAPE + b"|" + SHELL_SINGLE + b"|"
+                      + SHELL_DOUBLE + b"|" + SHELL_BACKTICKS + rb")*\)|" + SHELL_BACKTICKS)
+SUBSTITUTION_DOUBLE = rb'"(?:[^"$\x60\\\r\n]|' + SHELL_ESCAPE + b"|" + DOUBLE_DOLLAR + rb')*"'
+ASSIGNMENT_BACKTICKS = rb"`(?:[^`$()\\\r\n]|" + SHELL_ESCAPE + b"|" + BARE_DOLLAR + rb")*`"
+ASSIGNMENT_SUBSTITUTION = (rb"""\$\((?:[^()'"\x60$\\\r\n]|""" + SHELL_ESCAPE + b"|" + BARE_DOLLAR + b"|"
+                           + SHELL_SINGLE + b"|" + SUBSTITUTION_DOUBLE + rb")*\)|" + ASSIGNMENT_BACKTICKS)
+ASSIGNMENT_NAME = rb"[A-Za-z_][A-Za-z_0-9]*="
+ASSIGNMENT_DOUBLE = rb'"(?:' + ASSIGNMENT_SUBSTITUTION + b"|" + SHELL_ESCAPE + b"|" + DOUBLE_DOLLAR + rb'|[^"$\x60\\\r\n])*"'
+ASSIGNMENT = (ASSIGNMENT_NAME + rb"""(?:[^\s'"\x60\\;&|<>(){}$]|""" + SHELL_ESCAPE + b"|"
+              + BARE_DOLLAR + b"|" + SHELL_SINGLE + b"|" + ASSIGNMENT_DOUBLE + rb")*")
+ASSIGNED = rb"(?:" + ASSIGNMENT + rb"[ \t]+)*"
+COMMAND_BOUNDARY = rb"(?:^|[;&|])[ \t]*"
+UNKNOWN_ASSIGNMENT = re.compile(COMMAND_BOUNDARY + rb"(?:export[ \t]+)?" + ASSIGNED + b"(?!" + ASSIGNMENT
+                                + rb"(?=$|[ \t;&|]))" + ASSIGNMENT_NAME)
+
+
 def mask_assignment(value: bytes, quoted: bytes) -> bytes:
     for part in re.findall(quoted + rb"|\\.|\$\(|`", value):
         if part in (b"$(", b"`") or re.match(rb'"(?:\\.|[^"\\])*?(?:\$\(|`)', part):
@@ -494,21 +517,28 @@ def mask_assignment(value: bytes, quoted: bytes) -> bytes:
     return re.sub(rb"[;&|]", b"_", value)
 
 
-def executable_lines(sources: Iterable[CommandSource], assignment: bytes) -> Iterator[bytes]:
-    single = rb"'[^'\r\n]*'"
-    double = rb'"(?:[^"\\\r\n]|\\.)*"'
-    backticks = rb"`(?:[^`\\\r\n]|\\.)*`"
-    substitution = (rb"""\$\((?:[^()'"\x60\\\r\n]|\\.|""" + single + b"|" + double
-                    + b"|" + backticks + rb")*\)|" + backticks)
-    quoted = single + rb'|"(?:' + substitution + rb'|[^"$\x60\\\r\n]|\$(?!\()|\\.)*"' + b"|" + double
+def shell_lines(text: bytes) -> Iterator[bytes]:
+    joined = []
+    for line in text.splitlines(keepends=True):
+        joined.append(line)
+        if not re.search(rb"(?<!\\)(?:\\\\)*\\\r?\n$", line):
+            yield b"".join(joined)
+            joined.clear()
+    if joined:
+        yield b"".join(joined)
+
+
+def executable_lines(sources: Iterable[CommandSource]) -> Iterator[bytes]:
+    quoted = SHELL_SINGLE + rb'|"(?:' + SHELL_SUBSTITUTION + rb'|[^"$\x60\\\r\n]|\$(?!\()|\\.)*"' + b"|" + SHELL_DOUBLE
     fields = rb"^[ \t]*(?:(commands)[ \t]*=|(?:-[ \t]*)?(id|entry|run):)[ \t]*"
-    tokens = quoted + b"|" + substitution + rb"|\\.|(?:(?<!\S)|(?<=[;&|]))#[^\r\n]*"
-    shell = (rb"(?:^|[;&|])[ \t]*(?:" + assignment + rb"[ \t]+)*"
-             rb"(?:docker[ \t]+run[ \t]+(?:-\S+[ \t]+)*\S+[ \t]+)?"
+    tokens = quoted + b"|" + SHELL_SUBSTITUTION + b"|" + SHELL_ESCAPE + rb"|(?:(?<!\S)|(?<=[;&|]))#[^\r\n]*"
+    shell = (COMMAND_BOUNDARY + ASSIGNED
+             + rb"(?:docker[ \t]+run[ \t]+(?:-\S+[ \t]+)*\S+[ \t]+)?"
              rb"(?:ba)?sh[ \t]+-c[ \t]+(" + quoted + rb")(?=$|[\s;&|])")
 
-    pending = [CommandSource(line, source.kind) for source in sources for line in source.text.splitlines()]
+    pending = [CommandSource(line, source.kind) for source in sources for line in shell_lines(source.text)]
     seen: set[CommandSource] = set()
+    substitutions: list[tuple[int, bytes]] = []
 
     def hide_token(match: re.Match[bytes]) -> bytes:
         token = match[0]
@@ -516,10 +546,10 @@ def executable_lines(sources: Iterable[CommandSource], assignment: bytes) -> Ite
             return b" " * len(token)
         content = token[1:-1] if token.startswith(b'"') else token
         if not token.startswith(b"'"):
-            for sub in re.finditer(rb"\\.|" + substitution, content):
+            for sub in re.finditer(SHELL_ESCAPE + b"|" + SHELL_SUBSTITUTION, content):
                 if sub[0].startswith((b"$(", b"`")):
                     offset = 2 if sub[0].startswith(b"$(") else 1
-                    pending.append(CommandSource(sub[0][offset:-1]))
+                    substitutions.append((match.start(), sub[0][offset:-1]))
         return re.sub(rb"[;&|]", b"_", token)
 
     while pending:
@@ -537,7 +567,11 @@ def executable_lines(sources: Iterable[CommandSource], assignment: bytes) -> Ite
             if scalar[1].startswith(b'"'):
                 line = re.sub(rb'\\(["\\])', rb"\1", line)
 
+        substitutions.clear()
         visible = re.sub(tokens, hide_token, line)
+        if unknown := UNKNOWN_ASSIGNMENT.search(visible):
+            visible = visible[:unknown.start()]
+        pending.extend(CommandSource(body) for position, body in substitutions if position < len(visible))
         for match in re.finditer(shell, visible):
             argument = line[match.start(1):match.end(1)]
             payload = argument[1:-1]
@@ -549,9 +583,7 @@ def executable_lines(sources: Iterable[CommandSource], assignment: bytes) -> Ite
 
 def command_in(text: bytes, pattern: bytes, sources: Optional[tuple[CommandSource, ...]] = None) -> bool:
     quoted = rb"""(?:'[^'\r\n]*'|"(?:[^"\\\r\n]|\\.)*")"""
-    assignment = rb"""[A-Za-z_][A-Za-z_0-9]*=(?:[^\s'";&|]|""" + quoted + rb")*"
     start = rb"""(?:^|[;&|])[ \t]*(?:(?:commands\s*=|(?:-\s*)?(?:id|entry):)\s*)?[\s\["']*"""
-    assigned_start = start + rb"(?:" + assignment + rb"[ \t]+)*"
     runner = rb"(?:npx|uvx|npm exec|pnpm(?: exec| dlx)?|yarn|bunx|bun|uv run)\s+(?:--[\w-]+(?:[ =][\w.-]+)?\s+)*"
     name = rb"python(?:[0-9]+(?:\.[0-9]+)*)?"
     path = rb"""(?:(?:[^"'\s;&|]|""" + quoted + rb""")*/)?"""
@@ -559,21 +591,20 @@ def command_in(text: bytes, pattern: bytes, sources: Optional[tuple[CommandSourc
                   + name + rb'")')
     python = rb"(?:time[ \t]+)?" + executable + rb"[ \t]+(?:-[bBdEiIOPqRsSuvx][ \t]+)*-m[ \t]+"
     end = rb"(?=$|[\s'\",;|&])"
-    assignments = rb"(?:" + assignment + rb"(?:[ \t]+|(?=$|[;&|])))+"
+    assignments = rb"(?:" + ASSIGNMENT + rb"(?:[ \t]+|(?=$|[;&|])))+"
     commands = re.sub(b"(" + start + b")(" + assignments + b")",
-                      lambda match: match[1] + re.sub(assignment, lambda part: mask_assignment(part[0], quoted), match[2]),
+                      lambda match: match[1] + re.sub(ASSIGNMENT, lambda part: mask_assignment(part[0], quoted), match[2]),
                       text, flags=re.M)
     # Strip a version only from a package name immediately after a runner.
     package_version = rb"((?:@[\w.-]+/)?[\w.-]+)@v?[0-9][\w.+-]*"
-    commands = re.sub(b"(" + assigned_start + runner + b")" + package_version + end, rb"\1\2", commands, flags=re.M)
+    commands = re.sub(b"(" + start + runner + b")" + package_version + end, rb"\1\2", commands, flags=re.M)
     if re.search(start + b"(?:" + runner + b")?" + pattern + end, commands, re.M):
         return True
 
-    boundaries = rb"(?:^|[;&|])[ \t]*"
-    prefix = boundaries + rb"(?:" + assignment + rb"[ \t]+)*"
-    new_form = (prefix + python + b"|" + boundaries
-                + rb"(?:" + assignment + rb"[ \t]+)+(?:" + runner + b")?")
-    for line in executable_lines(sources if sources is not None else (CommandSource(text, "fields"),), assignment):
+    prefix = COMMAND_BOUNDARY + ASSIGNED
+    new_form = (prefix + python + b"|" + COMMAND_BOUNDARY
+                + rb"(?:" + ASSIGNMENT + rb"[ \t]+)+(?:" + runner + b")?")
+    for line in executable_lines(sources if sources is not None else (CommandSource(text, "fields"),)):
         line = re.sub(b"(" + prefix + runner + b")" + package_version + end, rb"\1\2", line)
         if re.search(b"(?:" + new_form + b")" + pattern + end, line):
             return True
