@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import signal
 import stat
@@ -36,6 +37,8 @@ PASEO_ENV = "DE_SCRATCH_PASEO"
 AGENT = "PASEO_AGENT_ID"
 HOME = "PASEO_HOME"
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+# What a system or filesystem answers when it cannot rename without replacing.
+NO_EXCLUSIVE = (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP)
 NOTICE = ("de: this folder is removed, whole, after 24 hours with no change inside; "
           "push or move out what you need to keep.")
 AGENT_NOTICE = ("de: this folder is removed, whole, a day after your Paseo agent is archived "
@@ -197,9 +200,28 @@ def move(source: str, target: str) -> None:
             return
         number = ctypes.get_errno()
     reason = os.strerror(number)
-    if number in (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+    if number in NO_EXCLUSIVE:
         reason = "this system or filesystem cannot rename without replacing"
     raise OSError(number, reason, source, None, target)
+
+
+def publish(source: str, target: str) -> None:
+    """Give `source` the name `target` unless something has it. Nothing is replaced or deleted."""
+    try:
+        move(source, target)
+    except OSError as error:
+        if error.errno not in NO_EXCLUSIVE:
+            raise
+        os.link(source, target)
+
+
+def move_only(source: str, target: str, identity: Tuple[int, int]) -> None:
+    """Move what has `identity`; anything else that took its name meanwhile is sent back."""
+    move(source, target)
+    found = os.lstat(target)
+    if (found.st_dev, found.st_ino) != identity:
+        move(target, source)
+        raise OSError(errno.ESTALE, "something else took its place", source)
 
 
 def why_unmovable(settings: Settings) -> str:
@@ -258,7 +280,8 @@ def look(folder: str, home: str, lstat: Lstat = os.lstat) -> Tuple[float, Entrie
                 pending.append(path)
         if "HEAD" in names:
             # A worktree inside records the path the folder was made at, or one relative to here.
-            check_worktrees(directory, (folder, home))
+            # That path stands for this folder only while nothing else is at it.
+            check_worktrees(directory, (folder,) if os.path.lexists(home) else (folder, home))
     return newest / 1e9, seen
 
 
@@ -388,6 +411,9 @@ def judge(record: Dict[str, object], name: str, settings: Settings, paseo: Paseo
     # `new` gives all three one name; a record that has drifted from it names nothing.
     if record.get("id") != name or os.path.basename(path) != name:
         raise Keep("unreadable-record", "its id, file and folder names differ")
+    # A record that is not understood is kept, whether or not its folder is still there.
+    agent, home = maker_of(record)
+    used = seconds_of(record.get("last_used"))
     current = whereabouts(path, device, inode, lstat)
     try:
         found = lstat(current)
@@ -399,8 +425,6 @@ def judge(record: Dict[str, object], name: str, settings: Settings, paseo: Paseo
         raise Keep("other-device", path)
     if (found.st_dev, found.st_ino) != (device, inode):
         raise Keep("another-folder", "not the folder that was recorded")
-    agent, home = maker_of(record)
-    used = seconds_of(record.get("last_used"))
     changed, entries = look(current, path, lstat)
     agents: Dict[str, Optional[float]] = {}
     if agent and settings.now - max(changed, used) > DAY:
@@ -501,7 +525,7 @@ def log_then(settings: Settings, action: str, row: Row, record: Dict[str, object
             if os.write(descriptor, data) != len(data):
                 raise OSError(errno.ENOSPC, "the removal line was cut short")
             remove()
-        except (OSError, RecursionError):
+        except (OSError, RecursionError, Keep):
             os.ftruncate(descriptor, size)
             raise
     finally:
@@ -521,7 +545,7 @@ def go_back(settings: Settings, file: Path, record: Dict[str, object]) -> str:
         found = os.lstat(aside)
         if (found.st_dev, found.st_ino) != (device, inode):
             return ""
-        move(aside, path)
+        move_only(aside, path, (device, inode))
     except FileNotFoundError:
         return ""
     except OSError as error:
@@ -549,10 +573,39 @@ def move_back_another(path: str, device: int, inode: int, lstat: Lstat) -> None:
     if (found.st_dev, found.st_ino) == (device, inode):
         return
     try:
-        move(aside, path)
+        move_only(aside, path, (found.st_dev, found.st_ino))
     except OSError as error:
         raise Keep("another-folder", f"not the recorded folder, and left at {aside}: {error.strerror}") from None
     raise Keep("another-folder", "not the folder that was recorded")
+
+
+def holds(file: Path, record: Dict[str, object]) -> bool:
+    try:
+        return read_record(file) == record
+    except Keep:
+        return False
+
+
+# see docs/adr/0041-remove-only-recorded-scratch.md
+def retire(file: Path, record: Dict[str, object]) -> None:
+    """Take this record out of the registry. No file is deleted, so no other record can be."""
+    replaced = "its record was replaced, and that one stays"
+    if not holds(file, record):
+        raise Keep("changed", replaced)
+    hidden = file.with_name(f".{file.name}.{secrets.token_hex(8)}.done")
+    try:
+        move(str(file), str(hidden))
+    except OSError as error:
+        if error.errno not in NO_EXCLUSIVE:
+            raise
+        os.rename(file, hidden)
+    if holds(hidden, record):
+        return
+    try:
+        publish(str(hidden), str(file))
+    except OSError as error:
+        raise Keep("changed", f"{replaced}; it is at {hidden}: {error.strerror}") from None
+    raise Keep("changed", replaced)
 
 
 def remove_due(file: Path, settings: Settings, row: Row, record: Dict[str, object],
@@ -575,7 +628,10 @@ def remove_due(file: Path, settings: Settings, row: Row, record: Dict[str, objec
         # Nothing to do once the folder is gone.
         left = go_back(settings, file, record)
     if outcome.code == "removed":
-        file.unlink()
+        try:
+            retire(file, record)
+        except Keep as kept:
+            outcome = outcome._replace(detail=kept.detail)
     return outcome._replace(detail=left or outcome.detail)
 
 
@@ -587,7 +643,9 @@ def drop_record(file: Path, settings: Settings, paseo: Paseo, row: Row,
     if again.code != row.code:
         return again
     try:
-        log_then(settings, "dropped", row, record, file.unlink)
+        log_then(settings, "dropped", row, record, lambda: retire(file, record))
+    except Keep as kept:
+        return Row(kept.code, row.path, kept.detail)
     except (OSError, RecursionError) as error:
         return Row("cannot-remove", row.path, str(error))
     return Row("dropped", row.path, row.detail)
@@ -628,13 +686,12 @@ def write_record(settings: Settings, folder: str, task: str) -> None:
               "made": stamp(settings.now), "last_used": stamp(settings.now), "task": task,
               "temp": {"dev": found.st_dev, "ino": found.st_ino, **settings.owner}}
     registry = settings.root / "registry"
-    staged = registry / f".{name}.tmp"
-    try:
-        staged.write_text(json.dumps(record), encoding="utf-8")
-        os.replace(staged, registry / f"{name}.json")
-    finally:
-        with contextlib.suppress(FileNotFoundError):
-            staged.unlink()
+    staged = registry / f".{name}.{secrets.token_hex(8)}.tmp"
+    descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(record))
+    # A record already at this name belongs to something else: FileExistsError.
+    publish(str(staged), str(registry / f"{name}.json"))
 
 
 def new(settings: Settings, task: str) -> str:
@@ -645,13 +702,15 @@ def new(settings: Settings, task: str) -> str:
         sweep(settings)
     except OSError as error:
         print(f"de: the sweep did not finish: {error}", file=sys.stderr)
-    folder = tempfile.mkdtemp(prefix=f"{task}-", dir=settings.root / "work")
-    try:
-        write_record(settings, folder, task)
-    except OSError:
-        os.rmdir(folder)
-        raise
-    return folder
+    # A folder that gets no record stays: removing it by name could take something else.
+    for _ in range(8):
+        folder = tempfile.mkdtemp(prefix=f"{task}-", dir=settings.root / "work")
+        try:
+            write_record(settings, folder, task)
+        except FileExistsError:
+            continue
+        return folder
+    raise OSError(errno.EEXIST, "no free name for the record")
 
 
 def holdings(folder: str) -> Set[str]:
@@ -677,9 +736,9 @@ def holdings(folder: str) -> Set[str]:
     return held
 
 
-def unrecorded(settings: Settings, recorded: Set[str]) -> List[Row]:
+def unrecorded(settings: Settings, named: Set[str], recorded: Set[Tuple[str, int, int]]) -> List[Row]:
     rows = []
-    seen = {str(settings.root)} | recorded
+    seen = {str(settings.root)} | named
     for parent in [*settings.scan, settings.root / "work"]:
         try:
             names = sorted(os.listdir(os.path.realpath(parent)))
@@ -694,6 +753,8 @@ def unrecorded(settings: Settings, recorded: Set[str]) -> List[Row]:
                 found = os.lstat(path)
             except OSError:
                 continue
+            if (path, found.st_dev, found.st_ino) in recorded:
+                continue
             if stat.S_ISDIR(found.st_mode) and found.st_uid == settings.uid:
                 held = holdings(path)
                 if held:
@@ -703,13 +764,24 @@ def unrecorded(settings: Settings, recorded: Set[str]) -> List[Row]:
 
 def listing(settings: Settings) -> List[Row]:
     rows = []
+    judged: List[Tuple[Row, Dict[str, object]]] = []
     if open_root(settings, create=False):
         paseo = Paseo(settings)
         judged = [judge_file(file, settings, paseo) for file in record_files(settings)]
         unmovable = why_unmovable(settings)
         rows = [held_up(row, record, unmovable) for row, record in judged]
-    asides = {aside_of(row.path) for row in rows}
-    return rows + unrecorded(settings, {row.path for row in rows} | asides)
+    # A recorded folder is left out by what it is, at its path or aside; a name alone is
+    # enough only where the record does not say what the folder was.
+    named: Set[str] = set()
+    recorded: Set[Tuple[str, int, int]] = set()
+    for row, record in judged:
+        try:
+            path, device, inode = identity_of(record)
+        except Keep:
+            named.add(row.path)
+        else:
+            recorded |= {(path, device, inode), (aside_of(path), device, inode)}
+    return rows + unrecorded(settings, named, recorded)
 
 
 def command_new(plugin_root: Path, args: List[str]) -> int:

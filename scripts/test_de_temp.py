@@ -149,6 +149,10 @@ class Stand(unittest.TestCase):
     def add_record(self, name, **fields):
         (self.registry / f"{name}.json").write_text(json.dumps(fields))
 
+    def records(self):
+        """The registry's records; a retired or staged file has a hidden name."""
+        return [path for path in self.registry.iterdir() if not path.name.startswith(".")]
+
     def rows(self, rows):
         return {Path(row.path).name: row.code for row in rows}
 
@@ -259,7 +263,8 @@ class Sweep(Stand):
         self.assertEqual(
             set(before) - set(after),
             {path for path in before if any(path == item or path.startswith(item + os.sep) for item in gone)})
-        self.assertEqual(set(after) - set(before), {"stand-in/removed.log"})
+        retired = {path for path in after if path.startswith("stand-in/registry/.")}
+        self.assertEqual(set(after) - set(before) - retired, {"stand-in/removed.log"})
         self.assertEqual({path for path in after if path in before and after[path] != before[path]}, set())
 
         logged = [json.loads(line) for line in (self.root / "removed.log").read_text().splitlines()]
@@ -382,19 +387,20 @@ class Sweep(Stand):
         lines = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertEqual(sorted((line["action"], Path(line["path"]).name) for line in lines),
                          sorted([("removed", folder.name), ("dropped", gone.name)]))
-        self.assertEqual(list(self.registry.iterdir()), [])
+        self.assertEqual(self.records(), [])
 
     def test_the_record_is_in_place_before_the_folder_is_handed_over(self):
-        replace = os.replace
+        move = de_temp.move
         seen = []
 
         def rename(source, target):
-            record = json.loads(Path(source).read_text())
-            seen.append((Path(target).exists(), Path(record["path"]).is_dir(), record["temp"]["PASEO_AGENT_ID"]))
-            return replace(source, target)
+            if target.endswith(".json"):
+                record = json.loads(Path(source).read_text())
+                seen.append((Path(target).exists(), Path(record["path"]).is_dir(), record["temp"]["PASEO_AGENT_ID"]))
+            return move(source, target)
 
         settings = self.settings(time.time())._replace(owner={"PASEO_AGENT_ID": "one"})
-        with mock.patch.object(os, "replace", rename):
+        with mock.patch.object(de_temp, "move", rename):
             folder = Path(de_temp.new(settings, "case"))
         self.assertEqual(seen, [(False, True, "one")])
         self.assertTrue(self.record(folder).is_file())
@@ -416,7 +422,7 @@ class Sweep(Stand):
             _, errors = process.communicate(timeout=60)
             self.assertEqual((process.returncode, errors), (0, ""))
         self.assertEqual([folder for folder in folders if folder.exists()], [])
-        self.assertEqual(list(self.registry.iterdir()), [])
+        self.assertEqual(self.records(), [])
 
     def test_a_second_sweeper_leaves_while_one_works(self):
         folder = self.make("held")
@@ -478,9 +484,11 @@ class Owners(Stand):
         removed = [self.folders[name] for name, code in codes.items() if code == "removed"]
         gone = [str(path.relative_to(self.base)) for folder in removed
                 for path in (folder, self.record(folder))]
-        expected = {path: found for path, found in before.items() if path not in apart
+        expected = {path: found for path, found in before.items()
+                    if path not in apart and not path.startswith("stand-in/registry/.")
                     and not any(path == item or path.startswith(item + os.sep) for item in gone)}
-        after = {path: found for path, found in manifest(self.base).items() if path not in apart}
+        after = {path: found for path, found in manifest(self.base).items()
+                 if path not in apart and not path.startswith("stand-in/registry/.")}
         self.assertEqual(after, expected)
         self.assertEqual(sorted(logged()[len(lines):]), sorted(("removed", folder.name) for folder in removed))
         return codes
@@ -916,7 +924,9 @@ class Aside(Stand):
             with self.subTest(number), self.refusing(number):
                 codes, details = self.run_sweep()
                 self.assertEqual(codes, ["cannot-remove"])
-                self.assertIn("without replacing", details[0])
+                with self.assertRaises(OSError) as answer:
+                    de_temp.move(str(folder), str(aside))
+                self.assertEqual(answer.exception.errno, number or errno.ENOSYS)
                 self.assertEqual(os.lstat(folder).st_ino, inode)
                 self.assertFalse(os.path.lexists(aside))
                 self.assertEqual(self.logged(), [])
@@ -1062,6 +1072,227 @@ class Aside(Stand):
         self.assertTrue(self.record(folder).exists())
         self.assertEqual(self.logged(), [])
 
+    def repository_with_worktree(self, repository, linked):
+        git("init", "-q", str(repository))
+        git("-C", str(repository), "commit", "-q", "--allow-empty", "-m", "first")
+        git("-C", str(repository), "worktree", "add", "-q", str(linked))
+
+    def test_what_took_the_path_does_not_make_a_worktree_there_an_inside_one(self):
+        folder, aside = self.due()
+        folder.rename(aside)
+        folder.mkdir()
+        self.repository_with_worktree(aside / "repository", folder / "active")
+        codes, _ = self.run_sweep()
+        self.assertEqual(codes, ["outside-worktree"])
+        self.assertTrue((aside / "repository" / ".git").is_dir())
+        git("-C", str(folder / "active"), "rev-parse", "--verify", "HEAD")
+
+    def test_an_own_worktree_does_not_keep_a_folder_left_aside_with_its_path_free(self):
+        folder, aside = self.due()
+        self.repository_with_worktree(folder / "repository", folder / "tree")
+        folder.rename(aside)
+        codes, _ = self.run_sweep()
+        self.assertEqual(codes, ["removed"])
+        self.assertFalse(os.path.lexists(aside) or folder.exists())
+
+    def test_the_path_taken_between_the_two_looks_keeps_a_folder_with_a_worktree(self):
+        folder, aside = self.due()
+        self.repository_with_worktree(folder / "repository", folder / "tree")
+        move = de_temp.move
+
+        def then_taken(source, target):
+            move(source, target)
+            if target == str(aside):
+                folder.mkdir()
+
+        with mock.patch.object(de_temp, "move", then_taken):
+            codes, _ = self.run_sweep()
+        self.assertEqual(codes, ["outside-worktree"])
+        self.assertTrue((aside / "repository" / ".git").is_dir())
+
+    def another_record(self, folder, tag="one"):
+        """A record of a version DE does not know, ready to take a record's name."""
+        fresh = self.base / f"another-{tag}"
+        fresh.write_text(json.dumps({"version": 2, "kind": "other", "id": folder.name, "tag": tag}))
+        return fresh, fresh.read_bytes()
+
+    def due_and_gone(self):
+        for name, gone in (("removed", False), ("dropped", True)):
+            folder, _ = self.due(name)
+            if gone:
+                shutil.rmtree(folder)
+            yield name, folder
+
+    def test_a_record_put_in_place_of_the_judged_one_is_not_deleted(self):
+        for name, folder in self.due_and_gone():
+            with self.subTest(name):
+                fresh, content = self.another_record(folder, name)
+                record = self.record(folder)
+                with self.just_before(lambda source, target: source == record and fresh.exists()
+                                      and os.replace(fresh, record)):
+                    codes, _ = self.run_sweep()
+                self.assertFalse(fresh.exists(), "the swap was not reached")
+                self.assertEqual(record.read_bytes(), content)
+                self.assertEqual("dropped" in self.logged(), False)
+                record.unlink()
+
+    def test_a_record_put_in_place_after_the_removal_is_not_deleted(self):
+        folder, _ = self.due()
+        fresh, content = self.another_record(folder)
+        real = de_temp.remove_folder
+
+        def then_replaced(*args):
+            real(*args)
+            os.replace(fresh, self.record(folder))
+
+        with mock.patch.object(de_temp, "remove_folder", then_replaced):
+            codes, _ = self.run_sweep()
+        self.assertEqual((codes, self.record(folder).read_bytes()), (["removed"], content))
+
+    def test_a_second_record_at_the_name_leaves_both(self):
+        folder, _ = self.due()
+        shutil.rmtree(folder)
+        record = self.record(folder)
+        first, first_content = self.another_record(folder, "first")
+        second, second_content = self.another_record(folder, "second")
+
+        def interleave(source, target):
+            if source == record and first.exists():
+                os.replace(first, record)
+            elif target == record and second.exists():
+                os.replace(second, record)
+
+        with self.just_before(interleave):
+            codes, _ = self.run_sweep()
+        self.assertEqual(codes, ["changed"])
+        self.assertEqual(record.read_bytes(), second_content)
+        self.assertIn(first_content, [path.read_bytes() for path in self.registry.iterdir()])
+
+    def test_records_are_dropped_and_kept_without_the_no_replace_rename(self):
+        folder, _ = self.due()
+        shutil.rmtree(folder)
+        record = self.record(folder)
+        fresh, content = self.another_record(folder)
+        rename = os.rename
+
+        def replaced(source, target):
+            if Path(source) == record and fresh.exists():
+                os.replace(fresh, record)
+            rename(source, target)
+
+        with self.refusing(errno.ENOTSUP), mock.patch.object(os, "rename", replaced):
+            codes, _ = self.run_sweep()
+        self.assertEqual((codes, record.read_bytes(), self.logged()), (["changed"], content, []))
+
+    def candidates(self, *names):
+        """The random ends `mkdtemp` tries, in this order."""
+        return mock.patch.object(tempfile, "_get_candidate_names", return_value=iter(names))
+
+    def test_a_record_already_at_a_new_name_is_not_overwritten(self):
+        settings = self.settings(time.time())
+        de_temp.open_root(settings, create=True)
+        for number in (0, errno.ENOTSUP):
+            with self.subTest(refused=number):
+                taken = self.registry / f"task-taken{number}.json"
+                taken.write_text("theirs")
+                with self.refusing(number, lambda: bool(number)), self.candidates(f"taken{number}", f"free{number}"):
+                    folder = Path(de_temp.new(settings, "task"))
+                self.assertEqual((folder.name, taken.read_text()), (f"task-free{number}", "theirs"))
+                self.assertEqual(json.loads(self.record(folder).read_text())["path"], str(folder))
+
+    def test_a_record_that_appears_just_before_publication_is_not_overwritten(self):
+        settings = self.settings(time.time())
+        de_temp.open_root(settings, create=True)
+        taken = self.registry / "task-one.json"
+        with self.just_before(lambda source, target: target == taken and not taken.exists()
+                              and taken.write_text("theirs")), self.candidates("one", "two"):
+            folder = Path(de_temp.new(settings, "task"))
+        self.assertEqual((folder.name, taken.read_text()), ("task-two", "theirs"))
+
+    def test_a_file_already_at_the_staging_name_is_left_as_it_was(self):
+        settings = self.settings(time.time())
+        de_temp.open_root(settings, create=True)
+        staged = self.registry / ".task-one.same.tmp"
+        staged.write_bytes(b"pending")
+        with mock.patch.object(de_temp.secrets, "token_hex", lambda size: "same"), \
+                self.candidates("one", "two"):
+            folder = Path(de_temp.new(settings, "task"))
+        self.assertEqual((folder.name, staged.read_bytes()), ("task-two", b"pending"))
+
+    def test_a_folder_that_gets_no_record_is_not_removed_by_name(self):
+        settings = self.settings(time.time())
+        theirs = []
+
+        def swapped_then_full(source, target):
+            folder = self.work / "task-one"
+            folder.rename(self.outside / "ours")
+            folder.mkdir()
+            theirs.append(folder.stat().st_ino)
+            raise OSError(errno.ENOSPC, "full")
+
+        with mock.patch.object(de_temp, "publish", swapped_then_full), self.candidates("one"):
+            with self.assertRaises(OSError):
+                de_temp.new(settings, "task")
+        self.assertEqual([(self.work / "task-one").stat().st_ino], theirs)
+
+    def test_a_record_not_understood_is_kept_when_its_folder_is_gone(self):
+        for name, fields in (("time", {"last_used": "invalid"}),
+                             ("agent", {"temp": {"dev": 1, "ino": 1, "PASEO_AGENT_ID": ""}})):
+            with self.subTest(name):
+                folder, _ = self.due(name)
+                shutil.rmtree(folder)
+                self.edit(folder, **fields)
+                codes, _ = self.run_sweep()
+                self.assertEqual(codes, ["unreadable-record"])
+                self.assertTrue(self.record(folder).exists())
+                self.record(folder).unlink()
+
+    def test_list_names_what_took_a_recorded_name(self):
+        folder, aside = self.due()
+        folder.rename(aside)
+        (folder / "node_modules").mkdir(parents=True)
+        self.edit(folder, hold=True)
+        other, beside = self.due("other")
+        (beside / "node_modules").mkdir(parents=True)
+        rows = de_temp.listing(self.settings(time.time()))
+        self.assertEqual(sorted((row.code, row.path) for row in rows),
+                         sorted([("hold", str(folder)), ("unrecorded", str(folder)),
+                                 ("changed", str(other)), ("unrecorded", str(beside))]))
+
+    def test_what_takes_the_aside_name_just_before_a_return_is_not_carried_to_the_path(self):
+        folder, aside = self.due()
+        folder.rename(aside)
+        self.edit(folder, hold=True)
+        theirs = []
+
+        def swap(source, target):
+            if target == folder and not theirs:
+                aside.rename(self.outside / "ours")
+                theirs.append(self.take(aside, "a full folder"))
+
+        with self.just_before(swap):
+            self.run_sweep()
+        self.assertEqual([os.lstat(aside).st_ino], theirs)
+        self.assertFalse(os.path.lexists(folder))
+
+    def test_what_takes_the_aside_name_before_a_swapped_item_goes_back_stays_there(self):
+        folder, aside = self.due()
+        theirs = []
+
+        def swap(source, target):
+            if target == aside and not folder.is_file() and not theirs:
+                folder.rename(self.outside / "ours")
+                folder.write_text("swapped in")
+            elif target == folder and not theirs:
+                aside.rename(self.outside / "swapped")
+                theirs.append(self.take(aside, "a full folder"))
+
+        with self.just_before(swap):
+            codes, _ = self.run_sweep()
+        self.assertEqual(codes, ["another-folder"])
+        self.assertEqual([os.lstat(aside).st_ino], theirs)
+        self.assertFalse(os.path.lexists(folder))
+
 
 class Commands(Stand):
     def test_new_records_the_folder_and_sweeps_first(self):
@@ -1069,7 +1300,7 @@ class Commands(Stand):
         later = time.time() + 48 * HOUR
         folder = self.make("pr-7", now=later)
         self.assertFalse(old.exists())
-        self.assertEqual(os.listdir(self.registry), [f"{folder.name}.json"])
+        self.assertEqual(self.records(), [self.record(folder)])
         record = json.loads(self.record(folder).read_text())
         found = os.lstat(folder)
         self.assertEqual((record["version"], record["kind"], record["id"], record["path"], record["task"]),
