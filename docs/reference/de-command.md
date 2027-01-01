@@ -265,7 +265,7 @@ Prints one tab-separated line per folder: a code, the path (the record file when
 | `hold` | the record has `hold` |
 | `outside-root` | the recorded path is not directly inside `work/` |
 | `replaced`, `another-folder` | a link, a file or another folder is at the recorded path, or at the aside name while nothing is at the path |
-| `outside-worktree` | a repository inside records a worktree that the look through the folder did not find in it: one outside, or one since deleted and not pruned |
+| `outside-worktree` | a repository inside records a worktree that is not counted as inside the folder: one outside it, one deleted and not pruned, one whose `.git` file does not name the repository's entry, or one recorded under the folder's path while the folder is aside and something else is at that path; also a repository whose `worktrees` is not a folder |
 | `other-device` | another device is mounted there |
 | `unknown-version`, `unknown-kind`, `unreadable-record` | the record is not understood |
 | `browser` | a `browser` record; the sweep does not judge it |

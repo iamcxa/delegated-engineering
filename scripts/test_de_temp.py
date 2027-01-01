@@ -1145,6 +1145,22 @@ class Aside(Stand):
             codes, _ = self.run_sweep()
         self.assertEqual((codes, self.record(folder).read_bytes()), (["removed"], content))
 
+    def test_a_rewritten_record_found_after_the_removal_is_never_moved(self):
+        folder, _ = self.due()
+        fresh = self.rewritten(folder, version=1.0)
+        real = de_temp.remove_folder
+
+        def then_rewritten(*args):
+            real(*args)
+            self.record(folder).write_bytes(fresh)
+
+        # A return that fails would leave a moved record hidden.
+        full = OSError(errno.ENOSPC, "full")
+        with mock.patch.object(de_temp, "remove_folder", then_rewritten), \
+                mock.patch.object(de_temp, "publish", side_effect=full):
+            codes, _ = self.run_sweep()
+        self.assertEqual((codes, self.record(folder).read_bytes()), (["removed"], fresh))
+
     def test_a_second_record_at_the_name_leaves_both(self):
         folder, _ = self.due()
         shutil.rmtree(folder)
@@ -1435,7 +1451,9 @@ class Aside(Stand):
                 self.record(folder).write_bytes(waiting.pop())
             return os.lstat(path)
 
-        codes, _ = self.run_sweep(lstat)
+        with mock.patch.object(de_temp, "retire") as retired:
+            codes, _ = self.run_sweep(lstat)
+        retired.assert_not_called()
         self.assertEqual((codes, self.record(folder).read_bytes()), (["changed"], fresh))
         self.assertEqual(self.logged(), [])
 
@@ -1508,6 +1526,23 @@ class Aside(Stand):
         codes, _ = self.run_sweep()
         self.assertEqual(codes, ["removed"])
         self.assertFalse(os.path.lexists(aside) or folder.exists())
+
+    def test_a_git_file_written_after_the_walk_does_not_make_a_worktree_inside(self):
+        folder, _ = self.due()
+        self.repository_with_worktree(folder / "repository", folder / "tree")
+        dot_git = folder / "tree" / ".git"
+        text = dot_git.read_bytes()
+        dot_git.unlink()
+        real = de_temp.check_worktree
+
+        def written_first(*args):
+            dot_git.write_bytes(text)
+            real(*args)
+
+        with mock.patch.object(de_temp, "check_worktree", written_first):
+            codes, _ = self.run_sweep()
+        self.assertEqual(codes, ["outside-worktree"])
+        self.assertTrue(dot_git.exists())
 
     def test_a_recorded_worktree_that_is_not_found_in_the_folder_keeps_it(self):
         def removed(tree):
