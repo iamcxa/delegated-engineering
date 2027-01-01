@@ -633,7 +633,7 @@ class BrowserTests(unittest.TestCase):
             "sys.exit(de_browser.command(None, sys.argv[2:]))\n"
         )
         runtime = Path(os.path.realpath(self.root))
-        for name in ("settings_from", "open_root", "stamp", "publish"):
+        for name in ("settings_from", "folder_opened", "open_root", "stamp", "publish"):
             for args in (["--idle", ".02", "--headed", "open"], ["close"],
                          ["run", "--", sys.executable, "-c", "pass"]):
                 with self.subTest(name=name, args=args[-1]):
@@ -643,7 +643,7 @@ class BrowserTests(unittest.TestCase):
                         env={**self.env, "PYTHONPATH": str(BIN)}, capture_output=True, text=True, timeout=12)
                     self.assertEqual(ran.returncode, 0, ran.stderr)
                     # A removal asks for neither a time nor a publication.
-                    if args != ["close"] or name in ("settings_from", "open_root"):
+                    if args != ["close"] or name in ("settings_from", "folder_opened", "open_root"):
                         self.assertTrue(reached.exists())
             self.closed(self.session_folder(runtime))
         self.assertEqual(list(self.root.glob("de-browser-*/run-*")), [])
@@ -669,6 +669,16 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(self.run_de("close", cwd=cwd, **env).returncode, 0)
                 self.closed(folder)
                 self.wait_until(lambda: not self.rows())
+
+    def test_a_scratch_root_spelled_through_a_link_and_dots_is_one_registry_throughout(self):
+        base, _ = self.linked_runtime()
+        self.env["DE_SCRATCH_ROOT"] = f"{base}/link/../x"
+        folder = self.session_folder(Path(os.path.realpath(self.root)))
+        self.open_session("--headed")
+        self.assertEqual(self.listed(), {str(folder): "browser"})
+        self.assertEqual(self.run_de("close").returncode, 0)
+        self.closed(folder)
+        self.wait_until(lambda: self.listed() == {})
 
     def test_a_run_row_names_the_folder_opened_through_a_link_and_dots(self):
         base, runtime = self.linked_runtime()
