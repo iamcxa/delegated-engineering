@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -28,10 +29,10 @@ import subprocess
 import sys
 import time
 
-def spawn(*args):
+def spawn(*args, env=None):
     return subprocess.Popen([sys.executable, __file__, *args], start_new_session=True,
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
+                            stderr=subprocess.DEVNULL, env=env)
 
 if sys.argv[1:] == ["--version"]:
     print("agent-browser " + os.getenv("TEST_BROWSER_VERSION", "0.45.1"))
@@ -40,7 +41,14 @@ if "install" in sys.argv[1:] and not {"plugin", "plugins"}.intersection(sys.argv
     print(json.dumps({"installed": True}))
     sys.exit(0)
 if sys.argv[1] == "browser":
+    if len(sys.argv) > 2:
+        Path(sys.argv[2]).write_text(str(os.getpid()))
     time.sleep(60)
+    sys.exit(0)
+if sys.argv[1:] == ["dashboard", "start"]:
+    spawn("browser", os.environ["TEST_HELPER_PID_FILE"])
+    while not Path(os.environ["TEST_HELPER_PID_FILE"]).exists():
+        time.sleep(.02)
     sys.exit(0)
 def option(flag):
     return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else None
@@ -57,8 +65,14 @@ pid_file, socket = root / f"{session}.pid", root / f"{session}.sock"
 activity = root / "activity"
 if sys.argv[1] == "daemon":
     override = os.environ.get("TEST_BROWSER_EXECUTABLE")
-    browser = subprocess.Popen([override], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               start_new_session=True) if override else spawn("browser")
+    report = os.environ.get("TEST_UNMARKED_PID_FILE")
+    if override:
+        browser = subprocess.Popen([override], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   start_new_session=True)
+    elif report:
+        browser = spawn("browser", report, env={})
+    else:
+        browser = spawn("browser")
     pid_file.write_text(str(os.getpid()))
     socket.touch()
     limit = int(os.environ.get("AGENT_BROWSER_IDLE_TIMEOUT_MS", "3600000")) / 1000
@@ -101,8 +115,12 @@ import sys
 import time
 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
                          start_new_session=True, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL)
+                         stderr=subprocess.DEVNULL, env={} if len(sys.argv) > 3 else None)
 Path(sys.argv[1]).write_text(str(child.pid))
+if len(sys.argv) > 3:
+    Path(sys.argv[1] + ".script").write_text(str(os.getpid()))
+    while not Path(sys.argv[1] + ".release").exists():
+        time.sleep(.02)
 if sys.argv[2] == "block":
     time.sleep(60)
 elif sys.argv[2] == "long":
@@ -125,6 +143,79 @@ int main(void) {
     sleep(60);
     return 0;
 }
+"""
+
+CALLER_JOB = r"""
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+report, orphan, de, *args = sys.argv[1:]
+leaf = "import os, sys, time; from pathlib import Path; Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(60)"
+job = leaf
+if orphan == "yes":
+    job = (
+        "import subprocess, sys, time; from pathlib import Path\n"
+        "subprocess.Popen([sys.executable, '-c', sys.argv[2], sys.argv[1]])\n"
+        "while not Path(sys.argv[1] + '.orphan').exists(): time.sleep(.02)\n"
+    )
+parent = subprocess.Popen([sys.executable, "-c", job, report, leaf], start_new_session=True,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+Path(report + ".parent").write_text(str(parent.pid))
+while not Path(report).exists():
+    time.sleep(.02)
+os.execv(sys.executable, [sys.executable, de, "browser", *args])
+"""
+
+SEALED_CHILD = r"""
+import ctypes
+import os
+from pathlib import Path
+import sys
+import time
+
+# PR_SET_DUMPABLE = 0 denies same-user reads of /proc/<pid>/environ.
+assert ctypes.CDLL(None).prctl(4, 0, 0, 0, 0) == 0
+Path(sys.argv[1]).write_text(str(os.getpid()))
+time.sleep(60)
+"""
+
+HOLD = r"""
+from pathlib import Path
+import sys
+import time
+
+report = Path(sys.argv[1])
+report.touch()
+while not report.with_suffix(".release").exists():
+    time.sleep(.02)
+"""
+
+SIGNAL_DRIVER = r"""
+import fcntl
+import os
+from pathlib import Path
+import signal
+import sys
+import de_browser
+
+mode, ready, *args = sys.argv[1:]
+if mode == "lock":
+    flock = fcntl.flock
+    def announce_lock(fd, operation):
+        Path(ready).write_text(str(os.getpid()))
+        return flock(fd, operation)
+    fcntl.flock = announce_lock
+elif mode == "double":
+    set_handler = signal.signal
+    def repeat_during_cleanup(sig, handler):
+        if sig == signal.SIGHUP and handler == signal.SIG_IGN:
+            os.kill(os.getpid(), signal.SIGTERM)
+        return set_handler(sig, handler)
+    signal.signal = repeat_during_cleanup
+sys.exit(de_browser.command(Path.cwd(), args))
 """
 
 
@@ -383,19 +474,30 @@ class BrowserTests(unittest.TestCase):
         self.wait_until(lambda: self.daemon_gone(record))
 
     def test_killed_direct_owner_still_cleans(self):
+        report = self.root / "owner-browser"
+        linux = sys.platform == "linux"
+        if linux:
+            self.env["TEST_UNMARKED_PID_FILE"] = str(report)
         owner = self.start("--idle", ".01", "busy")
         try:
             client = self.wait_until(lambda: self.paths() and self.records()[0]["client"])
             record_path, = self.paths()
             record, = self.records()
             self.wait_until((record_path.parent / "s/default.sock").exists)
-            self.wait_until(lambda: len(self.process.find(record["token"])[0]) >= 3)
+            self.wait_until(lambda: len(self.process.find(record["token"])[0]) >= (2 if linux else 3))
+            browser = self.reported_browser(report) if linux else None
             key = (owner.pid, self.process.start(owner.pid))
             self.signal_identity(key, signal.SIGKILL)
             self.assertEqual(owner.wait(timeout=4), -signal.SIGKILL)
             record, = self.records()
-            self.assertEqual(record["client"], client)
-            self.wait_until(lambda: self.daemon_gone(record))
+            if not linux:
+                self.assertEqual(record["client"], client)
+            self.wait_until(lambda: self.daemon_gone(record), timeout=8)
+            if browser is not None:
+                # The worker can still be adopting the browser after the
+                # daemon has gone. The closed record marks cleanup completion.
+                self.wait_until(lambda: self.records()[0]["closed"], timeout=8)
+                self.assertFalse(de_browser.status(self.process, browser))
         finally:
             self.stop_child(owner)
 
@@ -460,6 +562,317 @@ class BrowserTests(unittest.TestCase):
                 finally:
                     self.stop_child(runner)
 
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_wrapped_command_cleans_unmarked_orphans_on_every_exit(self):
+        outsider = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                                    start_new_session=True, env={})
+        self.addCleanup(self.stop_child, outsider)
+        for name, mode, sig, code in (
+                ("normal", "normal", None, 0), ("failure", "failure", None, 17),
+                ("script", "normal", signal.SIGKILL, 137),
+                ("term", "normal", signal.SIGTERM, 143),
+                ("int", "normal", signal.SIGINT, 130),
+                ("hup", "normal", signal.SIGHUP, 129)):
+            with self.subTest(ending=name):
+                report = self.root / name
+                runner = self.start("run", "--", sys.executable, "-c", WRAPPED,
+                                    str(report), mode, "empty-env")
+                try:
+                    browser = self.reported_browser(report)
+                    script = self.reported_browser(report.with_suffix(".script"))
+                    if sig is None:
+                        report.with_suffix(".release").touch()
+                    elif sig == signal.SIGKILL:
+                        self.signal_identity(script, sig)
+                    else:
+                        self.signal_identity((runner.pid, self.process.start(runner.pid)), sig)
+                    out, err = runner.communicate(timeout=12)
+                    self.assertEqual(runner.returncode, code, (out, err))
+                    self.assertFalse(de_browser.status(self.process, browser))
+                    self.assertIsNone(outsider.poll())
+                finally:
+                    self.stop_child(runner)
+
+    def start_with_caller_job(self, report, orphan, *args):
+        return subprocess.Popen(
+            [sys.executable, "-c", CALLER_JOB, str(report), orphan, str(BIN / "de"), *args],
+            env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+
+    def caller_job_during_call(self, report, orphan):
+        parent = self.reported_browser(Path(str(report) + ".parent"))
+        job = self.reported_browser(report)
+        if orphan == "yes":
+            Path(str(report) + ".orphan").touch()
+            self.wait_until(lambda: not de_browser.status(self.process, parent))
+        return job
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_wrapped_run_leaves_inherited_jobs_and_their_orphans_running(self):
+        for orphan in ("no", "yes"):
+            with self.subTest(orphan=orphan):
+                report = self.root / f"wrapped-job-{orphan}"
+                ready = self.root / f"wrapped-ready-{orphan}"
+                runner = self.start_with_caller_job(report, orphan, "run", "--",
+                                                    sys.executable, "-c", HOLD, str(ready))
+                try:
+                    self.wait_until(ready.exists)
+                    job = self.caller_job_during_call(report, orphan)
+                    ready.with_suffix(".release").touch()
+                    _, err = runner.communicate(timeout=12)
+                    self.assertEqual(runner.returncode, 0, err)
+                    self.assertTrue(de_browser.status(self.process, job))
+                finally:
+                    self.stop_child(runner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_direct_call_leaves_inherited_jobs_and_their_orphans_running(self):
+        for orphan in ("no", "yes"):
+            with self.subTest(orphan=orphan):
+                report = self.root / f"direct-job-{orphan}"
+                browser_report = self.root / f"direct-browser-{orphan}"
+                previous = set(self.paths())
+                self.env.update(TEST_UNMARKED_PID_FILE=str(browser_report), CODEX_THREAD_ID=orphan)
+                owner = self.start_with_caller_job(report, orphan, "--idle", "1", "busy")
+                try:
+                    browser = self.reported_browser(browser_report)
+                    folder = self.wait_until(lambda: next(
+                        (path.parent for path in self.paths() if path not in previous
+                         and (path.parent / "s/default.sock").exists()), None))
+                    job = self.caller_job_during_call(report, orphan)
+                    daemon_pid = int((folder / "s/default.pid").read_text())
+                    self.signal_identity((daemon_pid, self.process.start(daemon_pid)), signal.SIGKILL)
+                    (folder / "s/release").touch()
+                    _, err = owner.communicate(timeout=12)
+                    self.assertEqual(owner.returncode, 0, err)
+                    self.assertFalse(de_browser.status(self.process, browser))
+                    self.assertTrue(de_browser.status(self.process, job))
+                finally:
+                    self.stop_child(owner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux process environment")
+    def test_wrapped_run_cleans_an_owned_child_with_an_unreadable_environment(self):
+        report = self.root / "sealed"
+        script = (
+            "from pathlib import Path\n"
+            "import subprocess, sys, time\n"
+            "subprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]], env={}, "
+            "start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+            "while not Path(sys.argv[2]).with_suffix('.release').exists(): time.sleep(.02)\n"
+        )
+        runner = self.start("run", "--", sys.executable, "-c", script, SEALED_CHILD, str(report))
+        try:
+            child = self.reported_browser(report)
+            report.with_suffix(".release").touch()
+            _, err = runner.communicate(timeout=12)
+            self.assertEqual(runner.returncode, 0, err)
+            self.assertFalse(de_browser.status(self.process, child), err)
+            self.assertFalse(list(self.root.glob("de-browser-*/run-*")), err)
+        finally:
+            self.stop_child(runner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux process environment")
+    def test_unreadable_unrelated_job_does_not_leave_a_run_folder(self):
+        ready = self.root / "ready"
+        report = self.root / "sealed-outsider"
+        runner = self.start("run", "--", sys.executable, "-c", HOLD, str(ready))
+        try:
+            self.wait_until(ready.exists)
+            outsider = subprocess.Popen([sys.executable, "-c", SEALED_CHILD, str(report)], env={})
+            try:
+                unrelated = self.reported_browser(report)
+                ready.with_suffix(".release").touch()
+                _, err = runner.communicate(timeout=12)
+                self.assertEqual(runner.returncode, 0, err)
+                self.assertTrue(de_browser.status(self.process, unrelated))
+                self.assertFalse(list(self.root.glob("de-browser-*/run-*")), err)
+            finally:
+                self.stop_child(outsider)
+        finally:
+            self.stop_child(runner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_killed_daemon_cleans_unmarked_browser_during_or_after_open(self):
+        for operation in ("open", "busy"):
+            with self.subTest(operation=operation):
+                report = self.root / operation
+                previous = set(self.paths())
+                self.env.update(TEST_UNMARKED_PID_FILE=str(report), CODEX_THREAD_ID=operation)
+                owner = self.start("--idle", "1", operation)
+                try:
+                    browser = self.reported_browser(report)
+                    folder = self.wait_until(lambda: next(
+                        (path.parent for path in self.paths() if path not in previous
+                         and (path.parent / "s/default.sock").exists()), None))
+                    daemon_pid = int((folder / "s/default.pid").read_text())
+                    daemon = (daemon_pid, self.process.start(daemon_pid))
+                    if operation == "open":
+                        _, err = owner.communicate(timeout=8)
+                        self.assertEqual(owner.returncode, 0, err)
+                    self.signal_identity(daemon, signal.SIGKILL)
+                    (folder / "s/release").touch()
+                    owner.communicate(timeout=8)
+                    self.wait_until(lambda: read_record(folder).closed)
+                    self.assertFalse(de_browser.status(self.process, browser))
+                    self.env.pop("TEST_UNMARKED_PID_FILE")
+                    self.open_session(caller=operation, minutes="1")
+                finally:
+                    self.stop_child(owner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_direct_dashboard_keeps_its_helper_without_a_session_daemon(self):
+        # The stand-in writes no dashboard.pid, so this test does not cover the real dashboard.
+        report = self.root / "dashboard"
+        result = self.run_de("dashboard", "start", TEST_HELPER_PID_FILE=str(report))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        browser = self.reported_browser(report)
+        folder, = (path.parent for path in self.paths())
+        self.wait_until(lambda: read_record(folder).closed)
+        self.assertTrue(de_browser.status(self.process, browser))
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_wrapped_managed_session_cleans_unmarked_browser_and_closes_record(self):
+        report = self.root / "managed-browser"
+        release = self.root / "release"
+        script = (
+            "from pathlib import Path\n"
+            "import subprocess, sys, time\n"
+            "subprocess.run([sys.executable, sys.argv[1], 'browser', '--idle', '1', 'open'], check=True)\n"
+            "while not Path(sys.argv[2]).exists(): time.sleep(.02)\n"
+        )
+        self.env["TEST_UNMARKED_PID_FILE"] = str(report)
+        runner = self.start("run", "--", sys.executable, "-c", script, str(BIN / "de"), str(release))
+        try:
+            browser = self.reported_browser(report)
+            release.touch()
+            _, err = runner.communicate(timeout=12)
+            self.assertEqual(runner.returncode, 0, err)
+            self.assertFalse(de_browser.status(self.process, browser))
+            folder, = (path.parent for path in self.paths())
+            self.wait_until(lambda: read_record(folder).closed)
+        finally:
+            self.stop_child(runner)
+
+    def start_signal_case(self, *args, driver=None, prefix=()):
+        command = [sys.executable, str(BIN / "de"), "browser", *args]
+        env = self.env
+        if driver is not None:
+            command = [sys.executable, "-B", "-c", SIGNAL_DRIVER, *driver, *args]
+            env = {**self.env, "PYTHONPATH": str(BIN)}
+        return subprocess.Popen([*prefix, *command], env=env, text=True, start_new_session=True,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def send_test_signals(self, runner, worker, target, sig, count):
+        self.assertEqual(os.getpgid(worker), runner.pid)
+        pid = {"caller": runner.pid, "worker": worker, "group": -runner.pid}[target]
+        os.kill(pid, sig)
+        if count == 2:
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+
+    def assert_signal_status(self, runner, sig, *, timeout=8):
+        _, err = runner.communicate(timeout=timeout)
+        self.assertEqual(runner.returncode, 128 + sig, err)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux worker signals")
+    def test_terminating_the_process_group_of_a_run_exits_with_the_signal_status(self):
+        report = self.root / "group"
+        runner = self.start_signal_case("run", "--", sys.executable, "-c", WRAPPED,
+                                        str(report), "block", "empty-env", driver=("double", ""))
+        try:
+            child = self.reported_browser(report)
+            script = self.reported_browser(report.with_suffix(".script"))
+            self.assertEqual(os.getpgid(script[0]), runner.pid)
+            os.killpg(runner.pid, signal.SIGTERM)
+            self.assert_signal_status(runner, signal.SIGTERM)
+            self.assertFalse(de_browser.status(self.process, child))
+        finally:
+            self.stop_child(runner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux worker signals")
+    def test_a_call_waiting_for_the_session_can_be_terminated(self):
+        owner = self.start("--idle", "1", "busy")
+        try:
+            release = self.wait_until(lambda: next(
+                (path.parent / "s/release" for path in self.paths()
+                 if (path.parent / "s/default.sock").exists()), None))
+            for sig, target, count in self.signal_cases():
+                waiting = self.root / "waiting"
+                waiting.unlink(missing_ok=True)
+                caller = self.start_signal_case("--idle", "1", "open", driver=("lock", str(waiting)))
+                try:
+                    worker, _ = self.reported_browser(waiting)
+                    self.send_test_signals(caller, worker, target, sig, count)
+                    self.assert_signal_status(caller, sig, timeout=2)
+                    self.assertIsNone(owner.poll())
+                except subprocess.TimeoutExpired:
+                    release.touch()
+                    raise
+                finally:
+                    self.stop_child(caller)
+        finally:
+            if self.paths():
+                (self.paths()[0].parent / "s/release").touch()
+            self.stop_child(owner)
+
+    def signal_cases(self):
+        for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+            for target in ("caller", "worker", "group"):
+                for count in (1, 2):
+                    yield sig, target, count
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux worker signals")
+    def test_signals_stop_wrapped_and_direct_clients(self):
+        for mode in ("run", "direct"):
+            for index, (sig, target, count) in enumerate(self.signal_cases()):
+                with self.subTest(mode=mode, sig=sig, target=target, count=count):
+                    self.check_client_signal(mode, index, sig, target, count)
+
+    def check_client_signal(self, mode, index, sig, target, count):
+        if mode == "run":
+            report = self.root / f"wrapped-{index}"
+            runner = self.start_signal_case("run", "--", sys.executable, "-c", WRAPPED,
+                                            str(report), "block", "empty-env")
+        else:
+            runner = self.start_signal_case("--idle", "1", "busy")
+        try:
+            if mode == "run":
+                pid, _ = self.reported_browser(report.with_suffix(".script"))
+                child = self.reported_browser(report)
+            else:
+                pid, started = self.wait_until(lambda: self.paths() and self.records()[0]["client"])
+                child = (pid, started)
+            self.assertEqual(os.getpgid(pid), runner.pid)
+            worker = self.process.info(pid)[1]
+            self.send_test_signals(runner, worker, target, sig, count)
+            self.assert_signal_status(runner, sig)
+            self.assertFalse(de_browser.status(self.process, child))
+        finally:
+            self.stop_child(runner)
+
+    @unittest.skipUnless(sys.platform == "linux", "GNU timeout signal delivery")
+    def test_gnu_timeout_signals_the_caller_and_process_group(self):
+        timeout = shutil.which("timeout")
+        if timeout is None:
+            self.skipTest("GNU timeout is unavailable")
+        report = self.root / "timeout"
+        runner = self.start_signal_case("run", "--", sys.executable, "-c", WRAPPED,
+                                        str(report), "normal", "empty-env",
+                                        prefix=(timeout, "--preserve-status", "30"))
+        try:
+            child = self.reported_browser(report)
+            script = self.reported_browser(report.with_suffix(".script"))
+            self.assertEqual(os.getpgid(script[0]), runner.pid)
+            # Deliver the timer's signal once the command is ready.
+            runner.send_signal(signal.SIGALRM)
+            self.assert_signal_status(runner, signal.SIGTERM)
+            self.assertFalse(de_browser.status(self.process, child))
+        finally:
+            report.with_suffix(".release").touch()
+            self.stop_child(runner)
+
     def test_managed_browser_in_a_killed_run_still_has_its_idle_limit(self):
         opened = self.root / "opened"
         script = (
@@ -476,7 +889,10 @@ class BrowserTests(unittest.TestCase):
             daemon = record["daemon"]
             self.assertEqual(self.process.start(daemon[0]), daemon[1])
             script_pid = int(opened.read_text())
-            self.assertEqual(self.process.info(script_pid)[1], wrapper.pid)
+            parent = self.process.info(script_pid)[1]
+            if sys.platform == "linux":
+                parent = self.process.info(parent)[1]
+            self.assertEqual(parent, wrapper.pid)
             script_start = self.process.start(script_pid)
             self.signal_identity((wrapper.pid, self.process.start(wrapper.pid)), signal.SIGKILL)
             self.assertEqual(wrapper.wait(4), -signal.SIGKILL)
@@ -684,12 +1100,13 @@ class BrowserTests(unittest.TestCase):
         script = (
             "import os, signal, sys\n"
             "import de_browser\n"
-            "stop = de_browser.stop_marked\n"
-            "def interrupt(*args):\n"
+            "name = 'stop_adopted' if sys.platform == 'linux' else 'stop_marked'\n"
+            "stop = getattr(de_browser, name)\n"
+            "def interrupt(*args, **kwargs):\n"
             "    os.kill(os.getpid(), signal.SIGTERM)\n"
             "    os.kill(os.getpid(), signal.SIGINT)\n"
-            "    return stop(*args)\n"
-            "de_browser.stop_marked = interrupt\n"
+            "    return stop(*args, **kwargs)\n"
+            "setattr(de_browser, name, interrupt)\n"
             "sys.exit(de_browser.run_wrapped(sys.argv[1:]))\n"
         )
         file = self.root / "child"
