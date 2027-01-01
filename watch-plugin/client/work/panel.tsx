@@ -257,7 +257,7 @@ function Pages({
             scrollEventThrottle={32}
             onLayout={room?.reveal}
             onScroll={e => {
-              room?.moved(e.nativeEvent.contentOffset.y);
+              room?.moved(waiting.scroll, e.nativeEvent.contentOffset.y);
               waiting.move(e.nativeEvent.contentOffset.y);
             }}
             role="region"

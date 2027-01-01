@@ -18,17 +18,24 @@ function controller(container: RefObject<View | null>, resize: (space?: Space) =
   let top: number | undefined;
   let field: Field | undefined;
   let scroll: Scroll | undefined;
-  let y = 0;
-  let before: number | undefined;
+  const offsets = new WeakMap<Scroll, number>();
+  let before: { area: Scroll; y: number } | undefined;
   let reading = 0;
   let looking = 0;
   let subscriptions: { remove: () => void }[] = [];
 
+  function offsetBeforeReveal(area: Scroll) {
+    const y = offsets.get(area) ?? 0;
+    if (before?.area !== area) before = { area, y };
+    return y;
+  }
+
   function reveal() {
     const turn = ++looking;
     const input = field?.current;
-    const view = scroll?.current;
-    if (top === undefined || !input || !view) return;
+    const area = scroll;
+    const view = area?.current;
+    if (top === undefined || !input || !area || !view) return;
     const viewport = view.getNativeScrollRef?.() ?? view;
     viewport.measureInWindow?.((_x, start, _width, height) => {
       if (turn !== looking || !height) return;
@@ -37,8 +44,7 @@ function controller(container: RefObject<View | null>, resize: (space?: Space) =
         const below = at + size - (start + height);
         const move = below > 0 || size >= height ? below : Math.min(0, at - start);
         if (Math.abs(move) < 1) return;
-        before ??= y;
-        view.scrollTo({ y: Math.max(0, y + move), animated: false });
+        view.scrollTo({ y: Math.max(0, offsetBeforeReveal(area) + move), animated: false });
       });
     });
   }
@@ -49,8 +55,8 @@ function controller(container: RefObject<View | null>, resize: (space?: Space) =
     const turn = ++reading;
     container.current?.measureInWindow((_x, start, _width, height) => {
       if (reading !== turn || !height) return;
-      // Android measureInWindow subtracts the visible frame's top. Keyboard screenY does not.
-      const inset = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0;
+      // React Native 0.86.3 includes the top inset in measureInWindow with edge-to-edge on API 35+.
+      const inset = Platform.OS === 'android' && Number(Platform.Version) < 35 ? (StatusBar.currentHeight ?? 0) : 0;
       const overlap = Math.max(0, inset + start + height - edge);
       resize({ overlap, left: Math.max(0, height - overlap) });
       reveal();
@@ -65,7 +71,7 @@ function controller(container: RefObject<View | null>, resize: (space?: Space) =
     reading++;
     looking++;
     resize();
-    if (before !== undefined) scroll?.current?.scrollTo({ y: before, animated: false });
+    if (before && before.area === scroll) scroll.current?.scrollTo({ y: before.y, animated: false });
     before = undefined;
   }
   function listen() {
@@ -91,8 +97,8 @@ function controller(container: RefObject<View | null>, resize: (space?: Space) =
     remove,
     measure,
     reveal,
-    moved: (offset: number) => {
-      y = offset;
+    moved: (area: Scroll, offset: number) => {
+      offsets.set(area, offset);
     },
     focus(input: Field, area: Scroll) {
       field = input;

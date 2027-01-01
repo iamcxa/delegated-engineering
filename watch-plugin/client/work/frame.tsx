@@ -179,7 +179,7 @@ export function PopView({
           onLayout={room?.reveal}
           scrollEventThrottle={50}
           onScroll={({ nativeEvent }) => {
-            room?.moved(nativeEvent.contentOffset.y);
+            room?.moved(scroll, nativeEvent.contentOffset.y);
             if (scrolled) scrolled.current = nativeEvent.contentOffset.y;
           }}
           onContentSizeChange={() => end && !y && scroll.current?.scrollToEnd({ animated: false })}

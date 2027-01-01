@@ -167,7 +167,7 @@ function setup(screen: object, taken: boolean) {
   provide('files', 'FilesCarrier', { openOf: empty, isOpen: empty, inFront: empty });
 }
 const native = {
-  Platform: { OS: 'ios' },
+  Platform: { OS: 'ios', Version: 34 },
   StatusBar: { currentHeight: 35 },
   TurboModuleRegistry: {
     get: (name: string) =>
@@ -539,27 +539,66 @@ test('keyboard overlap is measured again when the window shrinks or expands', t 
   assert.equal(page.style().marginBottom ?? 0, 0);
 });
 
-for (const inset of [24, 48]) {
-  test(`Android keyboard and window coordinates agree with a ${inset} dp status bar`, t => {
-    const old = native.StatusBar.currentHeight;
-    native.StatusBar.currentHeight = inset;
-    t.after(() => {
-      native.StatusBar.currentHeight = old;
+for (const version of [34, 35, 36]) {
+  for (const inset of [24, 48]) {
+    test(`Android API ${version} keyboard and window coordinates agree with a ${inset} dp status bar`, t => {
+      const old = native.StatusBar.currentHeight;
+      const oldVersion = native.Platform.Version;
+      native.StatusBar.currentHeight = inset;
+      native.Platform.Version = version;
+      t.after(() => {
+        native.StatusBar.currentHeight = old;
+        native.Platform.Version = oldVersion;
+      });
+      const page = keyboardSheet(t);
+      const origin = version === 34 ? inset : 0;
+      page.size.bottom = 844 - origin;
+      page.emit('keyboardDidShow', 500);
+      assert.equal(page.style().marginBottom, 344);
+      assert.equal(page.style().maxHeight, (500 - origin - 30) * 0.96);
+      page.size.bottom = 500 - origin;
+      page.container?.onLayout?.();
+      assert.equal(page.style().marginBottom ?? 0, 0);
+      page.size.bottom = 764 - origin;
+      page.container?.onLayout?.();
+      assert.equal(page.style().marginBottom, 264);
     });
-    const page = keyboardSheet(t);
-    // The visible window starts below the status bar. The keyboard starts at screen y=500.
-    page.size.bottom = 844 - inset;
-    page.emit('keyboardDidShow', 500);
-    assert.equal(page.style().marginBottom, 344);
-    assert.equal(page.style().maxHeight, (500 - inset - 30) * 0.96);
-    page.size.bottom = 500 - inset;
-    page.container?.onLayout?.();
-    assert.equal(page.style().marginBottom ?? 0, 0);
-    page.size.bottom = 764 - inset;
-    page.container?.onLayout?.();
-    assert.equal(page.style().marginBottom, 264);
-  });
+  }
 }
+
+function turnWithKeyboard(t: import('node:test').TestContext) {
+  const page = keyboardSheet(t);
+  page.scroll.onScroll({ nativeEvent: { contentOffset: { y: 600 } } });
+  page.size.foot = 430;
+  page.emit('keyboardDidShow', 510);
+  page.scroll.onScroll({ nativeEvent: { contentOffset: { y: 600 } } });
+  page.box.onBlur?.();
+  // Turning remounts the page inside the same sheet. The new view starts at zero without an event.
+  page.redraw();
+  const scroll = fields!.get('work-pop')!;
+  const box = fields!.get('work-own-words')!;
+  assert.notEqual(scroll.ref, page.scroll.ref);
+  const moved: number[] = [];
+  Object.assign(scroll.ref!.current, {
+    measureInWindow: (read: (...args: number[]) => void) => read(0, 140, 390, 290),
+    scrollTo: ({ y }: { y: number }) => moved.push(y),
+  });
+  Object.assign(box.ref!.current, {
+    measureInWindow: (read: (...args: number[]) => void) => read(0, 700, 350, 40),
+  });
+  box.onFocus?.();
+  return { moved, emit: page.emit };
+}
+
+test('a keyboard page turn reveals the new box from the top of its own scroll view', t => {
+  assert.deepEqual(turnWithKeyboard(t).moved, [310]);
+});
+
+test('hiding the keyboard after a page turn restores only the new page position', t => {
+  const { moved, emit } = turnWithKeyboard(t);
+  emit('keyboardDidHide', 844);
+  assert.equal(moved.at(-1), 0);
+});
 
 test('keyboard scroll follows a growing answer and restores the old position and words', t => {
   const page = keyboardSheet(t);
