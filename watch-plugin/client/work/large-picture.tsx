@@ -1,5 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Image, Modal, PanResponder, Platform, Pressable, SafeAreaView, View, type ViewStyle } from 'react-native';
+import {
+  Image,
+  Modal,
+  PanResponder,
+  Platform,
+  Pressable,
+  SafeAreaView,
+  StatusBar,
+  TurboModuleRegistry,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import { Icon, Modal as HostModal } from '@getpaseo/plugin/client/ui';
 import type { Question } from '../../shared/work.ts';
 import { IconButton } from './acts.tsx';
@@ -256,6 +267,31 @@ const keys: Record<string, 'before' | 'after' | 'near' | 'whole'> = {
 };
 type KeyPress = { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; preventDefault: () => void };
 
+type SafeArea = {
+  getConstants(): { initialWindowMetrics?: { insets: { top: number; bottom: number; left: number; right: number } } };
+};
+
+// The host loads the native safe-area module but does not export its React provider to plugins.
+function systemInsets() {
+  try {
+    return TurboModuleRegistry?.get<SafeArea>('RNCSafeAreaContext')?.getConstants()?.initialWindowMetrics?.insets;
+  } catch {
+    return undefined;
+  }
+}
+
+function phoneArea() {
+  if (Platform.OS !== 'android') return { flex: 1 };
+  const insets = systemInsets();
+  return {
+    flex: 1,
+    paddingTop: Math.max(StatusBar.currentHeight ?? 0, insets?.top ?? 0),
+    paddingBottom: insets?.bottom ?? 48,
+    paddingLeft: insets?.left,
+    paddingRight: insets?.right,
+  };
+}
+
 function Layer(props: Props) {
   const { colors, phone, say } = useScreen();
   const { question, pictures, at, turn } = props;
@@ -315,7 +351,7 @@ function Layer(props: Props) {
         }}
       >
         {phone ? (
-          <SafeAreaView style={{ flex: 1 }}>
+          <SafeAreaView style={phoneArea()}>
             <View style={{ ...bar, height: 52, gap: 10, paddingLeft: 12, paddingRight: 6 }}>
               {ready && shown.source && seen.place.near > 0 && <SmallMap seen={seen} source={shown.source} />}
               <View style={{ flex: 1, minWidth: 0 }}>
@@ -360,7 +396,13 @@ export function LargePicture(props: Props) {
   const inner = <Layer {...props} />;
   const shut = () => turn(null);
   return phone ? (
-    <Modal visible transparent animationType="none" onRequestClose={shut}>
+    <Modal
+      visible
+      transparent
+      animationType="none"
+      onRequestClose={shut}
+      {...(Platform.OS === 'android' && { statusBarTranslucent: true, navigationBarTranslucent: true })}
+    >
       {inner}
     </Modal>
   ) : (

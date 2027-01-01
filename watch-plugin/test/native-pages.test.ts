@@ -6,7 +6,7 @@ import { currentAnswer } from '../shared/answer.ts';
 import type { Pop } from '../client/work/parts.tsx';
 import { timeOf } from '../client/work/model.ts';
 import { sayIn } from '../client/work/words.ts';
-import { compiled } from './compiled.ts';
+import { compiled, paneHooks } from './compiled.ts';
 import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
 const empty = () => {};
@@ -168,6 +168,17 @@ function setup(screen: object, taken: boolean) {
 }
 const native = {
   Platform: { OS: 'ios' },
+  StatusBar: { currentHeight: 35 },
+  TurboModuleRegistry: {
+    get: (name: string) =>
+      name === 'RNCSafeAreaContext'
+        ? { getConstants: () => ({ initialWindowMetrics: { insets: { top: 28, bottom: 24, left: 0, right: 0 } } }) }
+        : null,
+  },
+  SafeAreaView(props: object) {
+    return { type: 'View', props };
+  },
+  Image: () => null,
   Animated: {
     View: 'View',
     Value: class {
@@ -1133,5 +1144,151 @@ test('linking from a worker writes for the owner and a lone conversation links i
   assert.deepEqual(
     sent,
     [agent, agent, 'helper'].map(agent => ({ workspaceId: workspace, agent, card: 'pots' })),
+  );
+});
+
+const unavailable = () => {
+  throw new Error('No system metrics');
+};
+for (const [name, registry] of [
+  ['android', native.TurboModuleRegistry],
+  ['ios', null],
+  ['web', null],
+  ['android without a registry', undefined],
+  ['android without the module', { get: () => null }],
+  ['android when lookup throws', { get: unavailable }],
+  ['android when constants throw', { get: () => ({ getConstants: unavailable }) }],
+  ['android without metrics', { get: () => ({ getConstants: () => ({ initialWindowMetrics: null }) }) }],
+] as const) {
+  test(`the picture controls clear the system bars on ${name}`, t => {
+    const previous = native.Platform.OS;
+    const original = native.TurboModuleRegistry;
+    const android = name.startsWith('android');
+    native.Platform.OS = android ? 'android' : name;
+    Object.assign(native, { TurboModuleRegistry: registry });
+    t.after(() => {
+      native.Platform.OS = previous;
+      native.TurboModuleRegistry = original;
+      for (const cleanup of release.splice(0).reverse()) cleanup();
+    });
+    const pop = { kind: 'question' as const, question: picture };
+    setup(screenFor(pop), false);
+    output.clear();
+    mount(PopUp({ stack: [{ id: 1, pop, kept: { picture: 0 } }], scrolled: { current: 0 } }));
+    const style = output.get('SafeAreaView')?.props.style as { paddingTop?: number; paddingBottom?: number };
+    assert.ok(style);
+    assert.deepEqual(
+      [style.paddingTop, style.paddingBottom],
+      android ? [35, name === 'android' ? 24 : 48] : [undefined, undefined],
+    );
+  });
+}
+
+test('native thumbnails and the large picture use the attached bytes, switch and report a broken picture', t => {
+  const previous = native.Platform.OS;
+  native.Platform.OS = 'android';
+  const original = globalThis.Blob;
+  globalThis.Blob = class extends original {
+    constructor(parts: BlobPart[] = []) {
+      if (parts.some(part => part instanceof ArrayBuffer || ArrayBuffer.isView(part)))
+        throw new Error('Unsupported binary Blob part');
+      super(parts);
+    }
+  };
+  t.after(() => {
+    native.Platform.OS = previous;
+    globalThis.Blob = original;
+    for (const cleanup of release.splice(0).reverse()) cleanup();
+  });
+  const log = t.mock.method(console, 'warn', empty);
+  const png = Buffer.alloc(226 * 1024, 0xda);
+  png.write('\x89PNG\r\n\x1a\n', 'latin1');
+  const bytes = [png, Buffer.from('GIF89a!')];
+  const query = modules['@tanstack/react-query'] as { useQuery: () => object };
+  t.mock.method(query, 'useQuery', ({ queryKey }: { queryKey: number[] }) => ({ data: bytes[queryKey.at(-1)!] }));
+  const hooks = paneHooks();
+  t.mock.method(react, 'useState', hooks.react.useState);
+  type Photo = { testID?: string; source: { uri: string }; resizeMode: string; onError: (e: object) => void };
+  const images: Photo[] = [];
+  t.mock.method(native, 'Image', (props: Photo) => {
+    images.push(props);
+    return null;
+  });
+  const { Pictures } = load('./pictures.tsx') as typeof import('../client/work/pictures.tsx');
+  const { KeptProvider } = load('./stack.tsx') as { KeptProvider: (props: object) => void };
+  const q = question({ files: bytes.map((_, i) => ({ ...picture.files[0], label: String(i) })) });
+  const kept = { picture: 0 };
+  setup(screenFor({ kind: 'question', question: q }), false);
+  KeptProvider({ value: { kept, keep: (name: string, value: number) => Object.assign(kept, { [name]: value }) } });
+  t.after(() => KeptProvider({ value: { kept: {}, keep: empty } }));
+  const draw = () => {
+    hooks.begin();
+    effects.length = images.length = words.length = 0;
+    mount(Pictures({ question: q, count: 2 }));
+    return images.find(row => row.testID === 'work-picture-drawn');
+  };
+  const settle = () => {
+    assert.equal(draw(), undefined);
+    for (const run of effects) run()?.();
+    return draw();
+  };
+  const first = settle();
+  assert.ok(first);
+  assert.equal(first.source.uri, `data:image/png;base64,${png.toString('base64')}`);
+  assert.deepEqual(
+    images.filter(row => row.resizeMode === 'cover').map(row => row.source.uri),
+    [first.source.uri, 'data:image/gif;base64,R0lGODlhIQ=='],
+  );
+  presses.get('work-picture-after')!();
+  const next = settle();
+  assert.ok(next);
+  assert.equal(next.source.uri, 'data:image/gif;base64,R0lGODlhIQ==');
+  next.onError({ nativeEvent: { error: 'Invalid image' } });
+  assert.equal(draw(), undefined);
+  assert.ok(words.includes(sayIn(false)('pictureCannot')));
+  assert.equal(log.mock.callCount(), 1);
+  assert.match(String(log.mock.calls[0].arguments[0]), /Invalid image/);
+});
+
+test('native picture bytes round trip at the size limit and web releases its object URL', t => {
+  const previous = native.Platform.OS;
+  t.after(() => {
+    native.Platform.OS = previous;
+  });
+  const create = t.mock.method(URL, 'createObjectURL', () => 'blob:example');
+  const revoke = t.mock.method(URL, 'revokeObjectURL', empty);
+  const { usePicture } = load('./one-picture.ts') as typeof import('../client/work/one-picture.ts');
+  const hooks = paneHooks();
+  t.mock.method(react, 'useState', hooks.react.useState);
+  let data: Uint8Array;
+  t.mock.method(modules['@tanstack/react-query'] as { useQuery: () => object }, 'useQuery', () => ({ data }));
+  setup(screenFor({ kind: 'question', question: picture }), false);
+  const draw = () => {
+    hooks.begin();
+    effects.length = 0;
+    return usePicture(picture, 0).source?.uri;
+  };
+  const url = (bytes: Uint8Array) => {
+    data = bytes;
+    assert.equal(draw(), undefined);
+    const cleanups = effects.map(run => run());
+    const uri = draw();
+    for (const clean of cleanups) clean?.();
+    return uri;
+  };
+  const big = Buffer.alloc(10 * 1024 * 1024, 0xff);
+  big[1] = 0xd8;
+  assert.ok(
+    url(new Uint8Array(big.buffer, big.byteOffset, big.length)) === `data:image/jpeg;base64,${big.toString('base64')}`,
+  );
+  const webp = Buffer.from('RIFF0000WEBP');
+  assert.equal(url(webp), `data:image/webp;base64,${webp.toString('base64')}`);
+  assert.equal(create.mock.callCount() + revoke.mock.callCount(), 0);
+  native.Platform.OS = 'web';
+  assert.equal(url(new Uint8Array(webp)), 'blob:example');
+  assert.equal(create.mock.callCount(), 1);
+  assert.deepEqual(
+    revoke.mock.calls.map(call => call.arguments),
+    [['blob:example']],
   );
 });
