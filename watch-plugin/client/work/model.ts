@@ -18,6 +18,9 @@ export function pieceTitle(row: Purpose | Lone, record?: Registered) {
   return [pieceNumber(row, record), nameOf(row)].filter(Boolean).join(' ');
 }
 
+export const cardsOf = (row: Purpose | Lone, step: Step) =>
+  step.card ? [step.card] : 'pieces' in row ? row.pieces : [];
+
 export function stepLine(steps: Step[], step: Step, say: Say) {
   const n = steps.indexOf(step) + 1;
   if (!n) return;

@@ -380,6 +380,12 @@ for (const chinese of [true, false]) {
     screen.work.boards.tickets = [];
     screen.work.boards.purposes = [purposeOf('bread', [stepOf('done', { id: 'T14', card, title: name })])];
     assert.ok(from().includes('T14') && from().includes(name));
+    screen.work.boards.purposes = [
+      purposeOf('bread', [stepOf('done', { id: 'T15', title: name })], { pieces: [card] }),
+    ];
+    assert.ok(from().includes('T15') && from().includes(name));
+    screen.work.boards.purposes[0].steps[0].card = 'dev/other';
+    assert.equal(from(), fallback);
     assert.ok(JSON.stringify(list.props.children[1]).includes(intro));
   });
 }

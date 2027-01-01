@@ -7,7 +7,7 @@ import { OverlayMenu } from './away.tsx';
 import { Arrow, Press, Words, useScreen } from './parts.tsx';
 import { Stretch } from './track.tsx';
 import { useAsked } from './waiting-list.tsx';
-import { linkOf } from './view.ts';
+import { betOwner } from './view.ts';
 import { useLive } from './live.ts';
 import { finished } from './model.ts';
 import { goalCells } from './served.ts';
@@ -50,14 +50,24 @@ function Bar({ cells }: { cells: ReturnType<typeof goalCells> }) {
   );
 }
 
+function ReadAgain() {
+  const { say } = useScreen();
+  return (
+    <Words as="small" tone="muted">
+      {say('betFailed')} ·{' '}
+      <Words as="small" bold>
+        {say('againRead')}
+      </Words>
+    </Words>
+  );
+}
+
 function Linked({ bet, retry }: { bet: Bet } & Retry) {
   const { say, work, open, pending, historyFailed, colors } = useScreen();
   const pieces = piecesOf(work, bet);
-  const { boards } = work;
   const reading = pending === 'work';
   const failed = work.goals?.failed || (!reading && (!pieces || historyFailed !== undefined));
-  const steps = [...boards.tickets, ...boards.purposes.flatMap(p => p.steps)];
-  const cells = goalCells(pieces ?? [], steps, useLive(), useAsked().awaitsAnswer);
+  const cells = goalCells(pieces ?? [], work, useLive(), useAsked().awaitsAnswer);
   const count = cells.filter(cell => cell.look === 'done').length;
   const total = cells.length;
   return (
@@ -84,9 +94,11 @@ function Linked({ bet, retry }: { bet: Bet } & Retry) {
         )}
       </View>
       <View style={{ ...across, marginTop: 4, height: 18 }}>
-        {failed || reading ? (
+        {failed ? (
+          <ReadAgain />
+        ) : reading ? (
           <Words as="small" tone="muted">
-            {say(failed ? 'betFailed' : 'betReading')}
+            {say('betReading')}
           </Words>
         ) : (
           <Bar cells={cells} />
@@ -120,6 +132,20 @@ function Choice({ bet, choose }: { bet: Bet; choose: (id: string) => void }) {
         {say('betFor', { goal: bet.goal })}
       </Words>
     </Press>
+  );
+}
+
+function Choices({ bets, choose }: { bets: Bet[]; choose: (id: string) => void }) {
+  const { work, pending, historyFailed } = useScreen();
+  const known = pending !== 'work' && historyFailed === undefined;
+  const done = new Set(known ? work.outcomes.flatMap(o => o.bets.filter(b => finished(b.state)).map(b => b.id)) : []);
+  const ordered = [...bets].sort((a, b) => Number(done.has(a.id)) - Number(done.has(b.id)));
+  return (
+    <ScrollView>
+      {ordered.map(bet => (
+        <Choice key={bet.id} bet={bet} choose={choose} />
+      ))}
+    </ScrollView>
   );
 }
 
@@ -170,11 +196,7 @@ function Unlinked({ agent, bets, retry }: { agent: string; bets: Bet[] } & Retry
           <Words as="small" tone="muted" style={{ padding: 10 }}>
             {say('whichBet')}
           </Words>
-          <ScrollView>
-            {bets.map(bet => (
-              <Choice key={bet.id} bet={bet} choose={choose} />
-            ))}
-          </ScrollView>
+          <Choices bets={bets} choose={choose} />
         </OverlayMenu>
       )}
     </>
@@ -182,20 +204,19 @@ function Unlinked({ agent, bets, retry }: { agent: string; bets: Bet[] } & Retry
 }
 
 export function GoalArea({ retry }: Retry) {
-  const { work, place, conversation, say, line } = useScreen();
+  const { work, place, conversation, line, pending } = useScreen();
   const style = useArea();
   const { goals } = work;
   if (!goals || (place.kind !== 'mine' && !(place.kind === 'all' && place.missing))) return null;
-  const id = linkOf(work, place, conversation, line);
+  const owner = betOwner(work, place, conversation, line);
+  const id = owner && goals.links[owner];
   const bet = goals.bets.find(row => row.id === id);
   if (bet) return <Linked bet={bet} retry={retry} />;
-  if (goals.failed || id)
+  if (goals.failed || (id && pending))
     return (
       <Press onPress={retry} style={{ ...style, paddingVertical: 12 }}>
-        <Words as="small" tone="muted">
-          {say('betFailed')}
-        </Words>
+        <ReadAgain />
       </Press>
     );
-  return conversation ? <Unlinked key={conversation} agent={conversation} bets={goals.bets} retry={retry} /> : null;
+  return owner ? <Unlinked key={owner} agent={owner} bets={goals.bets} retry={retry} /> : null;
 }

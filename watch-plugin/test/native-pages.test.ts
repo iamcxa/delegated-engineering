@@ -926,6 +926,7 @@ test('goal and unregistered headings have the same inset as unassigned work', ()
   painted.clear();
   output.clear();
   mount(ProgressPart());
+  assert.equal((output.get('Heading')?.props.style as { marginBottom: number } | undefined)?.marginBottom, 10);
   for (const style of [output.get('Reason')?.props.style, painted.get(screen.say('noPieceYet'))?.style])
     assert.equal((style as { paddingHorizontal?: number })?.paddingHorizontal, 4, [...painted.keys()].join('|'));
 });
@@ -1010,6 +1011,7 @@ test('the fixed goal keeps both names while reading or retrying and opens the sa
   };
   assert.match(draw({ pending: 'work' }), /Green pots.*For: Grow herbs.*Reading how far/);
   assert.match(draw({ historyFailed: null }), /Green pots.*Cannot read how far/);
+  assert.equal(painted.get(screen.say('againRead'))?.bold, true);
   presses.get('work-goal-area')!();
   assert.equal(retries, 1);
   assert.match(draw(), /Not cut into pieces yet/);
@@ -1028,6 +1030,12 @@ test('the fixed goal keeps both names while reading or retrying and opens the sa
   assert.match(draw({ say: sayIn(true) }), /2 件都做完了/);
   assert.equal(draw({ place: { kind: 'all', missing: false }, off: true }), '');
   assert.match(draw({ place: { kind: 'all', missing: true }, line: ['helper', agent] }), /Green pots/);
+  screen.work.goals.links[agent] = 'removed';
+  assert.match(draw({ pending: 'work' }), /Cannot read how far/);
+  screen.work.goals.failed = true;
+  assert.match(draw(), /Cannot read how far/);
+  screen.work.goals.failed = false;
+  assert.match(draw(), /This conversation has no bet.*Link a bet/);
   screen.work.goals.links = {};
   assert.match(draw(), /This conversation has no bet.*Link a bet/);
 });
@@ -1052,4 +1060,68 @@ test('removed work labels have room for the word and four digits on one line', (
     assert.equal(lines.get(id), 1);
     assert.equal((painted.get(id)?.style as { width: number } | undefined)?.width, 84);
   }
+});
+
+test('bet choices keep map order within open and finished groups', t => {
+  const { GoalArea } = load('./goal-area.tsx') as typeof import('../client/work/goal-area.tsx');
+  const screen = screenFor({ kind: 'work', id: board });
+  const node = screen.work.outcomes[0];
+  const ids = ['Basil', 'Mint', 'Thyme', 'Cress'];
+  node.bets = (['done', 'todo', 'untried', 'moving'] as const).map((state, i) => ({
+    ...node,
+    id: ids[i],
+    title: ids[i],
+    state,
+  }));
+  screen.work.goals = {
+    links: {},
+    failed: false,
+    bets: ids.map(id => ({ id, title: id, outcome: node.id, goal: node.title })),
+  };
+  const state = react.useState;
+  t.mock.method(react, 'useState', (value: unknown) => (value === 'closed' ? ['open', empty] : state(value)));
+  const choices = (pending?: string) => {
+    setup({ ...screen, conversation: agent, place: { kind: 'mine', whose: { id: agent } }, pending }, false);
+    words.length = 0;
+    mount(GoalArea({ retry: empty }));
+    return words.filter(w => ids.includes(w));
+  };
+  assert.deepEqual(choices('work'), ids);
+  assert.deepEqual(choices(), ['Mint', 'Cress', 'Basil', 'Thyme']);
+  assert.deepEqual(
+    screen.work.goals.bets.map(b => b.id),
+    ids,
+  );
+});
+
+test('linking from a worker writes for the owner and a lone conversation links itself', t => {
+  const { GoalArea } = load('./goal-area.tsx') as typeof import('../client/work/goal-area.tsx');
+  const screen = screenFor({ kind: 'work', id: board });
+  screen.work.goals = {
+    links: {},
+    failed: false,
+    bets: [{ id: 'pots', title: 'Pots', outcome: 'grow', goal: 'Grow' }],
+  };
+  const state = react.useState;
+  t.mock.method(react, 'useState', (value: unknown) => (value === 'closed' ? ['open', empty] : state(value)));
+  const sent: unknown[] = [];
+  const host = modules['@getpaseo/plugin/client'] as { useRpc: () => unknown };
+  t.mock.method(host, 'useRpc', () => async (input: object) => {
+    sent.push(input);
+    return true;
+  });
+  const link = (place: object, line: string[]) => {
+    setup({ ...screen, conversation: 'helper', place, line }, false);
+    presses.clear();
+    mount(GoalArea({ retry: empty }));
+    presses.get('work-link-pots')!();
+  };
+  link({ kind: 'mine', whose: { id: agent } }, [agent]);
+  const missing = { kind: 'all', missing: true };
+  link(missing, ['helper', agent]);
+  link(missing, ['helper']);
+  assert.deepEqual(
+    sent,
+    [agent, agent, 'helper'].map(agent => ({ workspaceId: workspace, agent, card: 'pots' })),
+  );
 });

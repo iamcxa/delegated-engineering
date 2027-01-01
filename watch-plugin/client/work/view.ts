@@ -3,6 +3,7 @@ import type { Halt } from './halts.ts';
 import type { Activity, Deliverable, Question, Step, Work } from '../../shared/work.ts';
 import {
   calledOf,
+  cardsOf,
   clock,
   daysBetween,
   doneAt,
@@ -389,17 +390,20 @@ export function byLine(work: Work, pieces: Piece[]) {
   return groups;
 }
 
+export function betOwner(work: Work, place?: Place, conversation?: string, line?: string[]) {
+  if (place?.kind === 'mine') return place.whose.id;
+  if (place?.kind === 'all' && place.missing) return line?.at(-1) ?? (conversation && ownerOf(work, conversation).id);
+}
+
 export function linkOf(work: Work, place?: Place, conversation?: string, line?: string[]) {
-  const links = work.goals?.links;
-  if (!links || !place || (place.kind !== 'mine' && !(place.kind === 'all' && place.missing))) return;
-  const owner = place.kind === 'mine' ? place.whose.id : line?.at(-1);
-  return (owner ? links[owner] : undefined) ?? (conversation ? links[conversation] : undefined);
+  const owner = betOwner(work, place, conversation, line);
+  return owner ? work.goals?.links[owner] : undefined;
 }
 
 export function goalOf(work: Work, { unit: { row }, steps }: Piece) {
   if (work.goals) {
-    for (const step of steps) {
-      const held = holding(work, step.card);
+    for (const key of steps.flatMap(step => cardsOf(row, step))) {
+      const held = holding(work, key);
       if (held?.bet) return { ...held, untried: held.piece.state === 'untried' };
     }
   }

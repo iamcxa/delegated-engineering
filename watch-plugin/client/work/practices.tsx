@@ -6,7 +6,7 @@ import { IconButton } from './acts.tsx';
 import { useRemoval } from './away.tsx';
 import { Counting, NumberedLine } from './counting.tsx';
 import { besideOf, PopView } from './frame.tsx';
-import { calledOf, clock, dayTime, nameOf } from './model.ts';
+import { calledOf, cardsOf, clock, dayTime, nameOf } from './model.ts';
 import { useScreen, Words, type Pop } from './parts.tsx';
 import type { PracticeBook } from './practice-book.ts';
 import { Empty, Row, Small, type Bit } from './rows.tsx';
@@ -19,7 +19,7 @@ function closedWork({ tickets, purposes }: Work['boards'], slug: string) {
   const card = `dev/${slug}`;
   const matches = [
     ...tickets.filter(row => row.card === card || row.root === card),
-    ...purposes.flatMap(row => row.steps.filter(step => step.card === card)),
+    ...purposes.flatMap(row => row.steps.filter(step => cardsOf(row, step).includes(card))),
   ];
   if (matches.length !== 1) return;
   const [step] = matches;

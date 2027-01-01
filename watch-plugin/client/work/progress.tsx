@@ -602,7 +602,8 @@ function Heading({ agent, active }: { agent?: string; active: Piece[] }) {
         flexDirection: side ? 'row' : 'column',
         alignItems: side ? 'baseline' : 'flex-start',
         gap: side ? 12 : 4,
-        marginVertical: 4,
+        marginTop: 4,
+        marginBottom: active.length ? 10 : 4,
       }}
     >
       <Words bold lines={1} style={agent ? { flexShrink: 1 } : { fontSize: 18, lineHeight: 28 }}>

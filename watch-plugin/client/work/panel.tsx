@@ -343,7 +343,7 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
   const say = sayIn(chinese);
   const colors = theme.colors;
   const [width, setWidth] = useState(0);
-  const [over, setOver] = useState({ current: false });
+  const over = useRef(false);
   const { query, work, old, ask } = useWork(host.id, workspaceId);
   const changes = usePieceChanges(host.id, workspaceId);
   const practices = usePracticeBook(host.id, workspaceId, !!work);
@@ -391,10 +391,10 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
       testID="work-panel"
       onLayout={event => setWidth(event.nativeEvent.layout.width)}
       onPointerEnter={() => {
-        setOver({ current: true });
+        over.current = true;
       }}
       onPointerLeave={() => {
-        setOver({ current: false });
+        over.current = false;
       }}
       style={{ flex: 1, backgroundColor: colors.surface0 }}
     >

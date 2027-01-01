@@ -7,7 +7,8 @@ import contribute from '../index.server.ts';
 import * as shared from '../shared/work.ts';
 import { de, endpoint } from './fleet-harness.ts';
 import { goalCells } from '../client/work/served.ts';
-import { agent, projectWithBoard, stepOf } from './work-harness.ts';
+import { goalOf, piecesOf } from '../client/work/view.ts';
+import { agent, projectWithBoard, stepOf, purposeOf, workOf } from './work-harness.ts';
 
 async function garden(t: TestContext) {
   const project = await projectWithBoard(t, []);
@@ -76,7 +77,7 @@ test('each map piece gets one cell, only a matching ticket can light it or hold 
   );
   const cells = goalCells(
     pieces,
-    steps,
+    workOf({ purposes: [purposeOf('pot', steps)] }),
     s => s.state === 'working',
     s => s.state === 'waiting',
   );
@@ -89,10 +90,53 @@ test('each map piece gets one cell, only a matching ticket can light it or hold 
   assert.equal(
     goalCells(
       pieces,
-      steps.slice(-1),
+      workOf({ purposes: [purposeOf('pot', steps.slice(-1))] }),
       () => true,
       () => true,
     ).filter(c => ['his', 'moving'].includes(c.look)).length,
     0,
   );
 });
+
+for (const [name, states, expected, linked] of [
+  ['waiting', ['waiting'], ['his', 'idle'], true],
+  ['live', ['working'], ['moving', 'idle'], true],
+  ['complete', ['done', 'done'], ['done', 'idle'], true],
+  ['mixed', ['waiting', 'working'], ['his', 'moving'], true],
+  ['absent', ['waiting'], ['idle', 'idle'], false],
+] as const) {
+  test(`a board card and a step's own card in the goal and progress: ${name}`, () => {
+    const steps = states.map((state, i) =>
+      stepOf(state, { id: `T${i + 1}`, card: name === 'mixed' && i === 1 ? 'pots' : null }),
+    );
+    const row = purposeOf('yard', steps, { pieces: linked ? ['herbs'] : [] });
+    const work = workOf({ purposes: [row] });
+    const node = { state: 'moving' as const, moved: null, name: null, why: null };
+    const cells: shared.Piece[] = ['herbs', 'pots'].map(key => ({
+      ...node,
+      key,
+      title: key,
+      stages: [],
+      stage: null,
+      owner: null,
+      pr: null,
+    }));
+    if (name === 'complete') cells[0].state = 'done';
+    const bet = { ...node, id: 'summer', title: 'Summer', pieces: cells };
+    work.outcomes = [{ ...node, id: 'garden', title: 'Garden', pieces: cells, bets: [bet] }];
+    work.goals = {
+      bets: [{ id: bet.id, title: bet.title, outcome: 'garden', goal: 'Garden' }],
+      links: { [agent]: bet.id },
+      failed: false,
+    };
+    const [piece] = piecesOf(work, { kind: 'all', missing: false }, { asks: new Set() });
+    const looks = goalCells(
+      cells,
+      work,
+      s => s.state === 'working',
+      s => s.state === 'waiting',
+    );
+    const actual = cells.map(c => looks.find(l => l.key === c.key)?.look);
+    assert.deepEqual([goalOf(work, piece).bet?.id, ...actual], [linked ? bet.id : undefined, ...expected]);
+  });
+}

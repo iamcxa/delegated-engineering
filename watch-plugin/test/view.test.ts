@@ -591,4 +591,14 @@ test('the linked bet comes first in progress and paging and a bet label without 
     ['second', 'first', 'loose'],
   );
   assert.deepEqual(pageOrder(work, place, pieces), order.active.flat());
+  work.boards.agents[worker] = maker({ parent: agent });
+  work.boards.agents[agent] = maker();
+  work.goals.links[worker] = 'first';
+  const missing = { kind: 'all', missing: true } as const;
+  const viaWorker = progressOrder(work, pieces, () => false, missing, worker);
+  assert.deepEqual(viaWorker.active, order.active);
+  assert.deepEqual(
+    pageOrder(work, missing, pieces, () => false, worker),
+    order.active.flat(),
+  );
 });

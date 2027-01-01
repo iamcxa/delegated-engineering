@@ -36,7 +36,11 @@ async function rowsOf(
   // Those he took away.
   const taken = new Set<string>();
   // What cannot go on.
-  const stuck: Record<'agents' | 'others' | 'pieces', { id: string }[]> = { agents: [], others: [], pieces: [] };
+  const stuck: Record<'agents' | 'others' | 'pieces', { id: string; since?: string }[]> = {
+    agents: [],
+    others: [],
+    pieces: [],
+  };
   let round: whose.Round & { resting?: unknown[] } = { resting: [], waits: questions, others: [], sent: [] };
   // What the provider keeps between two drawings, and what it does after one.
   const refs: { current: unknown }[] = [];
@@ -212,6 +216,9 @@ async function rowsOf(
   };
   return Object.assign(shown, {
     ...{ page, answered, become, arrivalOf },
+    filter: (next: Place) => {
+      place = next;
+    },
     box: (question: Question, choice = picked, words = draft) => {
       picked = choice;
       draft = words;
@@ -1360,12 +1367,11 @@ for (const times of [[3], [9], [0, 3]]) {
     const ask = (minute: number, id: string) => question({ asked: at(minute), id, key: `yard#${id}` });
     const pair = [ask(1, 'Q1'), ask(5, 'Q2')];
     const next = { ...ask(7, 'Q3'), holds: [{ id: 'T4', title: 'Sow' }] };
-    for (const pointer of [false, true]) {
+    for (const over of [false, true]) {
       const pane = await rowsOf(pair);
       const stops = times.map(t => ({ id: `wait-${t}`, since: at(t) }));
       pane.stuck.agents.push(...stops);
-      const order = (hold: boolean) =>
-        pane.page(hold && !pointer, { current: hold && pointer }).filter(s => /^(Q\d+$|stopped )/.test(s));
+      const order = (hold: boolean) => pane.page(hold, { current: over }).filter(s => /^(Q\d+$|stopped )/.test(s));
       const first = order(false);
       assert.equal(first.length, 2 + times.length);
       assert.deepEqual(order(true), first);
@@ -1375,3 +1381,29 @@ for (const times of [[3], [9], [0, 3]]) {
     }
   });
 }
+
+const earlier = question({ by: other, id: 'Q1', key: 'yard#Q1', asked: at(1) });
+const later = question({ id: 'Q2', key: 'yard#Q2', asked: at(5) });
+for (const stop of [true, false]) {
+  test(`a new filter starts a fresh order during a countdown, stop: ${stop}`, async () => {
+    const mine = { kind: 'mine', whose: { id: agent } } as Place;
+    const pane = await rowsOf([earlier, later], mine);
+    const order = () => pane.page().filter(s => /^(Q\d+$|stopped )/.test(s));
+    const before = stop ? ['stopped gate', 'Q2'] : ['Q2'];
+    if (stop) pane.stuck.agents.push({ id: 'gate', since: at(3) });
+    assert.deepEqual(order(), before);
+    pane.count('Q2');
+    pane.become({ questions: [earlier, later] }, q => ({ reach: q.id === 'Q2' ? 'held' : 'open' }));
+    assert.deepEqual(order(), before);
+    pane.filter(everywhere);
+    assert.deepEqual(order(), ['Q1', ...before]);
+    assert.deepEqual(order(), ['Q1', ...before]);
+  });
+}
+test('the pointer alone never holds an arrival behind a later question', async () => {
+  const pane = await rowsOf([later]);
+  const order = () => pane.page(false, { current: true }).filter(s => /^Q\d+$/.test(s));
+  assert.deepEqual(order(), ['Q2']);
+  pane.become({ questions: [earlier, later] }, () => ({ reach: 'open' }));
+  assert.deepEqual(order(), ['Q1', 'Q2']);
+});

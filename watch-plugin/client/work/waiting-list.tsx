@@ -31,7 +31,7 @@ import type { Say, Word } from './words.ts';
 // last read, and it cannot be read now.
 type Later = { question: Question; rest: Rest };
 type Held = Round & {
-  busy: boolean;
+  keeping: boolean;
   late: Map<string, number>;
   resting: Later[];
   putting: Later[];
@@ -115,7 +115,7 @@ export function RoundProvider({
 }) {
   const { place, work } = useScreen();
   const reach = useReach();
-  const kept = useRef<Round>(undefined);
+  const kept = useRef<{ filter: string; round: Round }>(undefined);
   const isTaken = useIsTaken();
   const known = useRef<Seen[]>([]);
   const gaps = known.current.filter(seen => isUnread(work, seen));
@@ -132,10 +132,12 @@ export function RoundProvider({
   const { open } = usePieces({ kind: 'all', missing: false }, unread);
   const now = roundOf(work, rows, sent, shown, open, wrote);
   const counted = useClosing(reach, resting);
-  const busy = still || over.current || counted.size > 0 || putting.length > 0;
-  const round = placed(now, busy ? kept.current : undefined, counted, row => asItIs(work, row));
-  kept.current = round;
-  const held = { ...round, busy, late: now.late, resting, putting, counted, over, unread };
+  const busy = still || counted.size > 0 || putting.length > 0;
+  const filter = place.kind === 'mine' ? `mine:${place.whose.id}` : place.kind;
+  const before = busy && kept.current?.filter === filter ? kept.current.round : undefined;
+  const round = placed(now, before, counted, row => asItIs(work, row));
+  kept.current = { filter, round };
+  const held = { ...round, keeping: !!before, late: now.late, resting, putting, counted, over, unread };
   return <RoundContext.Provider value={held}>{children}</RoundContext.Provider>;
 }
 
@@ -488,7 +490,7 @@ function useBright(links: Map<string, string[]>, sent: Set<string>, counted: Set
 }
 
 export function useQueue() {
-  const { waits, counted, late, busy } = useRound();
+  const { waits, counted, late, keeping } = useRound();
   const previous = useRef<string[]>([]);
   const {
     open,
@@ -503,7 +505,14 @@ export function useQueue() {
       })
       .map(q => q.key),
   );
-  const { items, targets, links } = waitingItems(waits, agents, open, sent, late, busy ? previous.current : undefined);
+  const { items, targets, links } = waitingItems(
+    waits,
+    agents,
+    open,
+    sent,
+    late,
+    keeping ? previous.current : undefined,
+  );
   previous.current = items.map(item => item.key);
   const bright = useBright(links, sent, counted);
   const lead = items.find(item => 'stop' in item || standingOf(item.question, reach(item.question)) === 'open');
