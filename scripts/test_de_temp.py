@@ -263,7 +263,7 @@ class Sweep(Stand):
         self.assertEqual(
             set(before) - set(after),
             {path for path in before if any(path == item or path.startswith(item + os.sep) for item in gone)})
-        retired = {path for path in after if path.startswith("stand-in/registry/.")}
+        retired = {path for path in after if path.startswith("stand-in/registry/.") and path.endswith(".done")}
         self.assertEqual(set(after) - set(before) - retired, {"stand-in/removed.log"})
         # Each record that left the registry is still a file, under a hidden name.
         self.assertEqual(sorted(after[path] for path in retired),
@@ -488,10 +488,10 @@ class Owners(Stand):
         gone = [str(path.relative_to(self.base)) for folder in removed
                 for path in (folder, self.record(folder))]
         expected = {path: found for path, found in before.items()
-                    if path not in apart and not path.startswith("stand-in/registry/.")
+                    if path not in apart and not path.endswith(".done")
                     and not any(path == item or path.startswith(item + os.sep) for item in gone)}
         after = {path: found for path, found in manifest(self.base).items()
-                 if path not in apart and not path.startswith("stand-in/registry/.")}
+                 if path not in apart and not path.endswith(".done")}
         self.assertEqual(after, expected)
         self.assertEqual(sorted(logged()[len(lines):]), sorted(("removed", folder.name) for folder in removed))
         return codes
