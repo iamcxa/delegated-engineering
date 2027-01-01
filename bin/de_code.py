@@ -513,26 +513,29 @@ SHELL_GROUPS = {b'"': b'"', b"${": b"}", b"$((": b"))", b"$(": b")", b"(": b")"}
 SHELL_PART = re.compile(rb"""\\.|\$' (?:[^'\\]|\\.)* '|'[^']*'|`(?:[^`\\]|\\.)*`|\$\{\{[^{}]*\}\}""", re.X)
 
 
-def shell_part(line: bytes, pos: int, bodies: list[bytes], depth: int) -> int:
+def shell_part(line: bytes, pos: int, bodies: list[bytes], depth: int, command: bool = False) -> int:
     if match := SHELL_PART.match(line, pos):
         if line[pos:pos + 1] == b"`":
-            if shell_group(line, pos + 1, b"`", [], depth + 1) != match.end():
+            if shell_group(line, pos + 1, b"`", [], depth + 1, True) != match.end():
                 raise ValueError("Unknown backtick boundary")
             bodies.append(match[0][1:-1])
         return match.end()
+    if line.startswith(b"${{", pos):
+        raise ValueError("Unknown workflow expression boundary")
     for opening, closing in SHELL_GROUPS.items():
         if line.startswith(opening, pos):
             begin = pos + len(opening)
-            end = shell_group(line, begin, closing, bodies, depth + 1)
+            end = shell_group(line, begin, closing, bodies, depth + 1, opening == b"$(" or (opening == b"(" and command))
             if opening == b"$(":
                 bodies.append(line[begin:end - 1])
             return end
     raise ValueError("Unknown shell word boundary")
 
 
-def shell_group(line: bytes, pos: int, closing: bytes, bodies: list[bytes], depth: int) -> int:
+def shell_group(line: bytes, pos: int, closing: bytes, bodies: list[bytes], depth: int, command: bool) -> int:
     if depth > 32:
         raise ValueError("Shell grouping is too deep")
+    start = pos
     while pos < len(line):
         if line.startswith(closing, pos):
             return pos + len(closing)
@@ -540,10 +543,13 @@ def shell_group(line: bytes, pos: int, closing: bytes, bodies: list[bytes], dept
         if closing == b'"' and char == b"'":
             pos += 1
         elif char in (b"'", b'"', b"`", b"\\") or line.startswith((b"$(", b"${"), pos) or (char == b"(" and closing != b'"'):
-            pos = shell_part(line, pos, bodies, depth)
-        elif closing in (b")", b"`") and (char == b"#" or line.startswith(b"<<", pos)
-                                  or re.compile(rb"\bcase\b").match(line, pos)):
+            pos = shell_part(line, pos, bodies, depth, command)
+        elif command and line.startswith(b"<<", pos):
             break
+        elif closing in (b")", b"`") and (pos == start or line[pos - 1] in b" \t;&|("):
+            if char == b"#" or (command and re.compile(rb"case\b").match(line, pos)):
+                break
+            pos += 1
         else:
             pos += 1
     raise ValueError("Unknown shell group boundary")
