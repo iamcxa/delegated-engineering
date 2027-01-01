@@ -719,8 +719,23 @@ def linux_signals() -> Iterator[LinuxSignals]:
         os.close(reader)
 
 
+def reap_exited_orphans(command_pid: int) -> None:
+    try:
+        children = Path(f"/proc/self/task/{os.getpid()}/children").read_text().split()
+    except OSError:
+        return  # The next tick can retry the snapshot.
+    for candidate in children:
+        pid = int(candidate)
+        if pid == command_pid:
+            continue  # Popen must collect its own status. On ECHILD it can report 0.
+        try:
+            os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            continue
+
+
 def wait_linux_child(child: subprocess.Popen[Any], delivery: LinuxSignals,
-                     cleanup: Optional[Callable[[], None]]) -> int:
+                     cleanup: Optional[Callable[[], None]], *, reap_orphans: bool = False) -> int:
     # A handler records the signal without raising inside another handler or
     # inside cleanup. Bounded waits check that record even if a syscall retries.
     try:
@@ -730,6 +745,8 @@ def wait_linux_child(child: subprocess.Popen[Any], delivery: LinuxSignals,
                 if signum is None:
                     return exit_status(code)
                 break
+            if reap_orphans:
+                reap_exited_orphans(child.pid)
             delivery.receive(SIGNAL_CHECK_INTERVAL)
         if child.poll() is None:
             child.terminate()
@@ -945,7 +962,9 @@ def run_wrapped(args: list[str], delivery: Optional[LinuxSignals] = None) -> int
     except OSError:
         shutil.rmtree(folder)
         raise
-    return wait_child(child, cleanup, capture_children if sys.platform == "darwin" else None, delivery)
+    if delivery is not None:
+        return wait_linux_child(child, delivery, cleanup, reap_orphans=True)
+    return wait_child(child, cleanup, capture_children if sys.platform == "darwin" else None)
 
 
 def session_record(folder: Path, process: Processes, requested: Optional[bool],
