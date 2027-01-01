@@ -544,6 +544,35 @@ class CodeChecks(unittest.TestCase):
                 self.assertFalse(faults)
                 self.assertEqual(ignores, Counter({path: 1}))
 
+    def test_mypy_ignore_marks_are_counted_with_existing_marks(self):
+        config = json.loads(settings())
+        self.write("entry.py", "x = 1\n")
+        base = self.commit()
+        cases = (
+            ("x = 1  # type: ignore\n", 1),
+            ("x = 1  # type: ignore[assignment]\n", 1),
+            ("# mypy: ignore-errors\nx = 1\n", 1),
+            ("# mypy: ignore_errors\nx = 1\n", 1),
+            ("# mypy: ignore-errors=False\nx = 1\n", 0),
+            ("# mypy: a  # noqa  # noqa, ignore_errors\nx = 1\n", 3),
+        )
+        for source, count in cases:
+            with self.subTest(source=source):
+                self.write("entry.py", source)
+                head = self.commit()
+                with patch.object(code, "git", side_effect=self.git_bytes):
+                    faults, ignores = code.compare(base, head, config, {})
+                self.assertFalse(faults)
+                self.assertEqual(ignores["entry.py"], count)
+
+        self.write("entry.py", "x = 1  # type: ignore\n")
+        before_swap = self.commit()
+        self.write("entry.py", "# mypy: ignore-errors\nx = 1\n")
+        after_swap = self.commit()
+        with patch.object(code, "git", side_effect=self.git_bytes):
+            _, ignores = code.compare(before_swap, after_swap, config, {})
+        self.assertEqual(ignores["entry.py"], 0)
+
     def test_tuning_new_leave_entry_cannot_hide_a_fault(self):
         self.write(".code-checks.json", settings("ruff"))
         self.write("src/entry.py", "print(1)\n")
@@ -926,6 +955,50 @@ class CodeChecks(unittest.TestCase):
         ):
             with self.subTest(language=language, category=category):
                 self.assertEqual(checks.get((language, category)), (tool, workflow, ()))
+
+    def test_show_reads_python_modules_and_variable_assignments(self):
+        self.write("entry.py", "x = 1\n")
+        self.write("entry.ts", "export const value = 1;\n")
+        self.write("mypy.ini", "[mypy]\n")
+        workflow = ".github/workflows/check.yml"
+        block = "jobs:\n  check:\n    steps:\n      - run: |\n          "
+        self.write(workflow, block + "true\n")
+        baseline = self.show_rows()
+        cases = (
+            ("Python", "types", "mypy", (
+                "python -m mypy .",
+                "python3.12 -m mypy .",
+                "time python -m mypy .",
+                "python -I -B -m mypy .",
+                'time "$RUNNER_TEMP/mypy/bin/python" -m mypy',
+                ".venv/bin/python -m mypy .",
+                '"/opt/py/bin/python3" -m mypy',
+                "MODE=ci mypy .",
+                "MODE='a b' python -m mypy .",
+                "MODE=$HOME python -m mypy .",
+                'MYPYPATH="src" CI=1 python -m mypy .',
+                'V="${{ github.sha }}" && python -m mypy .',
+                "cd app && python -m mypy .",
+                "cd app && MODE=ci python -m mypy .",
+                "MODE=ci uvx mypy .",
+            )),
+            ("Python", "faults", "ruff", ("python -m ruff check .",)),
+            ("TypeScript", "unused code", "knip", ("NODE_ENV=ci npx knip", "NODE_ENV=ci npx --yes knip")),
+        )
+        for language, category, tool, commands in cases:
+            row = (language, category)
+            expected = (code.Coverage("ci", tool, workflow), ())
+            self.assertNotEqual(baseline[row], expected)
+            for command in commands:
+                with self.subTest(command=command):
+                    self.write(workflow, block + command + "\n")
+                    self.assertEqual(self.show_rows()[row], expected)
+
+        for mention in ("python -m pip install mypy", "echo python -m mypy", "# python -m mypy .",
+                        'V="python -m mypy ."'):
+            with self.subTest(mention=mention):
+                self.write(workflow, block + mention + "\n")
+                self.assertEqual(self.show_rows()["Python", "types"], baseline["Python", "types"])
 
     def test_show_does_not_count_similarly_named_pinned_packages(self):
         self.write("entry.js", "export const value = 1;\n")

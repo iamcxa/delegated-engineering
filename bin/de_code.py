@@ -99,7 +99,8 @@ CONFIGS = {"ruff.toml": RUFF, "biome.json": json.dumps(BIOME, indent=2) + "\n",
            ".shellcheckrc": "# ShellCheck project settings\n",
            ".jscpd.json": '{"minLines":5,"minTokens":50,"format":["python","javascript","typescript","jsx","tsx","bash"]}\n'}
 IGNORES = re.compile(rb"(?i)#[ \t]*(?:(?:(?:ruff|flake8):[ \t]*)?noqa\b|shellcheck[ \t]+[^\r\n]*\bdisable[ \t]*=)"
-                     rb"|(?m:(?:#|//|/\*+|\*|^)[ \t]*(?:biome-ignore\b|jscpd:(?:ignore|off)\b))")
+                     rb"|(?m:(?:#|//|/\*+|\*|^)[ \t]*(?:biome-ignore\b|jscpd:(?:ignore|off)\b))"
+                     rb"|(?:#[ \t]*type:[ \t]*ignore\b|(?m:^# mypy:(?=[^\r\n]*\bignore[-_]errors\b(?![ \t]*=[ \t]*false))))")
 
 def git(*args: str, data: Optional[bytes] = None) -> bytes:
     return subprocess.run(["git", *args], input=data, capture_output=True, check=True).stdout
@@ -452,7 +453,13 @@ def command_in(text: bytes, pattern: bytes) -> bool:
     # Strip a version only from a package name immediately after a runner.
     package_version = rb"((?:@[\w.-]+/)?[\w.-]+)@v?[0-9][\w.+-]*"
     commands = re.sub(b"(" + start + runner + b")" + package_version + end, rb"\1\2", text, flags=re.M)
-    return re.search(start + b"(?:" + runner + b")?" + pattern + end, commands, re.M) is not None
+    if re.search(start + b"(?:" + runner + b")?" + pattern + end, commands, re.M):
+        return True
+    # Also recognize leading assignments and Python module invocations.
+    assignment = rb"""[A-Za-z_]\w*=(?:[^\s'"`;&|$()\\]|\$\w+\b|'[^'\r\n]*'|"[^"`\\\r\n]*")*[ \t]+"""
+    assigned = rb"(?:^|[;&|])[ \t]*(?:" + assignment + rb")*"
+    python = rb"""(?:time[ \t]+)?["']?(?:[^\s"';&|=]*/)?python[0-9.]*["']?[ \t]+(?:-[a-zA-Z][ \t]+)*-m[ \t]+"""
+    return re.search(assigned + b"(?:" + python + b"|" + runner + b")?" + pattern + end, commands, re.M) is not None
 
 def workflow_texts(files: Files, packages: Packages) -> Iterator[tuple[str, bytes]]:
     tox: list[bytes] = re.findall(rb"(?ms)^\[tool\.tox(?:[.\]])[^\n]*\n(.*?)(?=^\[[\w\"]|\Z)", files.get("pyproject.toml", b""))
