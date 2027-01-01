@@ -1061,6 +1061,8 @@ class CodeChecks(unittest.TestCase):
             'echo "a && MODE=ci mypy ."',
             'echo \'sh -c "cd app && python -m mypy ."\'',
             'sh -c "cd app && echo python -m mypy"',
+            'sh -c "\'cd app && python -m mypy .\'"',
+            "OUT=\"$('cd app && python -m mypy .')\"",
             '"echo \'a && python -m mypy\'"',
         ):
             with self.subTest(line=line):

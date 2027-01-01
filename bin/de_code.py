@@ -491,8 +491,8 @@ def executable_lines(text: bytes, assignment: bytes) -> Iterator[bytes]:
              rb"(?:docker[ \t]+run[ \t]+(?:-\S+[ \t]+)*\S+[ \t]+)?"
              rb"(?:ba)?sh[ \t]+-c[ \t]+(" + quoted + rb")(?=$|[\s;&|])")
 
-    pending = text.splitlines()
-    seen: set[bytes] = set()
+    pending = [(line, True) for line in text.splitlines()]
+    seen: set[tuple[bytes, bool]] = set()
 
     def hide_token(match: re.Match[bytes]) -> bytes:
         token = match[0]
@@ -503,15 +503,16 @@ def executable_lines(text: bytes, assignment: bytes) -> Iterator[bytes]:
             for sub in re.finditer(rb"\\.|" + substitution, content):
                 if sub[0].startswith((b"$(", b"`")):
                     offset = 2 if sub[0].startswith(b"$(") else 1
-                    pending.append(sub[0][offset:-1])
+                    pending.append((sub[0][offset:-1], False))
         return re.sub(rb"[;&|]", b"_", token)
 
     while pending:
-        line = re.sub(fields, b"", pending.pop()).strip()
-        if line in seen:
+        line, workflow_value = pending.pop()
+        if (line, workflow_value) in seen:
             continue
-        seen.add(line)
-        if scalar := re.fullmatch(b"(" + quoted + rb")(?:[ \t]+#.*)?", line):
+        seen.add((line, workflow_value))
+        line = (re.sub(fields, b"", line) if workflow_value else line).strip()
+        if workflow_value and (scalar := re.fullmatch(b"(" + quoted + rb")(?:[ \t]+#.*)?", line)):
             line = scalar[1][1:-1]
             if scalar[1].startswith(b'"'):
                 line = re.sub(rb'\\(["\\])', rb"\1", line)
@@ -520,7 +521,9 @@ def executable_lines(text: bytes, assignment: bytes) -> Iterator[bytes]:
         for match in re.finditer(shell, visible):
             argument = line[match.start(1):match.end(1)]
             payload = argument[1:-1]
-            pending.append(re.sub(rb'\\(["$\x60\\])', rb"\1", payload) if argument.startswith(b'"') else payload)
+            if argument.startswith(b'"'):
+                payload = re.sub(rb'\\(["$\x60\\])', rb"\1", payload)
+            pending.append((payload, False))
         yield visible
 
 
