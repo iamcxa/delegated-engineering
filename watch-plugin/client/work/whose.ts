@@ -1,4 +1,4 @@
-import { ownership, questionOwner } from '../../shared/ownership.ts';
+import { ownership } from '../../shared/ownership.ts';
 import type { Stopped } from '../../shared/stops.ts';
 import type { Lone, Maker, Purpose, Question, Step, Work } from '../../shared/work.ts';
 import { isAway, receiptOf } from '../../shared/work.ts';
@@ -52,13 +52,7 @@ type Own = {
   // Whether the agent signed any of it itself; if not, only its labels name it.
   signed: boolean;
   visible?: Unit[];
-  questions?: Map<string, string | null>;
 };
-
-export function askedByTeam(questions: Map<string, string | null> | undefined, workers: Set<string>, row: Question) {
-  const by = questionOwner(questions, row);
-  return !!by && workers.has(by);
-}
 
 function portion(unit: Unit, steps: Step[]): Unit {
   if (unit.kind === 'lone' || steps.length === unit.row.steps.length) return unit;
@@ -72,9 +66,9 @@ function portion(unit: Unit, steps: Step[]): Unit {
 }
 
 export function questionsFor(work: Work, id: string, stopped: Stopped[] = []) {
-  const team = workersOf(work, ownerOf(work, id).id, stopped);
-  const { questions } = ownership(work);
-  return (row: Question) => askedByTeam(questions, team, row);
+  const owner = ownerOf(work, id).id;
+  const team = { id: owner, workers: workersOf(work, owner, stopped) };
+  return (row: Question) => inConversation(team, row.by);
 }
 
 function boardOwner(unit: Unit, officers: Set<string>) {
@@ -137,12 +131,11 @@ export function ownOf(
   workers = new Set([id]),
   live?: { id: string; agent: Maker },
 ): Own | undefined {
-  const { questions } = ownership(work);
   const steps = placedSteps(work);
   const named = matchingSteps(work, steps, workers, id, agent, live);
   const { visible, signed, selected } = select(work, id, workers, named);
   const mine = steps.filter(({ step }) => selected.has(step));
-  const waiting = work.boards.questions.some(row => row.waits && askedByTeam(questions, workers, row));
+  const waiting = work.boards.questions.some(row => row.waits && inConversation({ id, workers }, row.by));
   if (!visible.length && !waiting) return undefined;
   const ids = new Set(visible.map(u => u.id));
   const units = visible
@@ -158,7 +151,6 @@ export function ownOf(
     steps: mine.map(({ board, step }) => ({ board, id: step.id })),
     signed: signed.size > 0 || waiting,
     visible,
-    questions,
   };
 }
 
@@ -256,7 +248,7 @@ export function whoseOf(work: Work, open: string, live?: Maker, stopped: Stopped
     name: agent.name,
     workers,
     worker,
-    ...(own ?? { units: [], over: [], steps: [], signed: false, visible: [], questions: ownership(work).questions }),
+    ...(own ?? { units: [], over: [], steps: [], signed: false, visible: [] }),
   };
 }
 

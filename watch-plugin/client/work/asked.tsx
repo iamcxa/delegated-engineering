@@ -6,7 +6,7 @@ import { TextInput } from '@getpaseo/plugin/client/ui';
 import { askedRead } from '../../shared/asked.ts';
 import { IconButton } from './acts.tsx';
 import { type, useScreen, type AskedOf } from './parts.tsx';
-import { homeOf, type Place } from './view.ts';
+import type { Place } from './view.ts';
 
 export function useAskedOf({ of, by, find = '', limit }: AskedOf & { limit: number }, enabled = true) {
   const { workspaceId, work } = useScreen();
@@ -21,13 +21,12 @@ export function useAskedOf({ of, by, find = '', limit }: AskedOf & { limit: numb
   }).data;
 }
 
-// Whose questions the page shows: those of one piece of work, of one agent, or all.
+// Whose questions the page shows: those of one piece of work, of one team, or all.
 export function askedIn(place: Place): AskedOf {
-  const home = homeOf(place);
-  if (place.kind === 'mine' && place.whose.questions?.size) return { by: place.whose.id };
-  if (home) return { of: home.id };
   if (place.kind === 'work') return { of: place.unit.id };
-  return place.kind === 'mine' ? { by: place.whose.id } : {};
+  if (place.kind === 'all') return {};
+  const { id, workers } = place.whose;
+  return { by: workers && workers.size > 1 ? [...workers] : id };
 }
 
 export function Find({ value, onChange, talk }: { talk?: boolean; value: string; onChange: (text: string) => void }) {

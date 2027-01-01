@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import * as view from '../client/work/view.ts';
+import { whoseOf } from '../client/work/whose.ts';
+import { compiled } from './compiled.ts';
 import { askedOf } from '../server/asked.ts';
 import { askedRead } from '../shared/asked.ts';
 import { lone, purpose } from '../shared/work.ts';
 import { endpoint } from './fleet-harness.ts';
-import { agent, at, projectWithBoard, question, workOf, workspace } from './work-harness.ts';
+import { agent, at, loneOf, projectWithBoard, question, workOf, workspace } from './work-harness.ts';
 
 const answered = (id: string, minute: number, more: object = {}) =>
   question({
@@ -81,6 +84,29 @@ test('an agent gets the questions it asked itself, on any board', () => {
     questions: [answered('Q1', 1), answered('Q2', 2, { by: null }), answered('Q3', 3, { by: 'x' })],
   });
   assert.deepEqual(askedOf(work, null, '', 10, agent), { all: 1, found: 1, rows: [work.boards.questions[0]] });
+});
+
+test('answered questions stay in the asking team’s history regardless of the mirrored owner', () => {
+  const { askedIn } = compiled('asked.tsx', { './view.ts': view }) as typeof import('../client/work/asked.tsx');
+  const worker = agent.replaceAll('1', '2');
+  const other = agent.replaceAll('1', '3');
+  const questions = [answered('Q1', 1), answered('Q2', 2, { by: worker })];
+  const work = workOf({
+    starters: [agent, other],
+    agents: { [worker]: { name: null, created: at(0), parent: agent, task: null, ticket: null } },
+    tickets: [
+      loneOf('T1', 'working', { mirror_owner: other, questions: questions.map(q => q.key) }),
+      loneOf('T2', 'working', { by: agent }),
+    ],
+    questions,
+  });
+  assert.deepEqual(
+    [agent, other].map(id => {
+      const { by } = askedIn(view.placeOf(whoseOf(work, id), false));
+      return ids(askedOf(work, null, '', 10, by).rows);
+    }),
+    [['Q2', 'Q1'], []],
+  );
 });
 
 test('the search reads the question, the option he picked and his own words', () => {

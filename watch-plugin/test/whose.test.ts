@@ -176,11 +176,11 @@ test('two officers on one purpose see their own steps, dates and questions, with
   const [done] = onPage(work, agent);
   const [active] = onPage(work, stranger);
   assert.deepEqual([standOf(work, done), counted(done.steps).all], ['today', 1]);
-  assert.deepEqual([belongsTo(mine)(questions[0]), belongsTo(other)(questions[0])], [false, true]);
+  assert.deepEqual([belongsTo(mine)(questions[0]), belongsTo(other)(questions[0])], [true, false]);
   assert.deepEqual(movesIn(work, mine), []);
   assert.deepEqual(
     [agent, stranger].map(id => questions.filter(questionsFor(work, id)).length),
-    [0, 1],
+    [1, 0],
   );
   const cells = [mine, other].map(
     place =>
@@ -255,7 +255,7 @@ test('a duplicate label never adds a second copy of an officer’s own card', ()
   assert.deepEqual(pageSteps(work, agent), ['T1']);
 });
 
-test('unassigned mirrors, their questions and unattached stops remain in the all-agents view', () => {
+test('unassigned mirrors stay in everybody while the asker keeps its question and stop', () => {
   const q = wait('Q1', { by: stranger, ticket: 'T1' });
   const step = signedBy('T1', stranger, { mirror_owner: null, questions: [q.key] });
   const work = workOf({ starters: [agent, stranger], purposes: [purposeOf('shed', [step])], questions: [q] });
@@ -276,12 +276,57 @@ test('unassigned mirrors, their questions and unattached stops remain in the all
   assert.ok(belongsTo(all)(q));
   for (const id of [agent, stranger]) {
     const place = placeOf(whoseOf(work, id, undefined, stops), false);
-    assert.ok(!belongsTo(place)(q));
+    assert.equal(belongsTo(place)(q), id === stranger);
+    assert.equal(questionsFor(work, id, stops)(q), id === stranger);
     assert.deepEqual(piecesOf(work, place, { asks: new Set([q.key]) }), []);
     assert.deepEqual(
       blocksOf(place, agents, []).agents.map(s => s.id),
       [id],
     );
+  }
+});
+
+test('a waiting question alone opens the asker’s page even when the step belongs elsewhere', () => {
+  const q = wait('Q1', { by: agent, ticket: 'T1' });
+  const step = signedBy('T1', agent, { mirror_owner: stranger, questions: [q.key] });
+  const work = workOf({
+    agents: { [agent]: maker(), [stranger]: maker() },
+    starters: [agent, stranger],
+    purposes: [purposeOf('shed', [step])],
+    questions: [q],
+  });
+  const page = placeOf(whoseOf(work, agent), false);
+  assert.equal(page.kind, 'mine');
+  assert.deepEqual(pageSteps(work, agent), []);
+  assert.ok(belongsTo(page)(q));
+  assert.deepEqual(
+    [agent, stranger].map(id => questionsFor(work, id)(q)),
+    [true, false],
+  );
+});
+
+test('a stop stays with the worker and its officer without linking their row to another team’s step', () => {
+  const step = signedBy('T1', stranger, { line: [{ ...line(1)[0], by: agent }] });
+  const work = workOf({
+    agents: { [agent]: maker(), [stranger]: maker(), [worker]: maker({ parent: agent, ticket: 'T1' }) },
+    starters: [agent, stranger],
+    purposes: [purposeOf('shed', [step])],
+  });
+  for (const why of ['permission', 'error'] as const) {
+    const stops = [{ id: worker, name: 'Painter', workspaceId: workspace, why, since: at(55) }];
+    const { agents } = stopsOf(work, stops);
+    assert.equal(agents[0].step?.id, 'T1');
+    const blocks = (id: string) =>
+      blocksOf(placeOf(whoseOf(work, id, undefined, stops), false), agents, onPage(work, id));
+    for (const id of [agent, worker]) {
+      const seen = blocks(id);
+      assert.equal(seen.count, 1);
+      assert.deepEqual(
+        seen.agents.map(row => [row.id, row.unit, row.step]),
+        [[worker, undefined, undefined]],
+      );
+    }
+    assert.equal(blocks(stranger).count, 0);
   }
 });
 

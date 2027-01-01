@@ -2,12 +2,15 @@ import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 import { question, type Question } from './work.ts';
 
-// What he was asked and answered: for one purpose (`of`), by one agent (`by`), or all; `find` searches the questions
+// What he was asked and answered: for one purpose (`of`), by a team (`by`), or all; `find` searches the questions
 // and his answers.
 const askedRequest = z.object({
   workspaceId: z.string(),
   of: z.string().nullable(),
-  by: z.string().nullable().default(null),
+  by: z
+    .union([z.string(), z.array(z.string())])
+    .nullable()
+    .default(null),
   find: z.string(),
   limit: z.number().int().positive(),
 });

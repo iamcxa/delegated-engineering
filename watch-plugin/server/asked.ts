@@ -1,4 +1,3 @@
-import { ownership, questionOwner } from '../shared/ownership.ts';
 import { textOf, type Asked } from '../shared/asked.ts';
 import type { Question, Work } from '../shared/work.ts';
 
@@ -13,11 +12,17 @@ function belongs(work: Work, of: string): (row: Question) => boolean {
   return row => row.board === lone?.board && lone.questions.includes(row.key);
 }
 
-export function askedOf(work: Work, of: string | null, find: string, limit: number, by: string | null = null): Asked {
+export function askedOf(
+  work: Work,
+  of: string | null,
+  find: string,
+  limit: number,
+  by: string | string[] | null = null,
+): Asked {
   const mine = of === null ? () => true : belongs(work, of);
-  const owners = ownership(work).questions;
+  const team = by === null ? null : new Set(Array.isArray(by) ? by : [by]);
   const all = work.boards.questions
-    .filter(row => row.answer && mine(row) && (by === null || questionOwner(owners, row) === by))
+    .filter(row => row.answer && mine(row) && (!team || (row.by && team.has(row.by))))
     .sort((a, b) => Date.parse(b.answer?.at ?? '') - Date.parse(a.answer?.at ?? ''));
   const wanted = find.trim().toLowerCase();
   const found = wanted ? all.filter(row => textOf(row).includes(wanted)) : all;

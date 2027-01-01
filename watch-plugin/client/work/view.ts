@@ -22,7 +22,7 @@ import {
   type Unit,
 } from './model.ts';
 import { ownership } from '../../shared/ownership.ts';
-import { ownerOf, askedByTeam, type Whose } from './whose.ts';
+import { ownerOf, inConversation, type Whose } from './whose.ts';
 import { nameOfNeed, needOf } from '../../shared/need.ts';
 import type { Say, Word } from './words.ts';
 
@@ -42,11 +42,7 @@ export function placeOf(whose: Whose | undefined, off: boolean): Place {
 // is about.
 export function belongsTo(place: Place): (question: Question) => boolean {
   if (place.kind === 'all') return () => !place.missing;
-  if (place.kind === 'mine') {
-    const { questions, workers, id } = place.whose;
-    const team = workers ?? new Set([id]);
-    return row => askedByTeam(questions, team, row);
-  }
+  if (place.kind === 'mine') return row => inConversation(place.whose, row.by);
   const { unit } = place;
   const hung = new Set(stepsIn(unit).flatMap(step => step.questions));
   const own = unit.kind === 'purpose' && unit.row.own_board;
