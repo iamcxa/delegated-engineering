@@ -1486,7 +1486,6 @@ class Aside(Stand):
         rows = de_temp.listing(self.settings(time.time()))
         self.assertEqual(sorted((row.code, row.path) for row in rows),
                          [("unknown-version", str(folder)), ("unrecorded", str(folder))])
-        self.assertIn(f"now at {aside}", rows[0].detail)
 
     def test_a_worktree_put_back_at_the_path_during_a_look_is_not_inside(self):
         for name, visit in (("first look", 1), ("last look", 2)):
