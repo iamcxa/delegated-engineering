@@ -80,10 +80,15 @@ export function withRecords(work: Work, units: Unit[]): Unit[] {
   return result;
 }
 
-function heldBy(row: Unit['row']) {
-  const steps = 'steps' in row ? row.steps : [row];
+function heldBy(work: Work, row: Unit['row'], piece: string) {
   const held = signersOf(row).holds;
-  return steps.some(s => s.by === held && s.mirror_owner !== undefined) ? undefined : held;
+  if (!held) return;
+  const steps = 'steps' in row ? row.steps : [row];
+  const mirrors = steps.filter(s => s.by === held && s.mirror_owner !== undefined);
+  if (!mirrors.length) return held;
+  // A mirror cannot change a known team. Only a direct register link can supply a missing one.
+  if (ownership(work).officers.has(held) || work.boards.agents[held]?.parent) return;
+  if (mirrors.some(s => (s.piece_id ?? row.piece_id) === piece)) return held;
 }
 
 function teams(work: Work, units: Unit[]) {
@@ -93,7 +98,7 @@ function teams(work: Work, units: Unit[]) {
   for (const { record, row } of units) {
     if (!record?.owner || record.legacy) continue;
     explicit.add(record.owner);
-    const held = heldBy(row);
+    const held = heldBy(work, row, record.id);
     if (!held || record.place === 'done') continue;
     const names = byWorker.get(held) ?? new Set<string>();
     names.add(record.owner);

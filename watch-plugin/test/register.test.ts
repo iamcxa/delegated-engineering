@@ -5,9 +5,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { work, type Registered } from '../shared/work.ts';
 import { byAgent, byLine, groupedBy, piecesOf, placeOf, belongsTo } from '../client/work/view.ts';
-import { loadOf, recordedWords } from '../client/work/record-words.ts';
+import { loadOf, recordedWords, runningOf } from '../client/work/record-words.ts';
 import { sayIn } from '../client/work/words.ts';
-import { whoseOf } from '../client/work/whose.ts';
+import { blocksOf, stopsOf } from '../client/work/halts.ts';
+import { questionsFor, whoseOf } from '../client/work/whose.ts';
 import { agent, at, workOf, stepOf, purposeOf, loneOf, question } from './work-harness.ts';
 
 const maker = { name: 'Painter', created: at(0), parent: null, task: null, ticket: null };
@@ -50,6 +51,53 @@ test('a registered owner takes precedence for a step, its question and the worke
   const all = piecesOf(w, { kind: 'all', missing: false }, { asks: new Set() });
   assert.deepEqual([...byAgent(w, all, 'assistant').keys()], ['owner', agent]);
 });
+test('an explicit piece alone keeps the worker’s question, card and stop on its officer’s page', () => {
+  const stops = [{ id: 'assistant', name: 'Painter', workspaceId: 'w', why: 'permission' as const, since: at(55) }];
+  const shown = ['owner', agent, null].map(mirror_owner => {
+    const w = read([{ ...linked, link: { board: 'gate', run: at(0), ticket: null } }]);
+    w.boards.agents.assistant.parent = null;
+    const [q] = w.boards.questions;
+    const step = stepOf('waiting', { id: 'T1', by: 'assistant', mirror_owner, questions: [q.key] });
+    w.boards.purposes = [purposeOf('gate', [step], { piece_id: 'P1' })];
+    const page = placeOf(whoseOf(w, 'owner'), false);
+    const blocks = blocksOf(page, stopsOf(w, stops).agents, []);
+    return [belongsTo(page)(q), questionsFor(w, 'owner')(q), questionsFor(w, agent)(q), blocks.count];
+  });
+  assert.deepEqual(shown, Array(3).fill([true, true, false, 1]));
+});
+
+test('a mirror alone cannot recruit its signer into the card owner’s team', () => {
+  for (const w of [read([entry('P2', 'doing')]), read([linked])]) {
+    w.boards.purposes[0].steps[0].mirror_owner = 'owner';
+    const [q] = w.boards.questions;
+    assert.ok(questionsFor(w, agent)(q));
+    assert.ok(!questionsFor(w, 'owner')(q));
+  }
+});
+
+test('a split purpose keeps its legacy number, place and running count', () => {
+  const w = read([entry('P7', 'doing', { legacy: true, owner: agent, link: linked.link }), entry('P9', 'next')]);
+  w.boards.purposes = [
+    purposeOf('gate', [
+      stepOf('working', { id: 'T1', by: agent }),
+      stepOf('todo', { id: 'T2', by: agent, mirror_owner: 'owner' }),
+    ]),
+  ];
+  const page = whoseOf(w, agent);
+  assert.ok(page.kind === 'own');
+  const [unit] = page.units;
+  assert.ok(unit.kind === 'purpose');
+  assert.deepEqual(
+    unit.row.steps.map(s => s.id),
+    ['T1'],
+  );
+  assert.deepEqual([pieceNumber(unit.row, unit.record), unit.record?.place], ['P7', 'doing']);
+  assert.deepEqual(
+    runningOf(w, agent, page.visible).map(row => row.id),
+    ['P7'],
+  );
+});
+
 test('all five lines use the recorded order and local completion day even without a board', () => {
   const w = read([
     linked,

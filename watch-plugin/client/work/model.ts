@@ -11,7 +11,7 @@ type Named = { name: string | null; title: string };
 export const nameOf = (row: Named) => row.name ?? row.title;
 export function pieceNumber(row: Purpose | Lone, record?: Registered) {
   if (/^T[0-9]+$/.test(row.id)) return row.id;
-  if (record && !record.legacy) return record.id;
+  if (record && (!record.legacy || /^P[0-9]+$/.test(record.id))) return record.id;
   return row.piece_id ?? ('steps' in row ? row.steps.find(step => step.piece_id)?.piece_id : undefined);
 }
 export function pieceTitle(row: Purpose | Lone, record?: Registered) {

@@ -15,7 +15,7 @@ function index(work: Work) {
   function resolve(step: Step, whole?: string) {
     const record = step.piece_id ?? whole;
     if (record && explicit.has(record)) return explicit.get(record);
-    if (step.mirror_owner !== undefined) return boards.agents_read ? step.mirror_owner : null;
+    if (boards.agents_read && step.mirror_owner !== undefined) return step.mirror_owner;
     if (step.by && officers.has(step.by)) return step.by;
   }
   function take(step: Step, whole?: string) {

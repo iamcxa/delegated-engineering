@@ -6,7 +6,7 @@ import { TextInput } from '@getpaseo/plugin/client/ui';
 import { askedRead } from '../../shared/asked.ts';
 import { IconButton } from './acts.tsx';
 import { type, useScreen, type AskedOf } from './parts.tsx';
-import type { Place } from './view.ts';
+import { homeOf, type Place } from './view.ts';
 
 export function useAskedOf({ of, by, find = '', limit }: AskedOf & { limit: number }, enabled = true) {
   const { workspaceId, work } = useScreen();
@@ -26,7 +26,9 @@ export function askedIn(place: Place): AskedOf {
   if (place.kind === 'work') return { of: place.unit.id };
   if (place.kind === 'all') return {};
   const { id, workers } = place.whose;
-  return { by: workers && workers.size > 1 ? [...workers] : id };
+  const home = homeOf(place);
+  const of = home && (home.starter ?? home.by) === id ? home.id : undefined;
+  return { of, by: workers && workers.size > 1 ? [...workers] : id };
 }
 
 export function Find({ value, onChange, talk }: { talk?: boolean; value: string; onChange: (text: string) => void }) {

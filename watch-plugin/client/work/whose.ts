@@ -62,7 +62,7 @@ function portion(unit: Unit, steps: Step[]): Unit {
       .sort()
       .at(-1) ?? unit.row.last;
   const row = { ...unit.row, steps, last, now: null };
-  return { kind: 'purpose', id: unit.id, row, state: purposeState(row) };
+  return { ...unit, row, state: purposeState(row) };
 }
 
 export function questionsFor(work: Work, id: string, stopped: Stopped[] = []) {
@@ -80,8 +80,7 @@ function boardOwner(unit: Unit, officers: Set<string>) {
 
 type Selection = { id: string; workers: Set<string>; named: Set<Step>; scope: ReturnType<typeof ownership> };
 
-// A worker can contribute a step on another officer's board. Its own team
-// sees that step, and the officer whose board it is retains the whole plan.
+// Hand-made steps also belong to the board. Mirrors can land on any board.
 function relevant(unit: Unit, { id, workers, named, scope }: Selection) {
   const { record } = unit;
   const steps = stepsIn(unit);
@@ -92,9 +91,9 @@ function relevant(unit: Unit, { id, workers, named, scope }: Selection) {
     return;
   }
   const own = (step: Step) => {
-    const owner = scope.steps.get(step);
-    if (owner !== undefined) return !!owner && workers.has(owner);
-    return board === id || (!!step.by && workers.has(step.by));
+    if (board === id && step.mirror_owner === undefined) return true;
+    const owner = scope.steps.has(step) ? scope.steps.get(step) : step.by;
+    return !!owner && workers.has(owner);
   };
   const signed = steps.some(own);
   const here = steps.filter(step => own(step) || (!board && named.has(step) && !scope.steps.has(step)));

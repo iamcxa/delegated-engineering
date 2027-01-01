@@ -7,7 +7,17 @@ import { askedOf } from '../server/asked.ts';
 import { askedRead } from '../shared/asked.ts';
 import { lone, purpose } from '../shared/work.ts';
 import { endpoint } from './fleet-harness.ts';
-import { agent, at, loneOf, projectWithBoard, question, workOf, workspace } from './work-harness.ts';
+import {
+  agent,
+  at,
+  loneOf,
+  projectWithBoard,
+  purposeOf as withSteps,
+  stepOf,
+  question,
+  workOf,
+  workspace,
+} from './work-harness.ts';
 
 const answered = (id: string, minute: number, more: object = {}) =>
   question({
@@ -107,6 +117,24 @@ test('answered questions stay in the asking team’s history regardless of the m
     }),
     [['Q2', 'Q1'], []],
   );
+});
+
+test('one purpose retains its departed worker’s answers without borrowing another team’s history', () => {
+  const { askedIn } = compiled('asked.tsx', { './view.ts': view }) as typeof import('../client/work/asked.tsx');
+  const other = agent.replaceAll('1', '3');
+  const work = workOf({
+    starters: [agent, other],
+    people: { [agent]: { name: 'Painter', seat: null }, [other]: { name: 'Builder', seat: null } },
+    purposes: [withSteps('shared', [stepOf('working', { by: agent })], { starter: agent })],
+    questions: [
+      answered('Q1', 1, { by: 'gone' }),
+      answered('Q2', 2, { by: other }),
+      answered('Q3', 3, { board: 'yard', by: 'gone' }),
+      answered('Q4', 4, { board: 'yard', by: agent }),
+    ],
+  });
+  const { of, by } = askedIn(view.placeOf(whoseOf(work, agent), false));
+  assert.deepEqual(ids(askedOf(work, of ?? null, '', 10, by).rows), ['Q4', 'Q1']);
 });
 
 test('the search reads the question, the option he picked and his own words', () => {

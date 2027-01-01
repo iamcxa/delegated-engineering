@@ -1,5 +1,6 @@
 import { textOf, type Asked } from '../shared/asked.ts';
-import type { Question, Work } from '../shared/work.ts';
+import { ownership } from '../shared/ownership.ts';
+import { hasLeft, type Question, type Work } from '../shared/work.ts';
 
 // A purpose with a board of its own was asked all that stands on that board. On a shared board a question belongs to
 // the purpose whose card or file its step names.
@@ -19,10 +20,16 @@ export function askedOf(
   limit: number,
   by: string | string[] | null = null,
 ): Asked {
-  const mine = of === null ? () => true : belongs(work, of);
+  const purpose = of === null ? undefined : belongs(work, of);
   const team = by === null ? null : new Set(Array.isArray(by) ? by : [by]);
+  const mine = (row: Question) => {
+    if (!team) return !purpose || purpose(row);
+    if (!row.by) return false;
+    if (team.has(row.by)) return true;
+    return purpose?.(row) && hasLeft(work.boards, row.by) && !ownership(work).officers.has(row.by);
+  };
   const all = work.boards.questions
-    .filter(row => row.answer && mine(row) && (!team || (row.by && team.has(row.by))))
+    .filter(row => row.answer && mine(row))
     .sort((a, b) => Date.parse(b.answer?.at ?? '') - Date.parse(a.answer?.at ?? ''));
   const wanted = find.trim().toLowerCase();
   const found = wanted ? all.filter(row => textOf(row).includes(wanted)) : all;

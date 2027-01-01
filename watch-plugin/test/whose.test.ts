@@ -120,7 +120,9 @@ test('mirrored cards follow a unique owner, with unresolved cards still visible 
   const second = work.boards.tickets.find(row => row.id === 'T2');
   assert.ok(second);
   assert.ok(![second.note, second.news].includes('Owner: beds-fo'));
-  assert.deepEqual(pageSteps({ ...work, boards: { ...work.boards, agents_read: false } }, agent), []);
+  const unread = { ...work, boards: { ...work.boards, agents_read: false } };
+  assert.deepEqual(pageSteps(unread, agent), ['T6']);
+  assert.deepEqual(pageSteps(unread, stranger), ['T1', 'T2', 'T3', 'T4', 'T5']);
 });
 
 test('a mirror updating hand-made tickets leaves them with the officer who added them', async t => {
@@ -159,11 +161,11 @@ test('a mirror updating hand-made tickets leaves them with the officer who added
   assert.deepEqual([pageSteps(work, agent), pageSteps(work, stranger)], [['T1', 'T2'], []]);
 });
 
-test('two officers on one purpose see their own steps, dates and questions, with full detail still available', () => {
+test('two officers on one purpose share the hand-made step but only the card owner sees the mirror', () => {
   const questions = [wait('Q1', { ticket: 'T2', by: agent })];
   const steps = [
-    stepOf('done', { id: 'T1', by: agent, ended: at(10) }),
-    signedBy('T2', stranger, { card: 'dev/paint', questions: ['shed#Q1'] }),
+    stepOf('done', { id: 'T1', by: stranger, ended: at(10) }),
+    signedBy('T2', agent, { card: 'dev/paint', mirror_owner: stranger, questions: ['shed#Q1'] }),
   ];
   const work = workOf({
     questions,
@@ -173,6 +175,8 @@ test('two officers on one purpose see their own steps, dates and questions, with
   });
   const mine = placeOf(whoseOf(work, agent), false);
   const other = placeOf(whoseOf(work, stranger), false);
+  assert.deepEqual(pageSteps(work, agent), ['T1']);
+  assert.deepEqual(pageSteps(work, stranger), ['T1', 'T2']);
   const [done] = onPage(work, agent);
   const [active] = onPage(work, stranger);
   assert.deepEqual([standOf(work, done), counted(done.steps).all], ['today', 1]);
@@ -194,8 +198,8 @@ test('two officers on one purpose see their own steps, dates and questions, with
   );
   assert.deepEqual(cells, ['none', 'his']);
   assert.equal(
-    stepLine(active.steps, active.steps[0], (_key, args) => String(args?.all)),
-    '1 step working',
+    stepLine(active.steps, active.steps[1], (_key, args) => String(args?.all)),
+    '2 step working',
   );
   const [unit] = openUnits(work);
   assert.equal(piecesOf(work, { kind: 'work', unit }, { asks: new Set() })[0].steps.length, 2);
@@ -306,7 +310,7 @@ test('a waiting question alone opens the asker’s page even when the step belon
 });
 
 test('a stop stays with the worker and its officer without linking their row to another team’s step', () => {
-  const step = signedBy('T1', stranger, { line: [{ ...line(1)[0], by: agent }] });
+  const step = signedBy('T1', stranger, { mirror_owner: stranger, line: [{ ...line(1)[0], by: agent }] });
   const work = workOf({
     agents: { [agent]: maker(), [stranger]: maker(), [worker]: maker({ parent: agent, ticket: 'T1' }) },
     starters: [agent, stranger],
