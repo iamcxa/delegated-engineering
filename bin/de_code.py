@@ -478,15 +478,63 @@ def mask_assignment(value: bytes, quoted: bytes) -> bytes:
     return re.sub(rb"[;&|]", b"_", value)
 
 
+def executable_lines(text: bytes, assignment: bytes) -> Iterator[bytes]:
+    single = rb"'[^'\r\n]*'"
+    double = rb'"(?:[^"\\\r\n]|\\.)*"'
+    backticks = rb"`(?:[^`\\\r\n]|\\.)*`"
+    substitution = (rb"""\$\((?:[^()'"\x60\\\r\n]|\\.|""" + single + b"|" + double
+                    + b"|" + backticks + rb")*\)|" + backticks)
+    quoted = single + rb'|"(?:' + substitution + rb'|[^"$\x60\\\r\n]|\$(?!\()|\\.)*"' + b"|" + double
+    fields = rb"^[ \t]*(?:commands[ \t]*=|(?:-[ \t]*)?(?:id|entry|run):)[ \t]*"
+    tokens = quoted + b"|" + substitution + rb"|\\.|(?:(?<!\S)|(?<=[;&|]))#[^\r\n]*"
+    shell = (rb"(?:^|[;&|])[ \t]*(?:" + assignment + rb"[ \t]+)*"
+             rb"(?:docker[ \t]+run[ \t]+(?:-\S+[ \t]+)*\S+[ \t]+)?"
+             rb"(?:ba)?sh[ \t]+-c[ \t]+(" + quoted + rb")(?=$|[\s;&|])")
+
+    pending = text.splitlines()
+    seen: set[bytes] = set()
+
+    def hide_token(match: re.Match[bytes]) -> bytes:
+        token = match[0]
+        if token.startswith(b"#"):
+            return b" " * len(token)
+        content = token[1:-1] if token.startswith(b'"') else token
+        if not token.startswith(b"'"):
+            for sub in re.finditer(rb"\\.|" + substitution, content):
+                if sub[0].startswith((b"$(", b"`")):
+                    offset = 2 if sub[0].startswith(b"$(") else 1
+                    pending.append(sub[0][offset:-1])
+        return re.sub(rb"[;&|]", b"_", token)
+
+    while pending:
+        line = re.sub(fields, b"", pending.pop()).strip()
+        if line in seen:
+            continue
+        seen.add(line)
+        if scalar := re.fullmatch(b"(" + quoted + rb")(?:[ \t]+#.*)?", line):
+            line = scalar[1][1:-1]
+            if scalar[1].startswith(b'"'):
+                line = re.sub(rb'\\(["\\])', rb"\1", line)
+
+        visible = re.sub(tokens, hide_token, line)
+        for match in re.finditer(shell, visible):
+            argument = line[match.start(1):match.end(1)]
+            payload = argument[1:-1]
+            pending.append(re.sub(rb'\\(["$\x60\\])', rb"\1", payload) if argument.startswith(b'"') else payload)
+        yield visible
+
+
 def command_in(text: bytes, pattern: bytes) -> bool:
     quoted = rb"""(?:'[^'\r\n]*'|"(?:[^"\\\r\n]|\\.)*")"""
     assignment = rb"""[A-Za-z_][A-Za-z_0-9]*=(?:[^\s'";&|]|""" + quoted + rb")*"
     start = rb"""(?:^|[;&|])[ \t]*(?:(?:commands\s*=|(?:-\s*)?(?:id|entry):)\s*)?[\s\["']*"""
     assigned_start = start + rb"(?:" + assignment + rb"[ \t]+)*"
     runner = rb"(?:npx|uvx|npm exec|pnpm(?: exec| dlx)?|yarn|bunx|bun|uv run)\s+(?:--[\w-]+(?:[ =][\w.-]+)?\s+)*"
-    path = rb"""(?:(?:[^"'\s;&|]|""" + quoted + rb""")*/|["'](?:[^"'\r\n]*/)?)?"""
-    python = (rb"(?:time[ \t]+)?" + path
-              + rb"""python(?:[0-9]+(?:\.[0-9]+)*)?["']?[ \t]+(?:-[bBdEiIOPqRsSuvx][ \t]+)*-m[ \t]+""")
+    name = rb"python(?:[0-9]+(?:\.[0-9]+)*)?"
+    path = rb"""(?:(?:[^"'\s;&|]|""" + quoted + rb""")*/)?"""
+    executable = (rb"(?:" + path + name + rb"|'" + rb"(?:[^'\r\n]*/)?" + name + rb"""'|"(?:[^"\r\n]*/)?"""
+                  + name + rb'")')
+    python = rb"(?:time[ \t]+)?" + executable + rb"[ \t]+(?:-[bBdEiIOPqRsSuvx][ \t]+)*-m[ \t]+"
     end = rb"(?=$|[\s'\",;|&])"
     assignments = rb"(?:" + assignment + rb"(?:[ \t]+|(?=$|[;&|])))+"
     commands = re.sub(b"(" + start + b")(" + assignments + b")",
@@ -498,10 +546,15 @@ def command_in(text: bytes, pattern: bytes) -> bool:
     if re.search(start + b"(?:" + runner + b")?" + pattern + end, commands, re.M):
         return True
 
-    tokens = quoted + rb"|(?:(?<!\S)|(?<=[;&|]))#[^\r\n]*"
-    commands = re.sub(tokens, lambda match: b"#" if match[0].startswith(b"#")
-                      else re.sub(rb"[;&|]", b"_", match[0]), commands)
-    return re.search(assigned_start + b"(?:" + runner + b"|" + python + b")?" + pattern + end, commands, re.M) is not None
+    boundaries = rb"(?:^|[;&|])[ \t]*"
+    prefix = boundaries + rb"(?:" + assignment + rb"[ \t]+)*"
+    new_form = (prefix + python + b"|" + boundaries
+                + rb"(?:" + assignment + rb"[ \t]+)+(?:" + runner + b")?")
+    for line in executable_lines(text, assignment):
+        line = re.sub(b"(" + prefix + runner + b")" + package_version + end, rb"\1\2", line)
+        if re.search(b"(?:" + new_form + b")" + pattern + end, line):
+            return True
+    return False
 
 
 def workflow_texts(files: Files, packages: Packages) -> Iterator[tuple[str, bytes]]:

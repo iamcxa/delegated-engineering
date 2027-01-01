@@ -1015,6 +1015,58 @@ class CodeChecks(unittest.TestCase):
                 self.write(workflow, steps + f"          {line}\n")
                 self.assertEqual(self.show_rows(), baseline)
 
+    def test_show_reads_checks_in_executable_quoted_text(self):
+        self.write("entry.py", "value = 1\n")
+        self.write("mypy.ini", "[mypy]\n")
+        self.commit()
+        row, workflow = ("Python", "types"), ".github/workflows/check.yml"
+        steps = "jobs:\n  check:\n    steps:\n      - run: "
+        baseline = self.show_rows()
+        self.assertNotIn(row, ci_checks(baseline))
+        contexts = (
+            '"pip install mypy && {}"',
+            "'pip install mypy && {}'",
+            '"pip install mypy && {}" # check types',
+            'sh -c "cd app && {}"',
+            "bash -c 'cd app; {}'",
+            'docker run image sh -c "cd app && {}"',
+            'OUT="$(cd app && {})"',
+            'OUT="$(cd "$DIR" && {})"',
+            'OUT="`cd app && {}`"',
+        )
+        for context in contexts:
+            for check in ("mypy .", "python -m mypy .", "MODE=ci mypy .", "MODE=ci python -m mypy ."):
+                line = context.format(check)
+                with self.subTest(line=line):
+                    self.write(workflow, steps + line + "\n")
+                    self.assertEqual(ci_checks(self.show_rows()).get(row), ("mypy", workflow, ()))
+
+        for line in (
+            r'"cd app && \"/opt/my env/bin/python\" -m mypy ."',
+            r'sh -c "cd app && \"/opt/my env/bin/python\" -m mypy ."',
+        ):
+            with self.subTest(line=line):
+                self.write(workflow, steps + line + "\n")
+                self.assertEqual(ci_checks(self.show_rows()).get(row), ("mypy", workflow, ()))
+
+        for line in (
+            '"echo see /opt/venv/bin/python -m mypy"',
+            "'echo see /opt/venv/bin/python -m mypy'",
+            'cd app && "echo see /opt/venv/bin/python -m mypy"',
+            'OUT="cd app && MODE=ci python -m mypy ."',
+            "ls # then && MODE=ci python -m mypy .",
+            "echo '$(cd app && python -m mypy .)'",
+            r'echo "\$(cd app && python -m mypy .)"',
+            'echo "a && python -m mypy ."',
+            'echo "a && MODE=ci mypy ."',
+            'echo \'sh -c "cd app && python -m mypy ."\'',
+            'sh -c "cd app && echo python -m mypy"',
+            '"echo \'a && python -m mypy\'"',
+        ):
+            with self.subTest(line=line):
+                self.write(workflow, steps + line + "\n")
+                self.assertEqual(self.show_rows(), baseline)
+
     def test_show_keeps_checks_in_quoted_command_substitutions(self):
         self.write("entry.py", "value = 1\n")
         self.write("mypy.ini", "[mypy]\n")
