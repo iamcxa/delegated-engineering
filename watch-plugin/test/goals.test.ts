@@ -11,17 +11,40 @@ import { goalCells } from '../client/work/served.ts';
 import { goalOf, piecesOf } from '../client/work/view.ts';
 import { agent, projectWithBoard, stepOf, purposeOf, workOf } from './work-harness.ts';
 
-async function garden(t: TestContext) {
+async function garden(t: TestContext, states: string[] = []) {
   const project = await projectWithBoard(t, []);
   const path = join(project.root, 'docs/plan/.spacedock-state/blueprint/map.json');
   await mkdir(dirname(path), { recursive: true });
+  const slices = states.map((state, i) => ({ id: `pot${i}`, type: 'slice', text: `Pot ${i}`, state }));
   const cards = [
     { id: 'o', type: 'outcome', text: 'Grow herbs' },
     { id: 'b', type: 'bet', text: 'Summer pots\nDetails' },
+    ...slices,
   ];
-  await writeFile(path, JSON.stringify({ cards, placements: [{ board: 'o', card: 'b', rank: 1 }] }));
+  const placements = [
+    { board: 'o', card: 'b', rank: 1 },
+    ...slices.map(({ id }, rank) => ({ board: 'b', card: id, rank })),
+  ];
+  await writeFile(path, JSON.stringify({ cards, placements }));
   return project;
 }
+
+test('map slices without tasks show done, idle and untouched cells from the work read', async t => {
+  const { root } = await garden(t, ['not-started', 'in-progress', 'done']);
+  const { work } = await endpoint([root])(shared.workRead, { workspaceId: 'ws0', phase: 'work' });
+  assert.ok(work);
+  const cells = goalCells(
+    work.outcomes[0].bets[0].pieces,
+    work,
+    () => false,
+    () => false,
+  );
+  assert.deepEqual(cells, [
+    { key: 'pot2', look: 'done' },
+    { key: 'pot1', look: 'idle' },
+    { key: 'pot0', look: 'none' },
+  ]);
+});
 
 test('the first boards reply names the linked bet and outcome without history or changing the fleet reply', async t => {
   const { root } = await garden(t);

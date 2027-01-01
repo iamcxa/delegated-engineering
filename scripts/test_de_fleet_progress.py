@@ -510,6 +510,46 @@ class FleetProgress(unittest.TestCase):
             self.assertEqual(self.since(), {"T01": ("silent", ago(300)), "T02": ("queued", None)})
             self.assertEqual(len(self.read("--only", "boards")["failed"]), 1)
 
+    def map_slices(self, *slices):
+        folder = self.root / "docs/plan/.spacedock-state/blueprint"
+        folder.mkdir(exist_ok=True)
+        cards = [{"id": "card-o", "type": "outcome", "text": "Grow herbs"}, {"id": "card-b", "type": "bet", "text": "Pots"}]
+        placements = [{"card": "card-b", "board": "card-o", "rank": 1}]
+        for i, fields in enumerate(slices):
+            key = "card-s%d" % i
+            cards.append({"id": key, "type": "slice", "text": key, **fields})
+            placements.append({"card": key, "board": "card-b", "rank": i})
+        (folder / "map.json").write_text(json.dumps({"cards": cards, "placements": placements}))
+
+    def test_map_slices_without_tasks_keep_their_progress_without_a_date(self):
+        states = [None, "no-acceptance-method", "incomplete", "not-started", "unknown", [],
+                  "in-progress", "waiting", "agent-observed", "evidence-observed", "person-observed", "done"]
+        self.map_slices({}, *({"state": state} for state in states))
+        read = self.read("--only", "work")
+        self.assertEqual(read["failed"], [])
+        pieces = read["outcomes"][0]["bets"][0]["pieces"]
+        self.assertEqual([(p["state"], p["moved"]) for p in pieces], [("todo", None)] * 7 + [("moving", None)] * 3 + [("done", None)] * 3)
+
+    def test_map_slice_with_a_task_still_uses_its_task(self):
+        self.map_slices({"state": "done"})
+        self.card("dev", "pots", status="scope", map="[card-s0]")
+        piece, = self.read("--only", "work")["outcomes"][0]["pieces"]
+        self.assertEqual((piece["key"], piece["state"]), ("dev/pots", "todo"))
+
+    def test_map_slices_roll_up_to_the_bet_and_outcome_without_dates(self):
+        for states, expected in [(("done", None), "moving"), (("waiting", None), "moving"),
+                                 (("done", "person-observed"), "done"), ((None, None), "todo")]:
+            with self.subTest(states=states):
+                self.map_slices(*({"state": state} for state in states))
+                outcome, = self.read("--only", "work")["outcomes"]
+                for node in (outcome, outcome["bets"][0]):
+                    self.assertEqual((node["state"], node["moved"]), (expected, None))
+
+    def test_map_slices_count_in_the_plain_report(self):
+        self.map_slices({"state": "done"}, {"state": "in-progress"}, {})
+        report = subprocess.check_output([sys.executable, DE, "fleet", "progress", "--only", "work", "--root", self.root], text=True, env=self.env)
+        self.assertIn("moving   1/3  Grow herbs", report)
+
     def test_merged_work_a_person_can_meet_is_untried_until_he_tried_it(self):
         walk = "## Scope\n\nWalk: user | he opens the door\n"
         self.card("dev", "door", walk, archived=True, status="done", pr="pr-merge:7", captain_tried="no", map="[card-s1]")

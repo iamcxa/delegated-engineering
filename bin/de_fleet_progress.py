@@ -75,7 +75,7 @@ def read_map(root, failed):
     cells, parent, rank = {}, {}, {}
 
     def card(row):
-        cells[text(row, "id")] = {"type": text(row, "type"), "text": text(row, "text")}
+        cells[text(row, "id")] = {"type": text(row, "type"), "text": text(row, "text"), "state": row.get("state")}
 
     def placement(row):
         if type(row["rank"]) not in (int, float, str):
@@ -166,12 +166,20 @@ def roll_up(pieces, now):
     if states and states <= {"done", "untried"}:
         return "untried" if "untried" in states else "done", moved
     if not moved:
-        return "todo", None
+        return "moving" if states - {"todo"} else "todo", None
     return "moving" if now - when(moved) <= RECENT else "stopped", moved
 
 
+def slice_state(state):
+    if state in ("done", "evidence-observed", "person-observed"):
+        return "done"
+    if state in ("in-progress", "waiting", "agent-observed"):
+        return "moving"
+    return "todo"
+
+
 def read_outcomes(on_map, rows, cards, now, failed):
-    """The map's outcomes, each with its bets and their pieces. A slice nobody opened a task for is a piece to do."""
+    """The map's outcomes, each with its bets and their pieces. Task cards take precedence over the slice's state."""
     cells, parent, rank = on_map
     under = {}
     for key, row in rows.items():
@@ -186,7 +194,8 @@ def read_outcomes(on_map, rows, cards, now, failed):
         own = under.get(cell, []) + [p for child in children.get(cell, []) for p in pieces(child)]
         if own or cells[cell]["type"] != "slice":
             return own
-        return [{"key": cell, "title": cells[cell]["text"], "state": "todo", "stage": None, "stages": [], "moved": None, "owner": None, "pr": None}]
+        return [{"key": cell, "title": cells[cell]["text"], "state": slice_state(cells[cell].get("state")),
+                 "stage": None, "stages": [], "moved": None, "owner": None, "pr": None}]
 
     def node(cell):
         found = list({p["key"]: p for p in pieces(cell)}.values())
