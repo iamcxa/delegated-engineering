@@ -3,13 +3,14 @@ import { everyUnit, pieceNumber, pieceTitle } from '../client/work/model.ts';
 import type { Work } from '../shared/work.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { work, type Registered } from '../shared/work.ts';
+import { work, workRead, type Registered } from '../shared/work.ts';
 import { byAgent, byLine, groupedBy, piecesOf, placeOf, belongsTo } from '../client/work/view.ts';
 import { loadOf, recordedWords, runningOf } from '../client/work/record-words.ts';
 import { sayIn } from '../client/work/words.ts';
 import { blocksOf, stopsOf } from '../client/work/halts.ts';
 import { questionsFor, whoseOf } from '../client/work/whose.ts';
-import { agent, at, workOf, stepOf, purposeOf, loneOf, question } from './work-harness.ts';
+import { endpoint, fleetTools } from './fleet-harness.ts';
+import { agent, at, workOf, stepOf, purposeOf, loneOf, question, projectWithBoard } from './work-harness.ts';
 
 const maker = { name: 'Painter', created: at(0), parent: null, task: null, ticket: null };
 const agents = { [agent]: maker, assistant: { ...maker, parent: agent }, owner: { ...maker, parent: agent } };
@@ -64,6 +65,35 @@ test('an explicit piece alone keeps the worker’s question, card and stop on it
     return [belongsTo(page)(q), questionsFor(w, 'owner')(q), questionsFor(w, agent)(q), blocks.count];
   });
   assert.deepEqual(shown, Array(3).fill([true, true, false, 1]));
+});
+
+test('a mirrored worker follows its registered officer only after its parent leaves', async t => {
+  const { root } = await projectWithBoard(t, []);
+  await fleetTools(t, [
+    { id: 'archived', archivedAt: at(5) },
+    { id: 'closed', status: 'closed' },
+    { id: 'idle', status: 'idle' },
+  ]);
+  const { work: snapshot } = await endpoint([root])(workRead, { workspaceId: 'ws0', phase: 'boards' });
+  assert.ok(snapshot?.boards.agents_read);
+  assert.equal(snapshot.boards.agents.archived, undefined);
+  for (const parent of ['missing', 'archived', 'closed', 'idle']) {
+    await t.test(parent, () => {
+      const w = read([linked]);
+      Object.assign(w.boards.agents, snapshot.boards.agents);
+      w.boards.agents.assistant.parent = parent;
+      w.boards.purposes[0].steps[0].mirror_owner = 'owner';
+      const [q] = w.boards.questions;
+      const stops = [{ id: 'assistant', name: 'Painter', workspaceId: 'w', why: 'permission' as const, since: at(55) }];
+      const team = parent === 'missing' || parent === 'archived' ? 'owner' : parent;
+      for (const id of ['owner', parent]) {
+        const page = placeOf(whoseOf(w, id, undefined, stops), false);
+        const { agents } = blocksOf(page, stopsOf(w, stops).agents, []);
+        const here = id === team;
+        assert.deepEqual([belongsTo(page)(q), questionsFor(w, id)(q), agents.length], [here, here, Number(here)]);
+      }
+    });
+  }
 });
 
 test('a mirror alone cannot recruit its signer into the card owner’s team', () => {

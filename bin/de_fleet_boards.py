@@ -45,7 +45,7 @@ def owner_names(agents):
     names = {}
     for key, agent in agents.items():
         name = agent.get("name") or ""
-        if agent.get("archivedAt") or agent.get("status") in ("archived", "closed"):
+        if agent.get("archivedAt"):
             continue
         match = re.search(r"(?:\(([\w.-]+)\)|（([\w.-]+)）)$", name)
         slug = (match[1] or match[2]) if match else name

@@ -87,7 +87,8 @@ function heldBy(work: Work, row: Unit['row'], piece: string) {
   const mirrors = steps.filter(s => s.by === held && s.mirror_owner !== undefined);
   if (!mirrors.length) return held;
   // A mirror cannot change a known team. Only a direct register link can supply a missing one.
-  if (ownership(work).officers.has(held) || work.boards.agents[held]?.parent) return;
+  const parent = work.boards.agents[held]?.parent;
+  if (ownership(work).officers.has(held) || (parent && work.boards.agents[parent])) return;
   if (mirrors.some(s => (s.piece_id ?? row.piece_id) === piece)) return held;
 }
 

@@ -103,7 +103,12 @@ test('mirrored cards follow a unique owner, with unresolved cards still visible 
     [helper]: 'B （seeds-fo）',
   };
   await fleetTools(t, [
-    ...Object.entries(names).map(([id, name]) => ({ id, name, cwd: root, status: 'idle' })),
+    ...Object.entries(names).map(([id, name]) => ({
+      id,
+      name,
+      cwd: root,
+      status: id === agent || id === helper ? 'closed' : 'idle',
+    })),
     { id: agent.replaceAll('1', '5'), name: 'Previous (beds-fo)', archivedAt: at(1), cwd: root, status: 'idle' },
   ]);
   const { work } = await endpoint([root])(workRead, { workspaceId: 'ws0', phase: 'boards' });
