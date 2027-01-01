@@ -244,6 +244,7 @@ const output = new Map<string, { props: Record<string, unknown> }>();
 function record(type: unknown, props: Record<string, unknown>) {
   if (type === 'Text') lines.set(String(props.children), props.numberOfLines);
   if ((props.style as { backgroundColor?: string })?.backgroundColor === '#bc815f38') seen.add('lit-piece');
+  if (props.testID) fields?.set(String(props.testID), props as Mounted);
   if (props.testID) seen.add(String(props.testID));
   if (props.testID && typeof props.onPress === 'function')
     presses.set(String(props.testID), props.onPress as () => void);
@@ -406,6 +407,249 @@ function checkSteps(pop: Pop, width: number) {
   show();
   assert.deepEqual(rows(), rest.slice(1));
 }
+
+type Mounted = {
+  ref?: { current: NativeView };
+  style: { marginBottom?: number; maxHeight?: string | number };
+  value?: string;
+  onLayout?: () => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
+  onScroll: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
+};
+let fields: Map<string, Mounted> | undefined;
+
+function keyboardSheet(
+  t: import('node:test').TestContext,
+  os = 'android',
+  pop: Pop = { kind: 'question', question: question() },
+) {
+  const old = native.Platform.OS;
+  native.Platform.OS = os;
+  const listeners = new Map<string, Set<(event: object) => void>>();
+  const keyboard = {
+    addListener(name: string, listener: (event: object) => void) {
+      const rows = listeners.get(name) ?? new Set();
+      listeners.set(name, rows);
+      rows.add(listener);
+      return { remove: () => rows.delete(listener) };
+    },
+    metrics: empty,
+  };
+  Object.assign(native, { Keyboard: keyboard });
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  setup(screenFor(pop), false);
+  provide('answering', 'AnsweringCarrier', { ...answering, boxOf: () => ({ value: 'Plant basil' }) });
+  const root = PopUp({ stack: [{ id: 1, pop, kept: {} }], scrolled: { current: 0 } }) as {
+    type: (props: object) => { props: { children: { props: Mounted }[] } };
+    props: object;
+  };
+  const hooks = paneHooks();
+  function render() {
+    hooks.begin();
+    const before = { useState: react.useState, useRef: react.useRef };
+    Object.assign(react, { useState: hooks.react.useState, useRef: hooks.react.useRef });
+    try {
+      return root.type(root.props);
+    } finally {
+      Object.assign(react, before);
+    }
+  }
+  const close = () => {
+    for (const cleanup of release.splice(0).reverse()) cleanup();
+    effects.length = 0;
+  };
+  t.after(() => {
+    close();
+    native.Platform.OS = old;
+    Reflect.deleteProperty(native, 'Keyboard');
+    fields = undefined;
+  });
+  effects.length = 0;
+  fields = new Map();
+  mount(render());
+  for (const effect of effects) {
+    const cleanup = effect();
+    if (cleanup) release.push(cleanup);
+  }
+  const box = fields.get('work-own-words') ?? fields.get('work-go-on-words')!;
+  const scroll = fields.get('work-pop')!;
+  const container = fields.get('work-sheet-room');
+  const size = { bottom: 780, foot: 700, top: 535, height: 40 };
+  const moved: number[] = [];
+  let y = 100;
+  function measure(node: Mounted | undefined, bounds: () => number[]) {
+    if (node?.ref)
+      Object.assign(node.ref.current, { measureInWindow: (read: (...args: number[]) => void) => read(...bounds()) });
+  }
+  measure(container, () => [0, 30, 390, size.bottom - 30]);
+  measure(scroll, () => [0, 140, 390, size.foot - 140]);
+  measure(box, () => [0, size.top - (y - 100), 350, size.height]);
+  Object.assign(scroll.ref!.current, {
+    getNativeScrollRef: () => scroll.ref!.current,
+    scrollTo: (to: { y: number }) => {
+      moved.push(to.y);
+      y = to.y;
+      scroll.onScroll({ nativeEvent: { contentOffset: { y } } });
+    },
+  });
+  scroll.onScroll({ nativeEvent: { contentOffset: { y } } });
+  box.onFocus?.();
+  return {
+    size,
+    box,
+    scroll,
+    container,
+    moved,
+    close,
+    count: () => [...listeners.values()].reduce((n, set) => n + set.size, 0),
+    redraw: () => mount(render()),
+    style: () => render().props.children[1].props.style,
+    emit: (event: string, screenY: number) => {
+      for (const send of listeners.get(event) ?? []) send({ endCoordinates: { screenY, height: 844 - screenY } });
+    },
+  };
+}
+
+test('keyboard overlap uses the sheet bounds, follows frames and clears on hide and unmount', t => {
+  const page = keyboardSheet(t, 'ios');
+  page.emit('keyboardDidShow', 510);
+  assert.equal(page.style().marginBottom, 270);
+  assert.equal(page.style().maxHeight, 480 * 0.96);
+  page.emit('keyboardDidChangeFrame', 450);
+  assert.equal(page.style().marginBottom, 330);
+  page.emit('keyboardDidHide', 844);
+  assert.equal(page.style().marginBottom ?? 0, 0);
+  assert.equal(page.style().maxHeight, '96%');
+  assert.ok(page.count());
+  page.close();
+  assert.equal(page.count(), 0);
+});
+
+test('keyboard overlap is measured again when the window shrinks or expands', t => {
+  const page = keyboardSheet(t);
+  page.size.bottom = 500;
+  page.emit('keyboardDidShow', 545);
+  assert.equal(page.style().marginBottom ?? 0, 0);
+  page.size.bottom = 670;
+  page.container?.onLayout?.();
+  assert.equal(page.style().marginBottom, 160);
+  page.size.bottom = 510;
+  page.container?.onLayout?.();
+  assert.equal(page.style().marginBottom ?? 0, 0);
+});
+
+for (const inset of [24, 48]) {
+  test(`Android keyboard and window coordinates agree with a ${inset} dp status bar`, t => {
+    const old = native.StatusBar.currentHeight;
+    native.StatusBar.currentHeight = inset;
+    t.after(() => {
+      native.StatusBar.currentHeight = old;
+    });
+    const page = keyboardSheet(t);
+    // The visible window starts below the status bar. The keyboard starts at screen y=500.
+    page.size.bottom = 844 - inset;
+    page.emit('keyboardDidShow', 500);
+    assert.equal(page.style().marginBottom, 344);
+    assert.equal(page.style().maxHeight, (500 - inset - 30) * 0.96);
+    page.size.bottom = 500 - inset;
+    page.container?.onLayout?.();
+    assert.equal(page.style().marginBottom ?? 0, 0);
+    page.size.bottom = 764 - inset;
+    page.container?.onLayout?.();
+    assert.equal(page.style().marginBottom, 264);
+  });
+}
+
+test('keyboard scroll follows a growing answer and restores the old position and words', t => {
+  const page = keyboardSheet(t);
+  page.emit('keyboardDidShow', 510);
+  page.size.foot = 430;
+  page.scroll.onLayout?.();
+  const first = page.moved.at(-1) ?? 0;
+  assert.ok(first >= 245);
+  page.size.height = 124;
+  page.box.onLayout?.();
+  assert.ok((page.moved.at(-1) ?? 0) >= first + 84);
+  page.emit('keyboardDidHide', 844);
+  assert.equal(page.moved.at(-1), 100);
+  page.redraw();
+  assert.equal(fields?.get('work-own-words')?.value, 'Plant basil');
+});
+
+test('a tall discussion draft scrolls above the fixed send button in the remaining room', t => {
+  const page = keyboardSheet(t, 'android', { kind: 'talk', talk });
+  page.emit('keyboardDidShow', 360);
+  page.redraw();
+  const draft = fields?.get('work-foot-content');
+  assert.ok(draft);
+  let followed = false;
+  Object.assign(draft.ref!.current, {
+    scrollToEnd: () => {
+      followed = true;
+    },
+  });
+  draft.onLayout?.();
+  assert.ok(followed);
+  assert.ok(Number(fields?.get('work-pop-foot')?.style.maxHeight) < 330);
+  assert.ok(fields?.has('work-go-on-send'));
+});
+
+test('a late native measurement cannot lift a closed keyboard or a dismissed sheet', t => {
+  const page = keyboardSheet(t, 'ios');
+  let finish = empty;
+  Object.assign(page.container!.ref!.current, {
+    measureInWindow: (read: (...args: number[]) => void) => {
+      finish = () => read(0, 0, 390, 820);
+    },
+  });
+  page.emit('keyboardDidShow', 500);
+  page.emit('keyboardDidHide', 844);
+  finish();
+  assert.equal(page.style().maxHeight, '96%');
+  page.emit('keyboardDidShow', 490);
+  page.close();
+  finish();
+  assert.equal(page.count(), 0);
+  assert.equal(page.style().maxHeight, '96%');
+});
+
+test('the timeline search listens only while focused and accounts for an already visible keyboard', t => {
+  const page = keyboardSheet(t);
+  page.close();
+  const { useKeyboardRoom, Fields } = load('./keyboard.ts') as typeof import('../client/work/keyboard.ts');
+  const { Find } = load('./asked.tsx') as typeof import('../client/work/asked.tsx');
+  const keyboard = (native as typeof native & { Keyboard: { metrics: () => object } }).Keyboard;
+  keyboard.metrics = () => ({ screenY: 480 });
+  const { room, container } = useKeyboardRoom(false);
+  assert.ok(container);
+  const moved: number[] = [];
+  const measureInWindow = (read: (...args: number[]) => void) => read(0, 20, 390, 460);
+  Object.assign(container.ref, { current: { measureInWindow } });
+  const scroll = { current: { measureInWindow, scrollTo: ({ y }: { y: number }) => moved.push(y) } };
+  mount(
+    jsx.jsx(Fields.Provider, { value: { room, scroll }, children: jsx.jsx(Find, { value: 'seed', onChange: empty }) }),
+  );
+  const box = fields?.get('work-find');
+  assert.ok(box?.ref);
+  Object.assign(box.ref.current, { measureInWindow: (read: (...args: number[]) => void) => read(20, 520, 200, 40) });
+  assert.equal(page.count(), 0);
+  box.onFocus?.();
+  assert.ok(page.count());
+  assert.deepEqual(moved, [80]);
+  box.onBlur?.();
+  assert.deepEqual(moved, [80, 0]);
+  assert.equal(page.count(), 0);
+});
+
+test('web sheets ignore native keyboard frames', t => {
+  const page = keyboardSheet(t, 'web');
+  page.emit('keyboardDidShow', 510);
+  assert.equal(page.count(), 0);
+  assert.equal(page.style().maxHeight, '96%');
+  assert.equal(page.style().marginBottom ?? 0, 0);
+  assert.deepEqual(page.moved, []);
+});
 
 for (const [page, pop, width] of pages)
   test(`native sheet opens ${page}`, t => {

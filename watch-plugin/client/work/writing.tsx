@@ -7,6 +7,7 @@ import {
   type TextStyle,
 } from 'react-native';
 import { TextInput } from '@getpaseo/plugin/client/ui';
+import { useField } from './keyboard.ts';
 import type { Box } from './answering.tsx';
 import { Words, faded, type, useScreen } from './parts.tsx';
 
@@ -58,6 +59,7 @@ export function OwnBox({
   const { height } = useWindowDimensions();
   const { colors, phone, say } = useScreen();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const fieldEvents = useField(input);
   useEffect(() => {
     if (!focus) return;
     // Paseo puts the cursor on the pop-up's own button first.
@@ -87,8 +89,13 @@ export function OwnBox({
         event.preventDefault();
         send?.();
       }}
-      onFocus={() => setFocused(true)}
+      onLayout={fieldEvents?.onLayout}
+      onFocus={() => {
+        fieldEvents?.onFocus();
+        setFocused(true);
+      }}
       onBlur={() => {
+        fieldEvents?.onBlur();
         setFocused(false);
         onSave?.();
       }}

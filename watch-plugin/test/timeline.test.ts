@@ -203,6 +203,7 @@ function panel(platform = 'ios', effect?: (run: () => unknown) => void) {
   });
   const { WorkPanel } = compiled('panel.tsx', {
     ...shared,
+    './keyboard.ts': compiled('keyboard.ts', { ...shared, react: hooks.react }),
     './away.tsx': away,
     '@getpaseo/plugin/client': { useTranslation: () => ({ locale: 'en' }) },
     './words.ts': words,

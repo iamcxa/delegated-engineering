@@ -1,3 +1,5 @@
+import { useRef, type ComponentRef } from 'react';
+import { useField } from './keyboard.ts';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { View } from 'react-native';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
@@ -33,6 +35,8 @@ export function askedIn(place: Place): AskedOf {
 
 export function Find({ value, onChange, talk }: { talk?: boolean; value: string; onChange: (text: string) => void }) {
   const { colors, phone, say } = useScreen();
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const field = useField(input);
   return (
     <View
       style={{
@@ -50,6 +54,8 @@ export function Find({ value, onChange, talk }: { talk?: boolean; value: string;
     >
       <Icon name="Search" size={16} color={colors.foregroundMuted} />
       <TextInput
+        ref={input}
+        {...field}
         testID="work-find"
         accessibilityLabel={say(talk ? 'lineFind' : 'find')}
         placeholder={say(talk ? 'lineFind' : 'find')}

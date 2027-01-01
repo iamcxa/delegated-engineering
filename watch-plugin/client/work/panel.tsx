@@ -20,6 +20,7 @@ import { useFilterOff, useWork } from './reading.ts';
 import { useStack } from './stack.tsx';
 import { useStopped } from './stopped.ts';
 import { FootRows, useCounts } from './counts.tsx';
+import { Fields, useKeyboardRoom } from './keyboard.ts';
 import { Sight } from './sight.tsx';
 import { useTalks } from './talks.tsx';
 import { TimelinePart } from './timeline.tsx';
@@ -213,6 +214,7 @@ function Pages({
   const screen = useScreen();
   const { place, say, wide, incomplete, pending } = screen;
   const queue = useQueue();
+  const { room, space, container } = useKeyboardRoom(false);
   const waiting = { ...useWaitScroll(), targets: queue.targets, bright: queue.bright };
   const all = useCounts();
   const counts = alone ? all : [];
@@ -227,7 +229,7 @@ function Pages({
     (pending === 'work' ? say('readingHistory') : say('refreshing', { time: clock(screen.work.at) }));
   return (
     <ScreenProvider value={{ ...screen, waiting }}>
-      <View style={{ flex: 1 }}>
+      <View {...container} style={{ flex: 1, ...(space && { paddingBottom: space.overlap }) }}>
         <Header setOff={setOff} count={queue.count}>
           <Refusal />
           <Notice retry={retry} talks={talks} />
@@ -253,7 +255,11 @@ function Pages({
             testID="work-scroll"
             ref={waiting.scroll}
             scrollEventThrottle={32}
-            onScroll={e => waiting.move(e.nativeEvent.contentOffset.y)}
+            onLayout={room?.reveal}
+            onScroll={e => {
+              room?.moved(e.nativeEvent.contentOffset.y);
+              waiting.move(e.nativeEvent.contentOffset.y);
+            }}
             role="region"
             accessibilityLabel={say('progress')}
             tabIndex={0}
@@ -281,7 +287,9 @@ function Pages({
             ) : (
               <>
                 <ProgressPart />
-                <TimelinePart place={place} />
+                <Fields.Provider value={{ room, scroll: waiting.scroll }}>
+                  <TimelinePart place={place} />
+                </Fields.Provider>
                 {place.kind === 'all' && pending !== 'work' && screen.historyFailed === undefined && <MapLine />}
               </>
             )}

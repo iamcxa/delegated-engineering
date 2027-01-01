@@ -10,6 +10,7 @@ import { AnsweringCarrier, useAnswering, useReach } from './answering.tsx';
 import { MapView, OffView } from './everyone.tsx';
 import { FilesCarrier, FileView, useFiles } from './files.tsx';
 import { FollowingCarrier, useFollowing } from './following.tsx';
+import { KeyboardRoom, useKeyboardRoom } from './keyboard.ts';
 import { FrameProvider, PopView } from './frame.tsx';
 import { historyStatus } from './notices.ts';
 import { HintSurface } from './hints.tsx';
@@ -396,6 +397,19 @@ export function sheetKeys(e: React.KeyboardEvent<HTMLElement>, close: () => void
     (e.shiftKey ? last : first)?.focus();
   }
 }
+function useSheetFocus(panel: RefObject<View | null>) {
+  const browser = Platform.OS === 'web' && typeof document !== 'undefined' && typeof HTMLElement !== 'undefined';
+  useEffect(() => {
+    const sheet = panel.current;
+    if (!browser || !(sheet instanceof HTMLElement)) return;
+    const before = document.activeElement;
+    if (!sheet.contains(before)) sheet.focus({ preventScroll: true });
+    return () => {
+      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
+    };
+  }, [browser, panel]);
+  return browser;
+}
 function Sheet({
   tools,
   title,
@@ -411,18 +425,16 @@ function Sheet({
 }) {
   const { colors, say, wide, phone } = useScreen();
   const panel = useRef<View>(null);
-  const browser = Platform.OS === 'web' && typeof document !== 'undefined' && typeof HTMLElement !== 'undefined';
-  useEffect(() => {
-    const sheet = panel.current;
-    if (!browser || !(sheet instanceof HTMLElement)) return;
-    const before = document.activeElement;
-    if (!sheet.contains(before)) sheet.focus({ preventScroll: true });
-    return () => {
-      if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true });
-    };
-  }, [browser]);
+  const { room, space, container } = useKeyboardRoom(true);
+  const pad = phone ? 0 : wide ? 12 : 6;
+  const limit = space && Math.max(0, space.left - 2 * pad) * 0.96;
+  const [head, setHead] = useState(0);
+  const footLimit = limit === undefined ? undefined : Math.max(0, limit - head);
+  const browser = useSheetFocus(panel);
   return (
     <View
+      {...container}
+      testID="work-sheet-room"
       style={{
         position: 'absolute',
         top: 0,
@@ -430,7 +442,7 @@ function Sheet({
         right: 0,
         bottom: 0,
         zIndex: 20,
-        padding: phone ? 0 : wide ? 12 : 6,
+        padding: pad,
         justifyContent: 'flex-end',
       }}
     >
@@ -449,7 +461,8 @@ function Sheet({
         accessibilityViewIsModal
         {...(browser && { onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => sheetKeys(e, close) })}
         style={{
-          maxHeight: '96%',
+          maxHeight: limit ?? '96%',
+          ...(space && { marginBottom: space.overlap }),
           flexShrink: 1,
           minHeight: 0,
           backgroundColor: colors.surface0,
@@ -473,6 +486,7 @@ function Sheet({
           />
         )}
         <View
+          onLayout={room ? ({ nativeEvent: { layout } }) => setHead(layout.y + layout.height + 1) : undefined}
           style={{
             flexDirection: 'row',
             alignItems: 'center',
@@ -499,7 +513,7 @@ function Sheet({
             onPress={close}
           />
         </View>
-        {children}
+        <KeyboardRoom.Provider value={{ room, footLimit }}>{children}</KeyboardRoom.Provider>
       </View>
     </View>
   );

@@ -5,6 +5,7 @@ import { IconButton } from './acts.tsx';
 import { Words, useScreen, type Pop } from './parts.tsx';
 import { Small, type Bit } from './rows.tsx';
 import { FootRows, useCounts } from './counts.tsx';
+import { Fields, KeyboardRoom } from './keyboard.ts';
 import { Sight } from './sight.tsx';
 import { withAddresses } from './addresses.tsx';
 import { useKept } from './stack.tsx';
@@ -41,6 +42,27 @@ function titleSize(quiet: boolean, long: boolean) {
   if (!quiet) return { fontSize: 18, lineHeight: 26 };
   return long ? { fontSize: 16, lineHeight: 24 } : { fontSize: 19, lineHeight: 27 };
 }
+// Keep the buttons fixed even when the draft and the receipts above them outgrow the sheet.
+function FootContent({ children }: { children: ReactNode }) {
+  const { room, footLimit } = useContext(KeyboardRoom);
+  const scroll = useRef<Scroll>(null);
+  if (!room) return children;
+  const follow = () => {
+    if (footLimit !== undefined) scroll.current?.scrollToEnd({ animated: false });
+  };
+  return (
+    <ScrollView
+      ref={scroll}
+      testID="work-foot-content"
+      keyboardShouldPersistTaps="handled"
+      style={{ flexGrow: 0, flexShrink: 1 }}
+      onLayout={follow}
+      onContentSizeChange={follow}
+    >
+      {children}
+    </ScrollView>
+  );
+}
 // Every pop-up in one order: its title and a small line, what it holds, which alone moves, and at the foot what he can
 // do, if anything. `above`: over the actions of the foot. `end`: it opens on its newest part, at the end.
 export function PopView({
@@ -73,6 +95,7 @@ export function PopView({
   const inline = width !== undefined;
   const side = 24;
   const scroll = useRef<Scroll>(null);
+  const { footLimit, room } = useContext(KeyboardRoom);
   const top = useRef<View>(null);
   const { scrolled, stood, at } = useContext(FrameContext);
   const [y] = useKept('y', 0);
@@ -133,6 +156,7 @@ export function PopView({
               testID="work-pop-foot"
               style={{
                 flexShrink: 0,
+                maxHeight: footLimit,
                 paddingHorizontal: side,
                 paddingTop: 10,
                 paddingBottom: 12,
@@ -140,8 +164,10 @@ export function PopView({
                 borderColor: colors.border,
               }}
             >
-              <FootRows counts={counts} out={out} />
-              {above}
+              <FootContent>
+                <FootRows counts={counts} out={out} />
+                {above}
+              </FootContent>
               {foot && acts && <FootBar {...foot} />}
             </View>
           )
@@ -150,8 +176,10 @@ export function PopView({
         <ScrollView
           ref={scroll}
           testID="work-pop"
+          onLayout={room?.reveal}
           scrollEventThrottle={50}
           onScroll={({ nativeEvent }) => {
+            room?.moved(nativeEvent.contentOffset.y);
             if (scrolled) scrolled.current = nativeEvent.contentOffset.y;
           }}
           onContentSizeChange={() => end && !y && scroll.current?.scrollToEnd({ animated: false })}
@@ -159,8 +187,10 @@ export function PopView({
           style={{ flexGrow: 1, flexShrink: 1 }}
           contentContainerStyle={{ paddingHorizontal: side, paddingTop: quiet ? 0 : 4, paddingBottom: 12 }}
         >
-          {quiet && head}
-          {children}
+          <Fields.Provider value={{ room, scroll }}>
+            {quiet && head}
+            {children}
+          </Fields.Provider>
         </ScrollView>
       </Sight>
       {!toolsInHead && tools && <View style={toolsStyle(inline, phone)}>{tools}</View>}
