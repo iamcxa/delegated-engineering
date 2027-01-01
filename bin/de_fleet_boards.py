@@ -37,6 +37,35 @@ PLAIN = (string.ascii_letters + string.digits + "-_.!~*'()").encode()
 MADE = re.compile(r"^(?:Task|Plan|Review|Change) [\w.-]+: (.*?)(?: \(Owner: [\w-]+\))?$")
 
 
+OWNER_NOTE = re.compile(r"Owner: [\w.-]+")
+MIRROR_TITLE = re.compile(r"(?:Task|Plan|Review|Change|Item) ([\w.-]+): ")
+
+
+def owner_names(agents):
+    names = {}
+    for key, agent in agents.items():
+        name = agent.get("name") or ""
+        if agent.get("archivedAt") or agent.get("status") in ("archived", "closed"):
+            continue
+        match = re.search(r"(?:\(([\w.-]+)\)|（([\w.-]+)）)$", name)
+        slug = (match[1] or match[2]) if match else name
+        names[slug] = None if slug in names else key
+    return names
+
+
+def mirror(ticket, card, owners):
+    source = CARD.search((ticket["source"] or {}).get("path") or "")
+    if not source:
+        return {}
+    head = card["head"] if card else {}
+    if head.get("ticket", "").strip("\"'") == ticket["id"]:
+        return {"mirror_owner": ticket["line"][0]["by"]}
+    if ticket["generated"] != source[2] and not ticket.get("owner_note"):
+        return {}
+    owner = head.get("owner", "").strip("\"'")
+    return {"mirror_owner": owners.get(owner) if re.fullmatch(r"[\w.-]+", owner) else None}
+
+
 def plain(title):
     return MADE.sub(r"\1", title).strip("\"'")
 
@@ -211,7 +240,9 @@ class Run:
 
     def add_ticket(self, event, still_open):
         status = event.get("status") or "not_started"
+        generated = MIRROR_TITLE.match(event.get("title") or "")
         self.tickets[event["id"]] = {
+            "generated": generated[1] if generated else None,
             "id": event["id"], "title": plain(event.get("title") or event["id"]), "estimate": event.get("estimateMin"), "status": status,
             "stage": event.get("stage"), "since": event["ts"], "added": event["ts"], "started": event["ts"] if status == "working" else None,
             "ended": None, "blocked": event["ts"] if status == "blocked" else None, "note": None, "waits_for": event.get("waitsFor"), "source": event.get("source") or None, "by": event.get("by"),
@@ -241,7 +272,10 @@ class Run:
             ticket["entered"] = None
         elif ticket["stage"] != before[1] or before[0] in FINISHED and "stage" in event:
             ticket["entered"], ticket["settled"] = event["ts"], still_open()
-        if event.get("note"):
+        if OWNER_NOTE.fullmatch(event.get("note") or ""):
+            ticket["owner_note"] = True
+            ticket["note"] = None
+        elif event.get("note"):
             ticket["line"][-1]["notes"].append({"at": event["ts"], "text": event["note"]})
         if status in FINISHED:
             ticket["report"] = None
@@ -495,7 +529,7 @@ class Board:
             return None
         return {"what": found[1].strip() or None, "since": ticket["entered"]}
 
-    def step(self, ticket):
+    def step(self, ticket, owners):
         asked = self.asked(ticket)
         state, since = self.state(ticket)
         card = card_of(ticket, self.cards)
@@ -504,12 +538,13 @@ class Board:
         word, writer, news = self.word(ticket)
         mark = max(self.marks(ticket), key=lambda item: when(item["ts"]), default=None)
         return {
+            **mirror(ticket, self.cards.get(card), owners),
             "mark": {key: mark.get(key) for key in ("text", "by")} if mark else None,
             **{key: ticket[key] for key in ("id", "title", "stage", "since", "started", "ended", "note", "estimate", "line")},
             # What an agent said of a step moves it too, as the judge of silence has it.
             "updated": max(ticket["updated"], word, key=when),
             "last_signed": {"at": word, "by": writer} if writer else None,
-            "news": news if state == "silent" else None,
+            "news": news if state == "silent" and not OWNER_NOTE.fullmatch(news or "") else None,
             "state": state, "state_since": since, "by": ticket["by"], "needs": self.needs(ticket),
             "waits_for": ahead["title"] if ahead else None, "waits_for_id": ahead["id"] if ahead else None,
             "waits_for_stuck": bool(ahead) and self.state(ahead)[0] == "stuck",
@@ -527,6 +562,7 @@ class Board:
         writers = Counter(t["by"] for t in tickets if t["by"]).most_common(1)
         named = {source_of(t, self.cards) for t in tickets} if whole else {root}
         return {
+            **({"starter": self.run.starter} if whole and self.run.starter else {}),
             "id": key, "title": title or steps[0]["title"], "own_board": whole, "board": self.key, "folder": self.folder, "workspace": self.workspace,
             "started": self.run.started if whole else min((t["added"] for t in tickets), key=when), "finished": self.run.finished,
             "card": "/".join(root) if isinstance(root, tuple) else None, "source": None if isinstance(root, tuple) else root,
@@ -617,6 +653,8 @@ def read_boards(home, folders, cards, top_of, now, agents, events=read_events):
         failed.extend("%s, %s, %s: %s" % (folder, workspace, asked, why) for workspace, told in boards.items() for asked, why in told.lost.items())
         each((("%s, %s" % (folder, workspace), (folder, workspace, told)) for workspace, told in boards.items()), lambda row: found.append(Board(*row, cards, now)), failed)
 
+    owners = owner_names(agents)
+
     def tell(board):
         board.carried = carried
 
@@ -628,7 +666,7 @@ def read_boards(home, folders, cards, top_of, now, agents, events=read_events):
             return each((("%s, %s" % (board.where, key), record) for key, record in records.items()), make, failed)
 
         board.outputs = rows(board.run.outputs, lambda event: output(event, board))
-        board.steps = dict(rows({t["id"]: t for t in board.tickets}, lambda ticket: (ticket["id"], board.step(ticket))))
+        board.steps = dict(rows({t["id"]: t for t in board.tickets}, lambda ticket: (ticket["id"], board.step(ticket, owners))))
         board.tickets = [t for t in board.tickets if t["id"] in board.steps]
         questions.extend(rows(board.questions, lambda question: question_row(board, question, root_of)))
         if not board.shared:

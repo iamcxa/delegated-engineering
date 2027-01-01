@@ -113,17 +113,17 @@ export type Unit = { record?: Registered } & (
   | { kind: 'lone'; id: string; row: Lone; state: Step['state'] }
 );
 const left = ({ state }: Step) => state === 'unfinished';
+export const purposeState = (row: Purpose) =>
+  isOpen(row)
+    ? (underWay(row.steps)[0]?.state ?? ahead(row.steps)[0]?.state ?? 'todo')
+    : row.steps.some(left)
+      ? 'unfinished'
+      : row.steps.length && !counted(row.steps).all
+        ? 'skipped'
+        : 'done';
 export function everyUnit(work: Work): Unit[] {
-  const state = (row: Purpose) =>
-    isOpen(row)
-      ? (underWay(row.steps)[0]?.state ?? ahead(row.steps)[0]?.state ?? 'todo')
-      : row.steps.some(left)
-        ? 'unfinished'
-        : row.steps.length && !counted(row.steps).all
-          ? 'skipped'
-          : 'done';
   return withRecords(work, [
-    ...work.boards.purposes.map((row): Unit => ({ kind: 'purpose', id: row.id, row, state: state(row) })),
+    ...work.boards.purposes.map((row): Unit => ({ kind: 'purpose', id: row.id, row, state: purposeState(row) })),
     ...work.boards.tickets.map((row): Unit => ({ kind: 'lone', id: `${row.board}#${row.id}`, row, state: row.state })),
   ]);
 }
@@ -197,7 +197,8 @@ export const placed = (outcomes: Outcome[]) =>
   [...outcomes]
     .sort(
       (a, b) =>
-        order.indexOf(a.state) - order.indexOf(b.state) || Date.parse(b.moved ?? '') - Date.parse(a.moved ?? '') || 0,
+        order.indexOf(a.state) - order.indexOf(b.state) ||
+        (Date.parse(b.moved ?? '') || 0) - (Date.parse(a.moved ?? '') || 0),
     )
     .map((outcome, index) => ({ outcome, number: index + 1 }));
 export const byState = (outcomes: Outcome[]) => {

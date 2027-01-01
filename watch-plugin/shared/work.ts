@@ -41,6 +41,7 @@ const webAddress = text.transform(value => (value && /^https?:\/\//i.test(value)
 const attached = { path: text, url: webAddress, open: text, gone: z.boolean(), too_big: z.boolean().default(false) };
 export const deliverable = z.object({ id: z.string(), at: time, by, title: text, ticket: text, ...attached });
 export const step = z.object({
+  mirror_owner: text.optional(),
   piece_id: z.string().optional(),
   id: z.string(),
   title: z.string(),
@@ -91,6 +92,7 @@ export const step = z.object({
 });
 const served = { outcome: text, bet: text, name, why, same_as: text.default(null) };
 export const purpose = z.object({
+  starter: z.string().optional(),
   piece_id: z.string().optional(),
   id: z.string(),
   title: z.string(),

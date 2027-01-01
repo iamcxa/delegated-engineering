@@ -2,10 +2,11 @@ import type { Step, Work } from '../../shared/work.ts';
 import { ago, dayTime, isActive, isOver, openUnits, stepsIn, type Unit } from './model.ts';
 import { noticeDelay, type Stopped } from '../../shared/stops.ts';
 import type { Piece, Place } from './view.ts';
+import { ownership } from '../../shared/ownership.ts';
 import { inConversation, labelled, placedSteps } from './whose.ts';
 import type { Say } from './words.ts';
 
-export type Halt = Stopped & { unit?: Unit; step?: Step; observed?: number };
+export type Halt = Stopped & { owner?: string | null; unit?: Unit; step?: Step; observed?: number };
 export function whyOf(row: Stopped, say: Say) {
   const detail = row.detail ?? row.parent?.detail;
   if (row.why === 'permission') {
@@ -33,7 +34,11 @@ function findUnit(work: Work) {
       const unit = units.find(unit => unit.id === (named.row.same_as ?? named.unit));
       if (unit) return { unit, step: named.step };
     }
-    const signed = (step: Step) => step.by === row.id && isActive(step) && !replaced(step);
+    const signed = (step: Step) =>
+      step.by === row.id &&
+      (step.mirror_owner === undefined || step.mirror_owner === row.id) &&
+      isActive(step) &&
+      !replaced(step);
     const [latest] = units
       .flatMap(unit =>
         stepsIn(unit)
@@ -53,8 +58,10 @@ export function stopsOf(work: Work, stopped: Stopped[], observed?: number) {
   const quiet: Halt[] = [];
   if (!stopped.length) return { agents, halted, quiet };
   const find = findUnit(work);
+  const owners = ownership(work).steps;
   for (const row of [...stopped].sort((a, b) => Number(a.why === 'error') - Number(b.why === 'error'))) {
     const agent: Halt = { ...row, ...find(row) };
+    agent.owner = agent.step && owners.get(agent.step);
     const parent = row.parent;
     if (parent?.id && !parent.name) {
       const name = work.boards.agents[parent.id]?.name || work.boards.people[parent.id]?.name;
@@ -111,9 +118,10 @@ export const blockedStep = (piece: Piece) => piece.steps.find(step => step.state
 export function blocksOf(place: Place, stopped: Halt[], open: Piece[]) {
   if (place.kind === 'all' && place.missing) return { agents: [], others: stopped, pieces: [], count: 0 };
   const visible = new Set(open.map(piece => piece.unit.id));
-  const mine = (row: Halt) => place.kind === 'mine' && inConversation(place.whose, row.id);
+  const mine = (row: Halt) =>
+    place.kind === 'mine' && inConversation(place.whose, row.owner === undefined ? row.id : row.owner);
   const agents = stopped.filter(row => {
-    if (place.kind === 'mine' && row.id !== place.whose.id) return mine(row);
+    if (place.kind === 'mine' && (row.owner !== undefined || row.id !== place.whose.id)) return mine(row);
     if (row.unit && !visible.has(row.unit.id)) return false;
     return place.kind !== 'work' || row.unit?.id === place.unit.id;
   });

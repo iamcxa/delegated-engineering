@@ -24,6 +24,7 @@ export function useAskedOf({ of, by, find = '', limit }: AskedOf & { limit: numb
 // Whose questions the page shows: those of one piece of work, of one agent, or all.
 export function askedIn(place: Place): AskedOf {
   const home = homeOf(place);
+  if (place.kind === 'mine' && place.whose.questions?.size) return { by: place.whose.id };
   if (home) return { of: home.id };
   if (place.kind === 'work') return { of: place.unit.id };
   return place.kind === 'mine' ? { by: place.whose.id } : {};

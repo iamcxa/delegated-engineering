@@ -21,7 +21,8 @@ import {
   toldOnce,
   type Unit,
 } from './model.ts';
-import { ownerOf, inConversation, type Whose } from './whose.ts';
+import { ownership } from '../../shared/ownership.ts';
+import { ownerOf, askedByTeam, type Whose } from './whose.ts';
 import { nameOfNeed, needOf } from '../../shared/need.ts';
 import type { Say, Word } from './words.ts';
 
@@ -41,7 +42,11 @@ export function placeOf(whose: Whose | undefined, off: boolean): Place {
 // is about.
 export function belongsTo(place: Place): (question: Question) => boolean {
   if (place.kind === 'all') return () => !place.missing;
-  if (place.kind === 'mine') return row => inConversation(place.whose, row.by);
+  if (place.kind === 'mine') {
+    const { questions, workers, id } = place.whose;
+    const team = workers ?? new Set([id]);
+    return row => askedByTeam(questions, team, row);
+  }
   const { unit } = place;
   const hung = new Set(stepsIn(unit).flatMap(step => step.questions));
   const own = unit.kind === 'purpose' && unit.row.own_board;
@@ -196,15 +201,17 @@ export function piecesOf(work: Work, place: Place, asked: Asked): Piece[] {
     place.kind === 'work'
       ? [place.unit]
       : place.kind === 'mine'
-        ? everyUnit(work).filter(unit => ids.includes(unit.id))
+        ? (place.whose.visible ?? everyUnit(work).filter(unit => ids.includes(unit.id)))
         : toldOnce(work).filter(
             unit => unit.record || unit.kind === 'lone' || unit.row.finished || unit.row.steps.length,
           );
   return units
     .map(unit => {
       const steps = stepsIn(unit);
-      const quiet = asked.quiet?.filter(stop => stop.unit?.id === unit.id);
-      const stopped = asked.agents?.some(stop => stop.unit?.id === unit.id);
+      const here = (stop: { unit?: Unit; step?: Step }) =>
+        stop.unit?.id === unit.id && (!stop.step || steps.includes(stop.step));
+      const quiet = asked.quiet?.filter(here);
+      const stopped = asked.agents?.some(here);
       return {
         unit,
         state: stateOf(work, unit, asked),
@@ -279,16 +286,25 @@ function shownIn(place: Place) {
   return ({ id, row }: Unit, step?: string | null) =>
     place.kind !== 'mine' || id === home?.id || mine.has(`${row.board}#${step}`);
 }
+export function timelineUnits(work: Work, place: Place) {
+  if (place.kind === 'work') return [place.unit];
+  if (place.kind === 'mine') {
+    const { visible, units, over } = place.whose;
+    return visible ?? [...units, ...everyUnit(work).filter(u => over.includes(u.id))];
+  }
+  return everyUnit(work).filter(({ row }) => !row.same_as);
+}
 // What was done and made in what the panel shows; with an agent, also what it signed itself. One that nobody signed and
 // that names no step of the agent's stands with everybody's alone.
 export function madeIn(work: Work, place: Place): Made {
-  const units = place.kind === 'work' ? [place.unit] : everyUnit(work).filter(({ row }) => !row.same_as);
+  const units = timelineUnits(work, place);
   const has = shownIn(place);
   const from = <Kept extends { by: string | null; ticket?: string | null }>(pick: (row: Unit['row']) => Kept[]) =>
     units.flatMap((unit): Row<Kept>[] => {
       const { board } = unit.row;
       const rows = pick(unit.row).map(row => (unit.kind === 'lone' ? { ticket: unit.row.id, ...row } : row));
       return rows
+        .filter(({ ticket }) => !ticket || place.kind !== 'mine' || stepsIn(unit).some(step => step.id === ticket))
         .filter(({ by, ticket }) => has(unit, ticket) || (place.kind === 'mine' && by === place.whose.id))
         .map(row => ({ row, board, of: unit.id }));
     });
@@ -307,7 +323,7 @@ export const movesOfStep = (unit: Unit, step: Step): Move[] => {
 };
 // Every move of the steps that the panel shows.
 export function movesIn(work: Work, place: Place): Move[] {
-  const units = place.kind === 'work' ? [place.unit] : everyUnit(work).filter(({ row }) => !row.same_as);
+  const units = timelineUnits(work, place);
   const has = shownIn(place);
   return units.flatMap(unit =>
     stepsIn(unit)
@@ -358,11 +374,25 @@ export function lineOfPiece(work: Work, piece: Piece): { line: Line; reason: Sta
   return { line: 'doing', reason };
 }
 
+function groupOf(work: Work, { unit: { row, record }, steps }: Piece) {
+  const owners = ownership(work).steps;
+  if (record && (!record.legacy || !steps.some(s => owners.has(s)))) return record.owner ?? '';
+  if (!steps.some(s => owners.has(s))) {
+    const signer = signersOf(row).holds;
+    return signer ? ownerOf(work, signer).id : '';
+  }
+  const ids = new Set(
+    steps.map(s => {
+      const by = owners.has(s) ? owners.get(s) : s.by;
+      return by ? ownerOf(work, by).id : '';
+    }),
+  );
+  return ids.size === 1 ? [...ids][0] : '';
+}
 export function byAgent(work: Work, pieces: Piece[], open?: string) {
   const groups = new Map<string, Piece[]>();
   for (const piece of pieces) {
-    const signer = signersOf(piece.unit.row).holds;
-    const id = piece.unit.record ? (piece.unit.record.owner ?? '') : signer ? ownerOf(work, signer).id : '';
+    const id = groupOf(work, piece);
     const rows = groups.get(id) ?? [];
     rows.push(piece);
     groups.set(id, rows);

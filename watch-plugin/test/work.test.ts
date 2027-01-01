@@ -535,11 +535,19 @@ test('outcomes are numbered by state and then by their newest move', () => {
   });
   const work = workOf(
     { purposes: [purposeOf('p', [stepOf('working')], { outcome: 'a', now: { at: at(1), text: 'mixing paint' } })] },
-    { outcomes: [outcome('a', 'moving'), outcome('b', 'todo'), outcome('c', 'done', 1), outcome('d', 'done', 2)] },
+    {
+      outcomes: [
+        { ...outcome('e', 'moving'), moved: null },
+        outcome('a', 'moving'),
+        outcome('b', 'todo'),
+        outcome('c', 'done', 1),
+        outcome('d', 'done', 2),
+      ],
+    },
   );
   assert.deepEqual(
     byState(work.outcomes).map(({ state, rows }) => [state, ...rows.map(row => `${row.number} ${row.outcome.id}`)]),
-    [['done', '1 d', '2 c'], ['untried'], ['moving', '3 a'], ['stopped'], ['todo', '4 b']],
+    [['done', '1 d', '2 c'], ['untried'], ['moving', '3 a', '4 e'], ['stopped'], ['todo', '5 b']],
   );
 });
 

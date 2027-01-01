@@ -1,5 +1,6 @@
 import type { Work, Step, Piece } from '../../shared/work.ts';
-import { cardsOf, finished, nameOf, type Found } from './model.ts';
+import { cardsOf, finished, nameOf, stepsIn, type Found } from './model.ts';
+import type { Place } from './view.ts';
 import { placedSteps } from './whose.ts';
 
 export const holding = (work: Work, key: string | null | undefined) => {
@@ -34,9 +35,13 @@ function lookOf(piece: Cell, steps: Step[], live: Test, waits: Test): (typeof or
   return piece.state === 'todo' && !steps.some(s => s.started) ? 'none' : 'idle';
 }
 
-export function goalCells(pieces: Cell[], work: Work, live: Test, waits: Test) {
+export function goalCells(pieces: Cell[], work: Work, live: Test, waits: Test, place?: Place) {
+  if (!pieces.length) return [];
   const byCard = new Map<string, Step[]>();
+  const mine =
+    place?.kind === 'mine' ? new Set((place.whose.visible ?? place.whose.units ?? []).flatMap(stepsIn)) : undefined;
   for (const { row, step } of placedSteps(work)) {
+    if ((mine && !mine.has(step)) || (place?.kind === 'all' && place.missing)) continue;
     for (const key of cardsOf(row, step)) {
       const list = byCard.get(key) ?? [];
       list.push(step);

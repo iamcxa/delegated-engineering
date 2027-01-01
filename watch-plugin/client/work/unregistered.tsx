@@ -9,11 +9,11 @@ import { watch } from './stopped.ts';
 import { placedSteps, labelled, inConversation } from './whose.ts';
 import { ChatButton } from './who.tsx';
 import { Row, numberWidth } from './rows.tsx';
-import { calledOf } from './model.ts';
-import type { Work } from '../../shared/work.ts';
+import { calledOf, stepsIn } from './model.ts';
+import type { Work, Step } from '../../shared/work.ts';
 
-function unmatched(work: Work, workers: Set<string>, owner: string) {
-  const steps = placedSteps(work);
+function unmatched(work: Work, workers: Set<string>, owner: string, visible: Set<Step>) {
+  const steps = placedSteps(work).filter(s => visible.has(s.step));
   return [...workers].filter(id => {
     const maker = work.boards.agents[id];
     if (!maker || id === owner || steps.some(s => s.step.by === id)) return false;
@@ -26,7 +26,9 @@ export function Unregistered() {
   const { quiet, agents } = useAsked();
   const pending = quiet.filter(row => !row.unit && (mine ? inConversation(mine, row.id) : place.kind === 'all'));
   const candidates =
-    mine?.workers && !incomplete && !old && hasRegister(work) ? unmatched(work, mine.workers, mine.id) : [];
+    mine?.workers && !incomplete && !old && hasRegister(work)
+      ? unmatched(work, mine.workers, mine.id, new Set(mine.units.flatMap(stepsIn)))
+      : [];
   const running = () =>
     [
       ...new Set([

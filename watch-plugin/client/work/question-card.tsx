@@ -17,7 +17,7 @@ import { watch } from './stopped.ts';
 import { Ask, CopyGiven, useSending, useCancelChange, useRefusedChange, useSuperseded } from './waiting.tsx';
 import { Numeral, Small, numberWidth } from './rows.tsx';
 import { useRound, useWaitBit } from './waiting-list.tsx';
-import { isGone, ownerOf, workersOf } from './whose.ts';
+import { questionsFor, isGone } from './whose.ts';
 
 // The footer and composer are separate React trees. Only the composer reads the host.
 type Source = { screen: Screen; answering: ReturnType<typeof useAnswering>; rows: Question[] };
@@ -36,11 +36,9 @@ export function ForCard({ agentId }: { agentId: string }) {
   const screen = useScreen();
   const answering = useAnswering();
   const round = useRound();
-  const family = workersOf(screen.work, ownerOf(screen.work, agentId).id, screen.stopped ?? []);
+  const mine = questionsFor(screen.work, agentId, screen.stopped);
   const reach = useReach();
-  const rows = [...round.waits, ...round.others].filter(
-    q => q.by && family.has(q.by) && isListed(standingOf(q, reach(q))),
-  );
+  const rows = [...round.waits, ...round.others].filter(q => mine(q) && isListed(standingOf(q, reach(q))));
   useLayoutEffect(() => {
     sources.set(agentId, { screen, answering, rows });
     announce();
@@ -563,8 +561,7 @@ function useReceipt(agent: string, candidate?: Given) {
 function useLast(rows: Question[], agent: string) {
   const { work, stopped } = useScreen();
   const { of, pressedOf } = useAnswering();
-  const family = workersOf(work, ownerOf(work, agent).id, stopped ?? []);
-  const questions = work.boards.questions.filter(q => q.by && family.has(q.by));
+  const questions = work.boards.questions.filter(questionsFor(work, agent, stopped));
   const waiting = (q: Question) => pressedOf(q) ?? of(q);
   const held = [...rows, ...questions].find(q => ['held', 'sending'].includes(waiting(q)?.state ?? ''));
   const given = held && waiting(held);

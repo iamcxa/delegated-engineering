@@ -1,13 +1,15 @@
 import type { Registered, Work } from '../../shared/work.ts';
 import type { Say } from './words.ts';
-import { day, daysBetween, everyUnit, pieceNumber } from './model.ts';
+import { day, daysBetween, everyUnit, pieceNumber, type Unit } from './model.ts';
 const shortQuestion = (key: string) => key.slice(key.lastIndexOf('#') + 1);
 export function visibleId(work: Work, id: string) {
   const known = everyUnit(work).find(u => u.record?.id === id);
   return (known && pieceNumber(known.row, known.record)) || id;
 }
-export const runningOf = (work: Work, owner: Registered['owner']) =>
-  work.register?.pieces.filter(row => row.owner === owner && row.place === 'doing' && !row.quiet) ?? [];
+export function runningOf(work: Work, owner: Registered['owner'], visible?: Unit[]) {
+  const records = visible?.flatMap(unit => unit.record ?? []) ?? work.register?.pieces ?? [];
+  return records.filter(row => row.owner === owner && row.place === 'doing' && !row.quiet);
+}
 export function loadOf(rows: Registered[], say: Say) {
   const permission = rows.find(r => r.allowed)?.allowed;
   if (rows.length === 3 && permission) return say('agreedThree', { id: shortQuestion(permission) });

@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { blocksOf, stopsOf } from '../client/work/halts.ts';
+import { runningOf } from '../client/work/record-words.ts';
+import { goalCells } from '../client/work/served.ts';
+import { counted, openUnits, stepLine } from '../client/work/model.ts';
 import { agentOf } from '../client/work/open-agent-tab.ts';
+import { belongsTo, byAgent, movesIn, piecesOf, placeOf, standOf } from '../client/work/view.ts';
 import {
+  questionsFor,
   inConversation,
   ownOf,
   asItIs,
@@ -13,8 +21,9 @@ import {
   turnIn,
   whoseOf,
 } from '../client/work/whose.ts';
-import type { Maker, Question } from '../shared/work.ts';
-import { agent, at, loneOf, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
+import { type Maker, type Question, type Work, workRead } from '../shared/work.ts';
+import { endpoint, fleetTools } from './fleet-harness.ts';
+import { agent, at, loneOf, projectWithBoard, purposeOf, question, stepOf, workOf, workspace } from './work-harness.ts';
 
 const [worker, helper, stranger] = ['2', '3', '4'].map(digit => agent.replaceAll('1', digit));
 const maker = (more: Partial<Maker> = {}): Maker => ({
@@ -26,6 +35,255 @@ const signedBy = (id: string, by: string, more = {}) => stepOf('working', { id, 
 const wait = (id: string, more: Partial<Question> = {}) => question({ id, key: `shed#${id}`, board: 'shed', ...more });
 const shed = purposeOf('shed', [signedBy('T01', agent, { questions: ['shed#Q1'] }), signedBy('T02', agent)]);
 const ids = (rows: Question[]) => rows.map(row => row.id);
+
+const onPage = (work: Work, id?: string) =>
+  piecesOf(work, placeOf(id ? whoseOf(work, id) : undefined, !id), { asks: new Set() });
+const pageSteps = (work: Work, id?: string) =>
+  onPage(work, id)
+    .flatMap(piece => piece.steps.map(step => step.id))
+    .sort();
+
+test("a worker's task label does not import another officer's purpose when both have the card", () => {
+  const card = 'plan/herbs';
+  const steps = Array.from({ length: 15 }, (_, i) => signedBy(`T${i + 1}`, agent));
+  steps[0] = stepOf('done', { id: 'T1', by: agent, card, ended: at(10) });
+  const purposes = [
+    purposeOf('yard', steps),
+    purposeOf('pots', [signedBy('T1', stranger, { card })], { by: stranger }),
+  ];
+  const visible = (task: string | null) => {
+    const agents = { [agent]: maker(), [stranger]: maker(), [worker]: maker({ parent: stranger, task }) };
+    const work = workOf({ purposes, starters: [agent, stranger], agents });
+    return onPage(work, stranger).map(p => p.unit.id);
+  };
+  assert.deepEqual(visible(null), ['pots']);
+  assert.deepEqual(visible('herbs'), ['pots']);
+});
+
+test("a worker signing the only step for a card on another officer's board brings just that step", () => {
+  const agents = { [agent]: maker(), [stranger]: maker(), [worker]: maker({ parent: stranger, task: 'herbs' }) };
+  const yard = purposeOf('yard', [signedBy('T1', agent), signedBy('T2', worker, { card: 'plan/herbs' })]);
+  const work = workOf({ purposes: [yard], starters: [agent, stranger], agents });
+  assert.deepEqual(pageSteps(work), ['T1', 'T2']);
+  assert.deepEqual(pageSteps(work, agent), ['T1', 'T2']);
+  assert.deepEqual(pageSteps(work, stranger), ['T2']);
+});
+
+test('mirrored cards follow a unique owner, with unresolved cards still visible to everybody', async t => {
+  const dir = 'docs/dev/.spacedock-state';
+  const cards = [
+    ['basil', 'beds-fo'],
+    ['thyme', 'beds-fo'],
+    ['sage', ''],
+    ['mint', 'BEDS-fo'],
+    ['dill', 'seeds-fo'],
+    ['fern', 'pots-fo'],
+  ];
+  const { root } = await projectWithBoard(t, [
+    { type: 'run.start', title: 'Beds', ws: workspace.replaceAll('a', 'b') },
+    { type: 'run.start', title: 'Pots', by: stranger },
+    ...cards.map(([slug, owner], i) => ({
+      type: 'ticket.add',
+      id: `T${i + 1}`,
+      by: i === 5 ? agent : stranger,
+      status: 'working',
+      title: i === 1 ? 'Plant thyme' : `Task ${slug}: Plant ${slug}${owner ? ` (Owner: ${owner})` : ''}`,
+      source: { path: `${dir}/${slug}.md` },
+    })),
+    { type: 'ticket.update', id: 'T2', by: stranger, note: 'Owner: beds-fo', stage: 'build' },
+  ]);
+  await mkdir(join(root, dir), { recursive: true });
+  for (const [slug, owner] of cards) {
+    await writeFile(join(root, dir, `${slug}.md`), `---\ntitle: Plant ${slug}\nstatus: build\nowner: ${owner}\n---\n`);
+  }
+  const names = {
+    [agent]: 'Beds（beds-fo）',
+    [stranger]: 'Pots(pots-fo)',
+    [worker]: 'A (seeds-fo)',
+    [helper]: 'B （seeds-fo）',
+  };
+  await fleetTools(t, [
+    ...Object.entries(names).map(([id, name]) => ({ id, name, cwd: root, status: 'idle' })),
+    { id: agent.replaceAll('1', '5'), name: 'Previous (beds-fo)', archivedAt: at(1), cwd: root, status: 'idle' },
+  ]);
+  const { work } = await endpoint([root])(workRead, { workspaceId: 'ws0', phase: 'boards' });
+  assert.ok(work);
+  assert.equal(work.boards.agents[agent]?.name, names[agent]);
+  assert.deepEqual(pageSteps(work), ['T1', 'T2', 'T3', 'T4', 'T5', 'T6']);
+  const shown = new Set([undefined, ...Object.keys(names)].flatMap(id => onPage(work, id).map(p => p.unit.id)));
+  for (const unit of openUnits(work)) assert.ok(shown.has(unit.id));
+  assert.deepEqual(
+    Object.keys(names).map(id => pageSteps(work, id)),
+    [['T1', 'T2'], ['T6'], [], []],
+  );
+  assert.equal(byAgent(work, onPage(work)).get('')?.length, 3);
+  const second = work.boards.tickets.find(row => row.id === 'T2');
+  assert.ok(second);
+  assert.ok(![second.note, second.news].includes('Owner: beds-fo'));
+  assert.deepEqual(pageSteps({ ...work, boards: { ...work.boards, agents_read: false } }, agent), []);
+});
+
+test('a mirror updating hand-made tickets leaves them with the officer who added them', async t => {
+  const dir = 'docs/dev/.spacedock-state';
+  const { root } = await projectWithBoard(t, [
+    { type: 'run.start', title: 'Beds' },
+    ...['basil', 'sage'].flatMap((slug, i) => {
+      const id = `T${i + 1}`;
+      return [
+        { type: 'ticket.add', id, title: slug },
+        {
+          type: 'ticket.update',
+          id,
+          by: stranger,
+          status: 'working',
+          source: { path: `${dir}/${slug}.md` },
+          ...(i ? {} : { note: 'Owner: pots-fo' }),
+        },
+      ];
+    }),
+  ]);
+  await mkdir(join(root, dir), { recursive: true });
+  for (const [i, slug] of ['basil', 'sage'].entries()) {
+    await writeFile(join(root, dir, `${slug}.md`), `---\nstatus: build\nticket: T${i + 1}\nowner: pots-fo\n---\n`);
+  }
+  await fleetTools(t, [
+    { id: agent, name: 'Beds', cwd: root },
+    { id: stranger, name: 'Pots (pots-fo)', cwd: root },
+  ]);
+  const { work } = await endpoint([root])(workRead, { workspaceId: 'ws0', phase: 'boards' });
+  assert.ok(work);
+  assert.deepEqual(
+    work.boards.tickets.map(row => row.by),
+    [stranger, stranger],
+  );
+  assert.deepEqual([pageSteps(work, agent), pageSteps(work, stranger)], [['T1', 'T2'], []]);
+});
+
+test('two officers on one purpose see their own steps, dates and questions, with full detail still available', () => {
+  const questions = [wait('Q1', { ticket: 'T2', by: agent })];
+  const steps = [
+    stepOf('done', { id: 'T1', by: agent, ended: at(10) }),
+    signedBy('T2', stranger, { card: 'dev/paint', questions: ['shed#Q1'] }),
+  ];
+  const work = workOf({
+    questions,
+    starters: [agent, stranger],
+    agents: { [agent]: maker(), [stranger]: maker() },
+    purposes: [purposeOf('shed', steps)],
+  });
+  const mine = placeOf(whoseOf(work, agent), false);
+  const other = placeOf(whoseOf(work, stranger), false);
+  const [done] = onPage(work, agent);
+  const [active] = onPage(work, stranger);
+  assert.deepEqual([standOf(work, done), counted(done.steps).all], ['today', 1]);
+  assert.deepEqual([belongsTo(mine)(questions[0]), belongsTo(other)(questions[0])], [false, true]);
+  assert.deepEqual(movesIn(work, mine), []);
+  assert.deepEqual(
+    [agent, stranger].map(id => questions.filter(questionsFor(work, id)).length),
+    [0, 1],
+  );
+  const cells = [mine, other].map(
+    place =>
+      goalCells(
+        [{ key: 'dev/paint', state: 'todo' }],
+        work,
+        () => false,
+        () => true,
+        place,
+      )[0].look,
+  );
+  assert.deepEqual(cells, ['none', 'his']);
+  assert.equal(
+    stepLine(active.steps, active.steps[0], (_key, args) => String(args?.all)),
+    '1 step working',
+  );
+  const [unit] = openUnits(work);
+  assert.equal(piecesOf(work, { kind: 'work', unit }, { asks: new Set() })[0].steps.length, 2);
+});
+
+test('a legacy signer cannot count a mirrored card against the wrong officer’s limit', () => {
+  const step = signedBy('T1', stranger, { mirror_owner: agent });
+  const work = workOf(
+    {
+      agents: { [agent]: maker(), [stranger]: maker() },
+      starters: [agent, stranger],
+      starts: { shed: at(0) },
+      purposes: [purposeOf('shed', [step], { by: stranger })],
+    },
+    {
+      register: {
+        failed: [],
+        cut: false,
+        events: [],
+        pieces: [
+          { id: 'P1', owner: stranger, place: 'doing', order: 1, title: 'Plant', at: at(0), legacy: false },
+          {
+            id: 'shed',
+            owner: stranger,
+            place: 'doing',
+            order: 2,
+            title: 'Water',
+            at: at(0),
+            legacy: true,
+            link: { board: 'shed', run: at(0), ticket: null },
+          },
+        ],
+      },
+    },
+  );
+  for (const [id, expected] of [
+    [agent, 'shed'],
+    [stranger, 'P1'],
+  ]) {
+    const page = whoseOf(work, id);
+    assert.ok(page.kind === 'own');
+    assert.deepEqual(
+      runningOf(work, id, page.visible).map(r => r.id),
+      [expected],
+    );
+  }
+  assert.equal(work.register?.pieces[1].owner, stranger);
+});
+
+test('a duplicate label never adds a second copy of an officer’s own card', () => {
+  const card = 'plan/seed';
+  const work = workOf({
+    agents: { [agent]: maker(), [worker]: maker({ parent: agent, task: 'seed' }) },
+    starters: [agent],
+    tickets: [loneOf('T1', 'working', { card }), loneOf('T2', 'working', { card, by: null })],
+  });
+  assert.deepEqual(pageSteps(work, agent), ['T1']);
+});
+
+test('unassigned mirrors, their questions and unattached stops remain in the all-agents view', () => {
+  const q = wait('Q1', { by: stranger, ticket: 'T1' });
+  const step = signedBy('T1', stranger, { mirror_owner: null, questions: [q.key] });
+  const work = workOf({ starters: [agent, stranger], purposes: [purposeOf('shed', [step])], questions: [q] });
+  const all = placeOf(undefined, true);
+  const stops = [agent, stranger].map(id => ({
+    id,
+    name: id,
+    workspaceId: 'w',
+    why: 'permission' as const,
+    since: at(50),
+  }));
+  const { agents } = stopsOf(work, stops);
+  assert.deepEqual(
+    agents.map(stop => stop.unit),
+    [undefined, undefined],
+  );
+  assert.equal(blocksOf(all, agents, onPage(work)).agents.length, stops.length);
+  assert.ok(belongsTo(all)(q));
+  for (const id of [agent, stranger]) {
+    const place = placeOf(whoseOf(work, id, undefined, stops), false);
+    assert.ok(!belongsTo(place)(q));
+    assert.deepEqual(piecesOf(work, place, { asks: new Set([q.key]) }), []);
+    assert.deepEqual(
+      blocksOf(place, agents, []).agents.map(s => s.id),
+      [id],
+    );
+  }
+});
 
 test('an open agent shows what it signed and what its labels name, and recognises its own questions', () => {
   const door = loneOf('T07', 'todo', { by: agent, root: 'dev/door', card: 'dev/door', questions: ['shed#Q3'] });

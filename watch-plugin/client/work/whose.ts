@@ -1,10 +1,11 @@
+import { ownership, questionOwner } from '../../shared/ownership.ts';
 import type { Stopped } from '../../shared/stops.ts';
 import type { Lone, Maker, Purpose, Question, Step, Work } from '../../shared/work.ts';
 import { isAway, receiptOf } from '../../shared/work.ts';
 import { boundaries } from './register.ts';
 import { compareWait, stopsPiece } from './waiting-order.ts';
 import type { Piece } from './view.ts';
-import { everyUnit, daysBetween, openUnits, type Unit } from './model.ts';
+import { everyUnit, daysBetween, isOver, purposeState, stepsIn, type Unit } from './model.ts';
 
 type Placed = { unit: string; row: Purpose | Lone; board: string; step: Step };
 export function placedSteps(work: Work): Placed[] {
@@ -23,7 +24,12 @@ const piecesOf = (row: Purpose | Lone) => ('pieces' in row ? row.pieces : row.ro
 export function labelled(steps: Placed[], agent: Maker): Placed[] {
   const cards = workflows.map(workflow => `${workflow}/${agent.task}`);
   const named = agent.task
-    ? steps.filter(({ row, step }) => cards.includes(step.card ?? '') || piecesOf(row).some(key => cards.includes(key)))
+    ? steps.filter(({ row, step }) => {
+        if (step.card) return cards.includes(step.card);
+        return piecesOf(row).some(
+          key => cards.includes(key) && !('steps' in row && row.steps.some(s => s.card === key)),
+        );
+      })
     : [];
   const { ticket, parent, created } = agent;
   if (!ticket || !parent || !created) return named;
@@ -45,7 +51,83 @@ type Own = {
   steps: { board: string; id: string }[];
   // Whether the agent signed any of it itself; if not, only its labels name it.
   signed: boolean;
+  visible?: Unit[];
+  questions?: Map<string, string | null>;
 };
+
+export function askedByTeam(questions: Map<string, string | null> | undefined, workers: Set<string>, row: Question) {
+  const by = questionOwner(questions, row);
+  return !!by && workers.has(by);
+}
+
+function portion(unit: Unit, steps: Step[]): Unit {
+  if (unit.kind === 'lone' || steps.length === unit.row.steps.length) return unit;
+  const last =
+    steps
+      .map(s => s.updated)
+      .sort()
+      .at(-1) ?? unit.row.last;
+  const row = { ...unit.row, steps, last, now: null };
+  return { kind: 'purpose', id: unit.id, row, state: purposeState(row) };
+}
+
+export function questionsFor(work: Work, id: string, stopped: Stopped[] = []) {
+  const team = workersOf(work, ownerOf(work, id).id, stopped);
+  const { questions } = ownership(work);
+  return (row: Question) => askedByTeam(questions, team, row);
+}
+
+function boardOwner(unit: Unit, officers: Set<string>) {
+  const { row } = unit;
+  if (!('steps' in row) || !row.own_board) return;
+  const by = row.starter ?? row.by;
+  return by && officers.has(by) ? by : undefined;
+}
+
+type Selection = { id: string; workers: Set<string>; named: Set<Step>; scope: ReturnType<typeof ownership> };
+
+// A worker can contribute a step on another officer's board. Its own team
+// sees that step, and the officer whose board it is retains the whole plan.
+function relevant(unit: Unit, { id, workers, named, scope }: Selection) {
+  const { record } = unit;
+  const steps = stepsIn(unit);
+  const board = boardOwner(unit, scope.officers);
+  const scoped = steps.some(step => scope.steps.has(step));
+  if (record && (!record.legacy || (!board && !scoped))) {
+    if (record.owner === id) return { unit, steps, signed: true };
+    return;
+  }
+  const own = (step: Step) => {
+    const owner = scope.steps.get(step);
+    if (owner !== undefined) return !!owner && workers.has(owner);
+    return board === id || (!!step.by && workers.has(step.by));
+  };
+  const signed = steps.some(own);
+  const here = steps.filter(step => own(step) || (!board && named.has(step) && !scope.steps.has(step)));
+  if (!here.length) return;
+  const partial = scoped || board || !signed || scope.officers.size > 0;
+  const part = partial ? portion(unit, here) : unit;
+  return { unit: part, steps: here, signed };
+}
+
+function select(work: Work, id: string, workers: Set<string>, named: Set<Step>) {
+  const team = { id, workers, named, scope: ownership(work) };
+  const signed = new Set<string>();
+  const selected = new Set<Step>();
+  const visible: Unit[] = [];
+  for (const unit of everyUnit(work)) {
+    if (unit.row.same_as) continue;
+    const part = relevant(unit, team);
+    if (!part) continue;
+    if (part.signed) signed.add(unit.id);
+    for (const step of part.steps) selected.add(step);
+    const record = part.unit.record;
+    visible.push(
+      record?.legacy && record.owner !== id ? { ...part.unit, record: { ...record, owner: id } } : part.unit,
+    );
+  }
+  return { visible, signed, selected };
+}
 
 const rank = ['waiting', 'stuck', 'working', 'silent', 'announced', 'paused', 'todo', 'queued'];
 export function ownOf(
@@ -55,35 +137,51 @@ export function ownOf(
   workers = new Set([id]),
   live?: { id: string; agent: Maker },
 ): Own | undefined {
+  const { questions } = ownership(work);
   const steps = placedSteps(work);
-  const signed = steps.filter(({ step }) => step.by && workers.has(step.by));
-  const named = [...workers].flatMap(worker => {
-    const maker = worker === id ? agent : worker === live?.id ? live.agent : work.boards.agents[worker];
-    return maker && (maker.task || maker.ticket) ? labelled(steps, maker) : [];
-  });
-  const unitsHere = everyUnit(work);
-  const assigned = unitsHere.filter(u => u.record?.owner === id);
-  const scope = new Map(unitsHere.filter(u => u.record).map(u => [u.id, u.record?.owner]));
-  const mine = [...new Set([...signed, ...named, ...steps.filter(step => scope.get(step.unit) === id)])].filter(
-    step => !scope.has(step.unit) || scope.get(step.unit) === id,
-  );
-  const waiting = work.boards.questions.some(row => row.waits && row.by && workers.has(row.by));
-  if (!mine.length && !waiting && !assigned.length) return undefined;
-  // Work that another board tells is found there under its own name.
-  const ids = new Set(mine.map(({ unit, row }) => row.same_as ?? unit));
-  for (const unit of assigned) ids.add(unit.id);
-  const by = new Set(signed.map(({ unit, row }) => row.same_as ?? unit));
-  const units = openUnits(work)
-    .filter(unit => ids.has(unit.id))
-    .sort((a, b) => Number(by.has(b.id)) - Number(by.has(a.id)) || rank.indexOf(a.state) - rank.indexOf(b.state));
+  const named = matchingSteps(work, steps, workers, id, agent, live);
+  const { visible, signed, selected } = select(work, id, workers, named);
+  const mine = steps.filter(({ step }) => selected.has(step));
+  const waiting = work.boards.questions.some(row => row.waits && askedByTeam(questions, workers, row));
+  if (!visible.length && !waiting) return undefined;
+  const ids = new Set(visible.map(u => u.id));
+  const units = visible
+    .filter(u => !isOver(u.state))
+    .sort(
+      (a, b) => Number(signed.has(b.id)) - Number(signed.has(a.id)) || rank.indexOf(a.state) - rank.indexOf(b.state),
+    );
   const open = new Set(units.map(unit => unit.id));
   const moved = (unit: string) => Math.max(...mine.map(row => (row.unit === unit ? Date.parse(row.step.updated) : 0)));
   return {
     units,
     over: [...ids].filter(unit => !open.has(unit)).sort((a, b) => moved(b) - moved(a)),
     steps: mine.map(({ board, step }) => ({ board, id: step.id })),
-    signed: assigned.length > 0 || signed.length > 0 || waiting,
+    signed: signed.size > 0 || waiting,
+    visible,
+    questions,
   };
+}
+
+function matchingSteps(
+  work: Work,
+  steps: Placed[],
+  workers: Set<string>,
+  id: string,
+  agent: Maker,
+  live?: { id: string; agent: Maker },
+) {
+  const { steps: owners } = ownership(work);
+  const held = new Set(
+    steps.flatMap(({ step }) => {
+      const by = owners.has(step) ? owners.get(step) : step.by;
+      return by && workers.has(by) && step.card ? [step.card] : [];
+    }),
+  );
+  const names = [...workers].flatMap(worker => {
+    const maker = worker === id ? agent : worker === live?.id ? live.agent : work.boards.agents[worker];
+    return maker && (maker.task || maker.ticket) ? labelled(steps, maker) : [];
+  });
+  return new Set(names.filter(({ step }) => !step.card || !held.has(step.card)).map(({ step }) => step));
 }
 
 export type Whose =
@@ -133,8 +231,8 @@ export function workersOf(work: Work, open: string, stopped: Stopped[]) {
 export const inConversation = (whose: Pick<Exclude<Whose, { kind: 'none' }>, 'id' | 'workers'>, id: string | null) =>
   id !== null && (id === whose.id || !!whose.workers?.has(id));
 
-function helping(work: Work, id: string, agent: Maker) {
-  const steps = placedSteps(work);
+function helping(work: Work, id: string, agent: Maker, page?: Own) {
+  const steps = placedSteps(work).filter(s => page?.steps.some(t => t.board === s.board && t.id === s.step.id));
   const labels = labelled(steps, agent);
   const active = steps.filter(s => s.step.by === id && !['done', 'skipped'].includes(s.step.state));
   const ids = new Set((labels.length ? labels : active).map(s => s.row.same_as ?? s.unit));
@@ -151,14 +249,14 @@ export function whoseOf(work: Work, open: string, live?: Maker, stopped: Stopped
   for (const worker of workersOf(work, open, stopped)) workers.add(worker);
   const own = ownOf(work, id, agent, workers, live ? { id: open, agent: live } : undefined);
   if (!own && !stopped.some(row => workers.has(row.id))) return { kind: 'none' };
-  const worker = id === open ? undefined : helping(work, open, live ?? work.boards.agents[open]);
+  const worker = id === open ? undefined : helping(work, open, live ?? work.boards.agents[open], own);
   return {
     kind: worker ? 'above' : 'own',
     id,
     name: agent.name,
     workers,
     worker,
-    ...(own ?? { units: [], over: [], steps: [], signed: false }),
+    ...(own ?? { units: [], over: [], steps: [], signed: false, visible: [], questions: ownership(work).questions }),
   };
 }
 

@@ -85,7 +85,7 @@ export const withPictures = (rows: Question[]) =>
 export async function pictureOf(question: Question | undefined, index: number) {
   const file = question?.files[index];
   const { open: path, picture, too_big } = file ? await measured(file) : ({} as Partial<File>);
-  const bytes = path && picture && !too_big ? await firstOf(path, largest + 1) : undefined;
+  const bytes = path && picture && !too_big ? await firstOf(path, largest + 1).catch(() => undefined) : undefined;
   if (!bytes || bytes.length > largest || !kindOf(bytes)) throw new Error('No such picture on this question');
   return new Uint8Array(bytes);
 }

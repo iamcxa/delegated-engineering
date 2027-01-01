@@ -229,7 +229,7 @@ function haltBits(
 }
 function Halted({ piece, bar }: { piece: Piece; bar: ReactNode }) {
   const { work, say, phone } = useScreen();
-  const stop = useAsked().agents.find(a => a.unit?.id === piece.unit.id);
+  const stop = useAsked().agents.find(a => a.unit?.id === piece.unit.id && (!a.step || piece.steps.includes(a.step)));
   if (!stop) return null;
   return (
     <PieceLine
@@ -564,7 +564,7 @@ function Places({
 function Count({ agent, active }: { agent?: string; active: Piece[] }) {
   const { say, work, place } = useScreen();
   const registered = hasRegister(work) && place.kind === 'mine';
-  const rows = registered ? runningOf(work, place.whose.id) : [];
+  const rows = registered ? runningOf(work, place.whose.id, place.whose.visible) : [];
   const over = rows.length > 2 && !(rows.length === 3 && rows.some(r => r.allowed));
   const idle = rows.length - active.length;
   const stuck = active.filter(p => p.state === 'stuck').length;

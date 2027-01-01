@@ -1,3 +1,4 @@
+import { ownership } from '../../shared/ownership.ts';
 import type { Registered, Step, Work } from '../../shared/work.ts';
 import type { Unit } from './model.ts';
 import { isOver, signersOf } from '../../shared/signers.ts';
@@ -79,15 +80,20 @@ export function withRecords(work: Work, units: Unit[]): Unit[] {
   return result;
 }
 
+function heldBy(row: Unit['row']) {
+  const steps = 'steps' in row ? row.steps : [row];
+  const held = signersOf(row).holds;
+  return steps.some(s => s.by === held && s.mirror_owner !== undefined) ? undefined : held;
+}
+
 function teams(work: Work, units: Unit[]) {
-  const owners = new Set(work.boards.starters);
+  const { officers: owners } = ownership(work);
   const byWorker = new Map<string, Set<string>>();
   const explicit = new Set<string>();
   for (const { record, row } of units) {
     if (!record?.owner || record.legacy) continue;
-    owners.add(record.owner);
     explicit.add(record.owner);
-    const held = signersOf(row).holds;
+    const held = heldBy(row);
     if (!held || record.place === 'done') continue;
     const names = byWorker.get(held) ?? new Set<string>();
     names.add(record.owner);

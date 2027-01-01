@@ -10,7 +10,7 @@ import { useReach } from './answering.tsx';
 import { askedIn, useAskedOf } from './asked.tsx';
 import { useFollowing } from './following.tsx';
 import { ActivityRow, OutputRow } from './lists.tsx';
-import { clock, dayTime, nameOf, everyUnit, calledOf, pieceTitle, stageName, stepAt } from './model.ts';
+import { clock, dayTime, nameOf, type Unit, everyUnit, calledOf, pieceTitle, stageName, stepAt } from './model.ts';
 import { Words, useScreen } from './parts.tsx';
 import { AskedRow, useSaidOf } from './question.tsx';
 import { Dot, Row, Small, numberWidth, rowStyle } from './rows.tsx';
@@ -24,6 +24,7 @@ import {
   moveFor,
   noteLines,
   moveTimes,
+  timelineUnits,
   movesIn,
   movesOfStep,
   type Move,
@@ -256,7 +257,7 @@ function changeOf(work: Work, row: Registered, event: RecordedEvent, say: Return
   }
 }
 function addition(
-  unit: ReturnType<typeof everyUnit>[number],
+  unit: Unit,
   events: RecordedEvent[],
   { work, say, popped }: ReturnType<typeof useScreen>,
 ): Entry | undefined {
@@ -282,7 +283,7 @@ function addition(
     ),
   };
 }
-function changes(unit: ReturnType<typeof everyUnit>[number], screen: ReturnType<typeof useScreen>, handedBy?: string) {
+function changes(unit: Unit, screen: ReturnType<typeof useScreen>, handedBy?: string) {
   const { work, popped, say } = screen;
   const entries: Entry[] = [];
   const { row, id, record } = unit;
@@ -322,12 +323,14 @@ function useAdditions({ place, step }: Of): Entry[] {
   const screen = useScreen();
   const { work } = screen;
   if (step) return [];
-  const units = place.kind === 'work' ? [place.unit] : everyUnit(work).filter(unit => !unit.row.same_as);
-  const mine = place.kind === 'mine' ? new Set([...place.whose.units.map(u => u.id), ...place.whose.over]) : undefined;
-  const entries: Entry[] = [];
-  for (const unit of units) {
-    const outside = place.kind === 'mine' && !mine?.has(unit.id);
-    if (!outside || unit.record) entries.push(...changes(unit, screen, outside ? place.whose.id : undefined));
+  const units = timelineUnits(work, place);
+  const entries = units.flatMap(unit => changes(unit, screen));
+  if (place.kind === 'mine') {
+    const mine = new Set(units.map(unit => unit.id));
+    for (const unit of everyUnit(work)) {
+      if (unit.record && !unit.record.legacy && !mine.has(unit.id))
+        entries.push(...changes(unit, screen, place.whose.id));
+    }
   }
   return entries;
 }

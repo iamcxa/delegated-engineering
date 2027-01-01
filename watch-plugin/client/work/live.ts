@@ -11,7 +11,8 @@ function latestBy(work: Work) {
   const latest = new Map<string, Step>();
   for (const unit of everyUnit(work)) {
     for (const step of stepsIn(unit)) {
-      if (!step.by || step.state !== 'working') continue;
+      if (!step.by || step.state !== 'working' || (step.mirror_owner !== undefined && step.mirror_owner !== step.by))
+        continue;
       const last = latest.get(step.by);
       if (!last || Date.parse(last.updated) < Date.parse(step.updated)) latest.set(step.by, step);
     }

@@ -63,11 +63,11 @@ function ReadAgain() {
 }
 
 function Linked({ bet, retry }: { bet: Bet } & Retry) {
-  const { say, work, open, pending, historyFailed, colors } = useScreen();
+  const { say, work, open, place, pending, historyFailed, colors } = useScreen();
   const pieces = piecesOf(work, bet);
   const reading = pending === 'work';
   const failed = work.goals?.failed || (!reading && (!pieces || historyFailed !== undefined));
-  const cells = goalCells(pieces ?? [], work, useLive(), useAsked().awaitsAnswer);
+  const cells = goalCells(pieces ?? [], work, useLive(), useAsked().awaitsAnswer, place);
   const count = cells.filter(cell => cell.look === 'done').length;
   const total = cells.length;
   return (
