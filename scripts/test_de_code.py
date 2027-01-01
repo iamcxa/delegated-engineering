@@ -544,6 +544,40 @@ class CodeChecks(unittest.TestCase):
                 self.assertFalse(faults)
                 self.assertEqual(ignores, Counter({path: 1}))
 
+    def test_counts_mypy_ignore_marks(self):
+        cases = (
+            ("value: int = 'x'  # type: ignore", 1),
+            ("value: int = 'x'  # type:ignore", 1),
+            ("value: int = 'x'  #type:ignore", 1),
+            ("value: int = 'x'  #  type:  ignore", 1),
+            ("value: int = '#'  # type: ignore[assignment]", 1),
+            ("# mypy: ignore-errors", 1),
+            ("# mypy: ignore_errors", 1),
+            ("# mypy: ignore-errors=True", 1),
+            ("# mypy: strict, ignore-errors", 1),
+            ("# mypy: ignore-errors=False", 0),
+            ("#mypy: ignore-errors", 0),
+            ("#  mypy: ignore-errors", 0),
+            ("# mypy:ignore-errors", 0),
+            ('# mypy: mypy-path="base, ignore-errors, other"', 0),
+            ("  # mypy: ignore-errors", 0),
+            ("value: int = 1  # mypy: ignore-errors", 0),
+            ("value: int = 1  # TYPE: IGNORE", 0),
+            ("value: int = 1  # why # type: ignore", 0),
+            ('value = "# type: ignore"', 0),
+        )
+        self.write(".code-checks.json", settings())
+        self.write("entry.py", "value: int = 1\n")
+        base = self.commit()
+        for source, added in cases:
+            with self.subTest(source=source):
+                self.write("entry.py", source + "\n")
+                head = self.commit()
+                with patch.object(code, "git", side_effect=self.git_bytes):
+                    faults, ignores = code.compare(base, head, json.loads(settings()), {})
+                self.assertFalse(faults)
+                self.assertEqual(ignores["entry.py"], added)
+
     def test_tuning_new_leave_entry_cannot_hide_a_fault(self):
         self.write(".code-checks.json", settings("ruff"))
         self.write("src/entry.py", "print(1)\n")
@@ -926,6 +960,50 @@ class CodeChecks(unittest.TestCase):
         ):
             with self.subTest(language=language, category=category):
                 self.assertEqual(checks.get((language, category)), (tool, workflow, ()))
+
+    def test_show_reads_module_invocations_and_environment_prefixes(self):
+        self.write("entry.py", "value = 1\n")
+        self.write("mypy.ini", "[mypy]\n")
+        self.write("entry.js", "export const value = 1;\n")
+        self.write("knip.json", "{}\n")
+        self.commit()
+        workflow = ".github/workflows/check.yml"
+        steps = "jobs:\n  check:\n    steps:\n      - run: |\n"
+        baseline = self.show_rows()
+        cases = (
+            (("Python", "types"), "mypy", "python -m mypy ."),
+            (("Python", "types"), "mypy", "python3 -m mypy ."),
+            (("Python", "types"), "mypy", 'time "python3.12" -m mypy'),
+            (("Python", "types"), "mypy", "/opt/bin/python3.12 -m mypy ."),
+            (("Python", "types"), "mypy", "'/opt/my env/bin/python' -I -B -m mypy"),
+            (("Python", "types"), "mypy", 'time "$RUNNER_TEMP/mypy/bin/python" -m mypy'),
+            (("Python", "types"), "mypy", "MODE=ci python -m mypy"),
+            (("Python", "faults"), "ruff", "python -m ruff check ."),
+            (("JavaScript", "unused code"), "knip", "NODE_ENV=ci npx knip"),
+            (("JavaScript", "unused code"), "knip", 'NODE_OPTIONS="--require ./setup.js" npx knip'),
+            (("JavaScript", "unused code"), "knip", "MODE=ci LABEL='check run' npx --yes knip@6.59.0"),
+            (("JavaScript", "unused code"), "knip", 'LABEL="left; right" npx knip'),
+        )
+        for row, tool, line in cases:
+            with self.subTest(line=line):
+                self.assertNotEqual(baseline[row][0].state, "ci")
+                self.write(workflow, steps + f"          {line}\n")
+                self.assertEqual(ci_checks(self.show_rows()).get(row), (tool, workflow, ()))
+
+        mentions = (
+            "python -m pip install mypy",
+            "MODE=ci python3 -m pip install mypy knip",
+            "echo python -m mypy",
+            "echo 'run this; python -m mypy'",
+            "# python -m mypy; npx knip",
+            'CHECK="python -m mypy"',
+            'CHECK="example; python -m mypy" echo "$CHECK"',
+            "CHECK='example && npx knip'",
+        )
+        for line in mentions:
+            with self.subTest(line=line):
+                self.write(workflow, steps + f"          {line}\n")
+                self.assertEqual(self.show_rows(), baseline)
 
     def test_show_does_not_count_similarly_named_pinned_packages(self):
         self.write("entry.js", "export const value = 1;\n")
