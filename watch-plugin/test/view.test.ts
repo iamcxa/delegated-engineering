@@ -601,4 +601,11 @@ test('the linked bet comes first in progress and paging and a bet label without 
     pageOrder(work, missing, pieces, () => false, worker),
     order.active.flat(),
   );
+  delete work.boards.agents[worker];
+  const line = lineOf(work, worker, maker({ parent: agent })).map(row => row.id);
+  assert.deepEqual(progressOrder(work, pieces, () => false, missing, worker, line).active, order.active);
+  assert.deepEqual(
+    pageOrder(work, missing, pieces, () => false, worker, line),
+    order.active.flat(),
+  );
 });

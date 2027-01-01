@@ -1031,8 +1031,18 @@ test('the fixed goal keeps both names while reading or retrying and opens the sa
   assert.equal(draw({ place: { kind: 'all', missing: false }, off: true }), '');
   assert.match(draw({ place: { kind: 'all', missing: true }, line: ['helper', agent] }), /Green pots/);
   screen.work.goals.links[agent] = 'removed';
-  assert.match(draw({ pending: 'work' }), /Cannot read how far/);
+  assert.equal(draw({ pending: 'work' }), screen.say('betReading'));
+  assert.equal(painted.get(screen.say('betReading'))?.tone, 'muted');
+  for (const phone of [true, false]) {
+    setup({ ...screen, phone, pending: 'work', place: { kind: 'mine', whose: { id: agent } } }, false);
+    const row = GoalArea({ retry: empty });
+    assert.ok(row);
+    assert.equal(row.type, 'View');
+    assert.equal(row.props.onPress, undefined);
+    assert.equal(row.props.style.minHeight, phone ? 53 : 45);
+  }
   screen.work.goals.failed = true;
+  assert.match(draw({ pending: 'work' }), /Cannot read how far/);
   assert.match(draw(), /Cannot read how far/);
   screen.work.goals.failed = false;
   assert.match(draw(), /This conversation has no bet.*Link a bet/);

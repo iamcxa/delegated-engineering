@@ -47,12 +47,9 @@ function Retry({ retry }: { retry: () => void }) {
 }
 export function Notice({ retry, talks }: { retry: () => void; talks?: Talks }) {
   const { work, say, colors, old, historyFailed, place, conversation, line } = useScreen();
-  const problem = noticeOf(
-    work,
-    say,
-    !!old,
-    work.goals && linkOf(work, place, conversation, line) ? undefined : historyFailed,
-  );
+  const id = work.goals && linkOf(work, place, conversation, line);
+  const linked = work.goals?.bets.some(bet => bet.id === id);
+  const problem = noticeOf(work, say, !!old, linked ? undefined : historyFailed);
   const message = problem || (talks && (talks.why !== null || talks.failed.length) && say('talksUnread'));
   if (!message) return null;
   return (

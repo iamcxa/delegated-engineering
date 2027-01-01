@@ -639,9 +639,9 @@ function BetGroup({ rows }: { rows: Piece[] }) {
   );
 }
 function Block({ pieces, agent }: { pieces: Piece[]; agent?: string }) {
-  const { work, say, colors, incomplete, place, conversation } = useScreen();
+  const { work, say, colors, incomplete, place, conversation, line } = useScreen();
   const goal = useGoal();
-  const { rest, active, stale } = progressOrder(work, pieces, useLive(), place, conversation);
+  const { rest, active, stale } = progressOrder(work, pieces, useLive(), place, conversation, line);
   const doing = active.flat();
   const bets = new Set(doing.map(p => goal(p).bet?.id));
   const style = useGroupStyle();

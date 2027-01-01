@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { WorkCommand } from '../server/work.ts';
 import contribute from '../index.server.ts';
 import * as shared from '../shared/work.ts';
 import { de, endpoint } from './fleet-harness.ts';
@@ -39,32 +40,74 @@ test('the first boards reply names the linked bet and outcome without history or
   });
 });
 
-test('linking requires a visible agent of this workspace and write access, then the same boards read sees the one act', async t => {
-  const { root, home } = await garden(t);
+function links(roots: Record<string, string>) {
   const calls = new Map<unknown, (body: object, context: object) => Promise<unknown>>();
   contribute({ handle: (rpc: unknown, fn: never) => calls.set(rpc, fn) } as never);
-  const workspaceId = 'ws0';
-  const input = { workspaceId, agent, card: 'b' };
-  const ctx = (write = true, visible = true, id = workspaceId) => ({
+  const entries = Object.entries(roots).map(([id, projectRootPath]) => ({ id, projectRootPath }));
+  const ctx = (id: string | null, write = true, visible = true) => ({
     account: { permissions: write ? ['workspace.write'] : [] },
     paseo: {
-      workspaces: { list: async () => ({ entries: [{ id: workspaceId, projectRootPath: root }] }) },
+      workspaces: { list: async () => ({ entries }) },
       agents: { ref: () => ({ refresh: async () => visible, workspaceId: id }) },
     },
   });
-  const read = async () =>
-    shared.workRead.output.parse(await calls.get(shared.workRead)!({ workspaceId, phase: 'boards' }, ctx())).work;
-  await read();
-  const press = calls.get(shared.linkBet);
-  assert.ok(press);
-  for (const session of [ctx(false), ctx(true, false), ctx(true, true, 'elsewhere')])
-    assert.equal(await press(input, session), false);
-  assert.equal(await press({ ...input, card: 'o' }, ctx()), false);
-  assert.equal(await press(input, ctx()), true);
-  assert.equal((await read())?.goals?.links[agent], 'b');
+  const read = async (workspaceId: string) =>
+    shared.workRead.output.parse(await calls.get(shared.workRead)!({ workspaceId, phase: 'boards' }, ctx(workspaceId)))
+      .work;
+  const press = (session: ReturnType<typeof ctx>, card = 'b') =>
+    calls.get(shared.linkBet)!({ workspaceId: 'page', agent, card }, session);
+  return { read, press, ctx };
+}
+
+test('linking requires write access and a visible agent with a known workspace in the project', async t => {
+  const { root, home } = await garden(t);
+  const { read, press, ctx } = links({ page: root, sibling: root });
+  const boards = t.mock.method(WorkCommand.prototype, 'boards');
+  await read('page');
+  for (const session of [ctx('page', false), ctx('page', true, false), ctx(null), ctx('unknown')])
+    assert.equal(await press(session), false);
+  assert.equal(await press(ctx('page'), 'o'), false);
+  assert.equal(await press(ctx('sibling')), true);
+  assert.equal(boards.mock.callCount(), 0);
+  assert.equal((await read('page'))?.goals?.links[agent], 'b');
   const file = await readFile(join(home, '.local/state/delegated-engineering/bets.jsonl'), 'utf8');
   assert.equal(file.trim().split('\n').length, 1);
   assert.equal(JSON.parse(file).conversation, agent);
+});
+
+test('linking from a worktree project to the main checkout refreshes both pages and excludes another repository', async t => {
+  const { root, home } = await garden(t);
+  const page = join(home, 'garden');
+  const other = join(home, 'other');
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', root, '-c', 'user.name=Gardener', '-c', 'user.email=garden@example.test', ...args]);
+  git('-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'Garden');
+  git('worktree', 'add', '-q', '--detach', page);
+  git('init', '-q', other);
+  const { read, press, ctx } = links({ page, main: root, other });
+  for (const id of ['page', 'main']) assert.equal((await read(id))?.goals?.links[agent], undefined);
+  assert.equal(await press(ctx('other')), false);
+  const file = join(home, '.local/state/delegated-engineering/bets.jsonl');
+  await assert.rejects(readFile(file), { code: 'ENOENT' });
+  assert.equal(await press(ctx('main')), true);
+  for (const id of ['page', 'main']) assert.equal((await read(id))?.goals?.links[agent], 'b', id);
+  assert.equal((await readFile(file, 'utf8')).trim().split('\n').length, 1);
+});
+
+test('both record roots must be known before linking across projects', async t => {
+  const { root, home } = await garden(t);
+  const { press, ctx } = links({ page: root, main: home });
+  const link = t.mock.method(WorkCommand.prototype, 'link', async () => true);
+  for (const failed of [root, home]) {
+    const boards = t.mock.method(WorkCommand.prototype, 'boards', async (path: string) =>
+      path === failed ? { ok: false, why: 'unavailable' } : { ok: true, root, data: workOf() },
+    );
+    assert.equal(await press(ctx('main')), false);
+    boards.mock.restore();
+  }
+  t.mock.method(WorkCommand.prototype, 'boards', async () => ({ ok: true, root: '', data: workOf() }));
+  assert.equal(await press(ctx('main')), false);
+  assert.equal(link.mock.callCount(), 0);
 });
 
 test('each map piece gets one cell, only a matching ticket can light it or hold it for an answer', () => {

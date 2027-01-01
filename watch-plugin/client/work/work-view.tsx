@@ -132,7 +132,7 @@ function showPlace({ state, unit }: Piece) {
 // what happened.
 export function WorkView({ whole, write }: { whole: Unit; write?: true | string }) {
   const { id } = whole;
-  const { say, work, place, conversation } = useScreen();
+  const { say, work, place, conversation, line } = useScreen();
   const { visit, hint } = useReveal();
   const asked = useAsked();
   const { openAgent } = useAnswering();
@@ -140,7 +140,7 @@ export function WorkView({ whole, write }: { whole: Unit; write?: true | string 
   const stops = asked.agents.filter(agent => agent.unit?.id === id);
   const { open, today } = usePieces();
   const live = useLive();
-  const rows = pageOrder(work, place, [...open, ...today], live, conversation);
+  const rows = pageOrder(work, place, [...open, ...today], live, conversation, line);
 
   const [piece] = piecesOf(work, { kind: 'work', unit: whole }, asked);
   const { state, steps, unit } = piece;

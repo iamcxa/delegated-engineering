@@ -419,8 +419,15 @@ function idle(work: Work, piece: Piece, live: Live) {
   return !steps.some(step => live(step) || step.state === 'stuck' || daysBetween(step.updated, work.at) < 3);
 }
 
-export function progressOrder(work: Work, pieces: Piece[], live: Live, place?: Place, conversation?: string) {
-  const first = linkOf(work, place, conversation);
+export function progressOrder(
+  work: Work,
+  pieces: Piece[],
+  live: Live,
+  place?: Place,
+  conversation?: string,
+  line?: string[],
+) {
+  const first = linkOf(work, place, conversation, line);
   const groups = byLine(work, pieces);
   const bets = new Map<string, Piece[]>();
   const loose: Piece[] = [];
@@ -453,10 +460,17 @@ export function progressOrder(work: Work, pieces: Piece[], live: Live, place?: P
   return { active, stale, rest };
 }
 
-export function pageOrder(work: Work, place: Place, pieces: Piece[], live: Live = () => false, conversation?: string) {
+export function pageOrder(
+  work: Work,
+  place: Place,
+  pieces: Piece[],
+  live: Live = () => false,
+  conversation?: string,
+  line?: string[],
+) {
   const groups = place.kind === 'all' ? [...byAgent(work, pieces, place.back?.id).values()] : [pieces];
   return groups.flatMap(group => {
-    const order = progressOrder(work, group, live, place, conversation);
+    const order = progressOrder(work, group, live, place, conversation, line);
     return [...order.active.flat(), ...order.rest.flatMap(slot => slot.rows)];
   });
 }

@@ -149,6 +149,8 @@ function Choices({ bets, choose }: { bets: Bet[]; choose: (id: string) => void }
   );
 }
 
+const quietRow = (phone: boolean) => ({ ...across, minHeight: phone ? 53 : 45 });
+
 function Unlinked({ agent, bets, retry }: { agent: string; bets: Bet[] } & Retry) {
   const { say, workspaceId, phone, colors } = useScreen();
   const link = useRpc(linkBet);
@@ -168,7 +170,7 @@ function Unlinked({ agent, bets, retry }: { agent: string; bets: Bet[] } & Retry
           const { y, height } = e.nativeEvent.layout;
           measure(y + height - 4);
         }}
-        style={{ ...across, ...useArea(), minHeight: phone ? 53 : 45 }}
+        style={{ ...quietRow(phone), ...useArea() }}
       >
         <Words as="small" tone="muted" style={{ flex: 1 }}>
           {say(state === 'failed' ? 'linkFailed' : 'noLink')}
@@ -204,7 +206,7 @@ function Unlinked({ agent, bets, retry }: { agent: string; bets: Bet[] } & Retry
 }
 
 export function GoalArea({ retry }: Retry) {
-  const { work, place, conversation, line, pending } = useScreen();
+  const { work, place, conversation, line, pending, phone, say } = useScreen();
   const style = useArea();
   const { goals } = work;
   if (!goals || (place.kind !== 'mine' && !(place.kind === 'all' && place.missing))) return null;
@@ -212,11 +214,19 @@ export function GoalArea({ retry }: Retry) {
   const id = owner && goals.links[owner];
   const bet = goals.bets.find(row => row.id === id);
   if (bet) return <Linked bet={bet} retry={retry} />;
-  if (goals.failed || (id && pending))
+  if (goals.failed)
     return (
       <Press onPress={retry} style={{ ...style, paddingVertical: 12 }}>
         <ReadAgain />
       </Press>
+    );
+  if (id && pending)
+    return (
+      <View style={{ ...quietRow(phone), ...style }}>
+        <Words as="small" tone="muted">
+          {say('betReading')}
+        </Words>
+      </View>
     );
   return owner ? <Unlinked key={owner} agent={owner} bets={goals.bets} retry={retry} /> : null;
 }

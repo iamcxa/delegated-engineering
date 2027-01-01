@@ -215,7 +215,7 @@ function panel(platform = 'ios', effect?: (run: () => unknown) => void) {
     './practice-book.ts': { usePracticeBook: nothing },
     './stopped.ts': { useStopped: nothing },
     './stack.tsx': { useStack: () => ({ stack: sheet ? [{ pop: { kind: 'map' } }] : [] }) },
-    './view.ts': { placeOf: () => screen.place },
+    './view.ts': { ...view, placeOf: () => screen.place },
     './waiting-list.tsx': { useQueue: () => ({ count: 1 }) },
     './waiting-scroll.ts': { useWaitScroll: nothing },
     './counts.tsx': { useCounts: () => [] },
@@ -270,6 +270,21 @@ test('More overlays the header and keeps skipped lines under the last read, even
     buttons.get('work-away')!();
     assert.deepEqual(render(), base);
   }
+});
+
+test('a missing bet leaves the history failure notice visible until a linked bet can report it', () => {
+  const { screen, work, data, render } = panel();
+  Object.assign(screen, { place: { kind: 'all', missing: true }, line: [agent] });
+  data.pending = undefined;
+  data.historyFailed = null;
+  work.goals = {
+    links: { [agent]: 'gone' },
+    bets: [{ id: 'live', title: 'Basil', outcome: 'yard', goal: 'Garden' }],
+    failed: false,
+  };
+  assert.ok(render().includes(screen.say('historyUnread')));
+  work.goals.links[agent] = 'live';
+  assert.ok(!render().includes(screen.say('historyUnread')));
 });
 
 test('reading stays below the scroll area and a failed read stays above the header', () => {

@@ -16,7 +16,7 @@ export async function movePiece(de: string, root: string, { act, id, owner }: Pi
 }
 type Tool = () => Promise<{ de: string } | { why: string }>;
 type Part = 'boards' | 'work';
-type Read = { ok: true; data: Work } | { ok: false; why: string };
+type Read = { ok: true; data: Work; root?: string } | { ok: false; why: string };
 type ScreenRead = Read & { pending?: Part | 'refresh'; historyFailed?: string | null };
 // Read anew no sooner than `keep` after the last time. Then only when something it was read from changed, or after
 // `most`, because time passes too and the command does not name all that it looks at.
@@ -118,16 +118,26 @@ export class WorkCommand {
     return read.ok ? read.data.boards.questions.find(matches) : undefined;
   }
 
-  async link(root: string, agent: string, card: string) {
+  async sameProject(root: string, other: string) {
+    if (root === other) return true;
+    const [page, owner] = await Promise.all([this.boards(root), this.boards(other)]);
+    return page.ok && owner.ok && !!page.root && page.root === owner.root;
+  }
+
+  async link(root: string, agent: string, card: string, ownerRoot: string) {
     const tool = await this.tool();
     if ('why' in tool) return false;
     const env = { ...process.env, PASEO_AGENT_ID: agent };
     const result = await run(tool.de, ['bet', 'work', '--', card], root, env);
     if (result.exit) return false;
-    this.settled.delete(root);
-    const key = `${root}\nboards`;
-    this.kept.delete(key);
-    await this.running.get(key);
+    await Promise.all(
+      [...new Set([root, ownerRoot])].map(path => {
+        this.settled.delete(path);
+        const key = `${path}\nboards`;
+        this.kept.delete(key);
+        return this.running.get(key);
+      }),
+    );
     return true;
   }
 
@@ -250,6 +260,7 @@ export class WorkCommand {
     const raw = JSON.parse(done.stdout);
     return {
       ok: true,
+      root: typeof raw.root === 'string' ? raw.root : undefined,
       sources: raw.sources,
       data: work.parse({ ...raw, outcomes: raw.outcomes ?? [], loose: raw.loose ?? [], boards: raw.boards ?? empty }),
     };

@@ -253,9 +253,11 @@ export default function contribute(server: PluginServerContext) {
     try {
       const [project] = await rootsOf(context, workspaceId);
       const target = context.paseo.agents.ref(agent);
-      if (!project || !(await target.refresh()) || target.workspaceId !== workspaceId) return false;
+      if (!project || !(await target.refresh()) || !target.workspaceId) return false;
+      const [owner] = await rootsOf(context, target.workspaceId);
+      if (!owner || !(await work.sameProject(project.root, owner.root))) return false;
       mustRun();
-      return await work.link(project.root, agent, card);
+      return await work.link(project.root, agent, card, owner.root);
     } catch {
       return false;
     }
