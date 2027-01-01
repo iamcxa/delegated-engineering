@@ -132,7 +132,10 @@ export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
             <Text style={[ui.small, ws.state && { color: ui.status[ws.state] }]}>
               {ws.state ? `${stateMarks[ws.state]} ${stateWords[ws.state]}` : notRead}
             </Text>
-            <Text style={[ui.text, { flex: 1 }]} numberOfLines={1}>{ws.workspace}{ws.remote ? ' · ' + ws.machine : ''}</Text>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={ui.text} numberOfLines={1}>{ws.workspace}{ws.remote ? ' · ' + ws.machine : ''}</Text>
+              {unassigned && ws.project && ws.project !== ws.workspace && <Text style={ui.small}>{ws.project}</Text>}
+            </View>
             <View>
               <Text style={ui.small}>↗ 開工作區</Text>
               {(ws.remote || !onOpen) && <Text style={ui.small}>還沒試過能不能開</Text>}
@@ -140,7 +143,13 @@ export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
           </Pressable>)}
         {!unassigned && product.workspaces.some(ws => ws.state === 'waiting' || ws.state === 'stuck') &&
           <Text style={ui.small}>等你和卡住的工作區列在上面。</Text>}
-        {!product.workspaces.length && <Text style={ui.small}>{pending ? '讀取中…' : unread ? notRead : '沒有工作區'}</Text>}
+        {product.emptyProjects.map(project => <View key={project.serverId + '/' + project.projectId}
+          style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingHorizontal: 8 }}>
+          <Text style={ui.text}>{project.name}</Text>
+          <Text style={ui.small}>{pending ? '讀取中…' : unread ? notRead : '沒有工作區'}</Text>
+        </View>)}
+        {!product.workspaces.length && !product.emptyProjects.length &&
+          <Text style={ui.small}>{pending ? '讀取中…' : unread ? notRead : '沒有工作區'}</Text>}
       </View>}
     </View>;
   }

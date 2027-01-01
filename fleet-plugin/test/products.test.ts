@@ -14,19 +14,30 @@ function workspace(workspaceId: string, overrides: Partial<Workspace> = {}): Wor
 
 test('products merge repository worktrees and machines while distinguishing absent and unread origins', () => {
   const repository = 'example/sample';
-  const root = workspace('root', { repository });
-  const worktree = workspace('worktree', { repository });
+  const root = workspace('root', { repository, project: 'checkout-root' });
+  const worktree = workspace('worktree', { repository, project: 'checkout-copy' });
   const remote = workspace('remote', { serverId: 'remote', projectId: 'other-sample', repository });
   const noOrigin = workspace('no-origin');
   const otherProject = workspace('other', { projectId: 'other' });
   const unknown = workspace('unknown', { projectId: 'unknown', project: 'Unread origin', repositoryUnread: true });
   const items = groupProducts([root, worktree, remote, noOrigin, otherProject, unknown], []);
   assert.equal(items.length, 3);
+  assert.equal(items.find(item => item.repository === repository)?.name, 'sample');
   assert.deepEqual(items.find(item => item.id === 'repo:' + repository)?.workspaces, [root, worktree, remote]);
   assert.deepEqual(items.at(-1), {
-    ...unassignedProduct, repository: null, repositoryUnread: false, workspaces: [noOrigin, otherProject],
+    ...unassignedProduct, repository: null, repositoryUnread: false, workspaces: [noOrigin, otherProject], emptyProjects: [],
   });
   assert.deepEqual(items.find(item => item.repositoryUnread)?.workspaces, [unknown]);
+});
+
+test('the unassigned product keeps the names of occupied and empty non-git projects', () => {
+  const occupied = { serverId: 'local', projectId: 'sample', name: 'Occupied fixture', git: false };
+  const empty = { serverId: 'local', projectId: 'empty', name: 'Empty fixture', git: false };
+  const [item] = groupProducts([workspace('workspace title', { project: occupied.name })], [occupied, empty]);
+  assert.equal(item.id, unassignedProduct.id);
+  assert.equal(item.workspaces[0].project, occupied.name);
+  assert.deepEqual(item.emptyProjects, [empty]);
+  assert.deepEqual(groupProducts([], [empty])[0].emptyProjects, [empty]);
 });
 
 test('events use the product key and retain every source and kind, including release bot issues', () => {
@@ -46,7 +57,10 @@ test('events use the product key and retain every source and kind, including rel
     { id: 'remote', kind: 'finished', at, title: 'No remote repository', serverId: 'remote', workspaceId: 'shared-id' },
     { id: 'unknown', kind: 'deliverable', at, title: 'An unread origin', serverId: 'local', workspaceId: 'unknown' },
   ];
-  const grouped = new Map(groupEvents(events, items).map(group => [group.id, group.events]));
+  const groups = groupEvents(events, items);
+  assert.equal(groups.find(group => group.repository === repository)?.name, 'sample');
+  assert.equal(groupEvents([{ ...events[2], repository: 'example/another' }], items)[0].name, 'another');
+  const grouped = new Map(groups.map(group => [group.id, group.events]));
   assert.deepEqual(grouped.get('repo:' + repository), events.slice(0, 4));
   assert.deepEqual(grouped.get(unassignedProduct.id), [events[4]]);
   assert.deepEqual(grouped.get('unread:local/unknown'), [events[5]]);

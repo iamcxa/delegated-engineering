@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { dayKey, daysThrough } from './github-day.ts';
-import { unassignedProduct, type Product } from './products.ts';
+import { repositoryName, unassignedProduct, type Product } from './products.ts';
 
 const timestamp = z.iso.datetime({ offset: true });
 export const fleetEvent = z.object({
@@ -33,7 +33,7 @@ export function groupEvents(events: FleetEvent[], products: Product[]) {
     const workspace = event.serverId && event.workspaceId ? byWorkspace.get(event.serverId + '/' + event.workspaceId) : undefined;
     const product = workspace ?? (event.repository ? byRepository.get(event.repository) : undefined);
     const id = product?.id ?? (event.repository ? 'repo:' + event.repository : unassignedProduct.id);
-    const group = groups.get(id) ?? { id, name: product?.name ?? event.repository ?? unassignedProduct.name,
+    const group = groups.get(id) ?? { id, name: product?.name ?? (event.repository ? repositoryName(event.repository) : unassignedProduct.name),
       repository: product?.repository ?? event.repository ?? null, events: [] };
     group.events.push(event);
     groups.set(id, group);

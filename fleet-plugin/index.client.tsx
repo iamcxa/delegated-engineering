@@ -111,6 +111,7 @@ export default function contribute(client: PluginClientContext) {
       workspaceUnread={unread.length > 0 || scan.data.some(result => result.progressUnread)}
       catalogUnread={unread.length > 0 || projectsUnread.length > 0} />;
     const footer = [
+      scan.remoteReadsPending ? '其他機器讀取完會補進來。' : null,
       unread.length ? '未讀取：' + unread.join('、') : null,
       projectsUnread.length ? '專案清單未讀取：' + projectsUnread.join('、') : null,
       githubReadTime(productReads),
@@ -185,7 +186,8 @@ export default function contribute(client: PluginClientContext) {
             <Text style={[body, { color: accent, width: compact ? 12 : 48 }]}>{waits ? '●' : '▲'}</Text>
             <View style={{ minWidth: 0, flex: 1 }}>
               <Text style={[body, { fontWeight: '600' }]}>{headline}</Text>
-              {row.target.kind === 'stuck' && <Text numberOfLines={1} style={[small, { color: accent }]}>{row.target.reason}</Text>}
+              {row.target.kind === 'stuck' && row.target.reason &&
+                <Text numberOfLines={compact ? undefined : 1} style={[small, { color: accent }]}>{row.target.reason}</Text>}
               <Text numberOfLines={compact ? undefined : 2} style={small}>
                 {[row.remote ? row.machine : null, waits ? stateLabel[row.target.kind] : null, row.project,
                   questionTitle !== null ? row.workspace : null, row.remote ? null : row.machine,

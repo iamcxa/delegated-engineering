@@ -32,6 +32,7 @@ export function useInventory(host: string) {
 
   return {
     data, unread, projectsUnread, remotePending, local: local.data, localError: local.isError,
+    remoteReadsPending: inventories.slice(1).some(query => query.isPending) || catalogs.slice(1).some(query => query.isPending),
     pending: local.isPending || remotePending,
     projectsPending: catalogs.some(query => query.isPending),
     projects: catalogs.flatMap(query => query.data?.projects ?? []),

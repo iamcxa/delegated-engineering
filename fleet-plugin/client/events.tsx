@@ -18,7 +18,7 @@ function EventRow({ event, ui }: { event: FleetEvent; ui: Presentation }) {
     event.releaseBot ? '發版機器人' : null, event.unread ? '未讀' : null]
     .filter(Boolean).join(' · ');
   return <View style={{ minHeight: 36, flexDirection: 'row', gap: 8, paddingBottom: 4 }}>
-    <Text style={[ui.small, { width: 48 }]}>{eventLabels[event.kind]}</Text>
+    <Text style={[ui.small, { width: 48 }]}>{event.kind === 'release' ? '◇ 發版' : eventLabels[event.kind]}</Text>
     <View style={{ flex: 1, minWidth: 0 }}>
       <Text style={[ui.text, { fontWeight: '600' }]}>{event.ref ? event.ref + ' ' : ''}{event.title}</Text>
       {detail && <Text style={ui.small}>{detail}</Text>}
@@ -114,7 +114,9 @@ export function Events({ ui, internal, products, reads, wide, pending, internalP
           accessibilityLabel={`${group.name}，${counts}${partial ? '，暫計' : ''}`}
           onPress={() => setExpanded(states => ({ ...states, [group.id]: !open }))}
           style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', gap: 8, minHeight: 44, paddingVertical: 10 }}>
-          <Text style={[ui.text, { fontWeight: '600', flexGrow: 1 }]}>{open ? '▾' : '▸'} {group.name}</Text>
+          <Text style={[ui.text, { fontWeight: '600', flexGrow: 1, flexShrink: 1, minWidth: 0, maxWidth: '100%' }]}>
+            {open ? '▾' : '▸'} {group.name}
+          </Text>
           <Text style={[ui.small, { flexShrink: 1 }]}>{counts}{partial ? '（暫計）' : ''}</Text>
         </Pressable>
         {open && <EventList events={group.events} ui={ui} now={now} />}

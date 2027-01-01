@@ -72,11 +72,29 @@ test('a stuck row uses the same agent error time before and after the workspace 
   assert.equal(after.workspaces[0].state, 'stuck');
 });
 
-test('a stuck row keeps its place without an age when no trustworthy error time is available', async () => {
-  const host = api(parent, undefined, 'failed');
+test('a failed setup remains stuck even when Paseo reports the workspace as done', async () => {
+  const host = { ...api(parent), workspaces: {
+    list: async () => ({ entries: [{ ...workspace, setupStatus: 'failed' }] }),
+  } } as unknown as PluginHandlerContext['paseo'];
   const { rows } = await readMachine(host, machine);
   assert.deepEqual(rows[0].target, { kind: 'stuck', reason: '工作區建立失敗' });
   assert.equal(rows[0].since, null);
+  assert.equal((await readMachine(host, machine)).workspaces[0].state, 'stuck');
+});
+
+test('a workspace with failed status and unread agents stays stuck without a setup diagnosis', async () => {
+  const host = { ...api(parent, undefined, 'failed'), agents: {
+    list: async () => { throw new Error('Fixture agents unreadable'); },
+  } } as unknown as PluginHandlerContext['paseo'];
+  const { rows, workspaces, unread } = await readMachine(host, machine);
+  assert.deepEqual(rows[0].target, { kind: 'stuck', reason: null });
+  assert.equal(rows[0].since, null);
+  assert.equal(workspaces[0].state, 'stuck');
+  assert.equal(workspaces[0].stateIncomplete, true);
+  assert.deepEqual(unread, ['Fixture的代理']);
+});
+
+test('a stuck row keeps its place without an age when no trustworthy error time is available', async () => {
   for (const updatedAt of ['invalid', '2025-01-02T00:00:00Z']) {
     const agent = { ...parent, updatedAt, lastError: 'Fixture failed' };
     const result = await readMachine(api(agent), machine, Date.parse(at));

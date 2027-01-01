@@ -105,8 +105,7 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
     const question = progress?.questions.get(ws.id);
     const permit = permits.get(ws.id);
     const error = errors.get(ws.id);
-    // Paseo can also mark the workspace failed when one of its agents errors.
-    const reason = error?.reason ?? (ws.status === 'failed' ? '工作區建立失敗' : undefined);
+    const setupFailed = ws.setupStatus === 'failed';
     let state: Workspace['state'];
     if (question && isHis(standingOf({ waits: true }, { reach: 'open' }))) {
       state = 'waiting';
@@ -114,9 +113,10 @@ export async function readMachine(api: Paseo, machine: Machine, now = Date.now()
     } else if (permit) {
       state = 'waiting';
       rows.push({ ...base, title: permit.title, since: permit.since, target: { kind: 'permission', agentId: permit.agentId } });
-    } else if (reason) {
+    } else if (setupFailed || error || ws.status === 'failed') {
       state = 'stuck';
-      rows.push({ ...base, title: null, since: error?.since ?? null, target: { kind: 'stuck', reason } });
+      rows.push({ ...base, title: null, since: setupFailed ? null : error?.since ?? null,
+        target: { kind: 'stuck', reason: setupFailed ? '工作區建立失敗' : error?.reason ?? null } });
     } else {
       state = stateIncomplete ? null : ['running', 'waiting', 'needs_input'].includes(ws.status) ? 'running' : 'parked';
     }

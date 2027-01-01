@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { average7, sum, type Metrics } from '../shared/github.ts';
 import type { AnswerSummary } from '../shared/inventory.ts';
 import type { ProductReads } from './products.tsx';
 import { noRecord, notRead, Sparkline, type Presentation } from './presentation.tsx';
+import { outputSummary } from './flow-summary.ts';
 
 type SeriesKey = 'issues' | 'openedPRs' | 'merges' | 'releases';
 type TotalKey = 'releaseBotIssues' | 'failedRuns';
@@ -90,17 +91,22 @@ export function Flow({ ui, reads, stacked, pending, incomplete, empty, answers, 
     </> },
   ];
 
-  const total = (value: number | null | undefined) => <Text style={[ui.text, { fontWeight: '600' }]}>{show(value)}</Text>;
+  const summary = outputSummary({ issues: issueTotal, prs: openTotal, merges: todayMerges, releases: todayReleases }, fallback);
   return <View style={{ gap: 8 }}>
     <View style={ui.group}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
-        accessibilityLabel={`產出總數，進 ${show(issueTotal)} 個 issue，做 ${show(openTotal)} 個 PR，出 ${show(todayMerges)} 個合併、${show(todayReleases)} 次發版`}
+        accessibilityLabel={['產出總數', ...summary.map(({ label, clauses }) =>
+          label + ' ' + clauses.map(({ count, text }) => (count ?? '') + text).join('，'))].join('，')}
         onPress={() => setExpanded(open => !open)} style={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap',
           columnGap: 16, rowGap: 4, minHeight: 44, paddingVertical: 8 }}>
         <Text style={[ui.text, { fontWeight: '600' }]}>{expanded ? '▾' : '▸'} 產出總數</Text>
-        <Text style={ui.small}>進 {total(issueTotal)} 個 issue／14 天</Text>
-        <Text style={ui.small}>做 {total(openTotal)} 個 PR 開著</Text>
-        <Text style={ui.small}>出 {total(todayMerges)} 個合併（今天）· {total(todayReleases)} 次發版</Text>
+        {summary.map(({ label, clauses }) => <Text key={label} style={ui.small}>
+          {label}{' '}{clauses.map(({ count, text }, index) => <Fragment key={index}>
+            {index > 0 && ' · '}
+            {count !== null && <Text style={[ui.text, { fontWeight: '600' }]}>{count}</Text>}
+            {text}
+          </Fragment>)}
+        </Text>)}
       </Pressable>
     </View>
     {expanded && <View style={{ flexDirection: stacked ? 'column' : 'row', gap: 16 }}>
