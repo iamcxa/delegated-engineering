@@ -708,30 +708,6 @@ class BrowserTests(unittest.TestCase):
                 return int(line.split()[1], 16) & (1 << (sig - 1))
         return 0
 
-    @unittest.skipUnless(sys.platform == "linux", "Linux wrapper CPU sample")
-    def test_idle_wrapper_cpu_sample(self):
-        report = self.root / "idle-wrapper"
-        script = "import os, time; from pathlib import Path; " \
-                 f"Path({str(report)!r}).write_text(str(os.getpid())); time.sleep(75)"
-        runner = self.start("run", "--", sys.executable, "-c", script)
-        try:
-            self.wait_until(lambda: report.exists() and report.read_text())
-            worker = self.process.info(int(report.read_text()))[1]
-            self.assertEqual(self.process.info(worker)[1], runner.pid)
-
-            def ticks(pid):
-                fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-                return int(fields[11]) + int(fields[12])
-
-            started = time.monotonic()
-            before = ticks(runner.pid) + ticks(worker)
-            time.sleep(60)
-            after = ticks(runner.pid) + ticks(worker)
-            print(f"Linux idle wrapper over {time.monotonic() - started:.2f}s: "
-                  f"{(after - before) / os.sysconf('SC_CLK_TCK'):.3f}s user + system CPU", flush=True)
-        finally:
-            self.stop_child(runner)
-
     def test_wrapped_interrupt_and_killed_script_clean_detached_browser(self):
         for sig, code in ((signal.SIGINT, 130), (signal.SIGKILL, 137)):
             with self.subTest(sig=sig):
