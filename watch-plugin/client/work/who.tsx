@@ -108,7 +108,7 @@ export function useConversation(by?: string | null) {
   return { press: reveal, reveal };
 }
 
-type ChatAction = { by: string | null; word: string; testID: string; short?: string; side?: Side };
+type ChatAction = { by: string | null; word: string; testID: string; short?: string; side?: Side; style?: ViewStyle };
 export function ChatButton({ by, ...action }: ChatAction) {
   const { here, press } = useConversation(by);
   if (here)

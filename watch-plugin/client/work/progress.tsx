@@ -51,7 +51,7 @@ import {
 import { useCalm } from './calm.ts';
 import { useAsked, useRound } from './waiting-list.tsx';
 import { useIds } from './stands.tsx';
-import { Empty, Dot, Row, WrappedBits, type Bit } from './rows.tsx';
+import { Dot, Row, WrappedBits, type Bit } from './rows.tsx';
 import { asBits, useBehind, useRestStands, usePieceStands } from './stands.tsx';
 import { StuckPiece, Reason, useStop } from './stuck.tsx';
 
@@ -374,7 +374,8 @@ function useMovingBits(piece: Piece, current: Step | undefined, ids: string): Bi
   const { unit, state, steps } = piece;
   const { work, say, chinese } = useScreen();
   const end = current?.eta;
-  const eta = end && Date.parse(end) > Date.parse(work.at) ? ago(work.at, end, say) : undefined;
+  const eta =
+    state !== 'announced' && end && Date.parse(end) > Date.parse(work.at) ? ago(work.at, end, say) : undefined;
   const report = current?.percent != null && `${current.percent}%`;
   const behind = useBehind();
   const rest = useRestStands()(steps, undefined);
@@ -473,6 +474,7 @@ function BetLine({ piece, count }: { piece: Piece; count: number }) {
       hover={colors.surface2}
       onPress={() => open({ kind: 'outcome', id: outcome.id })}
       style={{
+        marginTop: 8,
         minHeight: phone ? 44 : 32,
         flexDirection: 'row',
         alignItems: 'center',
@@ -589,7 +591,11 @@ function Fold({
       {visible.map(piece => (
         <View
           key={piece.unit.id}
-          style={{ paddingHorizontal: 12, ...light([piece]), ...lightOf(waiting?.bright.has(piece.unit.id)) }}
+          style={{
+            paddingHorizontal: piece.state === 'silent' ? 0 : 12,
+            ...light([piece]),
+            ...lightOf(waiting?.bright.has(piece.unit.id)),
+          }}
         >
           {line === 'stale' && simpleIdle(piece, work) ? (
             <Row
@@ -642,6 +648,8 @@ function Places({
         hover={colors.surface2}
         onPress={() => set(!open)}
         style={{
+          borderTopWidth: 1,
+          borderColor: colors.border,
           flexDirection: 'row',
           alignItems: 'center',
           minHeight: phone ? 48 : 36,
@@ -748,8 +756,10 @@ function Yours({ pieces }: { pieces: Piece[] }) {
       <Words tone="muted" as="small" lines={1} style={{ flex: 1 }}>
         {numbers.join(say('listSeparator'))}
       </Words>
-      <Words as="small">{say('seeAbove')}</Words>
-      <Icon name="ArrowUp" color={colors.foreground} size={14} />
+      <Words as="small" tone="muted">
+        {say('seeAbove')}
+      </Words>
+      <Icon name="ArrowUp" color={colors.foregroundMuted} size={14} />
     </Press>
   );
 }
@@ -848,6 +858,12 @@ function Part({ children, top }: { children: ReactNode; top: () => number }) {
   }
   return <View onLayout={resize}>{children}</View>;
 }
+function useBlockStyle(agent: string | undefined, { yours, rest }: Order) {
+  const { colors } = useScreen();
+  const style = useGroupStyle();
+  if (!agent) return style;
+  return { borderTopWidth: 1, borderColor: colors.border, paddingBottom: yours.length || rest.length ? 0 : 12 };
+}
 function Block({
   pieces,
   agent,
@@ -861,22 +877,23 @@ function Block({
 }) {
   const offset = useRef(0);
   const top = () => offset.current + (parent?.current ?? 0);
-  const { say, colors, incomplete } = useScreen();
+  const { say, incomplete } = useScreen();
   const order = useOrder(pieces, group);
   const light = useLight(order);
   const { check, active, yours, rest, count } = order;
+  const idle = !agent && !count;
+  const empty = idle && !incomplete;
   const bets = new Set(active.map(rows => order.positions.get(rows[0].unit.id)?.bet));
-  const style = useGroupStyle();
   return (
     <View
       onLayout={e => {
         offset.current = e.nativeEvent.layout.y;
       }}
       testID={agent ? undefined : 'work-progress'}
-      style={agent ? { borderTopWidth: 1, borderColor: colors.border } : style}
+      style={useBlockStyle(agent, order)}
     >
       <Heading agent={agent} order={order} />
-      {!count && !agent && !incomplete && <Empty text={say(pieces.length ? 'noneDoing' : 'emptyWork')} />}
+      {empty && <Words tone="muted">{say(pieces.length ? 'noneDoing' : 'emptyWork')}</Words>}
       <Part top={top}>
         {!!check.length && (
           <View>
@@ -896,7 +913,7 @@ function Block({
         )}
       </Part>
       <Part top={top}>
-        {!agent && <Unregistered after={!!(check.length || active.length)} />}
+        {!agent && <Unregistered after={!!(check.length || active.length || empty)} />}
         {!!yours.length && (
           <View style={light(yours)}>
             <Yours pieces={yours} />
@@ -904,7 +921,7 @@ function Block({
         )}
       </Part>
       <Part top={top}>
-        <Places light={light} rest={rest} idle={!agent && !count} bets={bets} combined={!!agent} />
+        <Places light={light} rest={rest} idle={idle} bets={bets} combined={!!agent} />
       </Part>
     </View>
   );
@@ -918,6 +935,7 @@ export function ProgressPart() {
   if (place.kind !== 'all' || !pieces.length)
     return <Block key={place.kind === 'mine' ? place.whose.id : place.kind} pieces={pieces} />;
   const by = byAgent(work, pieces, place.back?.id);
+  const absent = work.boards.agents_read ? 'moverGone' : 'agentsUnread';
   return (
     <View
       testID="work-progress"
@@ -940,7 +958,7 @@ export function ProgressPart() {
           key={id}
           parent={parent}
           group={id}
-          agent={id ? (calledOf(work, id, say) ?? say('notPlaced')) : say('noOneOwns')}
+          agent={id ? (calledOf(work, id, say) ?? say(work.boards.agents[id] ? 'unnamed' : absent)) : say('noOneOwns')}
           pieces={rows}
         />
       ))}

@@ -472,6 +472,17 @@ class FleetProgress(unittest.TestCase):
         self.assertEqual(list(self.boards()["starts"].values()), [ago(90)])
         self.assertEqual(self.since(), {"T01": ("done", None), **{name: ("unfinished", ago(2)) for name in ("T02", "T03", "T04", "T05")}})
 
+    def test_stuck_reason_reaches_the_mark_and_last_news(self):
+        self.board(event("run.start", 300, title="plant"),
+                   ticket("T1", 250, status="working"), event("stuck.set", 200, id="S1", ticket="T1", reason="wet soil"),
+                   ticket("T2", 250, status="working"), event("stuck.set", 200, id="S2", ticket="T2", text="no pots", reason="unused"),
+                   ticket("T3", 250, status="working"), event("stuck.set", 200, id="S3", ticket="T3", reason="no seeds"),
+                   event("stuck.clear", 190, id="S3", by=None))
+        first, second, cleared = self.boards()["purposes"][0]["steps"]
+        self.assertEqual(first["mark"], {"text": "wet soil", "by": AGENT})
+        self.assertEqual(second["mark"]["text"], "no pots")
+        self.assertEqual(cleared["news"], "no seeds")
+
     def test_what_is_reported_blocked_is_stuck_at_once_and_the_step_behind_it_says_so(self):
         self.board(event("run.start", 90, title="paint"), ticket("T01", 80, status="working"), event("ticket.update", 9, id="T01", status="blocked"),
                    event("ticket.update", 3, id="T01", stage="no paint"), ticket("T02", 80, waitsFor="T01"), ticket("T03", 80, waitsFor="T02"),

@@ -133,7 +133,8 @@ export function blocksOf(place: Place, stopped: Halt[], open: Piece[]) {
   const pieces = open
     .filter(
       piece =>
-        piece.state === 'stuck' || (piece.state === 'halted' && piece.steps.some(step => step.state === 'stuck')),
+        piece.state === 'stuck' ||
+        ((piece.state === 'halted' || piece.state === 'old') && piece.steps.some(step => step.state === 'stuck')),
     )
     .sort((a, b) => rank(a) - rank(b));
   return { agents, others, pieces, count: agents.length + pieces.length };

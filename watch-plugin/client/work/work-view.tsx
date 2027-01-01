@@ -24,7 +24,7 @@ import { signOf, usePieceStands, type Stands } from './stands.tsx';
 import { reportOf } from './step.tsx';
 import { TimelinePart } from './timeline.tsx';
 import { asDisplayed, pageOrder, lineOfPiece, movesOf, piecesOf, type Piece } from './view.ts';
-import { AskBlock, useAsked } from './waiting-list.tsx';
+import { AskBlock, useAsked, useWaitingItems } from './waiting-list.tsx';
 import { Quiet } from './who.tsx';
 
 // What it means to take it away: whether its agent stops, what goes with it, and what waits for it.
@@ -138,9 +138,13 @@ export function WorkView({ whole, write }: { whole: Unit; write?: true | string 
   const { openAgent } = useAnswering();
   const nameOfStopped = useStoppedName();
   const stops = asked.agents.filter(agent => agent.unit?.id === id);
-  const { open, today } = usePieces();
+  const pieces = usePieces();
+  const { targets } = useWaitingItems(pieces);
   const live = useLive();
-  const rows = pageOrder(work, place, [...open, ...today], live, conversation, line, asDisplayed(sections));
+  const rows = pageOrder(work, place, [...pieces.open, ...pieces.today], live, conversation, line, {
+    ...asDisplayed(sections),
+    targets,
+  });
 
   const [piece] = piecesOf(work, { kind: 'work', unit: whole }, asked);
   const { state, steps, unit } = piece;

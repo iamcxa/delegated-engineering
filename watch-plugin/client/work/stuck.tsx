@@ -147,9 +147,9 @@ function canHandle(piece: Piece, id: string | null, work: ReturnType<typeof useS
     !work.boards.questions.some(q => held.includes(q.key) && q.waits)
   );
 }
-function stepSource(step: Step, asked: unknown, say: Say) {
+function stepSource(step: Step, identified: unknown, say: Say) {
   if (byProgram(step)) return say('program');
-  return !asked && !wordsOf(step) && say('noMoverKnown');
+  return !identified && !wordsOf(step) && say('noMoverKnown');
 }
 export function StuckPiece({ piece }: { piece: Piece }) {
   const { say, work } = useScreen();
@@ -178,7 +178,11 @@ export function StuckPiece({ piece }: { piece: Piece }) {
       move
       testID={`work-stuck-${piece.unit.id}`}
       reason={<Reason icon="TriangleAlert" text={text} />}
-      bits={[...extra, handling && who ? say('handling', { name: who }) : who, stepSource(step, ask.status, say)]}
+      bits={[
+        ...extra,
+        handling && who ? say('handling', { name: who }) : who,
+        stepSource(step, who || ask.status, say),
+      ]}
       status={ask.status}
       act={
         program ? (

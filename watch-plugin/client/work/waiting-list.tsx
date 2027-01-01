@@ -489,13 +489,9 @@ function useBright(links: Map<string, string[]>, sent: Set<string>, counted: Set
   return bright;
 }
 
-export function useQueue() {
+export function useWaitingItems({ open, blocks: { agents } }: ReturnType<typeof usePieces>) {
   const { waits, counted, late, keeping } = useRound();
   const previous = useRef<string[]>([]);
-  const {
-    open,
-    blocks: { agents },
-  } = usePieces();
   const reach = useReach();
   const sent = new Set(
     waits
@@ -514,6 +510,12 @@ export function useQueue() {
     keeping ? previous.current : undefined,
   );
   previous.current = items.map(item => item.key);
+  return { items, targets, links, sent, waits, counted, agents };
+}
+
+export function useQueue() {
+  const { items, targets, links, sent, waits, counted, agents } = useWaitingItems(usePieces());
+  const reach = useReach();
   const bright = useBright(links, sent, counted);
   const lead = items.find(item => 'stop' in item || standingOf(item.question, reach(item.question)) === 'open');
   const keysFor = (ids: Set<string>) =>

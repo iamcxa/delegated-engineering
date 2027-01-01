@@ -1197,7 +1197,10 @@ test('a stuck piece keeps its reason, one ask box and one copy of the failed sen
     './view.ts': await import('../client/work/view.ts'),
     './halts.ts': await import('../client/work/halts.ts'),
     './answering.tsx': { useAnswering: () => ({}), useNext: () => nothing },
-    './waiting-list.tsx': { useAsked: () => ({ asks: new Set(), agents: [], rowsOf: () => [] }) },
+    './waiting-list.tsx': {
+      useAsked: () => ({ asks: new Set(), agents: [], rowsOf: () => [] }),
+      useWaitingItems: () => ({ targets: new Map() }),
+    },
     './needing.tsx': { useNeeding: () => ({}), useNeedIn: () => nothing },
   };
   const { WorkView } = (await compiled('work-view.tsx', {

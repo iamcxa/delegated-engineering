@@ -92,7 +92,7 @@ def kinds(spec):
 
 
 EVENT = kinds({str: ("id", "ws", "by", "ts", "title", "stage", "status", "note", "text", "ticket", "waitsFor", "question", "background", "recommend", "big",
-               "choice", "words", "path", "url", "letter", "label", "consequence", "eta", "detail"), (int, float): ("estimateMin",), dict: ("source",), list: ("options", "files")})
+               "choice", "words", "path", "url", "letter", "label", "consequence", "eta", "detail", "reason"), (int, float): ("estimateMin",), dict: ("source",), list: ("options", "files")})
 AGENT = kinds({str: ("id", "name", "cwd", "status", "createdAt", "archivedAt", "workspaceId", "seat", "task", "ticket", "paseo.parent-agent-id"), dict: ("labels",)})
 KINDS = ("run.start", "run.finish", "ticker.set", "ticker.clear", "ticket.add", "ticket.update", "ticket.remove", "stuck.set", "stuck.clear",
          "activity.add", "activity.update", "activity.remove", "deliverable.add", "deliverable.remove", "question.ask", "question.update",
@@ -145,6 +145,8 @@ def usable(line):
             if event.get(key) == "":
                 event[key] = None
     check(event, EVENT)
+    if event["type"] == "stuck.set":
+        event["text"] = event.get("text") or event.get("reason")
     if not event["type"].startswith(("run.", "ticker.")) and not event.get("id"):
         raise ValueError("no usable `id`")
     zoned(event["ts"])

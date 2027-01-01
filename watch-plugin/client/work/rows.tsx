@@ -350,7 +350,7 @@ function Title({
   if (inset) return <View style={{ paddingRight: inset }}>{name}</View>;
   if (!right) return name;
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12 }}>
       <View style={{ flex: 1 }}>{name}</View>
       {right}
     </View>

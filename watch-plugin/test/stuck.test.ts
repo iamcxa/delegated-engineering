@@ -345,7 +345,10 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
       '../../shared/away.ts': await import('../shared/away.ts'),
       './view.ts': await import('../client/work/view.ts'),
       './answering.tsx': { useAnswering: () => ({ openAgent: (id: string) => visits.push(id) }) },
-      './waiting-list.tsx': { useAsked: () => ({ ...asked, asks: new Set(), rowsOf: () => [] }) },
+      './waiting-list.tsx': {
+        useAsked: () => ({ ...asked, asks: new Set(), rowsOf: () => [] }),
+        useWaitingItems: () => ({ targets: new Map() }),
+      },
       './stack.tsx': { useKept: () => [false, nothing] },
       './frame.tsx': { besideOf: nothing },
       './stuck.tsx': { useStoppedName: () => nothing, useReveal },
@@ -464,7 +467,7 @@ test('stuck marks supply their own reason and signer, even without a stage', asy
   const work = await paint(t, [
     { type: 'ticket.add', id: 'T1', title: 'Door', stage: 'sand', status: 'working' },
     { type: 'ticket.add', id: 'T2', title: 'Gate', status: 'working' },
-    { type: 'stuck.set', id: 'S1', ticket: 'T1', text: 'No brush' },
+    { type: 'stuck.set', id: 'S1', ticket: 'T1', reason: 'No brush' },
     { type: 'stuck.set', id: 'S2', ticket: 'T2', by: undefined, text: 'No paint' },
   ]);
   const steps = work?.boards.purposes[0].steps ?? [];

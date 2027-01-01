@@ -331,6 +331,12 @@ function BeforeBoards({ query }: Pick<ReturnType<typeof useWork>, 'query'>) {
   return (
     <View style={{ padding: 24, alignItems: 'flex-start' }}>
       <Words tone="soft">{say(status)}</Words>
+      {history &&
+        [...history.outcomes, ...history.loose].slice(0, 3).map(row => (
+          <Words key={'id' in row ? row.id : row.key} lines={1} tone="muted">
+            {'id' in row ? say('goalPrefix', { goal: row.name || row.title }) : row.name || row.title}
+          </Words>
+        ))}
       {query.isError && <Retry retry={() => void query.refetch()} />}
     </View>
   );

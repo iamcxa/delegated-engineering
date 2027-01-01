@@ -9,7 +9,9 @@ export function useWaitScroll() {
   const calm = useCalm();
   const scroll = useRef<ScrollView>(null);
   const group = useRef<View>(null);
-  const view = useRef({ y: 0, top: 0, bottom: 0, rows: new Map<string, View>() }).current;
+  const view = useRef({ y: 0, shifted: 0, top: 0, bottom: 0, rows: new Map<string, View>() }).current;
+  const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(reset.current), []);
   const [hidden, hide] = useState(false);
   const [light, set] = useState<{ key: string; keys?: string[] }>();
   useEffect(() => {
@@ -22,8 +24,16 @@ export function useWaitScroll() {
     hide(view.bottom > 0 && y >= view.bottom);
   }
   function resize(bottom: number, delta: number) {
-    if (!delta || bottom <= 0 || view.y < bottom) return;
+    // Sections report their old bottoms together, before earlier shrinkage moved the viewport.
+    if (!delta || bottom <= 0 || view.y - Math.min(0, view.shifted) < bottom) return;
+    if (reset.current === undefined)
+      reset.current = setTimeout(() => {
+        view.shifted = 0;
+        reset.current = undefined;
+      });
+    const from = view.y;
     move(Math.max(0, view.y + delta));
+    view.shifted += view.y - from;
     scroll.current?.scrollTo({ y: view.y, animated: false });
   }
   return {

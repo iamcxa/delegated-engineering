@@ -592,6 +592,16 @@ test('the linked bet comes first in progress and paging and a bet label without 
     ['second', 'first', 'loose'],
   );
   assert.deepEqual(pageOrder(work, place, pieces), order.active.flat());
+  const front = order.active[0][0];
+  const arrival = { ...front, unit: { ...front.unit, id: 'arrival' } };
+  const held = progressOrder(work, [...pieces, arrival], () => false, place, undefined, [], {
+    hold: true,
+    before: order.positions,
+  });
+  assert.deepEqual(
+    held.active.map(rows => rows.map(p => p.unit.id)),
+    [[front.unit.id, 'arrival'], ...order.active.slice(1).map(rows => rows.map(p => p.unit.id))],
+  );
   work.boards.agents[worker] = maker({ parent: agent });
   work.boards.agents[agent] = maker();
   work.goals.links[worker] = 'first';
@@ -686,6 +696,7 @@ test('each doing piece has one place and counts once for a conversation and for 
       assert.equal(order.positions.get(id)?.reason ?? order.positions.get(id)?.section, expected, id);
       assert.equal(count, check.length + active.flat().length + yours.length, id);
       assert.equal(stuck, Number(expected === 'stuck'), id);
+      if (expected === 'stuck') assert.equal(blocksOf(place, [], [piece]).pieces.length, stuck, id);
       assert.deepEqual(pageOrder(work, place, [piece], live, agent, [], { targets }), slots, id);
     }
   }

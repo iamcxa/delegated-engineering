@@ -119,6 +119,21 @@ test('a sent answer gives the next still-open question the piece, and the last r
   assert.equal(order(new Set([early.key, late.key])), undefined);
 });
 
+test('a card moving between sections above the reader leaves the next row in place', async () => {
+  const { useWaitScroll: makeScroll } = await scrollFixture();
+  for (const start of [1010, 1200]) {
+    const view = makeScroll();
+    const positions: number[] = [];
+    Object.assign(view.scroll, {
+      current: { scrollTo: ({ y }: { y: number }) => positions.push(y) },
+    });
+    view.move(start);
+    view.resize(600, -150);
+    view.resize(1000, 150);
+    assert.deepEqual(positions, [start - 150, start]);
+  }
+});
+
 test('a receipt leaving above the viewport keeps the same line of progress in view', async () => {
   const { useWaitScroll } = await scrollFixture();
   const view = useWaitScroll();

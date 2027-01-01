@@ -1224,6 +1224,20 @@ test('a narrow timeline wraps details and note times with their own separators',
   assert.ok(seen.has('WrappedBits'));
 });
 
+test('paging from the composer puts a waiting target after the working row without a panel', () => {
+  const screen = screenFor({ kind: 'work', id: board });
+  screen.work.boards.purposes.push(purposeOf('orchard', [stepOf('working', { updated: at(10) })]));
+  const stopped = [{ id: agent, why: 'permission', since: at(55), workspaceId: workspace, name: 'Gardener' }];
+  setup({ ...screen, stopped }, false);
+  const { useQueue } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
+  const { WorkView } = load('./work-view.tsx') as typeof import('../client/work/work-view.tsx');
+  const whole = useQueue().items[0].piece?.unit;
+  assert.ok(whole && whole.id === board);
+  const page = WorkView({ whole });
+  assert.deepEqual(page.props.foot.beside.before, { kind: 'work', id: 'orchard' });
+  assert.equal(page.props.foot.beside.after, undefined);
+});
+
 for (const why of ['permission', 'error'] as const) {
   test(`a piece halted by ${why} jumps to the corresponding waiting row`, () => {
     const screen = screenFor({ kind: 'work', id: board });
@@ -1324,13 +1338,14 @@ test('only the recorded block duration is red', () => {
   painted.clear();
   mount(ProgressPart());
   assert.equal(painted.get('卡住 2 小時，代理沒有寫原因')?.tone, 'danger', [...painted.keys()].join('|'));
+  assert.ok(!painted.has(say('noMoverKnown')));
 });
 
 test('a title with a time starts at the top of its card', () => {
   const { Row } = load('./rows.tsx') as typeof import('../client/work/rows.tsx');
   setup({ ...screenFor({ kind: 'work', id: board }), width: 580, wide: true }, false);
   mount(Row({ card: true, title: 'Grow', right: 'Now' }));
-  assert.deepEqual(output.get('Title')?.props.style, { flexDirection: 'row', alignItems: 'flex-start', gap: 4 });
+  assert.deepEqual(output.get('Title')?.props.style, { flexDirection: 'row', alignItems: 'flex-start', gap: 12 });
 });
 
 test('the count has a gap before the sections and bet labels share the row inset', () => {
@@ -1354,6 +1369,7 @@ test('the count has a gap before the sections and bet labels share the row inset
   mount(ProgressPart());
   assert.equal((output.get('Heading')?.props.style as { marginBottom: number } | undefined)?.marginBottom, 12);
   assert.equal((output.get('BetLine')?.props.style as { paddingHorizontal?: number })?.paddingHorizontal, 12);
+  assert.equal((output.get('BetLine')?.props.style as { marginTop?: number })?.marginTop, 8);
   assert.ok(painted.has(screen.say('noPieceYet')));
 });
 

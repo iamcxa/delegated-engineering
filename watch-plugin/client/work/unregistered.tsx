@@ -54,7 +54,12 @@ export function Unregistered({ after }: { after?: boolean }) {
               right={!stop && <RightTime />}
               bits={stop ? quietBits(stop, work.at, say) : []}
             >
-              <ChatButton by={id} word={say('goToShort')} testID={`work-unregistered-${id}`} />
+              <ChatButton
+                by={id}
+                word={say('goToShort')}
+                testID={`work-unregistered-${id}`}
+                style={{ alignSelf: 'flex-start', paddingLeft: 0 }}
+              />
             </Row>
           </View>
         );
