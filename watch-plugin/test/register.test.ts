@@ -37,6 +37,23 @@ const read = (pieces: ReturnType<typeof entry>[]) =>
     register: { pieces, events: [], failed: [], cut: false },
   });
 const linked = entry('P1', 'doing', { link: { board: 'gate', run: at(0), ticket: 'T1' }, order: 2 });
+test('handing over a piece leaves the signing officer’s other work and question on its own page', () => {
+  for (const mirror_owner of [undefined, 'owner']) {
+    const w = read([linked]);
+    w.boards.starters = [agent, 'assistant'];
+    w.boards.agents.assistant.parent = null;
+    w.boards.purposes[0].steps[0].mirror_owner = mirror_owner;
+    w.boards.tickets = [loneOf('T2', 'working', { by: 'assistant' })];
+    const page = (id: string) => {
+      const place = placeOf(whoseOf(w, id), false);
+      assert.ok(place.kind === 'mine');
+      return [place.whose.id, place.whose.units.map(u => u.id), belongsTo(place)(w.boards.questions[0])];
+    };
+    assert.deepEqual(page('assistant'), ['assistant', ['shared#T2'], true]);
+    assert.deepEqual(page('owner'), ['owner', ['gate'], false]);
+  }
+});
+
 test('a registered owner takes precedence for a step, its question and the worker page', () => {
   const w = read([linked]);
   assert.equal(w.boards.purposes[0].steps[0].piece_id, 'P1');

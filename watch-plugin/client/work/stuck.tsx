@@ -5,7 +5,7 @@ import { revealPermission } from './reveal.ts';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { IconButton, IconSign, waitAction } from './acts.tsx';
 import { useConversation } from './who.tsx';
-import { ago, calledOf, nameOf, pieceNumber, pieceTitle, stepLine } from './model.ts';
+import { ago, calledOf, handlingBy, nameOf, pieceNumber, pieceTitle, stepLine } from './model.ts';
 import { his, Words, useScreen } from './parts.tsx';
 import { usePieceAsk, usePresetHold } from './piece-ask.tsx';
 import { usePieces } from './pieces.ts';
@@ -134,8 +134,7 @@ export function StoppedRow({ row, lead, on, stopped }: { row: Halt; lead?: boole
   );
 }
 
-function canHandle(piece: Piece, step: Step, work: ReturnType<typeof useScreen>['work']) {
-  const id = step.mark?.by ?? step.by;
+function canHandle(piece: Piece, id: string | null, work: ReturnType<typeof useScreen>['work']) {
   const held = piece.steps.flatMap(s => s.questions);
   return (
     id &&
@@ -154,8 +153,9 @@ export function StuckPiece({ piece, bar }: { piece: Piece; bar?: ReactNode }) {
   const step = blockedStep(piece);
 
   const program = byProgram(step);
-  const who = useCalled()(program ? null : (step.mark?.by ?? step.by));
-  const handling = canHandle(piece, step, work);
+  const id = program ? null : handlingBy(work, step);
+  const who = useCalled()(id);
+  const handling = canHandle(piece, id, work);
   const time = ago(step.state_since ?? step.updated, work.at, say);
   const title = nameOf(row);
   const reason = reasonOf(step, say);

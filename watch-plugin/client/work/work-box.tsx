@@ -20,7 +20,7 @@ import {
 import { CopyButton, IconButton } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
 import { useFollowing } from './following.tsx';
-import { calledOf } from './model.ts';
+import { calledOf, stepOwner } from './model.ts';
 import { useScreen, Words } from './parts.tsx';
 import { NotSaved, OwnBox } from './writing.tsx';
 
@@ -51,7 +51,8 @@ function Unavailable({ agent, workspace }: { agent: string | null; workspace?: s
   );
   const name = calledOf(work, agent, say) ?? say('holder');
   const gone = agent && work.boards.agents_read && hasLeft(work.boards, agent);
-  const reason = !agent ? 'noOwner' : gone ? 'ownerGone' : 'ownerElse';
+  const here = agent && isThere(agents[agent], workspace);
+  const reason = !agent ? 'noOwner' : gone ? 'ownerGone' : here ? 'ownerChanged' : 'ownerElse';
   return (
     <View>
       <Words as="note" tone="muted">
@@ -319,7 +320,7 @@ export function useWorkBox(row: Lone | Purpose, step?: Step, fixed?: string, foc
       above: (
         <>
           <Failed target={target} />
-          {!unknown && <Unavailable agent={agent} workspace={workspace} />}
+          {!unknown && <Unavailable agent={owner(row, step, s => stepOwner(work, s))} workspace={workspace} />}
         </>
       ),
     };

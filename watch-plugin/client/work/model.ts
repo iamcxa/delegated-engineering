@@ -2,10 +2,16 @@ import { inOwnWords } from '../../shared/answer.ts';
 import { whoOf } from '../../shared/work.ts';
 import { withRecords } from './register.ts';
 import type { Registered, Lone, Outcome, Piece, Purpose, Question, Step, Work } from '../../shared/work.ts';
-import { ahead, isActive, isOver, urgency } from '../../shared/signers.ts';
+import { ownership } from '../../shared/ownership.ts';
+import { ahead, isActive, isOver, signersOf, urgency } from '../../shared/signers.ts';
 import type { Say, Word } from './words.ts';
 
 export { ahead, isActive, isAt, isOver, signersOf } from '../../shared/signers.ts';
+
+export const stepOwner = (work: Work, step: Step) => ownership(work).responsible(step);
+export const handlingBy = (work: Work, step: Step) =>
+  step.mark && step.mirror_owner === undefined ? step.mark.by : stepOwner(work, step);
+export const ownersOf = (work: Work, row: Purpose | Lone) => signersOf(row, ownership(work).responsible);
 
 type Named = { name: string | null; title: string };
 export const nameOf = (row: Named) => row.name ?? row.title;

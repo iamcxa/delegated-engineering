@@ -92,7 +92,7 @@ function relevant(unit: Unit, { id, workers, named, scope }: Selection) {
   }
   const own = (step: Step) => {
     if (board === id && step.mirror_owner === undefined) return true;
-    const owner = scope.steps.has(step) ? scope.steps.get(step) : step.by;
+    const owner = scope.responsible(step);
     return !!owner && workers.has(owner);
   };
   const signed = steps.some(own);
@@ -161,10 +161,10 @@ function matchingSteps(
   agent: Maker,
   live?: { id: string; agent: Maker },
 ) {
-  const { steps: owners } = ownership(work);
+  const { responsible } = ownership(work);
   const held = new Set(
     steps.flatMap(({ step }) => {
-      const by = owners.has(step) ? owners.get(step) : step.by;
+      const by = responsible(step);
       return by && workers.has(by) && step.card ? [step.card] : [];
     }),
   );
@@ -209,7 +209,7 @@ export function workersOf(work: Work, open: string, stopped: Stopped[]) {
   for (const [id, owner] of assigned) parents.set(id, owner);
   const children = new Map<string, string[]>();
   for (const [id, parent] of parents) {
-    if (!parent || (owners.has(id) && !assigned.has(id))) continue;
+    if (!parent || owners.has(id)) continue;
     const group = children.get(parent) ?? [];
     group.push(id);
     children.set(parent, group);

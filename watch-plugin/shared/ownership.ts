@@ -25,7 +25,8 @@ function index(work: Work) {
   }
   for (const row of boards.purposes) for (const step of row.steps) take(step, row.piece_id);
   for (const ticket of boards.tickets) take(ticket);
-  return { officers, steps };
+  const responsible = (step: Step) => (steps.has(step) ? (steps.get(step) ?? null) : step.by);
+  return { officers, steps, responsible };
 }
 
 const known = new WeakMap<Work, ReturnType<typeof index>>();

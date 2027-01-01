@@ -16,7 +16,9 @@ import {
   lasted,
   nameOf,
   overWord,
-  signersOf,
+  ownersOf,
+  stepOwner,
+  handlingBy,
   stageName,
   stepAt,
   type Unit,
@@ -43,9 +45,10 @@ export function useCalled() {
 }
 // The one that holds a piece of work, else those that were at it: two by name, and that there were more.
 export function useSigners() {
+  const { work } = useScreen();
   const called = useCalled();
   return (unit: Unit) => {
-    const { holds, signers } = signersOf(unit.row);
+    const { holds, signers } = ownersOf(work, unit.row);
     const names = (holds ? [holds] : signers).map(called);
     return names.length ? `${names.slice(0, 2).join('、')}${names.length > 2 ? '…' : ''}` : undefined;
   };
@@ -123,8 +126,8 @@ export function useStepStands() {
   const loud = (text: string, tone: Tone): Bit => ({ text, tone });
   const needStands = useNeedStands();
   return (board: string, step: Step): Stands => {
-    const { by, ended, eta, note, stage, started, state, state_since: since, updated, waits_for_stuck } = step;
-    const who = called(by);
+    const { ended, eta, note, stage, started, state, state_since: since, updated, waits_for_stuck } = step;
+    const who = called(stepOwner(work, step));
     const long = since ? ago(since, work.at, say) : undefined;
     const doing = stage ? stageName(stage, chinese) : (note ?? undefined);
     const need = needStands(board, step);
@@ -158,7 +161,7 @@ export function useStepStands() {
       waiting: () => resting([step], who) ?? waiting(),
       stuck: () => ({
         state: loud(say('stuck'), 'danger'),
-        who: step.mark ? called(step.mark.by) : byProgram(step) ? undefined : who,
+        who: byProgram(step) ? undefined : called(handlingBy(work, step)),
         when: long,
         more: [...held, reasonOf(step, say), byProgram(step) && say('program')],
       }),
@@ -208,7 +211,7 @@ export function usePieceStands() {
     const { board } = unit.row;
     const who = signers(unit) ?? absent(unit);
     if (state === 'resting') return resting(steps, who) ?? { state: say('waiting'), who, more: [] };
-    const there = signersOf(unit.row).signers.some(by => work.boards.agents[by]);
+    const there = ownersOf(work, unit.row).signers.some(by => work.boards.agents[by]);
     const step = leadingStep(piece);
     if (state === 'halted' && !step)
       return stopped(

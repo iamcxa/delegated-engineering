@@ -588,6 +588,61 @@ test('the receipt can light a piece in Doing without opening it', () => {
   for (const cleanup of release.splice(0).reverse()) cleanup();
 });
 
+for (const owner of ['grower', null]) {
+  test(`mirrored responsibility on rows, pages and goals with owner ${owner}`, () => {
+    const screen = screenFor({ kind: 'work', id: board });
+    const { work } = screen;
+    const maker = { parent: null, task: null, ticket: null, created: null };
+    work.boards.agents = { [agent]: { ...maker, name: 'Signer' }, grower: { ...maker, name: 'Grower' } };
+    const key = 'dev/seed';
+    const mirror = { by: agent, mirror_owner: owner };
+    const step = stepOf('todo', { id: 'plant', ...mirror });
+    work.boards.purposes = [purposeOf(board, [step])];
+    work.boards.tickets = [
+      loneOf('T1', 'todo', { card: key, ...mirror }),
+      loneOf('T2', 'done', { ended: at(25), ...mirror }),
+    ];
+    work.outcomes[0].pieces = [
+      {
+        key,
+        title: 'Seed',
+        state: 'todo',
+        stage: null,
+        stages: [],
+        moved: null,
+        owner: null,
+        pr: null,
+        name: null,
+        why: null,
+      },
+    ];
+    setup(screen, false);
+    const show = (pop: Pop) => {
+      labels.clear();
+      output.clear();
+      mount(PopUp({ stack: [{ id: 1, pop, kept: {} }], scrolled: { current: 0 } }));
+      for (const cleanup of release.splice(0).reverse()) cleanup();
+      effects.length = 0;
+      return output.get('HeldBy')?.props.by;
+    };
+    const { usePieceStands } = load('./stands.tsx') as typeof import('../client/work/stands.tsx');
+    const { piecesOf } = load('./view.ts') as typeof import('../client/work/view.ts');
+    const pieces = piecesOf(work, { kind: 'all', missing: false }, { asks: new Set() });
+    const stands = usePieceStands();
+    const rows = pieces.map(p => stands(p).who);
+    const stepBy = show({ kind: 'step', board, id: step.id });
+    const pieceBy = show({ kind: 'work', id: board });
+    show({ kind: 'outcome', id: 'grow' });
+    const goal = labels.get(`work-piece-${key}`);
+    assert.ok(goal);
+    const name = owner ? 'Grower' : undefined;
+    assert.deepEqual(
+      { rows, stepBy, pieceBy, goal: goal.find(s => /Grower|Signer/.test(s)) },
+      { rows: [name, name, name], stepBy: owner, pieceBy: owner, goal: name },
+    );
+  });
+}
+
 function showState(state: 'done' | 'waiting' | 'stuck' | 'todo', chinese: boolean) {
   const pop: Pop = { kind: 'work', id: board };
   const screen = screenFor(pop);

@@ -1,12 +1,12 @@
 import type { ReactNode } from 'react';
-import type { Outcome, Piece } from '../../shared/work.ts';
+import type { Outcome, Piece, Work } from '../../shared/work.ts';
 import { PopView, besideOf } from './frame.tsx';
 import { SeeMap } from './map.tsx';
 import { daysBetween, nameOf, placed, stageName, stepsOf } from './model.ts';
 import { usePieces } from './pieces.ts';
 import { lineOfPiece } from './view.ts';
 import { lineNames } from './progress.tsx';
-import { pieceNumber, stepLine, calledOf, signersOf, underWay } from './model.ts';
+import { pieceNumber, stepLine, calledOf, ownersOf, stepOwner, underWay } from './model.ts';
 import { Words, useScreen, type Pop } from './parts.tsx';
 import { Fact, Group, Row } from './rows.tsx';
 import { Section } from './section.tsx';
@@ -32,6 +32,10 @@ function pieceTo(way: NonNullable<ReturnType<typeof stepsOf>>): Pop {
   if (way.step) return { kind: 'step', board: way.purpose.board, id: way.step };
   return { kind: 'work', id: way.lone ? `${way.purpose.board}#${way.purpose.id}` : way.purpose.id };
 }
+function holder(work: Work, { purpose, step }: NonNullable<ReturnType<typeof stepsOf>>) {
+  const target = step && 'steps' in purpose && purpose.steps.find(s => s.id === step);
+  return target ? stepOwner(work, target) : (ownersOf(work, purpose).holds ?? null);
+}
 function useLinked() {
   const { open, today } = usePieces({ kind: 'all', missing: false });
   return new Map([...open, ...today].map(p => [p.unit.row, p]));
@@ -47,7 +51,7 @@ function PieceLine({ piece, links }: { piece: Piece; links: ReturnType<typeof us
   const what =
     current && linked?.unit.kind === 'purpose'
       ? stepLine(linked.steps, current, say)
-      : row && calledOf(work, signersOf(row).holds ?? null, say);
+      : way && calledOf(work, holder(work, way), say);
   const pop = way && pieceTo(way);
   const state = line ? say(line === 'today' ? 'done' : lineNames[line]) : fallback(piece, false)[0];
   return (

@@ -371,7 +371,7 @@ export function lineOfPiece(work: Work, piece: Piece): { line: Line; reason: Sta
 }
 
 function groupOf(work: Work, { unit: { row, record }, steps }: Piece) {
-  const owners = ownership(work).steps;
+  const { steps: owners, responsible } = ownership(work);
   if (record && (!record.legacy || !steps.some(s => owners.has(s)))) return record.owner ?? '';
   if (!steps.some(s => owners.has(s))) {
     const signer = signersOf(row).holds;
@@ -379,7 +379,7 @@ function groupOf(work: Work, { unit: { row, record }, steps }: Piece) {
   }
   const ids = new Set(
     steps.map(s => {
-      const by = owners.has(s) ? owners.get(s) : s.by;
+      const by = responsible(s);
       return by ? ownerOf(work, by).id : '';
     }),
   );

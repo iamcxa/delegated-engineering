@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Step } from '../../shared/work.ts';
-import { clock, lasted, nameOf, signersOf, stageName, stagesOf, type Unit } from './model.ts';
+import { clock, lasted, nameOf, ownersOf, stepsIn, stageName, stagesOf, type Unit } from './model.ts';
 import { Words, useScreen } from './parts.tsx';
 import { Fact, Small, type Bit } from './rows.tsx';
 import { Section } from './section.tsx';
@@ -21,10 +21,11 @@ export function HeldBy({ by }: { by: string | null }) {
 }
 // Who holds a piece of work, or, where nobody alone does, who was at it.
 export function HolderOf({ unit }: { unit: Unit }) {
-  const { say } = useScreen();
-  const { holds, signers } = signersOf(unit.row);
+  const { say, work } = useScreen();
+  const { holds, signers } = ownersOf(work, unit.row);
   const name = useSigners()(unit) ?? '';
-  if (unit.record) return <HeldBy by={unit.record.owner} />;
+  if (unit.record && (!unit.record.legacy || !stepsIn(unit).some(step => step.mirror_owner !== undefined)))
+    return <HeldBy by={unit.record.owner} />;
   const [one, more] = signers;
   if (holds || !one) return <HeldBy by={holds ?? null} />;
   const style = { maxWidth: 262 };

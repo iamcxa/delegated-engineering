@@ -17,9 +17,9 @@ export function onWork(work: Work, row: Lone | Purpose, step?: Step): Location {
   const piece = 'steps' in row ? row.id : `${row.board}#${row.id}`;
   return { board: row.board, run: work.boards.starts?.[row.board] ?? '', piece, step: step?.id ?? null };
 }
-export function owner(row: Lone | Purpose, step?: Step) {
-  if (step) return step.by;
-  const { holds, signers } = signersOf(row);
+export function owner(row: Lone | Purpose, step?: Step, by: (step: Step) => string | null = s => s.by) {
+  if (step) return by(step);
+  const { holds, signers } = signersOf(row, by);
   return holds ?? (signers.length === 1 ? signers[0] : null);
 }
 export function locate(work: Work, where: Location) {

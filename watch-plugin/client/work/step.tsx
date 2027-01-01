@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { Small, type Bit } from './rows.tsx';
 import { Words, useScreen, type Tone } from './parts.tsx';
-import { stepTiming } from './model.ts';
+import { stepTiming, stepOwner } from './model.ts';
 import { useLive } from './live.ts';
 import { useWorkBox } from './work-box.tsx';
 import { AskBlock, useAsked } from './waiting-list.tsx';
@@ -98,7 +98,7 @@ export function StepView({ found }: { found: Found }) {
           <StepState sign={sign} running={running} state={state} words={stands.state} />
           {result && <Words tone={state === 'stuck' ? 'danger' : 'plain'}>{result}</Words>}
           <Quiet wrap>
-            <HeldBy by={step.by} />
+            <HeldBy by={stepOwner(work, step)} />
             {!returning && (
               <Mild
                 mark="step"

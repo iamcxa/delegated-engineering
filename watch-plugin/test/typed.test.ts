@@ -1074,6 +1074,19 @@ async function workPage() {
   };
 }
 
+test('an unavailable mirror signer is never named as responsible for the work', async () => {
+  for (const owner of [null, 'grower']) {
+    const page = await workPage();
+    page.ticket.mirror_owner = owner;
+    page.ticket.board = 'garden:yard';
+    page.work.boards.starts = { [page.ticket.board]: at(1) };
+    page.work.boards.agents[agent].workspaceId = 'shed';
+    const shown = page.box();
+    assert.ok(!shown.includes('ownerElse'));
+    assert.ok(shown.includes(owner ? 'ownerGone' : 'noOwner'));
+  }
+});
+
 test('a failed question can be seen and copied when the holder has gone', async () => {
   const page = await workPage();
   page.row.state = 'failed';
