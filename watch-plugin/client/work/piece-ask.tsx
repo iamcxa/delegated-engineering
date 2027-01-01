@@ -5,7 +5,7 @@ import { IconButton } from './acts.tsx';
 import { Counting, NumberedLine } from './counting.tsx';
 import { useFollowing } from './following.tsx';
 import { blockedStep, byProgram, wordsOf } from './halts.ts';
-import { dayTime, nameOf } from './model.ts';
+import { dayTime, nameOf, pieceNumber } from './model.ts';
 import { useScreen, Words } from './parts.tsx';
 import type { Bit } from './rows.tsx';
 import type { Piece } from './view.ts';
@@ -45,7 +45,7 @@ export function usePresetHold() {
     if (!sent) return;
     const page = !kind;
     const pop = { kind: 'work', id: unit.id } as const;
-    const id = unit.kind === 'purpose' ? say('whole') : row.id;
+    const id = pieceNumber(row, unit.record);
     const line = (soon: Bit) => {
       const time = soon && typeof soon === 'object' ? soon.text : '';
       const text = (
@@ -56,7 +56,6 @@ export function usePresetHold() {
       if (page) return <View style={{ flex: 1, minWidth: 0 }}>{text}</View>;
       return (
         <NumberedLine id={id} title={nameOf(row)} lines={3} onPress={() => open(pop)}>
-          {sent.preset === 'stuck' && piece.state === 'stuck' && <Words as="note">{say('noWords')}</Words>}
           {text}
         </NumberedLine>
       );

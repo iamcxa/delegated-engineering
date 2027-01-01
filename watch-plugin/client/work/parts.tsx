@@ -61,6 +61,7 @@ export type Said = {
   state?: Talk['state'];
 };
 export type Screen = {
+  progress?: Map<string, import('./view.ts').Positions>;
   changes?: import('./piece-controls.tsx').Changes;
   practices?: PracticeBook;
   // Since when what stands here could not be read again.
@@ -73,6 +74,7 @@ export type Screen = {
   waiting?: ReturnType<typeof import('./waiting-scroll.ts').useWaitScroll> & {
     targets: Map<string, import('./waiting-order.ts').WaitTarget>;
     bright: Set<string>;
+    keysFor: (ids: Set<string>) => string[];
   };
   timeline?: boolean;
   latestInset?: number;

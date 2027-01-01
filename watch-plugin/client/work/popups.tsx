@@ -99,7 +99,7 @@ export function useNames() {
         const unit = found.unit(pop.id);
         if (!unit) return undefined;
         const id = pieceNumber(unit.row, unit.record);
-        return { ...numbered('piece', id ?? say('whole')), id, name: nameOf(unit.row), work: true };
+        return { ...numbered('piece', id), name: nameOf(unit.row), work: true };
       }
       case 'outcome': {
         const entry = found.outcome(pop.id);

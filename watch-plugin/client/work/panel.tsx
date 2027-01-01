@@ -215,7 +215,7 @@ function Pages({
   const { place, say, wide, incomplete, pending } = screen;
   const queue = useQueue();
   const { room, space, container } = useKeyboardRoom(false);
-  const waiting = { ...useWaitScroll(), targets: queue.targets, bright: queue.bright };
+  const waiting = { ...useWaitScroll(), targets: queue.targets, bright: queue.bright, keysFor: queue.keysFor };
   const all = useCounts();
   const counts = alone ? all : [];
   const missing = place.kind === 'all' && place.missing;
@@ -331,12 +331,6 @@ function BeforeBoards({ query }: Pick<ReturnType<typeof useWork>, 'query'>) {
   return (
     <View style={{ padding: 24, alignItems: 'flex-start' }}>
       <Words tone="soft">{say(status)}</Words>
-      {history &&
-        [...history.outcomes, ...history.loose].slice(0, 3).map(row => (
-          <Words key={'id' in row ? row.id : row.key} lines={1} tone="muted">
-            {'id' in row ? say('goalPrefix', { goal: row.name || row.title }) : row.name || row.title}
-          </Words>
-        ))}
       {query.isError && <Retry retry={() => void query.refetch()} />}
     </View>
   );

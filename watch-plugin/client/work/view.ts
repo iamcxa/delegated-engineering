@@ -1,3 +1,4 @@
+import { canMove } from './register.ts';
 import { holding, servedBy } from './served.ts';
 import type { Halt } from './halts.ts';
 import type { Activity, Deliverable, Question, Step, Work } from '../../shared/work.ts';
@@ -411,8 +412,16 @@ export function byLine(work: Work, pieces: Piece[]) {
   const swaps = new Map(work.register?.events.flatMap(e => (e.swap ? [[e.swap, e.at] as const] : [])));
   const last = ({ unit: { record } }: Piece) =>
     Number(!!record && (!!record.requested || swaps.get(record.id) === record.at));
-  for (const rows of groups.values())
-    rows.sort((a, b) => last(a) - last(b) || (a.unit.record?.order ?? Infinity) - (b.unit.record?.order ?? Infinity));
+  const order = new Map(everyUnit(work).map((unit, i) => [unit.id, i]));
+  for (const [line, rows] of groups) {
+    const rank = (p: Piece) => (line === 'doing' ? (order.get(p.unit.id) ?? 0) : 0);
+    rows.sort(
+      (a, b) =>
+        last(a) - last(b) ||
+        (a.unit.record?.order ?? Infinity) - (b.unit.record?.order ?? Infinity) ||
+        rank(a) - rank(b),
+    );
+  }
   return groups;
 }
 
@@ -445,6 +454,103 @@ function idle(work: Work, piece: Piece, live: Live) {
   return !steps.some(step => live(step) || step.state === 'stuck' || daysBetween(step.updated, work.at) < 3);
 }
 
+const NO_MOVE = 24 * 60 * 60 * 1000;
+export function lastMove({ unit }: Piece) {
+  const board = lastOf(unit);
+  const record = unit.record?.at;
+  return record && Date.parse(record) > Date.parse(board) ? record : board;
+}
+export const unseenBoard = ({ unit }: Piece) => !!unit.record?.link && !unit.row.board;
+function overdue(work: Work, piece: Piece) {
+  if (unseenBoard(piece) || piece.quiet?.length) return false;
+  if (['announced', 'paused', 'resting', 'noting'].includes(piece.state)) return false;
+  const open = piece.steps.filter(s => !isOver(s.state));
+  if (open.some(s => s.state === 'working' || s.state === 'announced')) return false;
+  if (open.length && open.every(s => s.waits_for_id || s.state === 'paused' || s.state === 'queued')) return false;
+  return Date.parse(work.at) - Date.parse(lastMove(piece)) >= NO_MOVE;
+}
+type Fold = Exclude<Line, 'doing'> | 'stale';
+export type Trouble = 'needs' | 'his' | 'lost' | 'halted' | 'stuck' | 'gone' | 'silent' | 'late';
+type Position = { section: 'check' | 'active' | 'yours' | Fold; reason?: Trouble; bet?: string };
+export type Positions = Map<string, Position>;
+export function asDisplayed(sections?: Map<string, Positions>) {
+  return { hold: !!sections?.size, before: sections && new Map([...sections.values()].flatMap(map => [...map])) };
+}
+type Options = { before?: Positions; hold?: boolean; targets?: { has(id: string): boolean }; ungrouped?: boolean };
+const priority = { needs: 0, his: 0, lost: 0, halted: 0, stuck: 1, gone: 2, silent: 2, late: 2 };
+function trouble(work: Work, piece: Piece, live: Live): Trouble | undefined {
+  const { unit, state, steps } = piece;
+  if (state === 'needs' || state === 'his' || state === 'lost' || state === 'halted') return state;
+  if (state !== 'moving' && holdsStuck(piece)) return 'stuck';
+  if (steps.some(live)) return;
+  if (unit.record && canMove(work, unit.record)) return 'gone';
+  if (state === 'silent') return state;
+  if (overdue(work, piece)) return 'late';
+}
+function doingPosition(work: Work, piece: Piece, live: Live, options: Options): Position {
+  if (idle(work, piece, live)) return { section: 'stale' };
+  if (options.targets?.has(piece.unit.id)) return { section: 'yours' };
+  const reason = trouble(work, piece, live);
+  if (reason) return { section: 'check', reason };
+  return { section: 'active', bet: options.ungrouped ? undefined : goalOf(work, piece).bet?.id };
+}
+
+const folds = ['next', 'stale', 'waiting', 'paused', 'today'] as const;
+function groupsByBet(rows: Piece[], at: (p: Piece) => Position, first?: string) {
+  const bets = new Map<string | undefined, Piece[]>();
+  for (const piece of rows) {
+    const bet = at(piece).bet;
+    const group = bets.get(bet) ?? [];
+    group.push(piece);
+    bets.set(bet, group);
+  }
+  const front = first && bets.get(first);
+  const loose = bets.get(undefined);
+  if (first) bets.delete(first);
+  bets.delete(undefined);
+  const active = [...bets.values()];
+  if (front) active.unshift(front);
+  if (loose) active.push(loose);
+  return active;
+}
+function heldGroups(rows: Piece[], at: (p: Piece) => Position) {
+  const groups: Piece[][] = [];
+  for (const row of rows) {
+    const last = groups.at(-1);
+    if (last && at(last[0]).bet === at(row).bet) last.push(row);
+    else groups.push([row]);
+  }
+  return groups;
+}
+
+function arrange(rows: Piece[], current: Positions, options: Options, first?: string) {
+  const { before, hold } = options;
+  const kept = hold ? before : undefined;
+  const at = (p: Piece) => {
+    const position = kept?.get(p.unit.id) ?? current.get(p.unit.id);
+    if (!position) throw new Error('Missing piece position');
+    return position;
+  };
+  if (kept) {
+    const rank = new Map([...kept.keys()].map((id, i) => [id, i]));
+    rows.sort((a, b) => (rank.get(a.unit.id) ?? rank.size) - (rank.get(b.unit.id) ?? rank.size));
+  }
+  const part = (section: Position['section']) => rows.filter(p => at(p).section === section);
+  const check = part('check');
+  const rank = (p: Piece) => priority[at(p).reason ?? 'late'];
+  if (!kept) check.sort((a, b) => rank(a) - rank(b));
+  const yours = part('yours');
+  const going = part('active');
+  const active = kept ? heldGroups(going, at) : groupsByBet(going, at, first);
+  const rest = folds.map(line => ({ line, rows: part(line) })).filter(slot => slot.rows.length);
+  const count = check.length + going.length + yours.length;
+  const stuck = check.filter(p => at(p).reason === 'stuck').length;
+  const ordered = [...check, ...active.flat(), ...yours, ...rest.flatMap(s => s.rows)];
+  const positions = new Map(ordered.map(p => [p.unit.id, at(p)]));
+  const moved = ordered.filter(p => before?.has(p.unit.id) && before.get(p.unit.id)?.section !== at(p).section);
+  return { check, active, yours, rest, count, stuck, stale: part('stale'), positions, current, ordered, moved };
+}
+
 export function progressOrder(
   work: Work,
   pieces: Piece[],
@@ -452,38 +558,18 @@ export function progressOrder(
   place?: Place,
   conversation?: string,
   line?: string[],
+  options: Options = {},
 ) {
   const first = linkOf(work, place, conversation, line);
-  const groups = byLine(work, pieces);
-  const bets = new Map<string, Piece[]>();
-  const loose: Piece[] = [];
-  const stale: Piece[] = [];
-  for (const piece of groups.get('doing') ?? []) {
-    if (idle(work, piece, live)) {
-      stale.push(piece);
-      continue;
-    }
-    const { outcome, bet } = goalOf(work, piece);
-    if (!bet || !outcome) loose.push(piece);
-    else {
-      const key = bet.id;
-      const rows = bets.get(key) ?? [];
+  const positions = new Map<string, Position>();
+  const rows: Piece[] = [];
+  for (const [key, group] of byLine(work, pieces)) {
+    for (const piece of group) {
+      positions.set(piece.unit.id, key === 'doing' ? doingPosition(work, piece, live, options) : { section: key });
       rows.push(piece);
-      bets.set(key, rows);
     }
   }
-  const front = first && bets.get(first);
-  if (first) bets.delete(first);
-  const active = [...bets.values()];
-  if (front) active.unshift(front);
-  if (loose.length) active.push(loose);
-  const rest = lines.slice(1).flatMap(line => {
-    const rows = groups.get(line) ?? [];
-    const slots: { line: Line | 'stale'; rows: Piece[] }[] = rows.length ? [{ line, rows }] : [];
-    if (line === 'next' && stale.length) slots.push({ line: 'stale', rows: stale });
-    return slots;
-  });
-  return { active, stale, rest };
+  return arrange(rows, positions, options, first);
 }
 
 export function pageOrder(
@@ -493,10 +579,11 @@ export function pageOrder(
   live: Live = () => false,
   conversation?: string,
   line?: string[],
+  options: Options = {},
 ) {
   const groups = place.kind === 'all' ? [...byAgent(work, pieces, place.back?.id).values()] : [pieces];
   return groups.flatMap(group => {
-    const order = progressOrder(work, group, live, place, conversation, line);
-    return [...order.active.flat(), ...order.rest.flatMap(slot => slot.rows)];
+    const order = progressOrder(work, group, live, place, conversation, line, options);
+    return order.ordered;
   });
 }

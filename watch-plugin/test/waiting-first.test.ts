@@ -129,6 +129,8 @@ test('a receipt leaving above the viewport keeps the same line of progress in vi
   view.section(10, 140);
   view.section(10, 0);
   assert.deepEqual(positions, [270, 118]);
+  view.section(10, 140);
+  assert.equal(positions.at(-1), 270);
 });
 
 test('a later unstarted step keeps the wait through delivery and the receipt lights its piece once', async t => {
@@ -177,4 +179,33 @@ test('only the web scroll opts out of automatic browser anchoring', () => {
     ).waitScrollStyle;
   assert.equal(style('web')?.overflowAnchor, 'none');
   assert.equal(style('ios')?.overflowAnchor, undefined);
+});
+
+test('progress corrects both growth and shrinkage above the reader and lights the matching rows together', async () => {
+  const { hooks, useWaitScroll } = await scrollFixture();
+  const view = useWaitScroll();
+  const positions: number[] = [];
+  Object.assign(view.scroll, { current: { scrollTo: ({ y }: { y: number }) => positions.push(y) } });
+  view.section(10, 300);
+  view.move(600);
+  view.resize(520, 65);
+  view.resize(710, 25);
+  view.resize(585, -50);
+  assert.deepEqual(positions, [665, 615]);
+  Object.assign(view.group, { current: {} });
+  let focused = false;
+  view.rows.set(early.key, {
+    focus() {
+      focused = true;
+    },
+    measureLayout(_: object, measured: (x: number, y: number) => void) {
+      measured(0, 80);
+    },
+  } as unknown as import('react-native').View);
+  const keys = [early.key, late.key];
+  view.go(keys[0], keys);
+  hooks.begin();
+  assert.deepEqual(useWaitScroll().lights, keys);
+  assert.equal(focused, true);
+  assert.equal(positions.at(-1), 38);
 });

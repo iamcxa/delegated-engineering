@@ -16,12 +16,12 @@ import { Section } from './section.tsx';
 import { useTaking } from './taking.tsx';
 import type { Word } from './words.ts';
 
-// What he can name it by: the number, with the word for a piece of work, or that it is a whole one.
+// What he can name it by: the number, with the word for a piece of work.
 function useNamed() {
   const { say } = useScreen();
   return ({ kind, number }: Pick<Last, 'kind' | 'number'>) => {
     if (kind !== 'piece') return number ?? say('talkHead');
-    return number ? `${say('piece')} ${number}` : say('whole');
+    return number ? `${say('piece')} ${number}` : say('piece');
   };
 }
 // Its page. A question or a talk that the records dropped is told as it stood in the list.

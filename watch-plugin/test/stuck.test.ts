@@ -41,7 +41,7 @@ test('a quiet piece waits with the last event, on the page and in progress', () 
   const pieces = piecesOf(work, all, { asks: new Set() });
   const groups = groupedBy(work, pieces);
   assert.deepEqual([groups.waits[0]?.state, groups.stuck.length], ['silent', 0]);
-  assert.deepEqual(quietOf(row, work.at, zh), ['3 小時沒消息', '最後 今天 09:00：ground flour']);
+  assert.deepEqual(quietOf(row, work.at, zh), ['3 小時沒有動靜', '最後 今天 09:00：ground flour']);
   assert.deepEqual(quietOf(row, work.at, en), ['no news for 3 hours', 'Last at today 09:00: ground flour']);
 });
 
@@ -182,7 +182,7 @@ test('permission, error, silence and both reports have matching card and page se
     const rows = pieces.filter(piece => piece.unit.kind === 'lone').map(piece => JSON.stringify(stands(piece)));
     const expected =
       say === zh
-        ? ['在等你允許它動手', '出錯停了', '「Late flour」', '代理說卡住，沒有寫原因', '3 小時沒消息']
+        ? ['在等你允許它動手', '出錯停了', '「Late flour」', '代理說卡住，沒有寫原因', '3 小時沒有動靜']
         : [
             'Waiting for your permission to proceed',
             'Stopped with an error',
@@ -285,6 +285,7 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
   };
   const entry = {
     ...modules,
+    './course.tsx': { useWay: () => ({ rows: [] }) },
     './piece-controls.tsx': { usePendingPiece: () => () => undefined },
     './piece-ask.tsx': await compiled('piece-ask.tsx', modules),
   };
@@ -292,11 +293,11 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
     'stuck.tsx',
     entry,
   )) as typeof import('../client/work/stuck.tsx');
-  const { PieceRow, PieceLine } = (await compiled('progress.tsx', {
+  const { PieceRow, PieceLine, useFeedback } = (await compiled('progress.tsx', {
     ...entry,
     './stuck.tsx': { StuckPiece },
   })) as typeof import('../client/work/progress.tsx');
-  Object.assign(entry['./progress.tsx'], { PieceLine });
+  Object.assign(entry['./progress.tsx'], { PieceLine, useFeedback });
   type Row = {
     title?: string;
     bits?: unknown[];
@@ -307,7 +308,7 @@ async function rowFixture(work: ReturnType<typeof workOf>, stopped: Stopped[], s
     pop?: { id: string };
     onPress?: () => void;
     text?: string;
-    children?: unknown;
+    children?: { props: { step?: { title: string } } };
     line?: (soon: { text: string }) => unknown;
     counts?: { left: number };
     back?: { press: () => void };
@@ -400,7 +401,7 @@ test('a program can mark work signed by an agent without speaking for it', async
   for (const say of [zh, en]) {
     const { cardRows } = await rowFixture(workOf({ tickets: [alarm] }), [], say);
     const [row] = cardRows();
-    assert.equal(row.reason?.props.text, 'Oven offline');
+    assert.ok(row.reason?.props.text.endsWith('Oven offline'));
     assert.equal(reasonOf(alarm, say), 'Oven offline');
     assert.ok(row.bits?.includes(say === zh ? '程式發現的' : 'Reported by a program'));
     assert.ok(!row.bits?.includes(alarm.by));
@@ -417,17 +418,16 @@ test('a permission names the piece below the request and a block names its step'
   for (const say of [zh, en]) {
     const { cardRows } = await rowFixture(work, [stop('a')], say);
     const rows = cardRows();
-    const whole = say === zh ? '整件' : 'Whole';
+
     assert.deepEqual(
       rows.map(row => [row.id, row.title]),
       [
         [undefined, say('permissionWhy')],
-        [whole, 'Cake'],
+        [undefined, 'Cake'],
       ],
     );
-    const step = say('stepNumber', { n: 1, all: 1 });
     assert.ok(rows[0].bits?.includes('Bread'));
-    assert.ok(rows[1].bits?.includes(`${step} Bake`));
+    assert.equal(rows[1].children?.props.step?.title, 'Bake');
   }
 });
 
@@ -533,7 +533,7 @@ test('the progress heading counts one piece when another step is moving', async 
     './register.ts': await import('../client/work/register.ts'),
     './waiting-section.tsx': { useGroupStyle: () => ({}) },
     './live.ts': { useLive: () => () => false },
-    react: { useState: () => [] },
+    react: { useRef: () => ({ current: 0 }), useState: () => [] },
     'react/jsx-runtime': await import('react/jsx-runtime'),
     './parts.tsx': { useScreen: () => ({ work, place: all, say: zh }) },
     './view.ts': await import('../client/work/view.ts'),
@@ -555,7 +555,7 @@ test('a permission and a separate recorded block on the same work both stand', a
   const { cardRows, blocks } = await rowFixture(twoSteps('b', 'stuck'), [stop('a')]);
   assert.equal(blocks.count, 2);
   assert.deepEqual(
-    cardRows().map(row => row.reason?.props.text ?? row.title),
+    cardRows().map(row => row.reason?.props.text.split('：').at(-1) ?? row.title),
     ['在等你允許它動手', '「No heat」'],
   );
 });
@@ -696,6 +696,7 @@ for (const [state, say, button, said] of [
       talk: 'thread',
     };
     rounds.push(round);
+    if (!quiet) work.boards.tickets[0].mark = { by: agent, text: 'No flour' };
     assert.equal(row().counts?.left, 4000);
     const held = (await fixture.page()).shown.filter(r => r.counts);
     assert.equal(held.length, 1);
@@ -703,8 +704,10 @@ for (const [state, say, button, said] of [
     for (const count of [row(), held[0]]) {
       const soon = { text: say('inSeconds', { count: 5 }) };
       const line = JSON.stringify(count.line?.(soon));
+      assert.ok(!line.includes(say('noWords')));
       assert.ok(line.includes(sending) && line.includes(soon.text));
     }
+    if (!quiet) work.boards.tickets[0].mark = null;
     held[0].back?.press();
     row().back?.press();
     assert.deepEqual(undone, ['ticket', 'ticket']);
@@ -722,16 +725,16 @@ for (const [state, say, button, said] of [
     assert.equal(row().act?.props.short, button);
     ask.failed = false;
     round.state = 'sent';
-    assert.ok(!row().act);
-    assert.match(JSON.stringify(row().bits), say === zh ? /問它了，還沒回/ : /Asked, no reply yet/);
+    assert.equal(row().act?.props.onPress, undefined);
+    assert.match(JSON.stringify(row().act), say === zh ? /問它了，還沒回/ : /Asked, no reply yet/);
     rounds.push({ ...round, preset: undefined, said: 'When?', reply: { at: at(30), answer: 'Soon' } });
-    assert.ok(!row().act);
-    assert.doesNotMatch(JSON.stringify(row().bits), say === zh ? /它回答了/ : /It replied/);
+    assert.equal(row().act?.props.onPress, undefined);
+    assert.doesNotMatch(JSON.stringify(row().act), say === zh ? /它回答了/ : /It replied/);
     round.reply = { at: at(40), answer: 'Almost' };
-    const bits = JSON.stringify(row().bits);
+    const bits = JSON.stringify(row().act);
     assert.match(bits, say === zh ? /它回答了/ : /It replied/);
     assert.ok(bits.includes(dayTime(at(40), work.at, say)));
-    assert.ok(!row().act);
+    assert.equal(row().act?.props.onPress, undefined);
     assert.equal(work.boards.tickets[0].state, state);
     work.boards.tickets[0].state_since = at(45);
     assert.equal(row().act?.props.short, button);
@@ -922,10 +925,10 @@ for (const say of [zh, en]) {
       say === zh
         ? '你寫的問題還能收回，等它送出後再問'
         : 'Your typed question can still be taken back. Ask again after it goes out.';
-    assert.ok(JSON.stringify(f.cardRows()[0].bits).includes(line));
+    assert.ok(JSON.stringify(f.cardRows()[0].act).includes(line));
     assert.ok((await f.page()).shown.some(r => r.text === line));
     held.state = 'sent';
-    assert.ok(!JSON.stringify(f.cardRows()[0].bits).includes(line));
+    assert.ok(!JSON.stringify(f.cardRows()[0].act).includes(line));
     assert.ok(!(await f.page()).shown.some(r => r.text === line));
   });
 }

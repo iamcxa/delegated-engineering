@@ -1,3 +1,4 @@
+import { canMove } from './register.ts';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
@@ -102,10 +103,6 @@ export function Refusal() {
       />
     </View>
   );
-}
-export function canMove(work: Work, row: Registered) {
-  if (row.legacy || !row.owner || row.place === 'done' || row.requested || work.register?.failed.length) return false;
-  return row.place === 'next' || (work.boards.agents_read && !work.boards.agents[row.owner]);
 }
 export function PieceControls({ row }: { row: Registered }) {
   const { changes, say, work } = useScreen();

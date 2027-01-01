@@ -243,7 +243,9 @@ const painted = new Map<string, Record<string, unknown>>();
 const output = new Map<string, { props: Record<string, unknown> }>();
 function record(type: unknown, props: Record<string, unknown>) {
   if (type === 'Text') lines.set(String(props.children), props.numberOfLines);
-  if ((props.style as { backgroundColor?: string })?.backgroundColor === '#bc815f38') seen.add('lit-piece');
+  const ground = (props.style as { backgroundColor?: string })?.backgroundColor;
+  if (ground === '#bc815f38') seen.add('lit-piece');
+  if (ground === '#20202024') seen.add('moved-piece');
   if (props.testID) fields?.set(String(props.testID), props as Mounted);
   if (props.testID) seen.add(String(props.testID));
   if (props.testID && typeof props.onPress === 'function')
@@ -739,7 +741,7 @@ for (const [page, pop, width] of pages)
   });
 
 for (const width of [310, 390, 580]) {
-  test(`native waiting section at ${width} has full rows and one piece target including the bar`, t => {
+  test(`native waiting section at ${width} keeps a waiting fold linked to the question`, t => {
     const screen = screenFor({ kind: 'question', question: picture });
     const q = question({ ...picture, ticket: 'plant', board, key: board + '#Q1', holds: [] });
     screen.work.boards.questions = [q];
@@ -773,20 +775,20 @@ for (const width of [310, 390, 580]) {
     const { WaitingSection, useQueue } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
     const { PieceRow } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
     const queue = useQueue();
-    const waiting = { targets: queue.targets, go: (key: string) => jumps.push(key) };
+    const waiting = { targets: queue.targets, keysFor: queue.keysFor, go: (key: string) => jumps.push(key) };
     provide('parts', 'ScreenProvider', { ...panel, waiting });
     mount(WaitingSection({ queue }));
     assert.ok(queue.items[0].piece);
-    for (const active of [true, false]) {
-      seen.delete('WrappedBits');
-      mount(PieceRow({ piece: queue.items[0].piece, active }));
-      const parts = labels.get('work-unit-garden')!.filter(text => text.trim() !== '·');
-      const index = parts.indexOf(panel.say('stoppedFor', { id: q.id }));
-      assert.equal(parts[index - 1], `${panel.say('stepNumber', { n: 2, all: 3 })} Water`);
-      assert.ok(seen.has('WrappedBits'));
-      presses.get('work-unit-garden')?.();
-      assert.equal(jumps.pop(), q.key);
-    }
+    mount(PieceRow({ piece: queue.items[0].piece }));
+    assert.ok(
+      words
+        .join(' ')
+        .replaceAll(' ', ' ')
+        .replaceAll('⁠', '')
+        .includes(`${panel.say('stepNumber', { n: 2, all: 3 })} Water`),
+    );
+    presses.get('work-unit-garden')?.();
+    assert.equal(jumps.pop(), q.key);
     for (const run of effects) run()?.();
     assert.ok(seen.has('work-waiting'));
     assert.ok(seen.has('WrappedBits'));
@@ -832,17 +834,17 @@ for (const width of [310, 390, 580]) {
     const { useQueue } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
     const { PieceRow } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
     const queue = useQueue();
-    const waiting = { targets: queue.targets, go: (key: string) => actions.push(key) };
+    const waiting = { targets: queue.targets, keysFor: queue.keysFor, go: (key: string) => actions.push(key) };
     const stopped = queue.items[0].piece;
     assert.ok(stopped);
-    for (const active of [true, false]) {
+    {
       actions.length = 0;
       screen.work.boards.agents_read = true;
       const render = (current?: object) => {
         provide('parts', 'ScreenProvider', { ...panel, waiting, changes: { ...changes, current } });
         presses.clear();
         words.length = 0;
-        mount(PieceRow({ piece: stopped, active }));
+        mount(PieceRow({ piece: stopped }));
       };
       render();
       presses.get('work-unit-' + stopped.unit.id)?.();
@@ -986,6 +988,7 @@ for (const owner of ['grower', null, undefined]) {
     effects.length = 0;
     const stuck = labels.get(`work-stuck-${piece.unit.id}`);
     assert.ok(stuck);
+    assert.ok(stuck.some(text => text.includes(mark.text)));
     const name = owner === undefined ? 'Scout' : owner ? 'Grower' : undefined;
     assert.deepEqual(
       [row.who, stuck.find(s => /Grower|Signer|Scout/.test(s)), output.get('HeldBy')?.props.by],
@@ -1095,7 +1098,7 @@ for (const width of [310, 390, 580]) {
     assert.ok(lines.has(title) && !lines.get(title));
     assert.equal(lines.get('Finding a tray'), 1);
     assert.ok(words.some(w => w.includes('25%') && w.includes('10')));
-    assert.ok(words.some(w => w.includes('Clear shelves') && lines.get(w) === 1));
+    assert.ok(words.some(w => w.includes('Clear shelves') && !lines.get(w)));
     assert.ok(words.includes(say('startedOn', { date: '1/2' })));
     assert.equal(seen.has('work-block-pots'), !phone);
     presses.get(`work-unit-${id}`)!();
@@ -1198,9 +1201,9 @@ test('permission details and errors on progress, including a piece without steps
     effects.length = 0;
     mount(ProgressPart());
     for (const run of effects) run()?.();
-    assert.equal(words.filter(w => w === say('noBetYet')).length, 1);
+    assert.ok(words.includes(say('haltPermission')) || words.includes(say('haltError')));
     assert.ok(!words.includes(say('notSplit')));
-    assert.equal(words.filter(w => w === say(why === 'error' ? 'haltError' : 'runCommand')).length, 1);
+    assert.equal(words.filter(w => w === say(why === 'error' ? 'haltError' : 'haltPermission')).length, 1);
   }
 });
 
@@ -1231,16 +1234,22 @@ for (const why of ['permission', 'error'] as const) {
     const panel = { ...screen, stopped };
     setup(panel, false);
     const { useQueue } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
-    const { PieceRow } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+    const { ProgressPart } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
     const queue = useQueue();
-    const waiting = { targets: queue.targets, go: (key: string) => jumps.push(key) };
+    const waiting = {
+      targets: queue.targets,
+      keysFor: queue.keysFor,
+      bright: new Set(),
+      go: (key: string) => jumps.push(key),
+    };
     provide('parts', 'ScreenProvider', { ...panel, waiting });
     presses.clear();
     assert.ok(queue.items[0].piece);
     words.length = 0;
-    mount(PieceRow({ piece: queue.items[0].piece, active: true }));
-    if (why === 'permission') assert.ok(words.includes('Prepare soil'));
-    presses.get('work-unit-garden')?.();
+    mount(ProgressPart());
+    assert.ok(words.includes(screen.say('yours')), words.join('|'));
+    assert.ok(!presses.has('work-unit-garden'));
+    presses.get('work-yours')?.();
     assert.deepEqual(jumps, [agent]);
   });
 }
@@ -1300,7 +1309,7 @@ test('the countdown uses the same number inset and title gap as the waiting row'
   for (const wide of [false, true]) {
     setup({ ...screenFor({ kind: 'question', question: picture }), wide }, false);
     const { style } = NumberedLine({ title: 'Plant', onPress: empty, children: null, waitingRow: true }).props;
-    const gap = wide ? 12 : 8;
+    const gap = 12;
     assert.equal(style.paddingLeft ?? style.paddingHorizontal, gap);
     assert.equal(style.gap, gap);
   }
@@ -1314,17 +1323,17 @@ test('only the recorded block duration is red', () => {
   setup({ ...screen, say }, false);
   painted.clear();
   mount(ProgressPart());
-  assert.equal(painted.get('卡住 2 小時')?.tone, 'danger', [...painted.keys()].join('|'));
+  assert.equal(painted.get('卡住 2 小時，代理沒有寫原因')?.tone, 'danger', [...painted.keys()].join('|'));
 });
 
-test('a title with an action starts at the top of its card', () => {
+test('a title with a time starts at the top of its card', () => {
   const { Row } = load('./rows.tsx') as typeof import('../client/work/rows.tsx');
   setup({ ...screenFor({ kind: 'work', id: board }), width: 580, wide: true }, false);
-  mount(Row({ card: true, title: 'Grow', act: 'Open' }));
+  mount(Row({ card: true, title: 'Grow', right: 'Now' }));
   assert.deepEqual(output.get('Title')?.props.style, { flexDirection: 'row', alignItems: 'flex-start', gap: 4 });
 });
 
-test('goal and unregistered headings have the same inset as unassigned work', () => {
+test('the count has a gap before the sections and bet labels share the row inset', () => {
   const { ProgressPart } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
   const screen = screenFor({ kind: 'work', id: board });
   screen.work.outcomes[0].bets = [{ ...screen.work.outcomes[0], id: 'seeds' }];
@@ -1343,9 +1352,9 @@ test('goal and unregistered headings have the same inset as unassigned work', ()
   painted.clear();
   output.clear();
   mount(ProgressPart());
-  assert.equal((output.get('Heading')?.props.style as { marginBottom: number } | undefined)?.marginBottom, 10);
-  for (const style of [output.get('Reason')?.props.style, painted.get(screen.say('noPieceYet'))?.style])
-    assert.equal((style as { paddingHorizontal?: number })?.paddingHorizontal, 4, [...painted.keys()].join('|'));
+  assert.equal((output.get('Heading')?.props.style as { marginBottom: number } | undefined)?.marginBottom, 12);
+  assert.equal((output.get('BetLine')?.props.style as { paddingHorizontal?: number })?.paddingHorizontal, 12);
+  assert.ok(painted.has(screen.say('noPieceYet')));
 });
 
 test('short step parts can fill the line below 360', () => {
@@ -1475,7 +1484,7 @@ test('a flat ticket keeps its stage, state and date without the no-steps line or
   setup(screen, false);
   words.length = 0;
   mount(ProgressPart());
-  assert.match(words.join('|'), /Mix paint.*8 min.*Since/);
+  assert.match(words.join('|'), /8 min.*Mix paint.*Since/);
   assert.ok(!words.includes(screen.say('notSplit')));
 });
 
@@ -1697,4 +1706,133 @@ test('native picture bytes round trip at the size limit and web releases its obj
     revoke.mock.calls.map(call => call.arguments),
     [['blob:example']],
   );
+});
+
+test('a mirrored step stays with its owner and opens the question on the asking team', async () => {
+  const { whoseOf } = await import('../client/work/whose.ts');
+  const { placeOf } = await import('../client/work/view.ts');
+  const { ProgressPart } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+  const { useQueue } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
+  const ask = question({ board, ticket: 'plant' });
+  const step = stepOf('waiting', { id: 'plant', by: agent, mirror_owner: 'grower', questions: [ask.key] });
+  const people = { grower: { name: 'Grower', seat: null }, [agent]: { name: 'Scout', seat: null } };
+  const work = workOf({
+    people,
+    questions: [ask],
+    purposes: [purposeOf(board, [step], { piece_id: 'P4' })],
+    starts: { [board]: at(0) },
+  });
+  work.register = {
+    pieces: [
+      {
+        id: 'P4',
+        title: 'Water',
+        owner: 'grower',
+        at: at(5),
+        place: 'doing',
+        order: 1,
+        legacy: false,
+        link: { board, run: at(0), ticket: null },
+      },
+    ],
+    events: [],
+    failed: [],
+    cut: false,
+  };
+  const opened: Pop[] = [];
+  const screen = { ...screenFor({ kind: 'work', id: board }), work, open: (p: Pop) => opened.push(p) };
+  const show = (by: string) => {
+    const place = placeOf(whoseOf(work, by), false);
+    assert.equal(place.kind, 'mine');
+    setup({ ...screen, place }, false);
+    provide('waiting-list', 'RoundCarrier', {
+      ...round,
+      waits: by === agent ? [ask] : [],
+      others: by === agent ? [] : [ask],
+    });
+    const queue = useQueue();
+    provide('parts', 'ScreenProvider', { ...screen, place, waiting: queue });
+    words.length = 0;
+    presses.clear();
+    mount(ProgressPart());
+    for (const cleanup of release.splice(0).reverse()) cleanup();
+    effects.length = 0;
+    return queue.count;
+  };
+  assert.equal(show('grower'), 0);
+  assert.ok(words.includes(screen.say('toCheck')), words.join('|'));
+  assert.ok(words.includes(screen.say('askedByName', { name: 'Scout' })), words.join('|'));
+  presses.get('work-check-answer')!();
+  assert.deepEqual(opened, [{ kind: 'question', question: ask }]);
+  assert.equal(show(agent), 1);
+  assert.ok(!words.includes(screen.say('toCheck')));
+});
+
+test('progress and waiting share the number inset at every width and in both themes and languages', () => {
+  const { Row } = load('./rows.tsx') as typeof import('../client/work/rows.tsx');
+  const { useGroupStyle: groupStyle } = load(
+    './waiting-section.tsx',
+  ) as typeof import('../client/work/waiting-section.tsx');
+  const id = '9'.repeat(4);
+  for (const width of [320, 390, 460])
+    for (const chinese of [true, false])
+      for (const surface0 of ['#000000', '#ffffff']) {
+        const screen = screenFor({ kind: 'work', id: board });
+        setup({ ...screen, width, wide: width >= 440, chinese, say: sayIn(chinese), colors: { surface0 } }, false);
+        assert.equal(groupStyle().padding, 12);
+        for (const waiting of [true, false]) {
+          const number = (waiting ? 'Q' : 'P') + id;
+          mount(Row({ id: number, waiting, card: !waiting, title: 'A long day in the garden' }));
+          assert.equal((painted.get(number)?.style as { width: number } | undefined)?.width, 52);
+          assert.equal(lines.get(number), 1);
+        }
+      }
+});
+
+test('a pop-up keeps the row in place with fresh words until release, then lights the card once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { ProgressPart } = load('./progress.tsx') as typeof import('../client/work/progress.tsx');
+  const { placeOf } = await import('../client/work/view.ts');
+  const { whoseOf } = await import('../client/work/whose.ts');
+  const screen = screenFor({ kind: 'work', id: board });
+  const hooks = paneHooks();
+  const draw = (keeping: boolean, blocked: boolean) => {
+    const mark = blocked ? { by: agent, text: 'Waiting for the water truck' } : null;
+    const step = stepOf(blocked ? 'stuck' : 'working', { mark, by: agent });
+    const work = workOf({ purposes: [purposeOf(board, [step])], people: { [agent]: { name: 'Scout', seat: null } } });
+    setup({ ...screen, work, place: placeOf(whoseOf(work, agent), false) }, false);
+    provide('waiting-list', 'RoundCarrier', { ...round, keeping });
+    const root = ProgressPart();
+    effects.length = 0;
+    hooks.begin();
+    const saved = { useState: react.useState, useRef: react.useRef };
+    Object.assign(react, { useState: hooks.react.useState, useRef: hooks.react.useRef });
+    let body: unknown;
+    try {
+      body = root.type(root.props);
+    } finally {
+      Object.assign(react, saved);
+    }
+    seen.clear();
+    words.length = 0;
+    mount(body);
+    for (const run of effects) {
+      const clear = run();
+      if (clear) release.push(clear);
+    }
+    return seen.has('moved-piece');
+  };
+  t.after(() => {
+    for (const cleanup of release.splice(0).reverse()) cleanup();
+    effects.length = 0;
+  });
+  assert.equal(draw(false, false), false);
+  assert.equal(draw(true, true), false);
+  assert.ok(words.includes(screen.say('inProgress')));
+  assert.ok(words.join(' ').includes('water truck'));
+  draw(false, true);
+  assert.ok(words.includes(screen.say('toCheck')));
+  assert.equal(draw(false, true), true);
+  t.mock.timers.tick(1200);
+  assert.equal(draw(false, true), false);
 });

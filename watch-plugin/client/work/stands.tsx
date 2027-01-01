@@ -71,7 +71,7 @@ export function useNumbered() {
   };
 }
 // What has to be done before a step can go on, by its number.
-function useBehind() {
+export function useBehind() {
   const { say, work } = useScreen();
   const numbered = useNumbered();
   return (board: string, { waits_for: name, waits_for_id: id }: Step) => {
@@ -288,7 +288,7 @@ function Waits({ size }: { size: number }) {
   );
 }
 
-function useRestStands() {
+export function useRestStands() {
   const { say } = useScreen();
   const { restIn } = useAsked();
   const { resting } = useAnswering();

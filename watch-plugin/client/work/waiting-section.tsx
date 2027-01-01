@@ -9,8 +9,8 @@ export function useGroupStyle() {
     borderColor: colors.border,
     borderWidth: 1,
     borderRadius: 12,
-    padding: wide ? 12 : 8,
-    marginHorizontal: wide ? -16 : -12,
+    padding: 12,
+    marginHorizontal: wide ? -16 : -8,
     marginBottom: 12,
   };
 }
@@ -25,7 +25,6 @@ export function WaitingGroup({ count, children }: { count: number; children: Rea
       onLayout={({ nativeEvent: { layout } }) => waiting?.section(layout.y, layout.height)}
       style={{
         ...useGroupStyle(),
-        padding: 12,
         borderColor: faded(his.fill, '73'),
         gap: 8,
       }}
@@ -49,7 +48,7 @@ export function WaitingGroup({ count, children }: { count: number; children: Rea
 
 export function WaitingItem({ id, children }: { id: string; children: ReactNode }) {
   const { waiting } = useScreen();
-  const lit = waiting?.lit === id;
+  const lit = waiting?.lit === id || waiting?.lights?.includes(id);
   const positions = waiting?.rows;
   const locate = useCallback(
     (node: View | null) => {
@@ -61,6 +60,7 @@ export function WaitingItem({ id, children }: { id: string; children: ReactNode 
   return (
     <View
       ref={locate}
+      tabIndex={-1}
       collapsable={false}
       style={{
         ...useCardStyle(lit),

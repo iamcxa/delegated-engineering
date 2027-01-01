@@ -266,8 +266,7 @@ export function NumberedLine({
   onPress: () => void;
   children: ReactNode;
 }) {
-  const { wide } = useScreen();
-  const inset = waitingRow ? waitingStyle(wide) : { marginHorizontal: 0 };
+  const inset = waitingRow ? waitingStyle : { marginHorizontal: 0 };
   return (
     <Press onPress={onPress} hover="transparent" style={{ ...rowStyle, flex: 1, minWidth: 0, ...inset }}>
       {id && <Numeral waiting={waitingRow} id={id} tone={waits ? 'his' : 'muted'} />}

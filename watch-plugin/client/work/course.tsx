@@ -275,14 +275,14 @@ function Together({ way, word, count, id }: { way: Way; word: string; count: num
   );
 }
 
-export function CardBar({ way, board, single }: { way: Way; board: string; single: boolean }) {
+export function CardBar({ way, board }: { way: Way; board: string }) {
   const { phone } = useScreen();
   const [width, setWidth] = useState(0);
   const count = way.rows.length;
   const columnGap = Math.min(gap, width / (2 * count));
   const weights = way.rows.map(row => shareOf(row, count));
   const shares = weights.reduce((sum, weight) => sum + weight, 0) / Math.min(...weights);
-  const apart = !phone && !single && isApart(width, count, columnGap * (count - 1), shares);
+  const apart = !phone && isApart(width, count, columnGap * (count - 1), shares);
   return (
     <View
       testID="work-bar"

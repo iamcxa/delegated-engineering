@@ -159,15 +159,19 @@ function useRowSight(pop?: Pop, mark?: string) {
   const left = useLeft();
   return useSight(left !== null && left === (pop ? keyOf(pop) : mark));
 }
-function endBelow(screen: ReturnType<typeof useScreen>, lineEnd?: 'below' | 'beside', waiting?: boolean) {
-  if (waiting) return (screen.width ?? 390) < 360;
+function goesBelow(
+  screen: ReturnType<typeof useScreen>,
+  lineEnd: 'below' | 'beside' | undefined,
+  waiting: boolean | undefined,
+  act: ReactNode,
+  does: string | false | undefined,
+) {
+  if (!(act ?? does)) return false;
+  if (waiting) return !screen.chinese && (screen.width ?? 390) < 360;
   if (lineEnd) return lineEnd === 'below';
   return !(screen.timeline || screen.popped || screen.wide || screen.phone);
 }
-export function waitingStyle(wide: boolean) {
-  const gap = wide ? 12 : 8;
-  return { marginHorizontal: 0, paddingLeft: gap, gap };
-}
+export const waitingStyle = { marginHorizontal: 0, paddingLeft: 12, gap: 12 };
 function timelineStyle(wide: boolean, action: boolean) {
   return { minHeight: 48, paddingVertical: 5, paddingRight: action ? 76 : wide ? 92 : 76 };
 }
@@ -194,7 +198,6 @@ function rowStyles(
   { wide, timeline, latestInset }: ReturnType<typeof useScreen>,
   action: boolean,
   full: boolean | undefined,
-  card: boolean | undefined,
   lit: ViewStyle | false | undefined,
   beside: ReactNode,
 ) {
@@ -202,8 +205,8 @@ function rowStyles(
     rowStyle,
     timeline && timelineStyle(wide, action),
     latestInset !== undefined && { minHeight: 53, paddingRight: action ? latestInset + 8 : 8 },
-    full && waitingStyle(wide),
-    card && { paddingRight: wide ? 12 : 8, paddingBottom: 10, borderRadius: 8 },
+    full && waitingStyle,
+    full && { paddingRight: 12, paddingVertical: 10, borderRadius: 8 },
     lit,
     !!beside && { flex: 1, minWidth: 0, marginRight: 0 },
   ];
@@ -213,6 +216,7 @@ function rowStyles(
 // the right end one thing to do. A press opens the pop-up, or does what `onPress` says.
 export function Row({
   card,
+  right,
   children,
   lineEnd,
   id,
@@ -237,6 +241,7 @@ export function Row({
 }: {
   id?: string;
   card?: boolean;
+  right?: ReactNode;
   children?: ReactNode;
   lineEnd?: 'below' | 'beside';
   // The colour of the number.
@@ -274,7 +279,7 @@ export function Row({
   const end = card ? null : act || goEnd(press, beside, does, to);
   const full = waiting || card;
   // Words at the end take the room of the title in a narrow pane, so they stand under it there.
-  const below = endBelow(screen, lineEnd, waiting) && Boolean(act ?? does);
+  const below = goesBelow(screen, lineEnd, waiting, act, does);
 
   const action = Boolean(does || beside);
   const body = (
@@ -283,8 +288,7 @@ export function Row({
       <View style={{ flex: 1, minWidth: 0 }}>
         <Title
           inset={!action ? screen.latestInset : undefined}
-          card={card}
-          act={act}
+          right={right}
           quiet={quiet}
           lines={titleLines(full, popped)}
           title={title}
@@ -293,17 +297,35 @@ export function Row({
         <Detail waiting={waiting} action={below && end}>
           <Lines wrapped={full} bits={bits} sign={sign} under={under} full={waiting || !!reason} extend={!action} />
         </Detail>
-        {children}
+        <Below act={card && act}>{children}</Below>
       </View>
       {!below && end && <End reason={reason}>{end}</End>}
     </>
   );
   return (
     <View ref={see} style={beside ? { flexDirection: 'row', alignItems: 'center' } : undefined}>
-      <Ground testID={testID} press={press} style={rowStyles(screen, action, full, card, lit, beside)}>
+      <Ground testID={testID} press={press} style={rowStyles(screen, action, full, lit, beside)}>
         {body}
       </Ground>
       <Beside>{beside}</Beside>
+    </View>
+  );
+}
+function Below({ children, act }: { children: ReactNode; act: ReactNode }) {
+  if (!act) return children;
+  return (
+    <View
+      style={{
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        columnGap: 12,
+        rowGap: 6,
+        marginTop: 8,
+      }}
+    >
+      <View style={{ flexBasis: 150, flexGrow: 1, flexShrink: 1 }}>{children}</View>
+      <View style={{ marginLeft: 'auto', maxWidth: '100%' }}>{act}</View>
     </View>
   );
 }
@@ -312,14 +334,12 @@ function Title({
   title,
   quiet,
   lines,
-  card,
-  act,
+  right,
 }: {
   title: string;
   quiet?: boolean;
   lines?: number;
-  card?: boolean;
-  act: ReactNode;
+  right?: ReactNode;
   inset?: number;
 }) {
   const name = (
@@ -328,28 +348,21 @@ function Title({
     </Name>
   );
   if (inset) return <View style={{ paddingRight: inset }}>{name}</View>;
-  if (!card || !act) return name;
+  if (!right) return name;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 4 }}>
       <View style={{ flex: 1 }}>{name}</View>
-      {act}
+      {right}
     </View>
   );
 }
 function Detail({ waiting, action, children }: { waiting?: boolean; action: ReactNode; children: ReactNode }) {
   if (!action) return children;
-  if (!waiting)
-    return (
-      <>
-        {children}
-        <View style={{ alignSelf: 'flex-start', marginTop: 4 }}>{action}</View>
-      </>
-    );
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-      <View style={{ flex: 1, minWidth: 0 }}>{children}</View>
-      {action}
-    </View>
+    <>
+      {children}
+      <View style={{ alignSelf: waiting ? 'flex-end' : 'flex-start', marginTop: 4 }}>{action}</View>
+    </>
   );
 }
 

@@ -312,7 +312,7 @@ test('reading stays below the scroll area and a failed read stays above the head
     pieces: [],
     bets: [],
   });
-  assert.deepEqual(render(), [say('loading'), say('goalPrefix', { goal: 'Flowers' })]);
+  assert.deepEqual(render(), [say('loading')]);
 });
 
 test('an empty timeline depends on boards and talks, even while goals are loading or unreadable', () => {

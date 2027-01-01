@@ -143,10 +143,10 @@ export function quietOf(step: Step, now: string, say: Say) {
   const at = step.state_since ?? step.updated;
   const count = Math.floor((Date.parse(now) - Date.parse(at)) / 3600000);
   const time = dayTime(at, now, say);
-  const what = step.news || step.stage || step.note || say('notWritten');
+  const what = [step.news, step.stage, step.note].find(text => text?.trim() && text !== say('notWritten'));
   const quiet =
     count >= 24
       ? say('quietDays', { time: ago(at, now, say) })
       : say(count === 1 ? 'quietHour' : 'quietHours', { count });
-  return [quiet, say('lastNews', { what, time })];
+  return [quiet, what && say('lastNews', { what, time })] as const;
 }

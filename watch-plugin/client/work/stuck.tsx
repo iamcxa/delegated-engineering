@@ -1,19 +1,18 @@
-import { useNews } from './following.tsx';
-import { useLayoutEffect, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useLayoutEffect, useEffect, useRef, useState, type RefObject } from 'react';
 import { View, Platform } from 'react-native';
 import { revealPermission } from './reveal.ts';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { IconButton, IconSign, waitAction } from './acts.tsx';
 import { useConversation } from './who.tsx';
-import { ago, calledOf, handlingBy, nameOf, pieceNumber, pieceTitle, stepLine } from './model.ts';
+import { ago, calledOf, handlingBy, nameOf, pieceNumber, pieceTitle } from './model.ts';
 import { his, Words, useScreen } from './parts.tsx';
 import { usePieceAsk, usePresetHold } from './piece-ask.tsx';
 import { usePieces } from './pieces.ts';
-import { pieceAsPop, PieceNumber, PieceLine } from './progress.tsx';
+import { PieceLine, useFeedback } from './progress.tsx';
 import { Row, numberWidth } from './rows.tsx';
 import { useCalled } from './stands.tsx';
 import { watch, type Stopped } from './stopped.ts';
-import { parentLines, blockedStep, byProgram, reasonOf, whyOf, wordsOf, type Halt } from './halts.ts';
+import { blockedStep, byProgram, reasonOf, whyOf, wordsOf, type Halt } from './halts.ts';
 import type { Step } from '../../shared/work.ts';
 import type { Say } from './words.ts';
 import type { Piece } from './view.ts';
@@ -29,14 +28,19 @@ export function useStoppedName() {
     return name || calledOf(work, id, say) || say('unnamed');
   };
 }
-function Reason({ icon, text }: { icon: 'Hand' | 'TriangleAlert' | 'MessageSquare' | 'CircleHelp'; text: string }) {
+export function Reason({ icon, text }: { icon?: 'TriangleAlert' | 'Clock'; text: string }) {
   const { colors } = useScreen();
+  const danger = icon === 'TriangleAlert';
   return (
     <View style={{ flexDirection: 'row', gap: 6, marginVertical: 2 }}>
-      <View aria-hidden style={{ height: 20, justifyContent: 'center' }}>
-        <Icon name={icon} size={14} color={colors.statusDanger} />
+      <View aria-hidden style={{ height: 21, width: 16, alignItems: 'center', justifyContent: 'center' }}>
+        {icon ? (
+          <Icon name={icon} size={16} color={danger ? colors.statusDanger : colors.foreground} />
+        ) : (
+          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: his.fill }} />
+        )}
       </View>
-      <Words as="note" tone="danger" style={{ flex: 1, minWidth: 0 }}>
+      <Words tone={danger ? 'danger' : icon ? 'plain' : 'his'} style={{ flex: 1, minWidth: 0 }}>
         {text}
       </Words>
     </View>
@@ -65,7 +69,7 @@ export function useReveal() {
   return { visit, hint: (id: string) => (id === hint ? say('permissionBelow') : undefined) };
 }
 
-function useStop(row: Halt, on?: boolean) {
+export function useStop(row: Halt, on?: boolean) {
   const { say, work } = useScreen();
   const { here, press, reveal } = useConversation(row.id);
   const name = useStoppedName()(row);
@@ -86,7 +90,7 @@ function useStop(row: Halt, on?: boolean) {
 }
 function stopReason(permission: boolean, id: string | undefined, say: Say) {
   return {
-    text: say(permission ? 'permissionStops' : 'errorStops', { id: id ?? say('whole') }),
+    text: say(permission ? 'permissionStops' : 'errorStops', { id: id ?? say('piece') }),
     tone: 'plain' as const,
   };
 }
@@ -147,39 +151,35 @@ function stepSource(step: Step, asked: unknown, say: Say) {
   if (byProgram(step)) return say('program');
   return !asked && !wordsOf(step) && say('noMoverKnown');
 }
-export function StuckPiece({ piece, bar }: { piece: Piece; bar?: ReactNode }) {
+export function StuckPiece({ piece }: { piece: Piece }) {
   const { say, work } = useScreen();
-  const { kind, row } = piece.unit;
   const step = blockedStep(piece);
-
   const program = byProgram(step);
   const id = program ? null : handlingBy(work, step);
   const who = useCalled()(id);
   const handling = canHandle(piece, id, work);
   const time = ago(step.state_since ?? step.updated, work.at, say);
-  const title = nameOf(row);
-  const reason = reasonOf(step, say);
-  const news = useNews(row.board, piece.unit.id);
+  const title = nameOf(piece.unit.row);
+  const what = reasonOf(step, say);
+  const text =
+    program && what === title
+      ? say('blockedFor', { time })
+      : program || wordsOf(step)
+        ? say('blockSaid', { time, what })
+        : say('blockMissing', { time });
+  const extra = useFeedback(piece);
   const ask = usePieceAsk(piece);
   const countdown = usePresetHold()(piece, 'stuck');
   if (countdown) return countdown;
   return (
     <PieceLine
       piece={piece}
+      step={step}
+      move
       testID={`work-stuck-${piece.unit.id}`}
-      id={pieceNumber(row, piece.unit.record) ?? say('whole')}
-      card={!!bar}
-      lead={bar ? undefined : <PieceNumber unit={piece.unit} />}
-      title={title}
-      reason={(!program || reason !== title) && <Reason icon="TriangleAlert" text={reason} />}
-      bits={[
-        { text: say('blockedFor', { time }), tone: 'danger' },
-        ...parentLines(piece, work.at, say),
-        handling && who ? say('handling', { name: who }) : who,
-        kind === 'purpose' && stepLine(piece.steps, step, say),
-        stepSource(step, ask.status, say),
-        ask.status || news,
-      ]}
+      reason={<Reason icon="TriangleAlert" text={text} />}
+      bits={[...extra, handling && who ? say('handling', { name: who }) : who, stepSource(step, ask.status, say)]}
+      status={ask.status}
       act={
         program ? (
           <IconSign act="open" look="end" word={say('openNamed', { name: title })} short={say('openShort')} />
@@ -187,10 +187,7 @@ export function StuckPiece({ piece, bar }: { piece: Piece; bar?: ReactNode }) {
           ask.act
         )
       }
-      pop={pieceAsPop(piece)}
-    >
-      {bar}
-    </PieceLine>
+    />
   );
 }
 

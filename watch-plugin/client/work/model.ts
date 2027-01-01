@@ -55,7 +55,7 @@ export function clock(value: string) {
 export const timeOf = (value: string) => clock(value).split(' ')[1];
 export const sameDay = (a: string, b: string) => midnight(a) === midnight(b);
 export const day = (value: string) => value.slice(5, 10).split('-').map(Number).join('/');
-const minutesBetween = (from: string, to: string) =>
+export const minutesBetween = (from: string, to: string) =>
   Math.max(0, Math.floor((Date.parse(to) - Date.parse(from)) / 60_000));
 export const daysBetween = (from: string, to: string) => Math.floor(minutesBetween(from, to) / 1440);
 export function long(minutes: number, say: Say) {
@@ -72,9 +72,9 @@ export function long(minutes: number, say: Say) {
 export function ago(from: string, to: string, say: Say) {
   const minutes = minutesBetween(from, to);
   if (minutes < 60) return long(minutes, say);
-  return minutes < 1440
-    ? say('hours', { count: Math.floor(minutes / 60) })
-    : say('days', { count: daysBetween(from, to) });
+  if (minutes < 1440) return say('hours', { count: Math.floor(minutes / 60) });
+  const count = daysBetween(from, to);
+  return count === 1 ? say('oneDay') : say('days', { count });
 }
 // When something was, as he takes it in at once: how long ago, and the date from seven days on.
 export function whenOf(at: string, now: string, say: Say) {

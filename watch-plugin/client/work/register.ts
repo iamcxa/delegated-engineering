@@ -118,3 +118,8 @@ export function boundaries(work: Work, read: (w: Work) => Unit[]) {
   known.set(work, result);
   return result;
 }
+
+export function canMove(work: Work, row: Registered) {
+  if (row.legacy || !row.owner || row.place === 'done' || row.requested || work.register?.failed.length) return false;
+  return row.place === 'next' || (work.boards.agents_read && !work.boards.agents[row.owner]);
+}

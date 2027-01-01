@@ -23,7 +23,7 @@ import { Section } from './section.tsx';
 import { signOf, usePieceStands, type Stands } from './stands.tsx';
 import { reportOf } from './step.tsx';
 import { TimelinePart } from './timeline.tsx';
-import { pageOrder, lineOfPiece, movesOf, piecesOf, type Piece } from './view.ts';
+import { asDisplayed, pageOrder, lineOfPiece, movesOf, piecesOf, type Piece } from './view.ts';
 import { AskBlock, useAsked } from './waiting-list.tsx';
 import { Quiet } from './who.tsx';
 
@@ -132,7 +132,7 @@ function showPlace({ state, unit }: Piece) {
 // what happened.
 export function WorkView({ whole, write }: { whole: Unit; write?: true | string }) {
   const { id } = whole;
-  const { say, work, place, conversation, line } = useScreen();
+  const { say, work, place, conversation, line, progress: sections } = useScreen();
   const { visit, hint } = useReveal();
   const asked = useAsked();
   const { openAgent } = useAnswering();
@@ -140,7 +140,7 @@ export function WorkView({ whole, write }: { whole: Unit; write?: true | string 
   const stops = asked.agents.filter(agent => agent.unit?.id === id);
   const { open, today } = usePieces();
   const live = useLive();
-  const rows = pageOrder(work, place, [...open, ...today], live, conversation, line);
+  const rows = pageOrder(work, place, [...open, ...today], live, conversation, line, asDisplayed(sections));
 
   const [piece] = piecesOf(work, { kind: 'work', unit: whole }, asked);
   const { state, steps, unit } = piece;

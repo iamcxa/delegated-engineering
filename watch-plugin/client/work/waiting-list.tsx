@@ -13,7 +13,7 @@ import { usePieces } from './pieces.ts';
 import type { Piece } from './view.ts';
 import { AnswerRow, useWays } from './counting.tsx';
 import { PopView } from './frame.tsx';
-import { ago, calledOf, dayTime, recordIn, pieceNumber } from './model.ts';
+import { nameOf, ago, calledOf, dayTime, recordIn, pieceNumber } from './model.ts';
 import { useScreen } from './parts.tsx';
 import { isAnswered, isBack, isHis, isListed, isNoted, standingOf, type Noted, type Reach } from './reach.ts';
 import { Empty, QuestionRow, type Bit } from './rows.tsx';
@@ -361,7 +361,7 @@ function useWaitingBits(
       ...(returned ? states : []),
     ];
   const unit = first?.piece?.unit;
-  const number = unit && (stoppedNumber(first?.piece) ?? say('whole'));
+  const number = unit && (stoppedNumber(first?.piece) ?? nameOf(unit.row));
   if (over) return states;
   return [
     number && { text: say('questionStops', { id: number }), tone: 'plain' },
@@ -516,7 +516,15 @@ export function useQueue() {
   previous.current = items.map(item => item.key);
   const bright = useBright(links, sent, counted);
   const lead = items.find(item => 'stop' in item || standingOf(item.question, reach(item.question)) === 'open');
-  return { items, lead, targets, sent, bright, count: useWaitingCount(waits) + agents.length, agents };
+  const keysFor = (ids: Set<string>) =>
+    items
+      .filter(item =>
+        'stop' in item
+          ? item.piece && ids.has(item.piece.unit.id)
+          : !sent.has(item.key) && links.get(item.key)?.some(id => ids.has(id)),
+      )
+      .map(item => item.key);
+  return { items, lead, targets, sent, bright, keysFor, count: useWaitingCount(waits) + agents.length, agents };
 }
 
 export function WaitingSection({ queue }: { queue: ReturnType<typeof useQueue> }) {

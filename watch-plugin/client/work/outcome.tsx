@@ -57,7 +57,7 @@ function PieceLine({ piece, links }: { piece: Piece; links: ReturnType<typeof us
   return (
     <Row
       testID={`work-piece-${piece.key}`}
-      id={row ? (pieceNumber(row, linked?.unit.record) ?? say('whole')) : ''}
+      id={row ? (pieceNumber(row, linked?.unit.record) ?? '') : ''}
       title={nameOf(piece)}
       bits={[state, what, piece.pr && `PR ${piece.pr}`]}
       pop={pop}

@@ -494,6 +494,7 @@ test('the progress list and piece paging share bet groups, register order and th
   const item = (id: string, bet: string | null, last = at(0)) =>
     purposeOf(id, [signed('working', id, { updated: last })], { outcome: 'yard', bet, last });
   const work = workOf({
+    agents: { [agent]: maker() },
     purposes: [
       item('loose', null),
       item('water', 'herbs'),
@@ -524,14 +525,14 @@ test('the progress list and piece paging share bet groups, register order and th
   piece('sow').unit.record = { ...record, id: 'P2', order: 1 };
   piece('lime').unit.record = { ...record, id: 'P3', order: 2 };
   const live = (s: Step) => s.id === 'live';
-  const { active, stale } = progressOrder(work, pieces, live);
+  const { active, stale, check } = progressOrder(work, pieces, live);
   const names = (rows: typeof pieces) => rows.map(p => p.unit.id);
   assert.deepEqual(names(stale), ['old']);
   assert.deepEqual(
     active.map(group => names(group)),
-    [['sow', 'water'], ['lime'], ['loose', 'near', 'live', 'blocked', 'asked', 'halt', 'asking']],
+    [['sow', 'water'], ['lime'], ['loose', 'live', 'near', 'asked', 'asking']],
   );
-  assert.deepEqual(names(pageOrder(work, place, pieces, live)), names([...active.flat(), ...stale]));
+  assert.deepEqual(names(pageOrder(work, place, pieces, live)), names([...check, ...active.flat(), ...stale]));
 });
 
 test('a hand request or swap yields the front of the queue', () => {
@@ -608,4 +609,115 @@ test('the linked bet comes first in progress and paging and a bet label without 
     pageOrder(work, missing, pieces, () => false, worker, line),
     order.active.flat(),
   );
+});
+
+test('each doing piece has one place and counts once for a conversation and for everyone', async () => {
+  const { progressOrder, pageOrder } = await import('../client/work/view.ts');
+  type Piece = import('../client/work/view.ts').Piece;
+  type RecordRow = import('../shared/work.ts').Registered;
+  const work = workOf({ agents: { [agent]: maker() }, purposes: [shed] });
+  const yesterday = at(60 - 30 * 60);
+  const old = at(60 - 4 * 1440);
+  const link = { board: 'missing', ticket: null, run: old };
+  const helper = { id: worker, name: 'Helper', workspaceId: 'garden', why: 'permission' as const, since: yesterday };
+  type Sample = [string, string, Piece['state'], Step['state'] | null, Partial<RecordRow>?, Partial<Piece>?];
+  const table: Sample[] = [
+    ['question here', 'yours', 'his', 'waiting'],
+    ['stop here', 'yours', 'halted', 'working'],
+    ['needs', 'needs', 'needs', 'working'],
+    ['other asker', 'his', 'his', 'waiting'],
+    ['lost asker', 'lost', 'lost', 'waiting'],
+    ['other stop', 'halted', 'halted', 'working'],
+    ['stuck', 'stuck', 'stuck', 'stuck'],
+    ['stuck for days', 'stuck', 'old', 'stuck', { at: old }],
+    ['stuck and gone', 'stuck', 'stuck', 'stuck', { owner: stranger }],
+    ['gone', 'gone', 'silent', 'silent', { owner: stranger }],
+    ['quiet', 'silent', 'silent', 'silent'],
+    ['not begun', 'late', 'next', 'todo'],
+    ['no board', 'late', 'moving', null],
+    ['answered', 'late', 'told', 'waiting'],
+    ['asked', 'late', 'asking', 'waiting'],
+    ['removed', 'late', 'dropped', 'waiting'],
+    ['requested', 'late', 'next', null, { requested: { at: yesterday, to: agent } }],
+    ['working', 'active', 'moving', 'working'],
+    ['live', 'active', 'moving', 'todo', { owner: stranger }],
+    ['promised tomorrow', 'active', 'announced', 'announced'],
+    ['paused step', 'active', 'paused', 'paused'],
+    ['dependent', 'active', 'old', 'queued'],
+    ['put off', 'active', 'resting', 'waiting'],
+    ['noted', 'active', 'noting', 'waiting'],
+    ['helper', 'active', 'moving', 'todo', {}, { quiet: [helper] }],
+    ['missing board', 'active', 'moving', null, { link }],
+    ['recent record', 'active', 'next', 'todo', { at: at(59) }],
+    ['recent board', 'active', 'moving', 'todo'],
+    ['one day', 'late', 'next', 'todo', { at: at(60 - 1440) }],
+    ['three days', 'stale', 'silent', 'silent', { at: old }],
+    ['paused two days', 'paused', 'moving', null, { place: 'paused', at: at(60 - 2880), until: at(60 + 1440) }],
+    ['wait piece', 'waiting', 'moving', null, { place: 'waiting', wait: { piece: 'P8' } }],
+    ['wait day', 'waiting', 'moving', null, { place: 'waiting', wait: { day: at(60 + 1440) } }],
+  ];
+  const targets = new Set(['question here', 'stop here']);
+  const sample = ([id, , state, step, more, flags]: Sample) => {
+    const last = id === 'recent board' ? at(10) : id === 'recent record' ? yesterday : (more?.at ?? yesterday);
+    const record: RecordRow = {
+      id,
+      title: id,
+      at: yesterday,
+      owner: agent,
+      place: 'doing',
+      legacy: false,
+      order: 1,
+      ...more,
+    };
+    const steps = step ? [signed(step, id, { updated: last, eta: step === 'announced' ? at(1500) : null })] : [];
+    const row = purposeOf(id, steps, { board: step ? id : '', last });
+    const piece: Piece = { unit: { kind: 'purpose', id, row, state: 'working', record }, state, steps, ...flags };
+    return piece;
+  };
+  for (const row of table) {
+    const [id, expected] = row;
+    const piece = sample(row);
+    const live = (s: Step) => s.id === 'live';
+    for (const place of [seen(work, false), seen(work, true)]) {
+      const order = progressOrder(work, [piece], live, place, agent, [], { targets });
+      const { check, active, yours, rest, count, stuck } = order;
+      const slots = [...check, ...active.flat(), ...yours, ...rest.flatMap(s => s.rows)];
+      assert.deepEqual(slots, [piece], id);
+      assert.equal(order.positions.get(id)?.reason ?? order.positions.get(id)?.section, expected, id);
+      assert.equal(count, check.length + active.flat().length + yours.length, id);
+      assert.equal(stuck, Number(expected === 'stuck'), id);
+      assert.deepEqual(pageOrder(work, place, [piece], live, agent, [], { targets }), slots, id);
+    }
+  }
+});
+
+test('a pop-up holds places and counts, then releases each changed section once', async () => {
+  const { progressOrder, pageOrder } = await import('../client/work/view.ts');
+  const work = workOf({ tickets: [loneOf('T3', 'working'), loneOf('T4', 'stuck'), loneOf('T5', 'working')] });
+  const place = seen(work, true);
+  const [first, second, arrival] = piecesOf(work, place, { asks: new Set() });
+  const live = () => false;
+  const initial = progressOrder(work, [first, second], live);
+  assert.deepEqual(initial.ordered, [second, first]);
+  assert.deepEqual(initial.moved, []);
+  second.steps[0].state = 'working';
+  second.state = 'moving';
+  first.steps[0].state = 'stuck';
+  first.state = 'stuck';
+  const rows = [arrival, second, first];
+  const hold = { before: initial.positions, hold: true };
+  const held = progressOrder(work, rows, live, place, undefined, [], hold);
+  assert.deepEqual(held.ordered, [second, first, arrival]);
+  assert.deepEqual(held.check, [second]);
+  assert.equal(held.current.get(first.unit.id)?.reason, 'stuck');
+  assert.deepEqual([held.stuck, held.count], [1, 3]);
+  assert.deepEqual(held.moved, []);
+  assert.deepEqual(pageOrder(work, place, rows, live, undefined, [], hold), held.ordered);
+  const released = progressOrder(work, rows, live, place, undefined, [], { before: held.positions });
+  assert.deepEqual(released.check, [first]);
+  assert.deepEqual(released.moved, [first, second]);
+  second.steps[0].updated = at(52);
+  const reread = progressOrder(work, rows, live, place, undefined, [], { before: released.positions, ungrouped: true });
+  assert.deepEqual(reread.ordered, released.ordered);
+  assert.deepEqual(reread.moved, []);
 });

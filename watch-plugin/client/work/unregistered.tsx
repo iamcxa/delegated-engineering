@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { View } from 'react-native';
-import { useCardStyle } from './waiting-section.tsx';
-import { Words, useScreen } from './parts.tsx';
+import { RightTime, SectionHeading } from './progress.tsx';
+import { useScreen } from './parts.tsx';
 import { hasRegister } from './register.ts';
 import { quietBits } from './halts.ts';
 import { useAsked } from './waiting-list.tsx';
@@ -20,7 +20,7 @@ function unmatched(work: Work, workers: Set<string>, owner: string, visible: Set
     return !labelled(steps, maker).length;
   });
 }
-export function Unregistered() {
+export function Unregistered({ after }: { after?: boolean }) {
   const { work, say, place, incomplete, old, colors } = useScreen();
   const mine = place.kind === 'mine' ? place.whose : undefined;
   const { quiet, agents } = useAsked();
@@ -37,44 +37,25 @@ export function Unregistered() {
       ]),
     ].join('\n');
   const ids = useSyncExternalStore(watch.hear, running, running);
-  const style = useCardStyle();
   if (!ids) return null;
+  const rows = ids.split('\n');
   return (
-    <View style={{ gap: 8, marginBottom: 12 }}>
-      <Words as="small" tone="muted" style={{ paddingHorizontal: 4 }}>
-        {say('noPieceYet')}
-      </Words>
-      {ids.split('\n').map(id => {
+    <View style={{ marginTop: after ? 20 : 0 }}>
+      <SectionHeading name="noPieceYet" count={rows.length} />
+      {rows.map((id, i) => {
         const stop = pending.find(row => row.id === id);
         const name = calledOf(work, id, say) ?? stop?.name ?? id;
         return (
-          <View key={id} style={style}>
+          <View key={id} style={{ borderTopWidth: i ? 1 : 0, borderColor: colors.border }}>
             <Row
               card
               title={name}
-              lead={
-                <View aria-hidden style={{ width: numberWidth, paddingTop: 7 }}>
-                  <View
-                    style={{
-                      width: 8,
-                      height: 8,
-                      borderWidth: 1,
-                      borderColor: colors.foregroundMuted,
-                      borderRadius: 4,
-                    }}
-                  />
-                </View>
-              }
-              bits={stop ? quietBits(stop, work.at, say) : [say('unregistered')]}
-              act={
-                <ChatButton
-                  by={id}
-                  word={say('goTo', { name })}
-                  short={say('goToShort')}
-                  testID={`work-unregistered-${id}`}
-                />
-              }
-            />
+              lead={<View style={{ width: numberWidth }} />}
+              right={!stop && <RightTime />}
+              bits={stop ? quietBits(stop, work.at, say) : []}
+            >
+              <ChatButton by={id} word={say('goToShort')} testID={`work-unregistered-${id}`} />
+            </Row>
           </View>
         );
       })}

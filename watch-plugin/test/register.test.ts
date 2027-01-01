@@ -246,8 +246,16 @@ async function progress(w: Work, chinese = true) {
     './served.ts': await import('../client/work/served.ts'),
     './halts.ts': await import('../client/work/halts.ts'),
     './pieces.ts': { usePieces: () => groups },
+    './needing.tsx': { useNeedIn: () => () => undefined, useNeeding: () => ({ held: [] }) },
+    './taking.tsx': { useTaking: () => ({ of: () => undefined, held: [] }) },
+    '../../shared/away.ts': await import('../shared/away.ts'),
+    './course.tsx': { useWay: () => ({ rows: [] }) },
+    './piece-ask.tsx': { usePresetHold: () => () => undefined },
     './work-box.tsx': { useWorkAsk: () => ({}) },
-    './following.tsx': { useNews: () => null },
+    './calm.ts': { useCalm: () => true },
+    './waiting-list.tsx': { useRound: () => ({}) },
+    'react-native': { Platform: { OS: 'ios' } },
+    './following.tsx': { useFollowing: () => ({ tied: { rows: [] } }), useNews: () => null },
     './stands.tsx': { usePieceStands: () => () => ({}), asBits: () => [] },
   };
   const controls = await compiled('piece-controls.tsx', modules);

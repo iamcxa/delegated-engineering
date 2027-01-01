@@ -1,5 +1,5 @@
 import { useResting } from './resting.ts';
-import type { ReactNode, RefObject } from 'react';
+import { useRef, type ReactNode, type RefObject } from 'react';
 import { AnsweringProvider } from './answering.tsx';
 import { FilesProvider } from './files.tsx';
 import { FollowingProvider } from './following.tsx';
@@ -30,10 +30,11 @@ export function Held({
   children: ReactNode;
 }) {
   const { workspaceId } = screen;
+  const progress = useRef(new Map<string, import('./view.ts').Positions>()).current;
   const resting = useResting(hostId, workspaceId);
   const { stack, turnTo, back, goOn, keep } = stacked;
   return (
-    <ScreenProvider value={screen}>
+    <ScreenProvider value={{ ...screen, progress }}>
       <AnsweringProvider resting={resting} hostId={hostId} workspaceId={workspaceId} openAgent={openAgent}>
         <FollowingProvider hostId={hostId} workspaceId={workspaceId}>
           <TakingProvider hostId={hostId} workspaceId={workspaceId}>
