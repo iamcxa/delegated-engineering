@@ -944,7 +944,10 @@ def run_wrapped(args: list[str], delivery: Optional[LinuxSignals] = None) -> int
                 return run_wrapped(args, current)
         adopt_orphans()
     token = secrets.token_hex(16)
-    folder = Path(tempfile.mkdtemp(prefix="run-", dir=runtime_directory()))
+    runtime = runtime_directory()
+    folder = Path(tempfile.mkdtemp(prefix="run-", dir=runtime))
+    # Since Python 3.12 `mkdtemp` collapses `link/..` in the name it returns.
+    made = runtime / folder.name
     env = {**os.environ, MARK: token, RUN_MARK: token, SOCKET_DIR: str(folder)}
     children: list[Identity] = []
 
@@ -959,7 +962,7 @@ def run_wrapped(args: list[str], delivery: Optional[LinuxSignals] = None) -> int
             notice(f"cannot tell whether all wrapped browser processes ended in {folder}; left them alone")
         else:
             shutil.rmtree(folder)
-            browser_row(folder, False)
+            browser_row(made, False)
 
     def capture_children() -> None:
         try:
@@ -968,12 +971,12 @@ def run_wrapped(args: list[str], delivery: Optional[LinuxSignals] = None) -> int
         except OSError:
             notice("cannot read the wrapped command's descendants before stopping it")
 
-    browser_row(folder, True)
+    browser_row(made, True)
     try:
         child = subprocess.Popen(args[1:], env=env)
     except OSError:
         shutil.rmtree(folder)
-        browser_row(folder, False)
+        browser_row(made, False)
         raise
     if delivery is not None:
         return wait_linux_child(child, delivery, cleanup, reap_orphans=True)

@@ -1630,24 +1630,85 @@ class BrowserRows(Stand):
                 self.browser_row(folder, True)
                 self.assertEqual(manifest(self.registry), before)
 
-    def test_a_failing_write_or_removal_raises_nothing(self):
+    def test_no_exception_from_any_step_of_a_write_or_removal_comes_out(self):
+        """Whatever its type: the browser command calls this and must go on."""
+        class Unforeseen(Exception):
+            pass
+
+        steps = ((de_temp, "settings_from"), (de_temp.os.path, "realpath"), (de_temp.os.path, "dirname"),
+                 (de_temp.os, "fsencode"), (de_temp.hashlib, "sha256"), (de_temp, "open_root"),
+                 (de_temp, "stamp"), (de_temp.json, "dumps"), (de_temp.secrets, "token_hex"),
+                 (de_temp.os, "open"), (de_temp.os, "fdopen"), (de_temp, "publish"), (de_temp.os, "unlink"))
+        kinds = (OSError, ValueError, RecursionError, RuntimeError, KeyError, TypeError, AttributeError,
+                 MemoryError, ZeroDivisionError, de_temp.Keep, Unforeseen)
         folder = self.outside / "session"
-        for name in ("mkdir", "lstat", "open", "link", "unlink"):
-            for live in (True, False):
-                with self.subTest(name=name, live=live):
-                    env = self.environment()
-                    # A link is tried only where the rename cannot be made.
-                    with mock.patch.dict(os.environ, env), self.renaming(name == "link"), \
-                            mock.patch.object(de_temp, "settings_from",
-                                              return_value=de_temp.settings_from(env)), \
-                            mock.patch.object(de_temp, "canonical", return_value=folder), \
-                            mock.patch.object(de_temp.os, name, side_effect=OSError(errno.EIO, "planted")):
-                        de_temp.browser_row(folder, live)
+        env = self.environment()
+        for place, name in steps:
+            for kind in kinds:
+                for live in (True, False):
+                    with self.subTest(step=name, kind=kind.__name__, live=live):
+                        with mock.patch.dict(os.environ, env), \
+                                mock.patch.object(place, name, side_effect=kind("planted")) as planted:
+                            de_temp.browser_row(folder, live)
+                        if live:
+                            planted.assert_called()
         # The faults were the planted ones: the same calls work without them.
-        self.browser_row(folder, True)
-        self.assertEqual(len(self.row_files()), 1)
         self.browser_row(folder, False)
-        self.assertEqual(self.row_files(), [])
+        self.browser_row(folder, True)
+        name = "browser-" + hashlib.sha256(os.fsencode(str(folder))).hexdigest()[:16] + ".json"
+        self.assertIn(name, self.row_files())
+
+    def test_a_row_names_the_folder_the_system_opens(self):
+        (self.base / "a" / "b").mkdir(parents=True)
+        (self.base / "a" / "r" / "session").mkdir(parents=True)
+        (self.base / "a" / "session").mkdir()
+        (self.base / "link").symlink_to("a/b")
+        (self.base / "twice").symlink_to("link")
+        spellings = {"one level": f"{self.base}/link/../r/session",
+                     "through two links": f"{self.base}/twice/../r/session",
+                     "the link before the last part": f"{self.base}/link/../session",
+                     "two levels": f"{self.base}/link/../../a/r/session"}
+        for case, spelled in spellings.items():
+            with self.subTest(case):
+                folder = os.path.realpath(spelled)
+                self.assertTrue(os.path.samefile(folder, spelled))
+                name = "browser-" + hashlib.sha256(os.fsencode(folder)).hexdigest()[:16] + ".json"
+                self.browser_row(spelled, True)
+                self.assertEqual(self.row_files(), [name])
+                self.assertEqual(json.loads((self.registry / name).read_text())["path"], folder)
+                listed = {row.path: row.code for row in de_temp.listing(self.settings(time.time()))}
+                self.assertEqual(listed, {folder: "browser"})
+                self.browser_row(spelled, False)
+                self.assertEqual(self.row_files(), [])
+
+    def test_list_marks_what_is_not_a_folder_at_a_browser_rows_path_as_replaced(self):
+        target = self.outside / "target"
+        target.mkdir()
+        (self.outside / "file").write_text("x")
+        plants = {"a file": lambda path: path.write_text("x"),
+                  "a link to a folder": lambda path: path.symlink_to(target),
+                  "a link to a file": lambda path: path.symlink_to(self.outside / "file"),
+                  "a link to nothing": lambda path: path.symlink_to(self.outside / "none"),
+                  "a fifo": os.mkfifo}
+        expected = {}
+        for number, (case, plant) in enumerate(plants.items()):
+            folder = self.outside / f"session-{number}"
+            folder.mkdir()
+            self.browser_row(folder, True)
+            folder.rmdir()
+            plant(folder)
+            expected[str(folder)] = "replaced"
+        # A row that names no folder is listed under its own file, which is not judged as one.
+        self.add_record("bare", version=1, kind="browser")
+        expected[str(self.registry / "bare.json")] = "browser"
+        before = manifest(self.root)
+        now = time.time() + 30 * DAY
+        listed = {row.path: row.code for row in de_temp.listing(self.settings(now))}
+        self.assertEqual({path: listed[path] for path in expected}, expected)
+        self.assertEqual({row.code for row in de_temp.sweep(self.settings(now))}, {"browser"})
+        after = manifest(self.root)
+        del after["lock"]
+        self.assertEqual(after, before)
 
 
 class Commands(Stand):

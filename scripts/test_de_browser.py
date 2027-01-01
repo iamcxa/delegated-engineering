@@ -420,10 +420,10 @@ class BrowserTests(unittest.TestCase):
             time.sleep(.025)
         self.fail("the expected process or file state did not arrive")
 
-    def run_de(self, *args, caller="caller-a", **env):
+    def run_de(self, *args, caller="caller-a", cwd=None, **env):
         return subprocess.run([sys.executable, str(BIN / "de"), "browser", *args],
                               env={**self.env, "CODEX_THREAD_ID": caller, **env},
-                              text=True, capture_output=True, timeout=8)
+                              cwd=cwd, text=True, capture_output=True, timeout=8)
 
     def open_session(self, *args, caller="caller-a", minutes=".02", **env):
         result = self.run_de("--idle", minutes, *args, "open", caller=caller, **env)
@@ -497,7 +497,7 @@ class BrowserTests(unittest.TestCase):
                     mode, Path(path).read_bytes() if stat.S_ISREG(mode) else None)
         return seen
 
-    def run_wrapper(self, *command, incomplete=False, **env):
+    def run_wrapper(self, *command, incomplete=False, cwd=None, **env):
         """`de browser run` with its process check answering as told; a busy host cannot change it."""
         script = (
             "import sys\n"
@@ -511,7 +511,7 @@ class BrowserTests(unittest.TestCase):
         )
         return subprocess.run([sys.executable, "-B", "-c", script, "incomplete" if incomplete else "clean",
                                *command], env={**self.env, "PYTHONPATH": str(BIN), **env},
-                              capture_output=True, text=True, timeout=12)
+                              cwd=cwd, capture_output=True, text=True, timeout=12)
 
     def test_the_registry_shows_open_sessions_and_the_sweep_leaves_them(self):
         runtime = Path(os.path.realpath(self.root))
@@ -600,6 +600,97 @@ class BrowserTests(unittest.TestCase):
                     for sealed in (root, root / "registry"):
                         if sealed.is_dir() and not sealed.is_symlink():
                             sealed.chmod(0o700)
+
+    def test_a_root_behind_too_many_links_leaves_the_browser_commands_succeeding(self):
+        (self.root / "chain").mkdir()
+        target = "."
+        for number in range(1060):
+            (self.root / "chain" / str(number)).symlink_to(target)
+            target = str(number)
+        env = {"DE_SCRATCH_ROOT": str(self.root / "chain" / target / "scratch")}
+        self.open_session("--headed", **env)
+        self.assertEqual(self.run_de("close", **env).returncode, 0)
+        self.closed(self.session_folder(Path(os.path.realpath(self.root))))
+        ran = self.run_wrapper(sys.executable, "-c", "pass", **env)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertEqual(list(self.root.glob("de-browser-*/run-*")), [])
+
+    def test_an_exception_of_any_type_in_the_row_code_leaves_the_browser_commands_succeeding(self):
+        script = (
+            "import sys\n"
+            "import de_browser, de_temp\n"
+            "name = sys.argv.pop(1)\n"
+            "class Unforeseen(Exception):\n"
+            "    pass\n"
+            "def fault(*args, **kwargs):\n"
+            "    open(sys.argv[1], 'a').close()\n"
+            "    raise Unforeseen(name)\n"
+            "setattr(de_temp, name, fault)\n"
+            "if sys.platform == 'darwin':\n"
+            "    de_browser.stop_marked = lambda *args, **kwargs: ([], [])\n"
+            "else:\n"
+            "    de_browser.stop_adopted = lambda *args, **kwargs: False\n"
+            "sys.exit(de_browser.command(None, sys.argv[2:]))\n"
+        )
+        runtime = Path(os.path.realpath(self.root))
+        for name in ("settings_from", "open_root", "stamp", "publish"):
+            for args in (["--idle", ".02", "--headed", "open"], ["close"],
+                         ["run", "--", sys.executable, "-c", "pass"]):
+                with self.subTest(name=name, args=args[-1]):
+                    reached = self.root / f"{name}-{len(args)}"
+                    ran = subprocess.run(
+                        [sys.executable, "-B", "-c", script, name, str(reached), *args],
+                        env={**self.env, "PYTHONPATH": str(BIN)}, capture_output=True, text=True, timeout=12)
+                    self.assertEqual(ran.returncode, 0, ran.stderr)
+                    # A removal asks for neither a time nor a publication.
+                    if args != ["close"] or name in ("settings_from", "open_root"):
+                        self.assertTrue(reached.exists())
+            self.closed(self.session_folder(runtime))
+        self.assertEqual(list(self.root.glob("de-browser-*/run-*")), [])
+
+    def linked_runtime(self):
+        """`link/../r` is `a/r` to the system and `r` to a reader of the words."""
+        base = self.root / "base"
+        (base / "a" / "b").mkdir(parents=True)
+        (base / "a" / "r").mkdir()
+        (base / "link").symlink_to("a/b")
+        return base, Path(os.path.realpath(base / "a" / "r"))
+
+    def test_a_session_row_names_the_folder_opened_through_a_link_and_dots(self):
+        base, runtime = self.linked_runtime()
+        folder = self.session_folder(runtime)
+        for spelled, cwd in ((f"{base}/link/../r", None), ("link/../r", str(base))):
+            with self.subTest(spelled=spelled):
+                env = {"XDG_RUNTIME_DIR": spelled}
+                self.open_session("--headed", cwd=cwd, **env)
+                self.assertTrue(folder.is_dir())
+                self.assertEqual([row["path"] for row in self.rows().values()], [str(folder)])
+                self.assertEqual(self.listed(), {str(folder): "browser"})
+                self.assertEqual(self.run_de("close", cwd=cwd, **env).returncode, 0)
+                self.closed(folder)
+                self.wait_until(lambda: not self.rows())
+
+    def test_a_run_row_names_the_folder_opened_through_a_link_and_dots(self):
+        base, runtime = self.linked_runtime()
+        script = ("import json, os, sys; from pathlib import Path; "
+                  "registry = Path(os.environ['DE_SCRATCH_ROOT']) / 'registry'; "
+                  "Path(sys.argv[1]).write_text(json.dumps("
+                  "[json.loads(f.read_text())['path'] for f in registry.glob('*.json')]))")
+        for number, (spelled, cwd) in enumerate(((f"{base}/link/../r", None), ("link/../r", str(base)))):
+            with self.subTest(spelled=spelled):
+                seen = self.root / f"seen-{number}.json"
+                before = set(runtime.glob("de-browser-*/run-*"))
+                earlier = {row["path"] for row in self.rows().values()}
+                ran = self.run_wrapper(sys.executable, "-c", script, str(seen), cwd=cwd,
+                                       XDG_RUNTIME_DIR=spelled)
+                made, = set(json.loads(seen.read_text())) - earlier
+                self.assertEqual(os.path.dirname(made), str(runtime / f"de-browser-{os.getuid()}"))
+                # Since Python 3.12 the run folder's name collapses `link/..`, with or without
+                # a row, and the folder is then left behind. Its row has to stay with it.
+                left = set(map(str, set(runtime.glob("de-browser-*/run-*")) - before))
+                self.assertEqual(left, {made} if sys.version_info >= (3, 12) else set(), ran.stderr)
+                self.assertEqual({row["path"] for row in self.rows().values()} - earlier, left)
+                self.assertEqual(ran.returncode, 1 if left else 0, ran.stderr)
 
     def test_a_bad_stand_in_clock_leaves_the_browser_commands_succeeding(self):
         for clock in ("not a time", "1e400", "1e18", "nan"):
