@@ -483,9 +483,13 @@ def remove_at(parent: int, name: str, device: int, inode: Optional[int] = None) 
                 remove_at(descriptor, child, device)
             else:
                 os.unlink(child, dir_fd=descriptor)
+        # Still open, so its inode cannot have gone to whatever has the name now.
+        named = os.stat(name, dir_fd=parent, follow_symlinks=False)
+        if (named.st_dev, named.st_ino) != (found.st_dev, found.st_ino):
+            raise OSError(errno.ESTALE, "the folder was replaced", name)
+        os.rmdir(name, dir_fd=parent)
     finally:
         os.close(descriptor)
-    os.rmdir(name, dir_fd=parent)
 
 
 def remove_folder(settings: Settings, record: Dict[str, object]) -> None:
@@ -513,20 +517,24 @@ def only_sweeper(settings: Settings) -> Iterator[bool]:
 
 def log_then(settings: Settings, action: str, row: Row, record: Dict[str, object],
              remove: Callable[[], None]) -> None:
-    """Write the line, then remove: nothing goes without one. A failure takes the line back."""
+    """Write the line, then remove: nothing goes without one. A failure takes it back if it is last."""
     line = {"at": stamp(settings.now), "action": action, "path": row.path,
             "task": record.get("task"), "detail": row.detail}
     data = (json.dumps(line) + "\n").encode()
+    written = 0
     descriptor = os.open(settings.root / "removed.log",
                          os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         size = os.fstat(descriptor).st_size
         try:
-            if os.write(descriptor, data) != len(data):
+            written = os.write(descriptor, data)
+            if written != len(data):
                 raise OSError(errno.ENOSPC, "the removal line was cut short")
             remove()
         except (OSError, RecursionError, Keep):
-            os.ftruncate(descriptor, size)
+            # A line added after this one would go with it, so then this one stays.
+            if os.fstat(descriptor).st_size == size + written:
+                os.ftruncate(descriptor, size)
             raise
     finally:
         os.close(descriptor)
@@ -588,7 +596,7 @@ def holds(file: Path, record: Dict[str, object]) -> bool:
 
 # see docs/adr/0041-remove-only-recorded-scratch.md
 def retire(file: Path, record: Dict[str, object]) -> None:
-    """Take this record out of the registry. No file is deleted, so no other record can be."""
+    """Claim this record under a hidden name, and delete it there if it still reads as judged."""
     replaced = "its record was replaced, and that one stays"
     if not holds(file, record):
         raise Keep("changed", replaced)
@@ -600,6 +608,9 @@ def retire(file: Path, record: Dict[str, object]) -> None:
             raise
         os.rename(file, hidden)
     if holds(hidden, record):
+        # Out of the registry already: a file that will not go stays hidden.
+        with contextlib.suppress(OSError):
+            os.unlink(hidden)
         return
     try:
         publish(str(hidden), str(file))
@@ -679,8 +690,7 @@ def sweep(settings: Settings, lstat: Lstat = os.lstat) -> List[Row]:
         return rows
 
 
-def write_record(settings: Settings, folder: str, task: str) -> None:
-    found = os.lstat(folder)
+def write_record(settings: Settings, folder: str, found: os.stat_result, task: str) -> None:
     name = os.path.basename(folder)
     record = {"version": 1, "kind": "temp", "id": name, "path": folder,
               "made": stamp(settings.now), "last_used": stamp(settings.now), "task": task,
@@ -694,6 +704,14 @@ def write_record(settings: Settings, folder: str, task: str) -> None:
     publish(str(staged), str(registry / f"{name}.json"))
 
 
+def discard(folder: str, made: os.stat_result) -> None:
+    """Remove the folder just made, if its name still holds it and it is empty."""
+    with contextlib.suppress(OSError):
+        found = os.lstat(folder)
+        if (found.st_dev, found.st_ino) == (made.st_dev, made.st_ino):
+            os.rmdir(folder)
+
+
 def new(settings: Settings, task: str) -> str:
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", task):
         raise ValueError("a task name is letters, digits, '.', '_' and '-', 80 at most")
@@ -702,13 +720,17 @@ def new(settings: Settings, task: str) -> str:
         sweep(settings)
     except OSError as error:
         print(f"de: the sweep did not finish: {error}", file=sys.stderr)
-    # A folder that gets no record stays: removing it by name could take something else.
     for _ in range(8):
         folder = tempfile.mkdtemp(prefix=f"{task}-", dir=settings.root / "work")
+        made = os.lstat(folder)
         try:
-            write_record(settings, folder, task)
+            write_record(settings, folder, made, task)
         except FileExistsError:
+            discard(folder, made)
             continue
+        except OSError:
+            discard(folder, made)
+            raise
         return folder
     raise OSError(errno.EEXIST, "no free name for the record")
 
