@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.21.0](https://github.com/iamcxa/delegated-engineering/compare/v0.20.0...v0.21.0) (2027-01-01)
+
+
+### Features
+
+* **temp:** remove recorded scratch folders once their maker is done ([#455](https://github.com/iamcxa/delegated-engineering/issues/455)) ([5a9494a](https://github.com/iamcxa/delegated-engineering/commit/5a9494a23e4aa4e5539155b3b2c959e27d5a4308))
+
+
+### Bug Fixes
+
+* **browser:** clean up detached test browsers on linux ([#462](https://github.com/iamcxa/delegated-engineering/issues/462)) ([036e74d](https://github.com/iamcxa/delegated-engineering/commit/036e74d0895654ad147cef11def0899f21437a92))
+* **browser:** reap exited descendants while linux runs ([#467](https://github.com/iamcxa/delegated-engineering/issues/467)) ([3a14bc5](https://github.com/iamcxa/delegated-engineering/commit/3a14bc5173dc6e7e27b3fd752e5b0a01d7f7f7da))
+* **code:** recognize mypy marks and plain ci commands ([#469](https://github.com/iamcxa/delegated-engineering/issues/469)) ([9f3941d](https://github.com/iamcxa/delegated-engineering/commit/9f3941d076a5431b4aefb7b3db3d211e846bf20f))
+
 ## [0.20.0](https://github.com/iamcxa/delegated-engineering/compare/v0.19.0...v0.20.0) (2026-12-31)
 
 
