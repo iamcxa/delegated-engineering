@@ -600,7 +600,7 @@ test('the linked bet comes first in progress and paging and a bet label without 
   });
   assert.deepEqual(
     held.active.map(rows => rows.map(p => p.unit.id)),
-    [[front.unit.id, 'arrival'], ...order.active.slice(1).map(rows => rows.map(p => p.unit.id))],
+    [...order.active.map(rows => rows.map(p => p.unit.id)), ['arrival']],
   );
   work.boards.agents[worker] = maker({ parent: agent });
   work.boards.agents[agent] = maker();

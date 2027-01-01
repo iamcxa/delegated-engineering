@@ -935,7 +935,7 @@ export function ProgressPart() {
   if (place.kind !== 'all' || !pieces.length)
     return <Block key={place.kind === 'mine' ? place.whose.id : place.kind} pieces={pieces} />;
   const by = byAgent(work, pieces, place.back?.id);
-  const absent = work.boards.agents_read ? 'moverGone' : 'agentsUnread';
+  const absent = work.boards.agents_read ? sentence(say('moverGone')) : say('agentsUnread');
   return (
     <View
       testID="work-progress"
@@ -958,7 +958,9 @@ export function ProgressPart() {
           key={id}
           parent={parent}
           group={id}
-          agent={id ? (calledOf(work, id, say) ?? say(work.boards.agents[id] ? 'unnamed' : absent)) : say('noOneOwns')}
+          agent={
+            id ? (calledOf(work, id, say) ?? (work.boards.agents[id] ? say('unnamed') : absent)) : say('noOneOwns')
+          }
           pieces={rows}
         />
       ))}

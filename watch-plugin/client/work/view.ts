@@ -496,7 +496,7 @@ function doingPosition(work: Work, piece: Piece, live: Live, options: Options): 
 }
 
 const folds = ['next', 'stale', 'waiting', 'paused', 'today'] as const;
-function groupsByBet(rows: Piece[], at: (p: Piece) => Position, held: boolean, first?: string) {
+function groupsByBet(rows: Piece[], at: (p: Piece) => Position, first?: string) {
   const bets = new Map<string | undefined, Piece[]>();
   for (const piece of rows) {
     const bet = at(piece).bet;
@@ -504,7 +504,6 @@ function groupsByBet(rows: Piece[], at: (p: Piece) => Position, held: boolean, f
     group.push(piece);
     bets.set(bet, group);
   }
-  if (held) return [...bets.values()];
   const front = first && bets.get(first);
   const loose = bets.get(undefined);
   if (first) bets.delete(first);
@@ -513,6 +512,15 @@ function groupsByBet(rows: Piece[], at: (p: Piece) => Position, held: boolean, f
   if (front) active.unshift(front);
   if (loose) active.push(loose);
   return active;
+}
+function heldGroups(rows: Piece[], at: (p: Piece) => Position) {
+  const groups: Piece[][] = [];
+  for (const row of rows) {
+    const last = groups.at(-1);
+    if (last && at(last[0]).bet === at(row).bet) last.push(row);
+    else groups.push([row]);
+  }
+  return groups;
 }
 
 function arrange(rows: Piece[], current: Positions, options: Options, first?: string) {
@@ -533,7 +541,7 @@ function arrange(rows: Piece[], current: Positions, options: Options, first?: st
   if (!kept) check.sort((a, b) => rank(a) - rank(b));
   const yours = part('yours');
   const going = part('active');
-  const active = groupsByBet(going, at, !!kept, first);
+  const active = kept ? heldGroups(going, at) : groupsByBet(going, at, first);
   const rest = folds.map(line => ({ line, rows: part(line) })).filter(slot => slot.rows.length);
   const count = check.length + going.length + yours.length;
   const stuck = check.filter(p => at(p).reason === 'stuck').length;
