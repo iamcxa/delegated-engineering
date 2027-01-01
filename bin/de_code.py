@@ -458,7 +458,7 @@ def command_in(text: bytes, pattern: bytes) -> bool:
     # Also recognize leading assignments and Python module invocations.
     assignment = rb"""[A-Za-z_]\w*=(?:[^\s'"`;&|$()\\]|\$\w+\b|'[^'\r\n]*'|"[^"`\\\r\n]*")*[ \t]+"""
     assigned = rb"(?:^|[;&|])[ \t]*(?:" + assignment + rb")*"
-    python = rb"""(?:time[ \t]+)?["']?(?:[^\s"';&|=]*/)?python[0-9.]*["']?[ \t]+(?:-[a-zA-Z][ \t]+)*-m[ \t]+"""
+    python = rb"""(?:time[ \t]+)?["']?(?:(?!#)[^\s"';&|=]*/)?python[0-9.]*["']?[ \t]+(?:-[a-zA-Z][ \t]+)*-m[ \t]+"""
     return re.search(assigned + b"(?:" + python + b"|" + runner + b")?" + pattern + end, commands, re.M) is not None
 
 def workflow_texts(files: Files, packages: Packages) -> Iterator[tuple[str, bytes]]:

@@ -995,7 +995,8 @@ class CodeChecks(unittest.TestCase):
                     self.assertEqual(self.show_rows()[row], expected)
 
         for mention in ("python -m pip install mypy", "echo python -m mypy", "# python -m mypy .",
-                        'V="python -m mypy ."'):
+                        'V="python -m mypy ."', "#.venv/bin/python -m mypy .",
+                        "#/usr/bin/python3 -m mypy .", "#./python -m mypy ."):
             with self.subTest(mention=mention):
                 self.write(workflow, block + mention + "\n")
                 self.assertEqual(self.show_rows()["Python", "types"], baseline["Python", "types"])
