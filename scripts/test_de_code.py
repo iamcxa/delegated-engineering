@@ -995,7 +995,7 @@ class CodeChecks(unittest.TestCase):
             "MODE=ci python3 -m pip install mypy knip",
             "echo python -m mypy",
             "echo 'run this; python -m mypy'",
-            "# python -m mypy; npx knip",
+            "# python -m mypy; python -m ruff check .",
             'CHECK="python -m mypy"',
             'CHECK="example; python -m mypy" echo "$CHECK"',
             "CHECK='example && npx knip'",
@@ -1004,6 +1004,35 @@ class CodeChecks(unittest.TestCase):
             with self.subTest(line=line):
                 self.write(workflow, steps + f"          {line}\n")
                 self.assertEqual(self.show_rows(), baseline)
+
+    def test_show_keeps_checks_in_quoted_commands(self):
+        self.write("entry.py", "value = 1\n")
+        self.write("mypy.ini", "[mypy]\n")
+        self.write("entry.js", "export const value = 1;\n")
+        self.write("knip.json", "{}\n")
+        self.commit()
+        workflow = ".github/workflows/check.yml"
+        steps = "jobs:\n  check:\n    steps:\n      - run: "
+        baseline = ci_checks(self.show_rows())
+        self.write(".pre-commit-config.yaml", "repos:\n  - repo: local\n    hooks:\n"
+                   "      - id: typecheck\n      - entry: bash -c 'ruff check . && mypy .'\n")
+        self.write("tox.ini", '[testenv]\ncommands = sh -c "ruff check . && mypy ."\n')
+        cases = (
+            ('"ruff check . && mypy ."', "Python", "types", "mypy"),
+            ("'npm ci && npx knip'", "JavaScript", "unused code", "knip"),
+            ('sh -c "ruff check . && mypy ."', "Python", "types", "mypy"),
+            ("bash -c 'npm ci; npx knip'", "JavaScript", "unused code", "knip"),
+            ('docker run img sh -c "npm ci && npx knip"', "JavaScript", "unused code", "knip"),
+            ("pre-commit run --all-files", "Python", "types", "mypy"),
+            ("tox run", "Python", "types", "mypy"),
+            ("ssh host 'cd repo && mypy .'", "Python", "types", "mypy"),
+        )
+        for line, language, category, tool in cases:
+            with self.subTest(line=line):
+                row = (language, category)
+                self.assertNotIn(row, baseline)
+                self.write(workflow, steps + line + "\n")
+                self.assertEqual(ci_checks(self.show_rows()).get(row), (tool, workflow, ()))
 
     def test_show_does_not_count_similarly_named_pinned_packages(self):
         self.write("entry.js", "export const value = 1;\n")
