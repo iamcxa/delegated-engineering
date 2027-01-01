@@ -3,7 +3,7 @@ import { AccessibilityInfo, Animated, Pressable, ScrollView, StyleSheet, Text, u
 import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps } from '@getpaseo/plugin/client';
 import { SidebarRow } from '@getpaseo/plugin/client/ui';
 import { longestWaitFirst, type Row } from './shared/inventory.ts';
-import { groupProducts } from './shared/products.ts';
+import { groupProducts, productsByWorkspace } from './shared/products.ts';
 import { githubReadTime, Products, useProductReads } from './client/products.tsx';
 import type { Presentation } from './client/presentation.tsx';
 import { Flow } from './client/flow.tsx';
@@ -69,6 +69,7 @@ export default function contribute(client: PluginClientContext) {
     const scan = useInventory(host.id);
     const workspaces = scan.data.flatMap(result => result.workspaces);
     const productsList = groupProducts(workspaces, scan.projects);
+    const workspaceProducts = productsByWorkspace(productsList);
     const { reads: productReads, refresh: refreshGitHub } = useProductReads(host.id, productsList);
     const [failed, setFailed] = useState<string | null>(null);
     const colors = theme.colors;
@@ -170,6 +171,8 @@ export default function contribute(client: PluginClientContext) {
         </Text>}
         {items.map((row, index) => {
           const key = row.serverId + '/' + row.workspaceId;
+          const product = workspaceProducts.get(key);
+          const project = product?.repository ? product.name : row.project;
           const unverified = row.remote || !navigation;
           const filled = waits && index === 0 && !unverified;
           const label = actionLabel[row.target.kind];
@@ -189,7 +192,7 @@ export default function contribute(client: PluginClientContext) {
               {row.target.kind === 'stuck' && row.target.reason &&
                 <Text numberOfLines={compact ? undefined : 1} style={[small, { color: accent }]}>{row.target.reason}</Text>}
               <Text numberOfLines={compact ? undefined : 2} style={small}>
-                {[row.remote ? row.machine : null, waits ? stateLabel[row.target.kind] : null, row.project,
+                {[row.remote ? row.machine : null, waits ? stateLabel[row.target.kind] : null, project,
                   questionTitle !== null ? row.workspace : null, row.remote ? null : row.machine,
                   elapsed(row.since)].filter(Boolean).join(' · ')}
               </Text>

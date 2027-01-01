@@ -13,8 +13,8 @@ const eventLabels = {
 const eventKinds = Object.keys(eventLabels) as FleetEvent['kind'][];
 const pageSize = 30;
 
-function EventRow({ event, ui }: { event: FleetEvent; ui: Presentation }) {
-  const detail = [event.workspace ? event.project : null, event.workspace, event.machine,
+function EventRow({ event, ui, repositoryLabel }: { event: FleetEvent; ui: Presentation; repositoryLabel?: string }) {
+  const detail = [event.workspace ? repositoryLabel ?? event.project : null, event.workspace, event.machine,
     event.releaseBot ? '發版機器人' : null, event.unread ? '未讀' : null]
     .filter(Boolean).join(' · ');
   return <View style={{ minHeight: 36, flexDirection: 'row', gap: 8, paddingBottom: 4 }}>
@@ -27,7 +27,9 @@ function EventRow({ event, ui }: { event: FleetEvent; ui: Presentation }) {
   </View>;
 }
 
-function EventList({ events, ui, now }: { events: FleetEvent[]; ui: Presentation; now: Date }) {
+function EventList({ events, ui, now, repositoryLabel }: {
+  events: FleetEvent[]; ui: Presentation; now: Date; repositoryLabel?: string;
+}) {
   const [visible, setVisible] = useState(pageSize);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const groups = groupTimeline(events);
@@ -40,7 +42,7 @@ function EventList({ events, ui, now }: { events: FleetEvent[]; ui: Presentation
       const open = expanded[current.id] ?? false;
       return <View key={current.id} style={{ gap: 4 }}>
         {previous !== day && <Text style={ui.small}>{day === recent[1] ? '今天' : day === recent[0] ? '昨天' : day}</Text>}
-        {group.length === 1 ? <EventRow event={current} ui={ui} /> : <>
+        {group.length === 1 ? <EventRow event={current} ui={ui} repositoryLabel={repositoryLabel} /> : <>
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }}
             accessibilityLabel={`合併 ${group.length} 個 PR`}
             onPress={() => setExpanded(states => ({ ...states, [current.id]: !open }))}
@@ -50,7 +52,7 @@ function EventList({ events, ui, now }: { events: FleetEvent[]; ui: Presentation
             <Text style={ui.small}>{readTime(group.at(-1)!.at)}–{readTime(current.at)}</Text>
           </Pressable>
           {open && <View style={{ paddingLeft: 8 }}>
-            {group.map(event => <EventRow key={event.id} event={event} ui={ui} />)}
+            {group.map(event => <EventRow key={event.id} event={event} ui={ui} repositoryLabel={repositoryLabel} />)}
           </View>}
         </>}
       </View>;
@@ -119,7 +121,7 @@ export function Events({ ui, internal, products, reads, wide, pending, internalP
           </Text>
           <Text style={[ui.small, { flexShrink: 1 }]}>{counts}{partial ? '（暫計）' : ''}</Text>
         </Pressable>
-        {open && <EventList events={group.events} ui={ui} now={now} />}
+        {open && <EventList events={group.events} ui={ui} now={now} repositoryLabel={group.repository ? group.name : undefined} />}
       </View>;
     })}
   </View>;

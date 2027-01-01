@@ -11,8 +11,26 @@ export type Product = {
 
 export const unassignedProduct = { id: 'unassigned', name: '沒歸到產品' };
 
-export function repositoryName(repository: string) {
-  return repository.slice(repository.lastIndexOf('/') + 1);
+export function repositoryNames(repositories: Iterable<string>) {
+  const names = new Map([...repositories].map(repository => [repository, repository.slice(repository.lastIndexOf('/') + 1)]));
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const name of names.values()) {
+    if (seen.has(name)) repeated.add(name);
+    seen.add(name);
+  }
+  for (const [repository, name] of names) {
+    if (repeated.has(name)) names.set(repository, repository);
+  }
+  return names;
+}
+
+export function productsByWorkspace(products: Product[]) {
+  const byWorkspace = new Map<string, Product>();
+  for (const product of products) {
+    for (const ws of product.workspaces) byWorkspace.set(ws.serverId + '/' + ws.workspaceId, product);
+  }
+  return byWorkspace;
 }
 
 export function groupProducts(workspaces: Workspace[], projects: Project[]) {
@@ -36,8 +54,7 @@ export function groupProducts(workspaces: Workspace[], projects: Project[]) {
     const repositoryUnread = !repository && space.repositoryUnread;
     const id = repository ? 'repo:' + repository : repositoryUnread
       ? 'unread:' + (project ?? space.serverId + '/' + space.workspaceId) : unassignedProduct.id;
-    const name = repository ? repositoryName(repository) :
-      repositoryUnread ? space.project ?? space.workspace : unassignedProduct.name;
+    const name = repository ?? (repositoryUnread ? space.project ?? space.workspace : unassignedProduct.name);
     const product = products.get(id) ?? { id, name, repository, repositoryUnread, workspaces: [], emptyProjects: [] };
     product.workspaces.push(space);
     products.set(id, product);
@@ -55,6 +72,11 @@ export function groupProducts(workspaces: Workspace[], projects: Project[]) {
   }
   const unassigned = products.get(unassignedProduct.id);
   products.delete(unassignedProduct.id);
-  const sorted = [...products.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-TW'));
+  const assigned = [...products.values()];
+  const names = repositoryNames(assigned.flatMap(product => product.repository ?? []));
+  for (const product of assigned) {
+    if (product.repository) product.name = names.get(product.repository) ?? product.repository;
+  }
+  const sorted = assigned.sort((a, b) => a.name.localeCompare(b.name, 'zh-TW'));
   return unassigned ? [...sorted, unassigned] : sorted;
 }

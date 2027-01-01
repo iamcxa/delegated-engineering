@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { groupEvents, type FleetEvent } from '../shared/events.ts';
 import type { Workspace } from '../shared/inventory.ts';
-import { groupProducts, unassignedProduct } from '../shared/products.ts';
+import { groupProducts, productsByWorkspace, unassignedProduct } from '../shared/products.ts';
 
 function workspace(workspaceId: string, overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -38,6 +38,30 @@ test('the unassigned product keeps the names of occupied and empty non-git proje
   assert.equal(item.workspaces[0].project, occupied.name);
   assert.deepEqual(item.emptyProjects, [empty]);
   assert.deepEqual(groupProducts([], [empty])[0].emptyProjects, [empty]);
+});
+
+test('two owners of the same short repository name get distinct labels across products, rows and events', () => {
+  const upstream = 'example/alpha';
+  const fork = 'other-owner/alpha';
+  const items = groupProducts([
+    workspace('upstream', { repository: upstream, project: 'upstream checkout' }),
+    workspace('upstream-copy', { serverId: 'remote', repository: upstream }),
+    workspace('fork', { repository: fork, project: 'fork checkout' }),
+    workspace('unique', { repository: 'example/beta' }),
+  ], []);
+  assert.deepEqual(items.map(item => item.name).sort(), ['beta', upstream, fork]);
+  const byWorkspace = productsByWorkspace(items);
+  assert.equal(byWorkspace.get('local/upstream')?.name, upstream);
+  assert.equal(byWorkspace.get('remote/upstream-copy')?.name, upstream);
+  assert.equal(byWorkspace.get('local/fork')?.name, fork);
+  const at = '2027-01-01T00:00:00Z';
+  const groups = groupEvents([
+    { id: 'ask', kind: 'ask', at, title: 'Sample question', serverId: 'local', workspaceId: 'upstream' },
+    { id: 'merge', kind: 'merge', at, title: 'Sample merge', repository: fork },
+    { id: 'release', kind: 'release', at, title: 'Sample release', repository: 'example/beta' },
+  ], items);
+  assert.deepEqual(groups.map(group => [group.repository, group.name]),
+    items.map(item => [item.repository, item.name]));
 });
 
 test('events use the product key and retain every source and kind, including release bot issues', () => {
