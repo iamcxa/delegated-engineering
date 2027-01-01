@@ -243,6 +243,28 @@ while time.monotonic() < deadline:
 sys.exit(43)
 """
 
+TRAP_EXIT = r"""
+import os, signal, subprocess, sys, time
+from pathlib import Path
+report = Path(sys.argv[1])
+leaf = int(subprocess.check_output(["/bin/sh", "-c", "/usr/bin/setsid /bin/sleep 30 >/dev/null 2>&1 & echo $!"]))
+def stop(*_):
+    os.kill(leaf, signal.SIGKILL)
+    deadline = time.monotonic() + 1
+    while time.monotonic() < deadline:
+        try:
+            os.kill(leaf, 0)
+        except ProcessLookupError:
+            report.write_text("gone")
+            sys.exit(0)
+        time.sleep(.01)
+    report.write_text("visible")
+    sys.exit(42)
+signal.signal(signal.SIGTERM, stop)
+report.with_suffix(".ready").touch()
+time.sleep(8)
+"""
+
 SIGNAL_DRIVER = r"""
 import fcntl
 import os
@@ -617,6 +639,32 @@ class BrowserTests(unittest.TestCase):
         report = self.root / "reap"
         result = self.run_de("run", "--", sys.executable, "-c", ADOPTED_EXIT, str(report), "reap")
         self.assertEqual(result.returncode, 0, "42 means kill -0 still saw the child after one second")
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_run_reaps_during_interrupt_cleanup(self):
+        report = self.root / "trap"
+        runner = self.start("run", "--", sys.executable, "-c", TRAP_EXIT, str(report))
+        try:
+            self.wait_until(report.with_suffix(".ready").exists)
+            runner.terminate()
+            _, err = runner.communicate(timeout=6)
+            self.assertEqual(runner.returncode, 143, err)
+            self.assertEqual(report.read_text(), "gone")
+        finally:
+            self.stop_child(runner)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux orphan adoption")
+    def test_run_reaps_during_interrupt_cleanup_on_sigint(self):
+        report = self.root / "trap-int"
+        runner = self.start("run", "--", sys.executable, "-c", TRAP_EXIT, str(report))
+        try:
+            self.wait_until(report.with_suffix(".ready").exists)
+            runner.send_signal(signal.SIGINT)
+            _, err = runner.communicate(timeout=6)
+            self.assertEqual(runner.returncode, 130, err)
+            self.assertEqual(report.read_text(), "gone")
+        finally:
+            self.stop_child(runner)
 
     def proc_state(self, pid):
         try:
