@@ -1565,10 +1565,14 @@ class Aside(Stand):
 
 
 class BrowserRows(Stand):
-    def browser_row(self, folder, live, only_if_gone=False, **shell):
+    def browser_row(self, folder, live, **shell):
         with mock.patch.dict(os.environ, self.environment(**shell)):
-            # Left out where not asked for, as the session's callers leave it out.
-            de_temp.browser_row(folder, live, **({"only_if_gone": True} if only_if_gone else {}))
+            de_temp.browser_row(folder, live)
+
+    def run_row(self, folder):
+        """Publish a run folder's row, and return its retirement."""
+        with mock.patch.dict(os.environ, self.environment()):
+            return de_temp.run_row(folder)
 
     def row_files(self):
         return sorted(file.name for file in self.registry.iterdir())
@@ -1614,12 +1618,12 @@ class BrowserRows(Stand):
             with self.subTest(case):
                 folder = self.outside / f"run-{number}"
                 folder.mkdir()
-                self.browser_row(folder, True)
+                retire = self.run_row(folder)
                 rows = self.row_files()
                 if case != "the folder":
                     folder.rmdir()
                     plant(folder)
-                self.browser_row(folder, False, only_if_gone=True)
+                retire()
                 self.assertEqual(self.row_files(), rows)
                 # Without the condition, as for a session, the row goes while the folder stays.
                 self.browser_row(folder, False)
@@ -1631,13 +1635,13 @@ class BrowserRows(Stand):
                 parent = self.outside / case
                 folder = parent / "run"
                 folder.mkdir(parents=True)
-                self.browser_row(folder, True)
+                retire = self.run_row(folder)
                 self.assertEqual(len(self.row_files()), 1)
                 folder.rmdir()
                 if case != "nothing at the path":
                     parent.rmdir()
                     parent.touch()
-                self.browser_row(folder, False, only_if_gone=True)
+                retire()
                 self.assertEqual(self.row_files(), [])
 
     @unittest.skipIf(os.getuid() == 0, "root looks into any folder")
@@ -1645,17 +1649,59 @@ class BrowserRows(Stand):
         parent = self.outside / "closed"
         folder = parent / "run"
         folder.mkdir(parents=True)
-        self.browser_row(folder, True)
+        retire = self.run_row(folder)
         rows = self.row_files()
         folder.rmdir()
         parent.chmod(0)
         try:
-            self.browser_row(folder, False, only_if_gone=True)
+            retire()
             self.assertEqual(self.row_files(), rows)
         finally:
             parent.chmod(0o700)
-        self.browser_row(folder, False, only_if_gone=True)
+        retire()
         self.assertEqual(self.row_files(), [])
+
+    def test_a_run_retires_only_the_row_it_published(self):
+        """Whatever the folder's name leads to by then."""
+        prior = self.outside / "prior"
+        prior.mkdir()
+        self.browser_row(prior, True)
+        prior.rmdir()
+        written, = self.row_files()
+        untouched = (self.registry / written).read_bytes()
+        folder = self.outside / "run"
+        folder.mkdir()
+        retire = self.run_row(folder)
+        rows = self.row_files()
+        folder.rmdir()
+        folder.symlink_to(prior)
+        retire()
+        self.assertEqual(self.row_files(), rows)
+        folder.unlink()
+        # Nothing about the row is worked out again.
+        refused = RuntimeError("planted")
+        with mock.patch.object(de_temp, "folder_opened", side_effect=refused), \
+                mock.patch.object(de_temp, "settings_from", side_effect=refused):
+            retire()
+        self.assertEqual(self.row_files(), [written])
+        self.assertEqual((self.registry / written).read_bytes(), untouched)
+
+    def test_a_run_whose_row_was_not_published_retires_what_is_at_its_name(self):
+        folder = self.outside / "run"
+        name = "browser-" + hashlib.sha256(os.fsencode(str(folder))).hexdigest()[:16] + ".json"
+        de_temp.open_root(self.settings(0), create=True)
+        (self.registry / name).write_text("not ours")
+        self.run_row(folder)()
+        self.assertEqual(self.row_files(), [])
+
+    def test_a_run_whose_row_path_was_never_established_retires_nothing(self):
+        folder = self.outside / "run"
+        self.browser_row(folder, True)
+        rows = self.row_files()
+        with mock.patch.object(de_temp, "folder_opened", side_effect=RuntimeError("planted")):
+            retire = self.run_row(folder)
+        retire()
+        self.assertEqual(self.row_files(), rows)
 
     def test_a_row_is_written_once(self):
         for linked in (False, True):
@@ -1689,7 +1735,8 @@ class BrowserRows(Stand):
         steps = ((de_temp, "settings_from"), (de_temp.os.path, "realpath"), (de_temp.os.path, "dirname"),
                  (de_temp.os, "fsencode"), (de_temp.hashlib, "sha256"), (de_temp, "open_root"),
                  (de_temp, "stamp"), (de_temp.json, "dumps"), (de_temp.secrets, "token_hex"),
-                 (de_temp.os, "open"), (de_temp.os, "fdopen"), (de_temp, "publish"), (de_temp.os, "unlink"))
+                 (de_temp.os, "open"), (de_temp.os, "fdopen"), (de_temp, "publish"), (de_temp.os, "unlink"),
+                 (de_temp.os, "lstat"))
         kinds = (OSError, ValueError, RecursionError, RuntimeError, KeyError, TypeError, AttributeError,
                  MemoryError, ZeroDivisionError, de_temp.Keep, Unforeseen)
         folder = self.outside / "session"
@@ -1703,6 +1750,14 @@ class BrowserRows(Stand):
                             de_temp.browser_row(folder, live)
                         if live:
                             planted.assert_called()
+                with self.subTest(step=name, kind=kind.__name__, run=True):
+                    # A fault at the publication, then one at the retirement alone.
+                    with mock.patch.dict(os.environ, env):
+                        with mock.patch.object(place, name, side_effect=kind("planted")):
+                            de_temp.run_row(folder)()
+                        retire = de_temp.run_row(folder)
+                        with mock.patch.object(place, name, side_effect=kind("planted")):
+                            retire()
         # The faults were the planted ones: the same calls work without them.
         self.browser_row(folder, False)
         self.browser_row(folder, True)

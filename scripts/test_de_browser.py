@@ -605,6 +605,53 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual({row["path"] for row in self.rows().values()}, kept)
                 self.assertEqual(self.listed(), {path: "browser" for path in kept})
 
+    def test_a_run_retires_only_the_row_it_published(self):
+        # The folder removed is another than the one the row names, which is then
+        # swapped for a link to a gone folder that has a row of its own.
+        script = (
+            "import glob, os, subprocess, sys, tempfile\n"
+            "from pathlib import Path\n"
+            "import de_browser, de_temp\n"
+            "other, prior, root, program = sys.argv[1:]\n"
+            "de_temp.browser_row(Path(prior), True)\n"
+            "made = tempfile.mkdtemp\n"
+            "def apart(*args, **kwargs):\n"
+            "    return os.path.join(other, os.path.basename(made(*args, **kwargs)))\n"
+            "tempfile.mkdtemp = apart\n"
+            "start = subprocess.Popen\n"
+            "def swapped(args, env=None, **kwargs):\n"
+            "    if env is not None and env.get(de_browser.SOCKET_DIR, '').startswith(other):\n"
+            "        os.mkdir(env[de_browser.SOCKET_DIR])\n"
+            "        name = os.path.basename(env[de_browser.SOCKET_DIR])\n"
+            "        named, = glob.glob(os.path.join(root, 'de-browser-*', name))\n"
+            "        os.rmdir(named)\n"
+            "        os.symlink(prior, named)\n"
+            "    return start(args, env=env, **kwargs)\n"
+            "subprocess.Popen = swapped\n"
+            "if sys.platform == 'linux':\n"
+            "    de_browser.stop_adopted = lambda *args, **kwargs: False\n"
+            "else:\n"
+            "    de_browser.stop_marked = lambda *args, **kwargs: ([], [])\n"
+            "command = [program] if program == 'no-such-command' else [program, '-c', 'pass']\n"
+            "sys.exit(de_browser.command(None, ['run', '--', *command]))\n"
+        )
+        runtime = Path(os.path.realpath(self.root))
+        cases = (("the command runs", sys.executable, 0),
+                 ("the command cannot be started", "no-such-command", 1))
+        for number, (case, program, code) in enumerate(cases):
+            with self.subTest(case):
+                other, prior = runtime / f"other-{number}", runtime / f"prior-{number}"
+                other.mkdir()
+                ran = subprocess.run(
+                    [sys.executable, "-B", "-c", script, str(other), str(prior), str(runtime), program],
+                    env={**self.env, "PYTHONPATH": str(BIN)}, capture_output=True, text=True, timeout=12)
+                self.assertEqual(ran.returncode, code, ran.stderr)
+                named, = [link for link in runtime.glob("de-browser-*/run-*")
+                          if os.readlink(link) == str(prior)]
+                listed = self.listed()
+                self.assertEqual({path: listed.get(path) for path in (str(prior), str(named))},
+                                 {str(prior): "gone", str(named): "replaced"})
+
     def test_a_run_folder_whose_cleanup_is_incomplete_stays_listed(self):
         result = self.run_wrapper(sys.executable, "-c", "pass", incomplete=True)
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -752,46 +752,74 @@ def folder_opened(spelled: Path) -> str:
     return os.path.realpath(spelled)
 
 
-def browser_row(folder: Path, live: bool, only_if_gone: bool = False) -> None:
-    """Keep a `de browser` folder's row while it is `live`, and take it away after.
+def row_of(folder: Path) -> tuple[Settings, Path, str]:
+    """The settings, registry file and path of the row for a `de browser` folder."""
+    settings = settings_from(dict(os.environ))
+    path = folder_opened(folder)
+    name = "browser-" + hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
+    return settings, settings.root / "registry" / f"{name}.json", path
 
-    With `only_if_gone` it is taken away only when nothing is seen at the row's own
-    path. A run folder needs that: what was removed can be another name than this one.
+
+def publish_row(settings: Settings, file: Path, path: str) -> None:
+    now = stamp(settings.now)
+    record = {"version": 1, "kind": "browser", "id": file.stem, "path": path,
+              "made": now, "last_used": now}
+    staged = file.parent / f".{file.stem}.{secrets.token_hex(8)}.tmp"
+    descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(record))
+        # What is already at the name stays: FileExistsError.
+        publish(str(staged), str(file))
+    finally:
+        # Still there when nothing was published, or a hard link did it.
+        with contextlib.suppress(OSError):
+            os.unlink(staged)
+
+
+def browser_row(folder: Path, live: bool) -> None:
+    """Keep a session folder's row while it is `live`, and take it away after.
 
     No exception comes out, whatever its type: the row is a note beside the browser
     command, which goes on without it. There is no lock here; the caller holds the
-    session's lock, or the run folder is its own.
+    session's lock.
     """
     with contextlib.suppress(Exception):
-        settings = settings_from(dict(os.environ))
-        path = folder_opened(folder)
-        name = "browser-" + hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
+        settings, file, path = row_of(folder)
         if not open_root(settings, create=True):
             return
-        registry = settings.root / "registry"
-        file = registry / f"{name}.json"
-        if not live:
-            if only_if_gone:
-                # Any other error leaves through the guard above, and the row stays.
-                with contextlib.suppress(FileNotFoundError, NotADirectoryError):
-                    os.lstat(path)
-                    return
+        if live:
+            publish_row(settings, file, path)
+        else:
             os.unlink(file)
-            return
-        now = stamp(settings.now)
-        record = {"version": 1, "kind": "browser", "id": name, "path": path,
-                  "made": now, "last_used": now}
-        staged = registry / f".{name}.{secrets.token_hex(8)}.tmp"
-        descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                handle.write(json.dumps(record))
-            # What is already at the name stays: FileExistsError.
-            publish(str(staged), str(file))
-        finally:
-            # Still there when nothing was published, or a hard link did it.
-            with contextlib.suppress(OSError):
-                os.unlink(staged)
+
+
+def run_row(folder: Path) -> Callable[[], None]:
+    """Publish a run folder's row and return what retires that same row.
+
+    The retirement works nothing out again: the wrapped command can change what the
+    folder's name leads to. It takes the row away only when nothing is seen at the
+    row's path, since what was removed can be another name than that one. With no name
+    and path established it does nothing. No exception comes out of either.
+    """
+    held: Optional[tuple[Settings, Path, str]] = None
+    with contextlib.suppress(Exception):
+        held = row_of(folder)
+        if open_root(held[0], create=True):
+            publish_row(*held)
+
+    def retire() -> None:
+        with contextlib.suppress(Exception):
+            if held is None or not open_root(held[0], create=True):
+                return
+            _settings, file, path = held
+            # Any other error leaves through the guard above, and the row stays.
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                os.lstat(path)
+                return
+            os.unlink(file)
+
+    return retire
 
 
 def discard(folder: str, made: os.stat_result) -> None:

@@ -23,7 +23,7 @@ import tempfile
 import time
 from typing import Any, Callable, Iterator, Optional
 
-from de_temp import browser_row
+from de_temp import browser_row, run_row
 
 
 # See docs/adr/0040-test-browser-idle-close.md.
@@ -962,7 +962,7 @@ def run_wrapped(args: list[str], delivery: Optional[LinuxSignals] = None) -> int
             notice(f"cannot tell whether all wrapped browser processes ended in {folder}; left them alone")
         else:
             shutil.rmtree(folder)
-            browser_row(made, False, only_if_gone=True)
+            retire_row()
 
     def capture_children() -> None:
         try:
@@ -971,12 +971,12 @@ def run_wrapped(args: list[str], delivery: Optional[LinuxSignals] = None) -> int
         except OSError:
             notice("cannot read the wrapped command's descendants before stopping it")
 
-    browser_row(made, True)
+    retire_row = run_row(made)
     try:
         child = subprocess.Popen(args[1:], env=env)
     except OSError:
         shutil.rmtree(folder)
-        browser_row(made, False, only_if_gone=True)
+        retire_row()
         raise
     if delivery is not None:
         return wait_linux_child(child, delivery, cleanup, reap_orphans=True)
