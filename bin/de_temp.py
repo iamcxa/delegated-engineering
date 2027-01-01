@@ -136,32 +136,56 @@ def seconds_of(text: object) -> float:
     return parsed.timestamp()
 
 
-def read_nofollow(path: str) -> str:
+def read_nofollow(path: str) -> bytes:
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(descriptor, encoding="utf-8") as handle:
+    with os.fdopen(descriptor, "rb") as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
             raise OSError(errno.EINVAL, "not a plain file", path)
         return handle.read()
 
 
-def check_worktrees(git_directory: str, folders: Tuple[str, ...]) -> None:
-    """Keep the folder when a repository inside it has a worktree outside it."""
+def claimed_worktrees(git_directory: str) -> List[Tuple[str, str]]:
+    """Each worktree a repository records: its entry, and where its `.git` file is said to be."""
     listing = os.path.join(git_directory, "worktrees")
     try:
         found = os.lstat(listing)
     except FileNotFoundError:
-        return
+        return []
     if not stat.S_ISDIR(found.st_mode):
         raise Keep("outside-worktree", f"{listing} is not a folder")
+    claimed = []
     for name in os.listdir(listing):
         entry = os.path.join(listing, name)
         try:
-            text = read_nofollow(os.path.join(entry, "gitdir")).rstrip("\n")
+            text = read_nofollow(os.path.join(entry, "gitdir")).decode().rstrip("\r\n")
         except (FileNotFoundError, NotADirectoryError):
             continue
-        target = os.path.realpath(os.path.join(entry, text))
-        if not target.startswith(tuple(folder + os.sep for folder in folders)):
-            raise Keep("outside-worktree", os.path.dirname(target))
+        claimed.append((entry, os.path.normpath(os.path.join(entry, text))))
+    return claimed
+
+
+def place_in(path: str, folder: str, home: str) -> Optional[str]:
+    """Where in `folder` a written path stands; `home` stands for it while nothing else is there."""
+    for base in (folder,) if os.path.lexists(home) else (folder, home):
+        if path.startswith(base + os.sep):
+            return path[len(base) + 1:]
+    return None
+
+
+def check_worktree(entry: str, target: str, folder: str, home: str, seen: Entries) -> None:
+    """Keep the folder unless the walk saw this worktree's own `.git` file in it."""
+    place = place_in(target, folder, home)
+    if place is not None and place in seen and stat.S_ISREG(seen[place][0]):
+        dot_git = os.path.join(folder, place)
+        try:
+            text = read_nofollow(dot_git).decode()
+        except (OSError, ValueError):
+            text = ""
+        if text.startswith("gitdir: "):
+            back = os.path.normpath(os.path.join(os.path.dirname(dot_git), text[8:].rstrip("\r\n")))
+            if place_in(back, folder, home) == os.path.relpath(entry, folder):
+                return
+    raise Keep("outside-worktree", os.path.dirname(target))
 
 
 def aside_of(path: str) -> str:
@@ -245,8 +269,8 @@ def held_up(row: Row, record: Dict[str, object], unmovable: str) -> Row:
     except (OSError, ValueError):
         # A record can name a place that cannot be looked at; the others are still listed.
         found = None
-    own = record.get("temp")
-    if found and isinstance(own, dict) and (own.get("dev"), own.get("ino")) == (found.st_dev, found.st_ino):
+    kept = folder_of(record)
+    if found and kept and kept[1:] == (found.st_dev, found.st_ino):
         notes.append(f"now at {aside}")
         notes.append("its path is taken" if os.path.lexists(row.path) else unmovable)
     else:
@@ -265,6 +289,7 @@ def look(folder: str, home: str, lstat: Lstat = os.lstat) -> Tuple[float, Entrie
     seen: Entries = {"": (top.st_mode, top.st_ino, top.st_mtime_ns)}
     newest = max(top.st_mtime_ns, top.st_ctime_ns if folder == home else 0)
     pending = [folder]
+    claimed: List[Tuple[str, str]] = []
     while pending:
         directory = pending.pop()
         names = os.listdir(directory)
@@ -279,20 +304,33 @@ def look(folder: str, home: str, lstat: Lstat = os.lstat) -> Tuple[float, Entrie
             if stat.S_ISDIR(found.st_mode):
                 pending.append(path)
         if "HEAD" in names:
-            # A worktree inside records the path the folder was made at, or one relative to here.
-            # That path stands for this folder only while nothing else is at it.
-            check_worktrees(directory, (folder,) if os.path.lexists(home) else (folder, home))
+            claimed += claimed_worktrees(directory)
+    for entry, target in claimed:
+        check_worktree(entry, target, folder, home, seen)
     return newest / 1e9, seen
 
 
-def read_record(file: Path) -> Dict[str, object]:
+def read_record(file: Path) -> Tuple[bytes, Dict[str, object]]:
+    """A record, and the bytes it was read from: only the same bytes are the same record."""
     try:
-        record = json.loads(read_nofollow(str(file)))
+        data = read_nofollow(str(file))
+        record = json.loads(data.decode())
     except (OSError, ValueError, RecursionError) as error:
         raise Keep("unreadable-record", type(error).__name__) from None
     if not isinstance(record, dict):
         raise Keep("unreadable-record", "not an object")
-    return record
+    return data, record
+
+
+def folder_of(record: Dict[str, object]) -> Optional[Tuple[str, int, int]]:
+    """The path, device and inode a record keeps, whatever else it says."""
+    path, own = record.get("path"), record.get("temp")
+    if not isinstance(path, str) or not isinstance(own, dict):
+        return None
+    device, inode = own.get("dev"), own.get("ino")
+    if not isinstance(device, int) or not isinstance(inode, int):
+        return None
+    return path, device, inode
 
 
 def identity_of(record: Dict[str, object]) -> Tuple[str, int, int]:
@@ -452,16 +490,17 @@ def judge(record: Dict[str, object], name: str, settings: Settings, paseo: Paseo
 
 
 def judge_file(file: Path, settings: Settings, paseo: Paseo, lstat: Lstat = os.lstat,
-               seen: Optional[Entries] = None) -> Tuple[Row, Dict[str, object]]:
+               seen: Optional[Entries] = None) -> Tuple[Row, Dict[str, object], bytes]:
     record: Dict[str, object] = {}
+    data = b""
     try:
-        record = read_record(file)
-        return judge(record, file.stem, settings, paseo, lstat, seen), record
+        data, record = read_record(file)
+        return judge(record, file.stem, settings, paseo, lstat, seen), record, data
     except Keep as kept:
         path = record.get("path")
-        return Row(kept.code, path if isinstance(path, str) else str(file), kept.detail), record
+        return Row(kept.code, path if isinstance(path, str) else str(file), kept.detail), record, data
     except (OSError, ValueError, OverflowError) as error:
-        return Row("cannot-read", str(record.get("path", file)), type(error).__name__), record
+        return Row("cannot-read", str(record.get("path", file)), type(error).__name__), record, data
 
 
 def record_files(settings: Settings) -> List[Path]:
@@ -517,13 +556,13 @@ def only_sweeper(settings: Settings) -> Iterator[bool]:
 
 def log_then(settings: Settings, action: str, row: Row, record: Dict[str, object],
              remove: Callable[[], None]) -> None:
-    """Write the line, then remove: nothing goes without one. A failure takes it back if it is last."""
+    """Write the line, then remove: nothing goes without one. A failure takes that line back."""
     line = {"at": stamp(settings.now), "action": action, "path": row.path,
             "task": record.get("task"), "detail": row.detail}
     data = (json.dumps(line) + "\n").encode()
     written = 0
     descriptor = os.open(settings.root / "removed.log",
-                         os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                         os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         size = os.fstat(descriptor).st_size
         try:
@@ -532,8 +571,8 @@ def log_then(settings: Settings, action: str, row: Row, record: Dict[str, object
                 raise OSError(errno.ENOSPC, "the removal line was cut short")
             remove()
         except (OSError, RecursionError, Keep):
-            # A line added after this one would go with it, so then this one stays.
-            if os.fstat(descriptor).st_size == size + written:
+            # Only this line is cut: anything else there now, or after it, would go with it.
+            if written and os.pread(descriptor, written + 1, size) == data[:written]:
                 os.ftruncate(descriptor, size)
             raise
     finally:
@@ -561,14 +600,14 @@ def go_back(settings: Settings, file: Path, record: Dict[str, object]) -> str:
     return ""
 
 
-def check_again(file: Path, record: Dict[str, object], path: str, seen: Entries,
+def check_again(file: Path, data: bytes, path: str, seen: Entries,
                 lstat: Lstat) -> None:
     """The last check, of the folder where it was moved, and then of its record."""
     try:
         _, entries = look(aside_of(path), path, lstat)
         if entries != seen:
             raise Keep("changed", "changed while it was being removed")
-        if read_record(file) != record:
+        if read_record(file)[0] != data:
             raise Keep("changed", "the record changed while it was judged")
     except (ValueError, OverflowError) as error:
         raise Keep("cannot-read", type(error).__name__) from None
@@ -587,18 +626,18 @@ def move_back_another(path: str, device: int, inode: int, lstat: Lstat) -> None:
     raise Keep("another-folder", "not the folder that was recorded")
 
 
-def holds(file: Path, record: Dict[str, object]) -> bool:
+def holds(file: Path, data: bytes) -> bool:
     try:
-        return read_record(file) == record
+        return read_record(file)[0] == data
     except Keep:
         return False
 
 
 # see docs/adr/0041-remove-only-recorded-scratch.md
-def retire(file: Path, record: Dict[str, object]) -> None:
-    """Claim this record under a hidden name, and delete it there if it still reads as judged."""
+def retire(file: Path, data: bytes) -> None:
+    """Claim this record under a hidden name, and delete it there if it still has the bytes judged."""
     replaced = "its record was replaced, and that one stays"
-    if not holds(file, record):
+    if not holds(file, data):
         raise Keep("changed", replaced)
     hidden = file.with_name(f".{file.name}.{secrets.token_hex(8)}.done")
     try:
@@ -607,7 +646,7 @@ def retire(file: Path, record: Dict[str, object]) -> None:
         if error.errno not in NO_EXCLUSIVE:
             raise
         os.rename(file, hidden)
-    if holds(hidden, record):
+    if holds(hidden, data):
         # Out of the registry already: a file that will not go stays hidden.
         with contextlib.suppress(OSError):
             os.unlink(hidden)
@@ -620,7 +659,7 @@ def retire(file: Path, record: Dict[str, object]) -> None:
 
 
 def remove_due(file: Path, settings: Settings, row: Row, record: Dict[str, object],
-               seen: Entries, lstat: Lstat) -> Row:
+               data: bytes, seen: Entries, lstat: Lstat) -> Row:
     """Move the folder aside, check it there, and only then remove it."""
     path, device, inode = identity_of(record)
     aside = aside_of(path)
@@ -628,7 +667,7 @@ def remove_due(file: Path, settings: Settings, row: Row, record: Dict[str, objec
         if whereabouts(path, device, inode, lstat) != aside:
             move(path, aside)
             move_back_another(path, device, inode, lstat)
-        check_again(file, record, path, seen, lstat)
+        check_again(file, data, path, seen, lstat)
         log_then(settings, "removed", row, record, lambda: remove_folder(settings, record))
         outcome = Row("removed", path, row.detail)
     except Keep as kept:
@@ -640,21 +679,21 @@ def remove_due(file: Path, settings: Settings, row: Row, record: Dict[str, objec
         left = go_back(settings, file, record)
     if outcome.code == "removed":
         try:
-            retire(file, record)
+            retire(file, data)
         except Keep as kept:
             outcome = outcome._replace(detail=kept.detail)
     return outcome._replace(detail=left or outcome.detail)
 
 
 def drop_record(file: Path, settings: Settings, paseo: Paseo, row: Row,
-                record: Dict[str, object], lstat: Lstat) -> Row:
-    again, fresh = judge_file(file, settings, paseo, lstat)
-    if fresh != record:
+                record: Dict[str, object], data: bytes, lstat: Lstat) -> Row:
+    again, _, fresh = judge_file(file, settings, paseo, lstat)
+    if fresh != data:
         return Row("changed", row.path, "the record changed while it was judged")
     if again.code != row.code:
         return again
     try:
-        log_then(settings, "dropped", row, record, lambda: retire(file, record))
+        log_then(settings, "dropped", row, record, lambda: retire(file, data))
     except Keep as kept:
         return Row(kept.code, row.path, kept.detail)
     except (OSError, RecursionError) as error:
@@ -664,11 +703,11 @@ def drop_record(file: Path, settings: Settings, paseo: Paseo, row: Row,
 
 def sweep_record(file: Path, settings: Settings, paseo: Paseo, lstat: Lstat) -> Row:
     seen: Entries = {}
-    row, record = judge_file(file, settings, paseo, lstat, seen)
+    row, record, data = judge_file(file, settings, paseo, lstat, seen)
     if row.code == "gone":
-        return drop_record(file, settings, paseo, row, record, lstat)
+        return drop_record(file, settings, paseo, row, record, data, lstat)
     if row.code == "due":
-        return remove_due(file, settings, row, record, seen, lstat)
+        return remove_due(file, settings, row, record, data, seen, lstat)
     # What a sweep that was stopped left aside, and is not due, goes back.
     left = go_back(settings, file, record)
     return row._replace(detail=left or row.detail)
@@ -789,7 +828,7 @@ def listing(settings: Settings) -> List[Row]:
     judged: List[Tuple[Row, Dict[str, object]]] = []
     if open_root(settings, create=False):
         paseo = Paseo(settings)
-        judged = [judge_file(file, settings, paseo) for file in record_files(settings)]
+        judged = [judge_file(file, settings, paseo)[:2] for file in record_files(settings)]
         unmovable = why_unmovable(settings)
         rows = [held_up(row, record, unmovable) for row, record in judged]
     # A recorded folder is left out by what it is, at its path or aside; a name alone is
@@ -797,12 +836,12 @@ def listing(settings: Settings) -> List[Row]:
     named: Set[str] = set()
     recorded: Set[Tuple[str, int, int]] = set()
     for row, record in judged:
-        try:
-            path, device, inode = identity_of(record)
-        except Keep:
-            named.add(row.path)
-        else:
+        kept = folder_of(record)
+        if kept:
+            path, device, inode = kept
             recorded |= {(path, device, inode), (aside_of(path), device, inode)}
+        else:
+            named.add(row.path)
     return rows + unrecorded(settings, named, recorded)
 
 

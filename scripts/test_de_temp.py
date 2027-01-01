@@ -1390,6 +1390,145 @@ class Aside(Stand):
         self.assertEqual([os.lstat(aside).st_ino], theirs)
         self.assertFalse(os.path.lexists(folder))
 
+    def rewritten(self, folder, **change):
+        """The record's own values in other bytes; `True` and `1.0` still equal 1."""
+        return json.dumps({**json.loads(self.record(folder).read_text()), **change}, indent=1).encode()
+
+    def test_a_record_with_equal_values_in_other_bytes_is_not_the_judged_one(self):
+        # During the last look the folder goes back.
+        folder, aside = self.due("look")
+        fresh = self.rewritten(folder, version=True)
+        codes, _ = self.run_sweep(self.during_check(aside, lambda: self.record(folder).write_bytes(fresh)))
+        self.assertEqual((codes, self.record(folder).read_bytes()), (["changed"], fresh))
+        self.assert_put_back(folder, aside)
+        self.record(folder).unlink()
+        shutil.rmtree(folder)
+        # While the folder is emptied it still goes, and the new record stays.
+        folder, aside = self.due("emptying")
+        fresh = self.rewritten(folder, version=1.0)
+        patch, planted = self.while_emptying(lambda: self.record(folder).write_bytes(fresh))
+        with patch:
+            codes, _ = self.run_sweep()
+        self.assertTrue(planted)
+        self.assertEqual((codes, self.record(folder).read_bytes()), (["removed"], fresh))
+
+    def test_a_record_rewritten_as_it_is_retired_is_not_deleted(self):
+        for name, folder in self.due_and_gone():
+            with self.subTest(name):
+                record = self.record(folder)
+                fresh = self.rewritten(folder, version=1.0)
+                waiting = [fresh]
+                with self.just_before(lambda source, target: source == record and waiting
+                                      and record.write_bytes(waiting.pop())):
+                    self.run_sweep()
+                self.assertEqual((waiting, record.read_bytes()), ([], fresh))
+                record.unlink()
+
+    def test_a_gone_record_rewritten_before_the_second_look_is_not_dropped(self):
+        folder, _ = self.due()
+        shutil.rmtree(folder)
+        fresh = self.rewritten(folder)
+        waiting = [fresh]
+
+        def lstat(path):
+            if str(path) == str(folder) and waiting:
+                self.record(folder).write_bytes(waiting.pop())
+            return os.lstat(path)
+
+        codes, _ = self.run_sweep(lstat)
+        self.assertEqual((codes, self.record(folder).read_bytes()), (["changed"], fresh))
+        self.assertEqual(self.logged(), [])
+
+    def test_a_log_rewritten_to_the_same_length_is_not_cut(self):
+        log = self.root / "removed.log"
+        written = []
+
+        def rewrite_and_fail(*args, **kwargs):
+            data = log.read_bytes()
+            written.append(data.replace(b"detail", b"DETAIL"))
+            self.assertNotEqual(written[-1], data)
+            log.write_bytes(written[-1])
+            raise OSError(errno.EACCES, "no")
+
+        for name, folder in self.due_and_gone():
+            with self.subTest(name):
+                target = (os, "unlink") if name == "removed" else (de_temp, "retire")
+                with mock.patch.object(*target, rewrite_and_fail):
+                    codes, _ = self.run_sweep()
+                self.assertEqual(codes, ["cannot-remove"])
+                self.assertEqual(log.read_bytes(), written[-1])
+                log.unlink()
+                self.record(folder).unlink()
+
+    def test_list_tells_what_took_a_recorded_path_from_the_folder_whatever_the_version(self):
+        folder, aside = self.due()
+        folder.rename(aside)
+        (folder / "node_modules").mkdir(parents=True)
+        self.edit(folder, version=2)
+        rows = de_temp.listing(self.settings(time.time()))
+        self.assertEqual(sorted((row.code, row.path) for row in rows),
+                         [("unknown-version", str(folder)), ("unrecorded", str(folder))])
+        self.assertIn(f"now at {aside}", rows[0].detail)
+
+    def test_a_worktree_put_back_at_the_path_during_a_look_is_not_inside(self):
+        for name, visit in (("first look", 1), ("last look", 2)):
+            with self.subTest(name):
+                folder, aside = self.due(f"look-{visit}")
+                folder.rename(aside)
+                self.repository_with_worktree(aside / "repository", folder / "active")
+                parked = self.outside / f"parked-{visit}"
+                folder.rename(parked)
+                waiting = [parked]
+                seen = []
+
+                def lstat(path):
+                    # Looked at after the repository's `HEAD` has been seen.
+                    if str(path) == str(aside / "repository" / ".git" / "objects" / "info"):
+                        seen.append(path)
+                        if len(seen) == visit and waiting:
+                            waiting.pop().rename(folder)
+                    return os.lstat(path)
+
+                codes, _ = self.run_sweep(lstat)
+                self.assertEqual(codes[-1], "outside-worktree")
+                # A sweep that decides before the last look never reaches it; the folder then
+                # stays, and goes back to its path.
+                self.assertTrue(any((place / "repository" / ".git").is_dir()
+                                    for place in (folder, aside)))
+                if not waiting:
+                    git("-C", str(folder / "active"), "rev-parse", "--verify", "HEAD")
+                self.record(folder).unlink()
+
+    def test_a_worktree_inside_a_folder_left_aside_recorded_relatively_goes_with_it(self):
+        folder, aside = self.due()
+        self.repository_with_worktree(folder / "repository", folder / "tree")
+        entry = folder / "repository" / ".git" / "worktrees" / "tree"
+        (entry / "gitdir").write_text(os.path.relpath(folder / "tree" / ".git", entry) + "\n")
+        folder.rename(aside)
+        codes, _ = self.run_sweep()
+        self.assertEqual(codes, ["removed"])
+        self.assertFalse(os.path.lexists(aside) or folder.exists())
+
+    def test_a_recorded_worktree_that_is_not_found_in_the_folder_keeps_it(self):
+        def removed(tree):
+            shutil.rmtree(tree)
+
+        def no_git_file(tree):
+            (tree / ".git").unlink()
+
+        def of_another_repository(tree):
+            (tree / ".git").write_text(f"gitdir: {self.outside / 'other' / '.git'}\n")
+
+        for change in (removed, no_git_file, of_another_repository):
+            with self.subTest(change.__name__):
+                folder, _ = self.due(change.__name__)
+                self.repository_with_worktree(folder / "repository", folder / "tree")
+                change(folder / "tree")
+                codes, _ = self.run_sweep()
+                self.assertEqual(codes, ["outside-worktree"])
+                self.assertTrue((folder / "repository" / ".git").is_dir())
+                self.record(folder).unlink()
+
 
 class Commands(Stand):
     def test_new_records_the_folder_and_sweeps_first(self):
