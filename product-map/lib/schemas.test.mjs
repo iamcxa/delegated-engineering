@@ -130,14 +130,10 @@ console.log(JSON.stringify(value));
 	assert.equal(failed.releases[0].acceptance, 'delivery acceptance not established')
 })
 
-test('the README and SKILL.md send a reader to the schema command, the CHANGELOG and the ADR, and say when', () => {
+test('the README sends a reader to the schema command, the CHANGELOG and the ADR, and say when', () => {
 	const plugin = join(here, '..')
 	const readme = readFileSync(join(plugin, 'README.md'), 'utf8').replace(/\s+/g, ' ')
-	const skill = readFileSync(join(plugin, 'skills', 'kc-journey-map', 'SKILL.md'), 'utf8').replace(/\s+/g, ' ')
 	for (const pointer of ['`node lib/schemas.mjs journey-map-question`', '`node lib/schemas.mjs release-walk`', 'release-please `CHANGELOG.md`', "`docs/adr/`", 'Read the CHANGELOG when', 'read the ADR before']) {
 		assert.ok(readme.includes(pointer), `README names ${pointer}`)
-	}
-	for (const pointer of ['node lib/schemas.mjs journey-map-question', '`CHANGELOG.md`', 'Rulings from kc-dev-flow-2']) {
-		assert.ok(skill.includes(pointer), `SKILL.md names ${pointer}`)
 	}
 })

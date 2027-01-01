@@ -56,7 +56,7 @@ export function agentGuide(env: NodeJS.ProcessEnv = process.env): string | null 
   'Export a .tldr before overwriting a room; never delete a room database.',
   'Re-rendering cannot recover unexported manual edits. Read back or preserve them first.',
   'Do not use --force to discard edits without the owner approving that loss.',
-  'Keep credentials out of records, URLs and YAML. See skills/kc-journey-map/references/canvas.md.',
+  'Keep credentials out of records, URLs and YAML.',
   '',
  ].join('\n')
 }
