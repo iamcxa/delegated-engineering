@@ -1609,7 +1609,7 @@ class BrowserRows(Stand):
 
     def test_a_retirement_that_waits_for_the_folder_keeps_the_row_while_anything_is_there(self):
         plants = {"the folder": Path.mkdir, "a file": Path.touch,
-                  "a link to nothing": lambda path: path.symlink_to(self.outside / "none")}
+                  "a fifo": os.mkfifo}
         for number, (case, plant) in enumerate(plants.items()):
             with self.subTest(case):
                 folder = self.outside / f"run-{number}"
@@ -1622,9 +1622,8 @@ class BrowserRows(Stand):
                 self.browser_row(folder, False, only_if_gone=True)
                 self.assertEqual(self.row_files(), rows)
                 # Without the condition, as for a session, the row goes while the folder stays.
-                if case != "a link to nothing":
-                    self.browser_row(folder, False)
-                    self.assertEqual(len(self.row_files()), len(rows) - 1)
+                self.browser_row(folder, False)
+                self.assertEqual(len(self.row_files()), len(rows) - 1)
 
     def test_a_retirement_that_waits_for_the_folder_removes_the_row_once_it_is_gone(self):
         for case in ("nothing at the path", "a file where its parent was"):

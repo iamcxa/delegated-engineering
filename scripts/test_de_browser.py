@@ -571,21 +571,29 @@ class BrowserTests(unittest.TestCase):
             "other = sys.argv.pop(1)\n"
             "made = tempfile.mkdtemp\n"
             "def apart(*args, **kwargs):\n"
-            "    return os.path.join(other, os.path.basename(made(*args, **kwargs)))\n"
+            "    name = os.path.join(other, os.path.basename(made(*args, **kwargs)))\n"
+            "    if sys.argv[1] == 'no-such-command':\n"
+            "        os.mkdir(name)\n"
+            "    return name\n"
             "tempfile.mkdtemp = apart\n"
             "if sys.platform == 'linux':\n"
             "    de_browser.stop_adopted = lambda *args, **kwargs: False\n"
             "else:\n"
             "    de_browser.stop_marked = lambda *args, **kwargs: ([], [])\n"
-            "sys.exit(de_browser.command(None, ['run', '--', sys.executable, '-c', sys.argv[1]]))\n"
+            "command = [sys.argv[1]] if sys.argv[1] == 'no-such-command' else "
+            "[sys.executable, '-c', sys.argv[1]]\n"
+            "sys.exit(de_browser.command(None, ['run', '--', *command]))\n"
         )
         runtime = Path(os.path.realpath(self.root))
         makes = "import os, sys; os.mkdir(os.environ['AGENT_BROWSER_SOCKET_DIR']); sys.exit(7)"
         kept = set()
-        for case, command, code in (("the command makes the other folder", makes, 7),
-                                    ("nothing is at the other name", "pass", 1)):
+        cases = (("the command makes the other folder", makes, 7),
+                 ("nothing is at the other name", "pass", 1),
+                 # The folder at the other name is there to be removed when the start fails.
+                 ("the command cannot be started", "no-such-command", 1))
+        for number, (case, command, code) in enumerate(cases):
             with self.subTest(case):
-                other = self.root / f"other-{code}"
+                other = self.root / f"other-{number}"
                 other.mkdir()
                 ran = subprocess.run([sys.executable, "-B", "-c", script, str(other), command],
                                      env={**self.env, "PYTHONPATH": str(BIN)},
