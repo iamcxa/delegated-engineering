@@ -187,7 +187,7 @@ def guard(call: ToolCall) -> tuple[int, str]:
                 return 2, ""
             if code:
                 why.append(f"{slug}: " + text.replace("\n", "; "))
-    return (2, "; ".join(why) + ". State them in the card's `## Scope` (workflows/dev/workflow/README.md, `scope`), "
+    return (2, "; ".join(why) + ". Follow `de flow route dev scope` to correct the card, "
             "commit it, then prepare the gate.") if why else (0, "")
 
 

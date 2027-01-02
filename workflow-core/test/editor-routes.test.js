@@ -34,8 +34,10 @@ for(const path of Object.keys(pages)){
   const name=path.split('/')[1];
   test(name+' shows the same destinations as de flow route',()=>{
     const model=workflowOf(pages,name);
+    const notes=join(project,'dispatch-notes.txt');
     for(const step of model.steps){
-      const destinations=[...de('route',name,step.id).matchAll(/^- (.*?) -> (?:next stage|back to stage|stage) `([^`]+)`/gm)].map(([,label,target])=>[label,target]);
+      de('route',name,step.id,'--notes',notes);
+      const destinations=[...readFileSync(notes,'utf8').matchAll(/^- (.*?) -> (?:next stage|back to stage|stage) `([^`]+)`/gm)].map(([,label,target])=>[label,target]);
       assert.deepEqual(step.results.map(r=>[r.name,r.to==='end'?model.terminal:r.to]),destinations,step.id);
     }
     assert.equal(de('check',name).trim(),'ok');

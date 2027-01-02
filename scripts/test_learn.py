@@ -390,13 +390,6 @@ time.sleep(8)
         self.assertIn("no remote; using local main", out)
         self.assertIn("docs/dev/add-item: no readable entry", out)
 
-    def test_the_close_the_pages_give_names_the_workflow(self):
-        pages = [ROOT / "workflows/dev/workflow/README.md", ROOT / "workflows/dev/skills/dev/SKILL.md"]
-        shapes = {m for page in pages for m in re.findall(r"`(spacedock merge guard <slug>[^`]*)`", page.read_text())}
-        self.assertTrue(shapes)
-        for shape in shapes:
-            self.assertIn("--workflow-dir docs/dev", shape)
-
 
 class Checkouts(Fixture):
     """The cards on a state branch checked out beside the trunk, and a worker's linked checkout elsewhere."""

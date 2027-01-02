@@ -91,7 +91,7 @@ Holds:
 - `check` rules: R1 a migration on the base is modified or deleted; R2 the same against an `Applied at:` commit; R3 an added migration is not above the base maximum; R4 an added number is not in the task's `Migration:` or `ADR:` lines; R5 an added ADR number exists on the base; R6 a `profile: poc` task touches the migrations folder; R7 under `migrations-path: none` a `NNNN_name.sql` is added; R8 an added ADR number is held by another live task. Only R8 and the skip notice have named tests (`test_merge_ask_refuses_held_number_and_accepts_free_number`, `test_check_without_workflow_dir_reports_r8_skipped`); R1 to R7 have none.
 
 ### `close_cleanup.py`: give back what a closed task left
-`<slug> [--remove] [--repo DIR] [--tmp DIR] [--agents FILE] [--pr N ...]`. Called by the dev `done` and review `closed` stages. Without `--remove` it only lists.
+`<slug> [--remove] [--repo DIR] [--tmp DIR] [--agents FILE] [--pr N ...]`. Called before closing a dev task, as `de flow route dev learn` directs, and at review `closed`. Without `--remove` it only lists.
 
 Holds:
 - The slug is lowercase letters, digits and dashes, else exit 2; so are a path that is not a git repository, a missing `--tmp`, and an unreadable `--agents` file. A state checkout that is not checked out exits 3. Exit 1 only when a removal failed; otherwise 0.
@@ -172,6 +172,7 @@ The session-start learning check reports missing learning evidence. Proposal dec
 `bin/de` imports the selected command's module on demand. Top-level help and unknown top-level commands print usage without importing command modules. The entry point disables bytecode writes.
 
 - Workflow pages and skills run `bin/de` (`merge`, `check version`, `check title`, `check walk`, `check handoff`, `check ia`, `check blueprint`, `check docs`, `progress`, `dispatch model`, `flow route`, `design story`, `design draw`, `design look`, `temp new`, `browser`, `browser run`), the scripts named in the entries below, `spacedock`, `gh` (the review skill's `gh pr view`) and `paseo-progress` (`question ask`).
+- The dev skill runs `de flow route` on entry to each stage before `done` and after resuming. The `learn` text includes the closing rules. Before dispatch, the plan, dev and review skills give it `--notes <file>`, then pass the file to `spacedock dispatch build --scope-notes-file`. The command prints the packaged stage text and writes the adopted page's routes and skills to the file. Session start refreshes an older generated page through `scripts/learn.py check --hook`, `de check behind` and `de pages write`.
 - `bin/de browser` calls `bin/de_temp.py` to keep a row for each open browser folder in the scratch registry ([de-command.md](de-command.md#de-browser---idle-minutes-agent-browser-arguments)).
 - `bin/de temp new` and `bin/de temp list` run `bin/de_temp.py`, which runs `paseo ls` when a folder a Paseo agent made is over 24 hours unchanged ([de-command.md](de-command.md#de-temp-new-task)).
 - Hooks run `scripts/learn.py`, `scripts/practice.py`, `bin/de_temp.py` ([de-command.md](de-command.md#de-temp-new-task); it runs `paseo ls`) and `extensions/progress/sync.py`, plus `cat` of `PROTOCOL.md` on compaction (see Hooks).

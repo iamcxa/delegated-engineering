@@ -330,7 +330,7 @@ de flow unlink <workflow> <stage> [root]
 de flow insert <workflow> <stage> --after <stage> --reach <source>=<result> ... [root]
 de flow delete <workflow> <stage> --route <incoming>=<destination> ... --hand <replacement-stage|none> [root]
 de flow check <workflow> [root]
-de flow route <workflow> <stage> [root]
+de flow route <workflow> <stage> [--notes <file>] [root]
 ```
 
 Writing a workflow page requires Node.js 20.19.6 or later. The writer ships with the plugin and uses only Node's standard library. The `end:` field accepts a map or plain text such as `end: archived`. `show`, `check` and `route` run with Python alone.
@@ -362,7 +362,15 @@ Exit codes are 0 for success, 1 for problems found by `check`, 2 for refusal or 
 
 `view` opens a self-contained local HTML page. Select a step to read its return destination. Use `--out` to choose the file and `--no-open` to skip launching the browser.
 
-`route` prints plain text: a heading, then one line per result of the stage with its destination, or one line saying the stage has no result routes. It then tells the worker to use each stage skill in page order, with its `if` condition when given. A stage without skills adds no lines. It writes nothing and exits 2 for an unknown workflow or stage, a malformed skills list or an invalid skill name or condition (each must be nonblank text when present). The plan, dev and review skills save this text to a file and pass it to `spacedock dispatch build --scope-notes-file`. The fields it reads are under [A stage's results](#a-stages-results).
+`route` reads the stage, result routes and skills from the adopted page. The route text has a heading and one line per result with its destination, or one line saying there are no result routes. Each skill follows in page order with its `if` condition when given. The fields are under [A stage's results](#a-stages-results).
+
+When the installed plugin contains `workflows/<workflow>/stages/<stage>.md`, the command prints that stage text after a blank line. In the printed text, it replaces `${CLAUDE_PLUGIN_ROOT}` with the root of that plugin. Without a shipped text, the route output stays the same. The development closing rules are part of `de flow route dev learn`. The `done` stage has no shipped text. A project can set its own results and skills in the adopted page while using the matching shipped text.
+
+With `--notes <file>`, the command writes just the route and skill text to the file and prints the shipped stage text to stdout. With no shipped text, stdout is empty. A relative notes path is relative to the command's working directory. The plan, dev and review skills pass the file to `spacedock dispatch build --scope-notes-file` after the command succeeds.
+
+The command reads and validates the route and stage text before writing notes in place. On a successful write, an existing file keeps its permissions and a symbolic link is followed, as with shell redirection. If a write fails after opening a regular file, the command removes that file, leaving any symbolic link in place. A failed open leaves the destination alone. Devices and pipes stay in place.
+
+Exit 2 for invalid input, an unknown workflow or stage, malformed skills, an unreadable shipped text or a failed notes write. Skill names and conditions must be nonblank text when present. A failed notes write names the path and prints no stage text.
 
 `page` writes only the fields it is given and adds one the page lacks where the shipped pages have it: `description`, `entity-type`, `entity-label`, `entity-label-plural`, `trunk`, `state`, the whole `load` list (`--load`, once per entry and in order), and the stages' `defaults` for `concurrency` and `worktree`. It refuses to change a line that ends in a comment, and to replace a `load` list that holds a comment or further settings. No command writes `id-style`, which `add` and `make` set to `slug`.
 

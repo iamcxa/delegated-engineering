@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -1288,6 +1289,156 @@ stages:
 
 class FlowRoute(unittest.TestCase):
     project = FlowShow.project
+
+    def test_shipped_text_is_separate_from_the_project_notes(self):
+        shipped_page = (ROOT / "workflows/dev/workflow/README.md").read_text()
+        adopted = shipped_page.replace("delegated-engineering:build", "project:build")
+        root = self.project(dev=adopted, custom=adopted)
+        runner = root / "runner"
+        runner.mkdir()
+        legacy = run(runner, "flow", "route", "custom", "build", str(root))
+        self.assertEqual(legacy.returncode, 0, legacy.stderr)
+        self.assertIn("project:build", legacy.stdout)
+        interactive = run(runner, "flow", "route", "dev", "build", str(root))
+        split = run(runner, "flow", "route", "dev", "build", "--notes", "notes.txt", str(root))
+        self.assertEqual((interactive.returncode, split.returncode), (0, 0), split.stderr)
+        self.assertTrue(split.stdout)
+        self.assertEqual(interactive.stdout, legacy.stdout + "\n" + split.stdout)
+        self.assertEqual((runner / "notes.txt").read_bytes(), legacy.stdout.encode())
+
+    def test_printed_plugin_commands_resolve_from_the_adopting_project(self):
+        shipped = (ROOT / "workflows/dev/workflow/README.md").read_text()
+        root = self.project(dev=shipped, custom=shipped)
+        env = os.environ.copy()
+        env.pop("CLAUDE_PLUGIN_ROOT", None)
+        notes = root / "notes.txt"
+        paths = []
+        for stage in ("scope", "build", "verify", "review", "learn"):
+            with self.subTest(stage=stage):
+                baseline = run(root, "flow", "route", "custom", stage)
+                printed = subprocess.run(
+                    [sys.executable, "-B", str(DE), "flow", "route", "dev", stage, "--notes", str(notes)],
+                    cwd=root, env=env, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual((baseline.returncode, printed.returncode), (0, 0), printed.stderr)
+                self.assertEqual(notes.read_bytes(), baseline.stdout.encode())
+                for snippet in re.findall(r"`([^`\n]+)`", printed.stdout):
+                    if snippet.startswith("python3 "):
+                        path = Path(shlex.split(snippet)[1])
+                    elif re.match(r'(?:"[^"]+/bin/de"|\S+/bin/de) ', snippet):
+                        path = Path(shlex.split(snippet)[0])
+                    else:
+                        continue
+                    paths.append(path)
+                    self.assertTrue(path.is_absolute() and path.is_file(), path)
+        self.assertTrue(paths)
+
+    def test_missing_shipped_text_keeps_the_notes_and_leaves_stdout_empty(self):
+        root = self.project(release=ROUTED, dev=ROUTED)
+        for workflow, stage in (("release", "judge"), ("dev", "judge"), ("dev", "done")):
+            with self.subTest(workflow=workflow, stage=stage):
+                legacy = run(root, "flow", "route", "release", stage)
+                self.assertEqual(legacy.returncode, 0, legacy.stderr)
+                notes = root / "notes.txt"
+                notes.write_text("prior")
+                result = run(root, "flow", "route", workflow, stage, "--notes", str(notes))
+                self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+                self.assertEqual(notes.read_bytes(), legacy.stdout.encode())
+                self.assertEqual(run(root, "flow", "route", workflow, stage).stdout, legacy.stdout)
+
+    def test_route_failure_leaves_notes_unpublished(self):
+        root = self.project(dev=DEV)
+        output = root / "notes.txt"
+        output.write_bytes(b"prior")
+        for args, path in ((("unknown", "--notes", str(output)), output),
+                           (("build", "--notes", "missing/notes.txt"), root / "missing/notes.txt"),
+                           (("build", "--notes", "."), root)):
+            with self.subTest(args=args):
+                result = run(root, "flow", "route", "dev", *args)
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                if path != output:
+                    self.assertIn(args[-1], result.stderr)
+                self.assertEqual(output.read_bytes(), b"prior")
+        self.assertFalse((root / "missing").exists())
+
+    def test_unreadable_text_keeps_previous_notes(self):
+        root = self.project(dev=DEV)
+        notes = root / "notes.txt"
+        notes.write_bytes(b"prior")
+        file = root / "workflows/dev/stages/build.md"
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"\xff")
+        args = ["dev", "build", "--notes", str(notes), str(root)]
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            self.assertEqual(de_flow.flow_route(root, args), 2)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn(str(file), stderr.getvalue())
+        self.assertEqual(notes.read_bytes(), b"prior")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can open a read-only file for writing")
+    def test_read_only_notes_are_refused_without_changing_the_file(self):
+        root = self.project(dev=DEV)
+        notes = root / "notes.txt"
+        notes.write_bytes(b"prior")
+        notes.chmod(0o444)
+        result = run(root, "flow", "route", "dev", "scope", "--notes", str(notes))
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        self.assertIn(str(notes), result.stderr)
+        self.assertEqual(notes.read_bytes(), b"prior")
+        self.assertEqual(stat.S_IMODE(notes.stat().st_mode), 0o444)
+
+    def test_notes_follow_symlinks_and_keep_target_permissions(self):
+        root = self.project(release=ROUTED)
+        target = root / "target"
+        target.write_bytes(b"prior")
+        target.chmod(0o640)
+        notes = root / "notes.txt"
+        notes.symlink_to(target.name)
+        expected = run(root, "flow", "route", "release", "judge")
+        result = run(root, "flow", "route", "release", "judge", "--notes", str(notes))
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+        self.assertTrue(notes.is_symlink())
+        self.assertEqual(target.read_bytes(), expected.stdout.encode())
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
+
+    def test_incomplete_notes_write_removes_the_regular_file(self):
+        root = self.project(dev=DEV)
+        limit_child = (
+            "import os, resource, signal, sys\n"
+            "size = int(sys.argv[1])\n"
+            "resource.setrlimit(resource.RLIMIT_FSIZE, (size, size))\n"
+            "signal.signal(signal.SIGXFSZ, signal.SIG_IGN)\n"
+            "os.execv(sys.executable, [sys.executable, '-B', *sys.argv[2:]])\n"
+        )
+        for size in (0, 64):
+            for linked in (False, True):
+                with self.subTest(size=size, linked=linked):
+                    target = root / f"notes-{size}-{linked}"
+                    target.write_bytes(b"prior")
+                    path = target
+                    if linked:
+                        path = root / f"link-{size}"
+                        path.symlink_to(target.name)
+                    result = subprocess.run(
+                        [sys.executable, "-B", "-c", limit_child, str(size), str(DE),
+                         "flow", "route", "dev", "build", "--notes", str(path)],
+                        cwd=root, capture_output=True, text=True, timeout=30,
+                    )
+                    self.assertEqual((result.returncode, result.stdout), (2, ""))
+                    self.assertIn(str(path), result.stderr)
+                    self.assertFalse(target.exists())
+                    if linked:
+                        self.assertEqual(path.readlink(), Path(target.name))
+
+    def test_route_accepts_closed_stdout(self):
+        root = self.project(release=ROUTED)
+        result = subprocess.run(
+            ["sh", "-c", 'exec "$@" >&-', "route", sys.executable, "-B", str(DE),
+             "flow", "route", "release", "judge"],
+            cwd=root, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def derived(self, root, stage):
         page = de_flow.parse_page((root / "docs/release/README.md").read_text(), "docs/release/README.md")[1]
