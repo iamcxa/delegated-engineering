@@ -80,11 +80,15 @@ export type Box = {
   value: string;
   onChange?: (text: string) => void;
 } & Partial<Record<Moment, () => void>>;
-type Edit = { text: string; timer?: ReturnType<typeof setTimeout> };
+type Edit = { text: string; retryFrom?: string; timer?: ReturnType<typeof setTimeout> };
 // What he is writing, by what it is for: on the screen at once, with the host a moment later or as soon as he leaves the
 // box. An open box keeps what stood in it when it opened, also nothing while the host has not answered yet; what comes
 // from the host (`hosted`) stands in the next one that opens.
-export function useTyped(save: (key: string, text: string) => Promise<unknown>, hosted?: Record<string, string>) {
+export function useTyped(
+  save: (key: string, text: string) => Promise<unknown>,
+  hosted?: Record<string, string>,
+  current = () => hosted,
+) {
   const [typed, setTyped] = useState<Record<string, { text: string; failed?: boolean }>>({});
   const host = useRef({
     save,
@@ -101,10 +105,18 @@ export function useTyped(save: (key: string, text: string) => Promise<unknown>, 
   const send = (key: string, edit: Edit) => {
     clearTimeout(edit.timer);
     edit.timer = undefined;
+    const saved = current()?.[key] ?? '';
+    if (edit.retryFrom !== undefined && edit.retryFrom !== saved) {
+      edits.delete(key);
+      if (!open.has(key)) drop(key);
+      return;
+    }
     const settled = (failed: boolean) => {
       if (edits.get(key) !== edit) return;
-      if (failed) edit.timer = setTimeout(() => send(key, edit), 5000);
-      else edits.delete(key);
+      if (failed) {
+        edit.retryFrom = saved;
+        edit.timer = setTimeout(() => send(key, edit), 5000);
+      } else edits.delete(key);
       if (failed || open.has(key)) show(key, edit.text, failed);
       else drop(key);
     };
@@ -405,8 +417,13 @@ export function AnsweringProvider({
   const leftOf = (due: number) => leftBy(due, kept?.now, kept?.since);
   const atWork = useAtWork(hostId, kept?.given ?? [], leftOf);
   const { typed, of, type, show, restore, boxOf, forget, flush } = useTyped(
-    (box, text) => timed(() => draftCall({ box, text })).then(take),
+    async (box, text) => {
+      const data = await timed(() => draftCall({ box, text }));
+      await client.cancelQueries({ queryKey, exact: true });
+      take(data);
+    },
     kept?.drafts,
+    () => client.getQueryData<Kept>(queryKey)?.drafts,
   );
   useAway(flush);
   const { goingOf, lostOf, changedOf, press } = usePresses<

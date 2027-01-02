@@ -74,8 +74,13 @@ export function FollowingProvider({
   const backCall = useRpc(followBack);
   const draftCall = useRpc(followDraft);
   const { typed, of, type, show, boxOf, forget, flush } = useTyped(
-    (key, text) => draftCall({ workspaceId, key, text }).then(data => client.setQueryData(queryKey, data)),
+    async (key, text) => {
+      const data = await draftCall({ workspaceId, key, text });
+      await client.cancelQueries({ queryKey, exact: true });
+      client.setQueryData(queryKey, data);
+    },
     query.data?.drafts,
+    () => client.getQueryData<Threads>(queryKey)?.drafts,
   );
   useAway(flush);
   // The list of talks leaves out what stands in a thread, so it is read again with the threads.

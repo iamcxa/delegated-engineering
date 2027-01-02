@@ -740,7 +740,7 @@ async function saidOf(kept: Given[], records: Question[], arrives = true, missin
       './reach.ts': reaches,
     },
     '@tanstack/react-query': {
-      useQueryClient: () => ({ setQueryData: nothing }),
+      useQueryClient: () => ({ getQueryData: nothing, cancelQueries: nothing, setQueryData: nothing }),
       useQuery: () => ({ data: { given: kept, drafts: {}, now: 0 } }),
     },
     '@getpaseo/plugin/client': {
