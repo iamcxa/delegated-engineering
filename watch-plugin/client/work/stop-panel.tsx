@@ -33,24 +33,20 @@ export function useStopPanel(row: Halt, surface: Surface, go?: () => void, lead?
   const text = card?.unread ? undefined : (ready[0] ?? entries[0])?.text;
   const view = { actions, row, surface, shown, lead: !open && !!lead, go, text };
   const closed = shown ? undefined : closedState(entries, text);
-  const note = card?.unread ? 'stopUnread' : closed?.gone ? 'stopGone' : undefined;
+  const note = !shown && closedNote(card?.unread, closed?.gone);
   return {
     act: closed?.counting ? <TakeBack actions={actions} id={id} entry={closed.counting} /> : stopHeader(view, say),
-    summary: closed?.status ? (
-      <StopStatus entry={closed.status} />
-    ) : (
-      note && (
-        <Words as="small" tone="muted">
-          {say(note)}
-        </Words>
-      )
-    ),
+    summary: closed?.status ? <StopStatus entry={closed.status} closed /> : note && <Words>{say(note)}</Words>,
     preview: closed?.preview,
     shown,
     readable: !!card && !card.unread,
     count: ready.length,
     detail: shown && <StopBody id={id} actions={actions} go={go} />,
   };
+}
+
+function closedNote(unread?: boolean, gone?: boolean) {
+  return unread ? 'stopUnread' : gone ? 'stopGone' : undefined;
 }
 
 function closedState(entries: Entry[], text?: StopText) {
@@ -108,10 +104,15 @@ function TakeBack({ actions, id, entry }: { actions: Actions; id: string; entry:
   );
 }
 
-function StopStatus({ entry }: { entry: Entry }) {
+function StopStatus({ entry, closed }: { entry: Entry; closed?: boolean }) {
   const { say } = useScreen();
+  const counting = entry.phase === 'holding';
   return (
-    <Words as="small" tone={entry.phase === 'holding' ? 'his' : 'muted'} accessibilityLiveRegion="polite">
+    <Words
+      as={counting && !closed ? 'body' : 'small'}
+      tone={counting ? 'plain' : 'muted'}
+      accessibilityLiveRegion="polite"
+    >
       {entry.phase === 'holding' && entry.action
         ? say('stopHolding', { action: say(labels[entry.action]) })
         : entry.phase === 'sent'
@@ -133,10 +134,14 @@ function StopBody({ id, actions, go }: { id: string; actions: Actions; go?: () =
   );
   const chat = go && <Chat go={go} />;
   const narrow = (width ?? 390) < 360;
-  if (!entries.length)
+  if (!card) return null;
+  if (card.unread || !entries.length)
     return (
       <View style={{ borderTopWidth: 1, borderColor: colors.border, padding: 12, gap: 8 }}>
-        <Words tone="muted">{say(card?.unread ? 'stopUnread' : card ? 'stopGone' : 'stopReading')}</Words>
+        {entries.map(entry => (
+          <StopStatus key={entry.text.id} entry={entry} />
+        ))}
+        <Words>{say(card.unread ? 'stopUnread' : 'stopGone')}</Words>
         {chat}
       </View>
     );
@@ -148,8 +153,12 @@ function StopBody({ id, actions, go }: { id: string; actions: Actions; go?: () =
           style={{ gap: 8, ...(index > 0 && { borderTopWidth: 1, borderColor: colors.border, paddingTop: 8 }) }}
         >
           {entries.length > 1 && (
-            <Words as="small" bold>
-              {index + 1}／{entries.length} {entry.text.name ?? say('seeWhy')}
+            <Words bold>
+              <Words tone="muted" style={{ fontWeight: '400' }}>
+                {index + 1}／{entries.length}
+              </Words>
+              {'  '}
+              {entry.text.name ?? say('seeWhy')}
             </Words>
           )}
           <StopEntry
@@ -157,7 +166,6 @@ function StopBody({ id, actions, go }: { id: string; actions: Actions; go?: () =
             actions={actions}
             entry={entry}
             main={main === entry}
-            unread={card?.unread}
             chat={!narrow && index === entries.length - 1 && chat}
           />
         </View>
@@ -168,12 +176,18 @@ function StopBody({ id, actions, go }: { id: string; actions: Actions; go?: () =
 }
 
 function Chat({ go }: { go: () => void }) {
-  const { say } = useScreen();
+  const { say, colors, phone } = useScreen();
   const word = say('stopChat');
   return (
-    <View style={{ alignSelf: 'flex-start' }}>
-      <IconButton act="talk" testID="work-stop-chat" word={word} short={word} onPress={go} />
-    </View>
+    <Press
+      label={word}
+      testID="work-stop-chat"
+      onPress={go}
+      style={{ alignSelf: 'flex-start', height: phone ? 44 : 32, flexDirection: 'row', alignItems: 'center', gap: 8 }}
+    >
+      <Icon name="MessageSquare" size={16} color={colors.foregroundMuted} />
+      <Words tone="muted">{word}</Words>
+    </Press>
   );
 }
 
@@ -183,26 +197,18 @@ function StopEntry({
   entry,
   main,
   chat,
-  unread,
 }: {
   id: string;
   actions: Actions;
   entry: Entry;
   main: boolean;
   chat: ReactNode;
-  unread?: boolean;
 }) {
   const { say, width } = useScreen();
-  if (unread)
-    return (
-      <>
-        <StopStatus entry={entry} />
-        {chat}
-      </>
-    );
   if (entry.text.kind === 'chat' && entry.phase === 'ready')
     return (
       <>
+        <RequestHeading request={entry.text} />
         <Words tone="muted">{say('stopInChat')}</Words>
         {chat}
       </>
@@ -217,17 +223,16 @@ function StopEntry({
         <RequestText request={text} remaining={remaining} expand={expand} previousErrorAt={entry.previousErrorAt} />
       </View>
       {previous && (
-        <Words as="small" tone="muted">
-          {say('stopChanged')}
-          {'\n'}
-          {say('stopBefore')} {visibleMarks(previous.text)}
-        </Words>
+        <View>
+          <Words>
+            {say(entry.action === 'allow' && previous.kind === 'shell' ? 'stopCommandChanged' : 'stopChanged')}
+          </Words>
+          <Words as="small">
+            {say('stopBefore')} {visibleMarks(previous.text)}
+          </Words>
+        </View>
       )}
-      {phase === 'failed' && (
-        <Words as="small" tone="danger">
-          {say('stopFailed')}
-        </Words>
-      )}
+      {phase === 'failed' && <Words tone="danger">{say('stopFailed')}</Words>}
       {error && (phase === 'ready' || phase === 'failed') && (
         <Words as="small" tone="muted">
           {say('stopRetrySays', { text: retryText })}
@@ -275,12 +280,7 @@ function StopFooter({
   remaining: number;
 }) {
   const { say } = useScreen();
-  if (entry.phase === 'gone')
-    return (
-      <Words as="small" tone="muted">
-        {say('stopGone')}
-      </Words>
-    );
+  if (entry.phase === 'gone') return <Words>{say('stopGone')}</Words>;
   if (entry.phase === 'holding' || sent(entry))
     return (
       <View
@@ -349,7 +349,8 @@ function textParts(parts: string[]) {
 
 function RequestHeading({ request, previousErrorAt }: { request: StopText; previousErrorAt?: string }) {
   const { work, say } = useScreen();
-  let label = request.path && visibleMarks(request.path);
+  const place = request.path ?? request.tool;
+  let label = place && visibleMarks(place);
   if (label && request.kind === 'shell') label = say('stopRunsIn', { folder: label });
   if (request.at) {
     const at = request.at;
@@ -361,7 +362,16 @@ function RequestHeading({ request, previousErrorAt }: { request: StopText; previ
   }
   return (
     label && (
-      <Words selectable as="small" tone="muted" style={{ paddingHorizontal: 12, paddingTop: 8 }}>
+      <Words
+        selectable
+        as="small"
+        tone="muted"
+        style={{
+          paddingHorizontal: 12,
+          paddingTop: 8,
+          ...(Platform.OS === 'web' && { overflowWrap: 'anywhere' }),
+        }}
+      >
         {label}
       </Words>
     )
@@ -387,9 +397,7 @@ function MoreLines({ remaining, expand }: { remaining: number; expand: () => voi
         borderColor: colors.border,
       }}
     >
-      <Words bold as="small">
-        {label}
-      </Words>
+      <Words bold>{label}</Words>
       <Icon name="ChevronDown" size={14} color={colors.foreground} />
     </Press>
   );

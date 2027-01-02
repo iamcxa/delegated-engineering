@@ -13,6 +13,7 @@ export type StopText = {
   kind: 'shell' | 'file' | 'tool' | 'error' | 'chat';
   mark: string;
   name?: string;
+  tool?: string;
   path?: string;
   at?: string;
   text: string;
@@ -29,7 +30,7 @@ function mark(value: unknown): string {
 
 const string = (value: unknown) => (typeof value === 'string' ? value : undefined);
 
-type RequestText = Pick<StopText, 'kind' | 'path' | 'text' | 'diff'>;
+type RequestText = Pick<StopText, 'kind' | 'path' | 'tool' | 'text' | 'diff'>;
 
 function shellText(request: Request, cwd: string): RequestText | undefined {
   const { detail, input = {} } = request;
@@ -80,13 +81,25 @@ function fileDetail(detail: FileDetail, input: Request['input'] = {}): RequestTe
   };
 }
 
+const presentations = new Map<string, 'shell' | 'file'>([
+  ['claude:Bash', 'shell'],
+  ['claude:Edit', 'file'],
+  ['claude:MultiEdit', 'file'],
+  ['claude:Write', 'file'],
+  ['codex:CodexBash', 'shell'],
+  ['codex:CodexFileChange', 'file'],
+]);
+
 function toolText(request: Request, cwd: string): RequestText {
+  const { name, provider } = request;
+  const presentation = 'mcp' in request && request.mcp ? undefined : presentations.get(`${provider}:${name}`);
+  const known =
+    presentation === 'shell' ? shellText(request, cwd) : presentation === 'file' ? fileText(request, cwd) : undefined;
   return (
-    shellText(request, cwd) ??
-    fileText(request, cwd) ?? {
+    known ?? {
       kind: 'tool',
-      path: cwd,
-      text: request.name + '\n' + JSON.stringify(request.input ?? request.detail ?? {}, null, 2),
+      tool: name,
+      text: JSON.stringify(request.input ?? request.detail ?? {}, null, 2),
     }
   );
 }
@@ -109,7 +122,7 @@ export function stopTexts(agent: Agent, why: 'permission' | 'error'): StopText[]
   return agent.pendingPermissions.map(request => ({
     ...(request.kind === 'tool' && !request.actions?.length
       ? toolText(request, agent.cwd)
-      : { kind: 'chat' as const, text: '' }),
+      : { kind: 'chat' as const, tool: request.name, text: '' }),
     id: request.id,
     name: request.description?.trim() || request.title?.trim() || request.name,
     mark: mark([agent.cwd, request]),

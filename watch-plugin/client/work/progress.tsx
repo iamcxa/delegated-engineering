@@ -176,6 +176,7 @@ function OtherStop({ piece, extra, stop }: Details & { stop: import('./halts.ts'
     <PieceLine
       piece={piece}
       step={stop.step}
+      summary={panel?.summary}
       reason={<Reason text={sentence(text)} />}
       bits={[...extra, name, say('waited', { time: ago(stop.since, work.at, say) }), hint]}
       act={
@@ -187,10 +188,9 @@ function OtherStop({ piece, extra, stop }: Details & { stop: import('./halts.ts'
       }
     />
   );
-  return panel?.detail || panel?.summary ? (
+  return panel?.detail ? (
     <>
       {line}
-      {panel.summary}
       {panel.detail}
     </>
   ) : (
@@ -292,6 +292,7 @@ export function PieceLine({
   bits = [],
   move,
   status,
+  summary,
   act,
   ...props
 }: Pick<ComponentProps<typeof Row>, 'testID' | 'act' | 'reason' | 'bits'> & {
@@ -299,6 +300,7 @@ export function PieceLine({
   step?: Step;
   move?: boolean;
   status?: Bit;
+  summary?: ReactNode;
 }) {
   const { unit } = piece;
   const { row, record } = unit;
@@ -309,6 +311,7 @@ export function PieceLine({
   const message = record && pending(record);
   const failed = status && typeof status === 'object' && status.tone === 'danger';
   const sent = status && !failed && !change && !act;
+  const bar = <StepBar piece={piece} step={step} />;
   return (
     <Row
       card
@@ -321,7 +324,14 @@ export function PieceLine({
       act={change ? <PieceControls row={record} /> : sent ? <WrappedBits bits={[status]} /> : act}
       {...props}
     >
-      <StepBar piece={piece} step={step} />
+      {summary ? (
+        <>
+          {summary}
+          {bar}
+        </>
+      ) : (
+        bar
+      )}
     </Row>
   );
 }

@@ -122,7 +122,7 @@ export function stopActions(paseo: ReturnType<typeof usePaseo>, hostId: string) 
         stopWatchingRetry(id);
         return { text, phase: 'ready' as const, previousErrorAt: previous.text.at };
       }
-      return { text, phase: 'changed' as const, previous: previous.text };
+      return { text, phase: 'changed' as const, previous: previous.text, action: previous.action };
     });
     const missing = before.filter(entry => !texts.some(text => text.id === entry.text.id));
     const keep = missing.flatMap(entry => {
@@ -174,7 +174,7 @@ export function stopActions(paseo: ReturnType<typeof usePaseo>, hostId: string) 
       return set(id, { entries: [], unread: true });
     }
     if (result.state === 'changed')
-      return put(id, checking, { text: result.text, previous: held.text, phase: 'changed' });
+      return put(id, checking, { text: result.text, previous: held.text, phase: 'changed', action: held.action });
     if (result.state === 'gone') notice(id);
     const entry = { ...checking, phase: result.state };
     put(id, checking, entry);
