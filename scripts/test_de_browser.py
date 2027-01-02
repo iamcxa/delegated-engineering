@@ -534,7 +534,8 @@ class BrowserTests(unittest.TestCase):
         ended = self.session_folder(runtime, "ended")
         self.closed(ended)
         # The guard takes the row away after it has written the record.
-        self.wait_until(lambda: f"{self.row_name(ended)}.json" not in self.rows(), timeout=8)
+        row = self.root / "scratch" / "registry" / f"{self.row_name(ended)}.json"
+        self.wait_until(lambda: not row.exists(), timeout=8)
 
         folder = self.session_folder(runtime, "kept")
         name = self.row_name(folder)

@@ -1745,6 +1745,8 @@ class BrowserRows(Stand):
                  (de_temp, "stamp"), (de_temp.json, "dumps"), (de_temp.secrets, "token_hex"),
                  (de_temp.os, "open"), (de_temp.os, "fdopen"), (de_temp, "publish"), (de_temp.os, "unlink"),
                  (de_temp.os, "lstat"))
+        if sys.platform == "darwin":
+            steps += ((de_temp.fcntl, "fcntl"),)
         kinds = (OSError, ValueError, RecursionError, RuntimeError, KeyError, TypeError, AttributeError,
                  MemoryError, ZeroDivisionError, de_temp.Keep, Unforeseen)
         folder = self.outside / "session"
