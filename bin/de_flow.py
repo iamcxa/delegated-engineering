@@ -39,7 +39,7 @@ HELP = """Usage: de flow <command>
   insert <workflow> <stage> --after <stage> --reach <source>=<result> ... [root]
   delete <workflow> <stage> --route <incoming>=<destination> ... --hand <replacement-stage|none> [root]
   check <workflow> [root]  print one line per problem, or ok
-  route <workflow> <stage> [root]  print the stage's result routes and skills
+  route <workflow> <stage> [--notes <file>] [root]  print the stage's result routes, skills and packaged text
 
 [root] is the project folder that holds docs/ (default: the current folder). A workflow is the
 page docs/<workflow>/README.md under it.
@@ -166,7 +166,9 @@ A line back to feedback-to also gives on-limit, and rounds, when the stage has o
 without `results:` lists the words those fields route: its on-result words, its transition labels,
 and PASSED and REJECTED when it has feedback-to. A line break in a word prints as an escape,
 so each line stays one line. Then each skill in skills: gets one instruction in order, with its
-if: condition when given. A stage without skills adds no lines. It writes nothing.
+if: condition when given. A stage without skills adds no lines. Packaged stage text follows
+after a blank line when present. With --notes, the routes and skills go in the named file,
+relative to the working directory, and only the packaged text is printed.
 
 Unquoted values in a page: true, false; integers and decimals, negative ones too (no +, leading zero
 or exponent); text of letters, digits, spaces and _ . / - starting with a letter
@@ -702,7 +704,7 @@ USAGE = {
             "[--on RESULT=stage|next]... [--with key=text]... [--no-with] | --none) [root]",
     "branch": "usage: de flow branch <workflow> <stage> --to <stage> --if <text> [root]",
     "check": "usage: de flow check <workflow> [root]",
-    "route": "usage: de flow route <workflow> <stage> [root]",
+    "route": "usage: de flow route <workflow> <stage> [--notes <file>] [root]",
 }
 
 
@@ -752,10 +754,10 @@ def refusal(error, kind, index=None):
         print(message, file=sys.stderr)
 
 
-def guarded(command):
+def guarded(command, *, needs_plugin=False):
     def run(plugin_root, args):
         try:
-            return command(args)
+            return command(plugin_root, args) if needs_plugin else command(args)
         except Stale as error:
             print(str(error), file=sys.stderr)
             return 3
@@ -1490,9 +1492,22 @@ def skill_lines(skills):
         yield f"Use `{one_line(name)}`{when}"
 
 
-@guarded
-def flow_route(args):
-    _, positional = parse_args(args, USAGE["route"], (), 2, 3)
+def write_route_notes(path, notes):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".de-route-", delete=False) as stream:
+            temporary = Path(stream.name)
+            stream.write(notes.encode("utf-8"))
+        os.replace(temporary, path)
+    except OSError as error:
+        raise Refuse(f"cannot write {path}: {error}") from error
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _flow_route(plugin_root, args):
+    options, positional = parse_args(args, USAGE["route"], ("--notes",), 2, 3)
     name, stage = positional[:2]
     check_name(name, "workflow name")
     check_name(stage, "stage name")
@@ -1511,15 +1526,29 @@ def flow_route(args):
         raise Refuse(f"no stage {stage} in {relative}")
     state = states[names.index(stage)]
     found = routes_of(states, parsed[1].get("transitions", []), stage)
-    instructions = list(skill_lines(state.get("skills", [])))
-    print(ROUTE_HEAD)
-    for result, target in found:
-        print(route_line(names, state, result, target))
-    if not found:
-        print(NO_ROUTES)
-    for instruction in instructions:
-        print(instruction)
+    routes = [route_line(names, state, result, target) for result, target in found]
+    notes = "\n".join([ROUTE_HEAD, *(routes or [NO_ROUTES]), *skill_lines(state.get("skills", []))]) + "\n"
+
+    # see docs/adr/0043-page-skeleton-stage-text.md
+    stage_file = plugin_root / "workflows" / name / "stages" / f"{stage}.md"
+    try:
+        text = stage_file.read_bytes().decode("utf-8")
+    except FileNotFoundError:
+        text = ""
+    except (OSError, UnicodeError) as error:
+        raise Refuse(f"cannot read {stage_file}: {error}") from error
+
+    if "--notes" in options:
+        write_route_notes(Path(options["--notes"]), notes)
+    else:
+        sys.stdout.write(notes)
+        if text:
+            sys.stdout.write("\n")
+    sys.stdout.write(text)
     return 0
+
+
+flow_route = guarded(_flow_route, needs_plugin=True)
 
 
 def wrong_hand_off(root, target, text):

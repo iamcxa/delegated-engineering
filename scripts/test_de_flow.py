@@ -1289,6 +1289,71 @@ stages:
 class FlowRoute(unittest.TestCase):
     project = FlowShow.project
 
+    def test_shipped_text_is_separate_from_the_project_notes(self):
+        shipped_page = (ROOT / "workflows/dev/workflow/README.md").read_text()
+        adopted = shipped_page.replace("delegated-engineering:build", "project:build")
+        root = self.project(dev=adopted, custom=adopted)
+        runner = root / "runner"
+        runner.mkdir()
+        legacy = run(runner, "flow", "route", "custom", "build", str(root))
+        self.assertEqual(legacy.returncode, 0, legacy.stderr)
+        self.assertIn("project:build", legacy.stdout)
+        interactive = run(runner, "flow", "route", "dev", "build", str(root))
+        split = run(runner, "flow", "route", "dev", "build", "--notes", "notes.txt", str(root))
+        self.assertEqual((interactive.returncode, split.returncode), (0, 0), split.stderr)
+        text = (ROOT / "workflows/dev/stages/build.md").read_text()
+        self.assertEqual(interactive.stdout, legacy.stdout + "\n" + text)
+        self.assertEqual(split.stdout, text)
+        self.assertEqual((runner / "notes.txt").read_bytes(), legacy.stdout.encode())
+
+    def test_missing_shipped_text_keeps_the_notes_and_leaves_stdout_empty(self):
+        root = self.project(release=ROUTED, dev=ROUTED)
+        legacy = run(root, "flow", "route", "release", "judge")
+        for workflow in ("release", "dev"):
+            with self.subTest(workflow=workflow):
+                notes = root / "notes.txt"
+                notes.write_text("prior")
+                result = run(root, "flow", "route", workflow, "judge", "--notes", str(notes))
+                self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+                self.assertEqual(notes.read_bytes(), legacy.stdout.encode())
+                self.assertEqual(run(root, "flow", "route", workflow, "judge").stdout, legacy.stdout)
+
+    def test_route_failure_leaves_notes_unpublished(self):
+        root = self.project(dev=DEV)
+        output = root / "notes.txt"
+        output.write_bytes(b"prior")
+        for args, path in ((("unknown", "--notes", str(output)), output),
+                           (("build", "--notes", "missing/notes.txt"), root / "missing/notes.txt"),
+                           (("build", "--notes", "."), root)):
+            with self.subTest(args=args):
+                result = run(root, "flow", "route", "dev", *args)
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                if path != output:
+                    self.assertIn(args[-1], result.stderr)
+                self.assertEqual(output.read_bytes(), b"prior")
+                self.assertFalse(list(root.glob(".de-route-*")))
+        self.assertFalse((root / "missing").exists())
+
+    def test_unreadable_text_or_failed_replace_keeps_previous_notes(self):
+        root = self.project(dev=DEV)
+        notes = root / "notes.txt"
+        notes.write_bytes(b"prior")
+        file = root / "workflows/dev/stages/build.md"
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"\xff")
+        args = ["dev", "build", "--notes", str(notes), str(root)]
+        for readable in (False, True):
+            if readable:
+                file.write_text("stage text")
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (patch.object(de_flow.os, "replace", side_effect=PermissionError()),
+                  contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr)):
+                self.assertEqual(de_flow.flow_route(root, args), 2)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertIn(str(notes if readable else file), stderr.getvalue())
+            self.assertEqual(notes.read_bytes(), b"prior")
+            self.assertFalse(list(root.glob(".de-route-*")))
+
     def derived(self, root, stage):
         page = de_flow.parse_page((root / "docs/release/README.md").read_text(), "docs/release/README.md")[1]
         return de_flow.routes_of(page["states"], page.get("transitions", []), stage)
