@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/iamcxa/delegated-engineering/compare/workflow-editor-v0.4.1...workflow-editor-v0.5.0) (2027-01-02)
+
+
+### Features
+
+* **dev:** print stage rules on entry ([#475](https://github.com/iamcxa/delegated-engineering/issues/475)) ([d82c8eb](https://github.com/iamcxa/delegated-engineering/commit/d82c8ebe5f9cc404c205b529cbf509f4772cdb5e))
+
 ## [0.4.1](https://github.com/iamcxa/delegated-engineering/compare/workflow-editor-v0.4.0...workflow-editor-v0.4.1) (2026-12-28)
 
 
