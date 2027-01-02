@@ -11,9 +11,11 @@ import type { asBits as AsBits, Stands } from '../client/work/stands.tsx';
 import * as view from '../client/work/view.ts';
 import { textOf } from '../shared/asked.ts';
 import * as shapes from '../shared/need.ts';
-import type { Question, Step } from '../shared/work.ts';
+import { workRead, type Question, type Step } from '../shared/work.ts';
+import { whoseOf } from '../client/work/whose.ts';
+import { endpoint, fleetTools } from './fleet-harness.ts';
 import { compiled, paneHooks, textReader } from './compiled.ts';
-import { agent, at, loneOf, purposeOf, question, stepOf, workOf } from './work-harness.ts';
+import { agent, at, loneOf, projectWithBoard, purposeOf, question, stepOf, workOf } from './work-harness.ts';
 
 const { sayIn } = words;
 const nothing = () => undefined;
@@ -126,7 +128,7 @@ async function timelineOf(
       askedIn: () => ({}),
       useAskedOf: (_: object, wanted: boolean) => {
         const rows = work.boards.questions.filter(row => row.answer);
-        return wanted ? { rows, all: 40, found: 3 } : undefined;
+        return wanted ? { rows, all: rows.length ? 40 : 0, found: 3 } : undefined;
       },
     },
     '../../shared/answer.ts': { boxOf: ({ key }: Question) => key },
@@ -157,7 +159,13 @@ async function timelineOf(
     const drawn = type(props) as { type?: unknown; props?: object };
     return typeof drawn === 'string' ? drawn : typeof drawn?.type === 'function' ? drawn.type(drawn.props) : 'own move';
   };
-  return { counts, unread, rows: entries.map(rowOf), times: entries.map(entry => entry.at) };
+  return {
+    counts,
+    unread,
+    rows: entries.map(rowOf),
+    times: entries.map(entry => entry.at),
+    kinds: entries.map(e => e.kind),
+  };
 }
 const mine = (id: string) =>
   ({ kind: 'mine', whose: { id, steps: [], units: [], over: [] } }) as unknown as Of['place'];
@@ -414,6 +422,61 @@ test('the timeline holds what was asked, made, talked over and done, the newest 
   }
   const kept = { why: 'gone', rows: [], kept: [{ key: 'c', said: 'Why?', at: at(25) }] };
   assert.equal((await timelineOf(work, { place: all }, { talks: kept })).unread, true);
+});
+
+test('without a ticket a file counts only as output and a note only as progress', async () => {
+  const file = { ...made, ticket: null };
+  const note = { id: 'A1', at: at(1), by: agent, text: 'Rain' };
+  const countsFor = async (activity: (typeof note)[], outputs: (typeof file)[]) => {
+    const work = workOf({ unattached: [{ board: 'garden', starter: null, activity, outputs }] });
+    const { counts, kinds } = await timelineOf(work, { place: mine(agent) });
+    return [counts.output, counts.move, ...kinds];
+  };
+  assert.deepEqual(await countsFor([], [file]), [1, 0, 'output']);
+  assert.deepEqual(await countsFor([note], []), [0, 1, 'move']);
+});
+
+test('shared board notes and outputs without tickets follow their signer or the starter, once', async t => {
+  const other = agent.replace('1', '2');
+  const worker = agent.replace('1', '3');
+  const { root } = await projectWithBoard(t, [
+    { type: 'run.start', title: 'Garden' },
+    { type: 'ticket.add', id: 'T01', title: 'Seeds', status: 'working', source: { path: 'seed.md' } },
+    { type: 'ticket.add', id: 'T02', title: 'Soil', status: 'working', source: { path: 'soil.md' } },
+    { type: 'ticket.add', id: 'T03', title: 'Alarm', by: undefined },
+    { type: 'activity.add', id: 'A1', text: 'Rain', by: undefined },
+    { type: 'deliverable.add', id: 'D1', title: 'Weather', path: 'seed.md', kind: 'file', by: undefined },
+    { type: 'activity.add', id: 'A2', text: 'Wind', by: worker },
+    { type: 'deliverable.add', id: 'D2', title: 'Forecast', path: 'soil.md', kind: 'file', by: worker },
+    { type: 'deliverable.add', id: 'D3', title: 'Alarm', path: 'soil.md', kind: 'file', ticket: 'T03', by: undefined },
+    { type: 'deliverable.add', id: 'D4', title: 'Plan', path: 'seed.md', kind: 'file', ticket: 'T01' },
+  ]);
+  await fleetTools(t, [{ id: agent }, { id: other }, { id: worker, labels: { 'paseo.parent-agent-id': other } }]);
+  const { work } = await endpoint([root])(workRead);
+  assert.ok(work);
+  const page = (id: string) => view.placeOf(whoseOf(work, id), false);
+  const all = view.placeOf(undefined, true);
+  const read = async (place: Of['place']) => {
+    const { rows, counts, kinds } = await timelineOf(work, { place }, { talks: { why: null, rows: [], found: 0 } });
+    assert.equal(counts.output, kinds.filter(kind => kind === 'output').length);
+    assert.equal(
+      rows.length,
+      Object.values(counts).reduce<number>((total, count) => total + Number(count), 0),
+    );
+    return rows.filter(row => /^(output|noted) /.test(String(row)));
+  };
+  assert.deepEqual(await read(all), ['output D4 T01 Seeds', 'output D2', 'noted A2', 'output D1', 'noted A1']);
+  assert.deepEqual(await read(page(agent)), ['output D4 T01 Seeds', 'output D1', 'noted A1']);
+  assert.deepEqual(
+    view.madeIn(work, page(agent)).outputs.map(m => m.row.by),
+    [agent, null],
+  );
+  assert.equal(page(other).kind, 'mine');
+  for (const id of [other, worker]) assert.deepEqual(await read(page(id)), ['output D2', 'noted A2']);
+  assert.deepEqual(await read({ kind: 'work', unit: model.everyUnit(work)[0] }), ['output D4 T01 Seeds']);
+  delete work.boards.agents[agent];
+  assert.deepEqual(await read(page(agent)), ['output D4 T01 Seeds']);
+  assert.equal((await read(all)).length, 5);
 });
 
 test('on the page of a step stands what belongs to it alone, and nothing there says again which step it is', async () => {

@@ -231,6 +231,44 @@ class FleetProgress(unittest.TestCase):
         boards = self.boards()
         self.assertEqual((boards["people"], boards["agents_read"], len(boards["purposes"])), ({}, False, 1))
 
+    def test_shared_board_keeps_notes_and_files_without_a_ticket_but_skips_alarm_notes(self):
+        self.board(event("run.start", title="Garden"),
+                   event("ticket.add", id="T01", title="Seeds", status="working", source={"path": "seed.md"}),
+                   event("ticket.add", id="T02", title="Soil", status="working", source={"path": "soil.md"}),
+                   event("ticket.add", id="T03", title="Alarm", by=None),
+                   event("activity.add", id="A1", text="Rain", by=None),
+                   dict(event("deliverable.add", id="D1", title="Weather", path="seed.md", by=None), kind="file"),
+                   event("activity.add", id="A2", text="Wind", by=WORKER),
+                   dict(event("deliverable.add", id="D2", title="Forecast", path="soil.md", by=WORKER), kind="file"),
+                   event("activity.add", id="A3", text="Alarm note", ticket="T03", by=None),
+                   dict(event("deliverable.add", id="D3", title="Plan", path="seed.md", ticket="T01"), kind="file"),
+                   event("ticket.add", id="T04", title="Plants"),
+                   event("activity.add", id="A4", text="Spare seeds", ticket="T04", by=None),
+                   dict(event("deliverable.add", id="D4", title="Seedlings", path="soil.md", ticket="T04"), kind="file"),
+                   event("ticket.remove", id="T04"),
+                   event("ticket.add", id="T05", title="Water", source={"path": "seed.md"}))
+        boards = self.boards()
+        self.assertEqual([t["id"] for t in boards["tickets"]], ["T02"])
+        purpose, = boards["purposes"]
+        self.assertEqual([s["id"] for s in purpose["steps"]], ["T01", "T05"])
+        self.assertEqual([d["id"] for d in purpose["outputs"]], ["D3"])
+        self.assertEqual(purpose["activity"], [])
+        self.assertEqual(len(boards.get("unattached", [])), 1)
+        rows, = boards["unattached"]
+        self.assertEqual((rows["board"], rows["starter"]), (name_of(self.root), AGENT))
+        self.assertEqual([(a["id"], a["by"]) for a in rows["activity"]], [("A1", None), ("A2", WORKER), ("A4", None)])
+        self.assertEqual([(d["id"], d["by"], d["ticket"]) for d in rows["outputs"]], [("D1", None, None), ("D2", WORKER, None), ("D4", AGENT, None)])
+
+    def test_a_board_without_tickets_keeps_only_the_current_runs_notes(self):
+        self.board(event("run.start", title="Soil"), event("activity.add", id="A1", text="Mixed"),
+                   event("run.start", title="Seeds", by=None), event("activity.add", id="A2", text="Planted", by=None))
+        boards = self.boards()
+        self.assertFalse(boards["purposes"] or boards["tickets"])
+        self.assertEqual(len(boards.get("unattached", [])), 1)
+        rows, = boards["unattached"]
+        self.assertIsNone(rows["starter"])
+        self.assertEqual([a["id"] for a in rows["activity"]], ["A2"])
+
     def test_a_shared_board_groups_steps_by_card_and_never_makes_steps_up(self):
         self.card("plan", "shed")
         for slug, plan in (("roof", "shed"), ("door", "shed"), ("fence", None)):

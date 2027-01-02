@@ -247,6 +247,9 @@ export const work = z.object({
   boards: z.object({
     purposes: z.array(purpose),
     tickets: z.array(lone),
+    unattached: z
+      .array(z.object({ board: z.string(), starter: by, activity: z.array(activity), outputs: z.array(deliverable) }))
+      .optional(),
     questions: z.array(question),
     // Each board that was read, with the time before which no question it was asked can wait any more; and the questions
     // that its record settles without holding the line that asks them, with the answer of those that got one.

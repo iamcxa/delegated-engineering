@@ -638,6 +638,7 @@ def read_boards(home, folders, cards, top_of, now, agents, events=read_events):
     On a shared board the tickets that lead to the same card or file are the steps of one purpose; a ticket that is
     alone there is a purpose whose steps nobody recorded."""
     purposes, tickets, questions, failed, found, issues = [], [], [], [], [], []
+    unattached = []
 
     def take(folder):
         path = board_file(home, folder)
@@ -671,11 +672,15 @@ def read_boards(home, folders, cards, top_of, now, agents, events=read_events):
         board.steps = dict(rows({t["id"]: t for t in board.tickets}, lambda ticket: (ticket["id"], board.step(ticket, owners))))
         board.tickets = [t for t in board.tickets if t["id"] in board.steps]
         questions.extend(rows(board.questions, lambda question: question_row(board, question, root_of)))
-        if not board.shared:
-            if board.tickets:
-                root = next((root_of(t) for t in board.tickets if source_of(t, cards)), None)
-                purposes.append(board.purpose(board.key, board.run.title, board.tickets, root, True))
+        if not board.shared and board.tickets:
+            root = next((root_of(t) for t in board.tickets if source_of(t, cards)), None)
+            purposes.append(board.purpose(board.key, board.run.title, board.tickets, root, True))
             return
+        # An alarm is still a ticket in the run even though it has no step on the page.
+        activity = [noted(a) for a in board.run.activity.values() if a.get("ticket") not in board.run.tickets]
+        outputs = [d for d in board.outputs if d["ticket"] is None]
+        if activity or outputs:
+            unattached.append(dict(board=board.key, starter=board.run.starter, activity=activity, outputs=outputs))
         groups = {}
         for ticket in board.tickets:
             groups.setdefault(root_of(ticket) or ticket["id"], []).append(ticket)
@@ -696,6 +701,7 @@ def read_boards(home, folders, cards, top_of, now, agents, events=read_events):
     carried = carried_by(found, agents, failed)
     each(((board.where, board) for board in found), tell, failed)
     return {"purposes": purposes, "tickets": tickets, "questions": questions, "failed": failed, "issues": issues,
+            **({"unattached": unattached} if unattached else {}),
             "starters": sorted({agent for board in found for agent in board.starters}),
             "starts": {board.key: board.run.started for board in found},
             "runs": {board.key: board.since for board in found}, "closed": [key for board in found for key in board.closed],

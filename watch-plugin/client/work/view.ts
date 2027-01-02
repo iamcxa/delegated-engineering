@@ -23,7 +23,7 @@ import {
   type Unit,
 } from './model.ts';
 import { ownership } from '../../shared/ownership.ts';
-import { ownerOf, inConversation, type Whose } from './whose.ts';
+import { ownerOf, inConversation, unattachedFor, type Whose } from './whose.ts';
 import { nameOfNeed, needOf } from '../../shared/need.ts';
 import type { Say, Word } from './words.ts';
 
@@ -274,7 +274,7 @@ export function groupedBy(work: Work, pieces: Piece[]) {
   return { ...groups, open: open.sort((a, b) => Number(b.state === 'halted') - Number(a.state === 'halted')) };
 }
 
-export type Row<Kept> = { row: Kept; board: string; of: string };
+export type Row<Kept> = { row: Kept; board: string; of?: string };
 type Made = { activity: Row<Activity>[]; outputs: Row<Deliverable>[] };
 // Whether a step of a piece of work belongs to what the panel shows. One open piece of work is shown whole.
 function shownIn(place: Place) {
@@ -291,8 +291,7 @@ export function timelineUnits(work: Work, place: Place) {
   }
   return everyUnit(work).filter(({ row }) => !row.same_as);
 }
-// What was done and made in what the panel shows; with an agent, also what it signed itself. One that nobody signed and
-// that names no step of the agent's stands with everybody's alone.
+// What was done and made in what the panel shows; with an agent, also what it signed itself.
 export function madeIn(work: Work, place: Place): Made {
   const units = timelineUnits(work, place);
   const has = shownIn(place);
@@ -305,7 +304,13 @@ export function madeIn(work: Work, place: Place): Made {
         .filter(({ by, ticket }) => has(unit, ticket) || (place.kind === 'mine' && by === place.whose.id))
         .map(row => ({ row, board, of: unit.id }));
     });
-  return { activity: from(row => row.activity), outputs: from(row => row.outputs) };
+  const made = { activity: from(row => row.activity), outputs: from(row => row.outputs) };
+  if (place.kind === 'work' || (place.kind === 'all' && place.missing)) return made;
+  for (const { board, activity, outputs } of unattachedFor(work, place.kind === 'mine' ? place.whose : undefined)) {
+    for (const row of activity) made.activity.push({ board, row });
+    for (const row of outputs) made.outputs.push({ board, row });
+  }
+  return made;
 }
 
 // What a step came to, and when; `until`: when it came to the next thing, if it had begun. `first`: it was written down

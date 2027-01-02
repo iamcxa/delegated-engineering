@@ -219,8 +219,19 @@ export function workersOf(work: Work, open: string, stopped: Stopped[]) {
   return workers;
 }
 
-export const inConversation = (whose: Pick<Exclude<Whose, { kind: 'none' }>, 'id' | 'workers'>, id: string | null) =>
+type Team = Pick<Exclude<Whose, { kind: 'none' }>, 'id' | 'workers'>;
+export const inConversation = (whose: Team, id: string | null) =>
   id !== null && (id === whose.id || !!whose.workers?.has(id));
+
+export function unattachedFor(work: Work, team?: Team) {
+  const rows = work.boards.unattached ?? [];
+  if (!team) return rows;
+  return rows.map(({ board, starter, activity, outputs }) => {
+    const owner = starter && work.boards.agents[starter] ? starter : null;
+    const here = ({ by }: { by: string | null }) => inConversation(team, by ?? owner);
+    return { board, activity: activity.filter(here), outputs: outputs.filter(here) };
+  });
+}
 
 function helping(work: Work, id: string, agent: Maker, page?: Own) {
   const steps = placedSteps(work).filter(s => page?.steps.some(t => t.board === s.board && t.id === s.step.id));
@@ -239,7 +250,10 @@ export function whoseOf(work: Work, open: string, live?: Maker, stopped: Stopped
   const workers = workersOf(work, id, stopped);
   for (const worker of workersOf(work, open, stopped)) workers.add(worker);
   const own = ownOf(work, id, agent, workers, live ? { id: open, agent: live } : undefined);
-  if (!own && !stopped.some(row => workers.has(row.id))) return { kind: 'none' };
+  if (!own && !stopped.some(row => workers.has(row.id))) {
+    const rows = unattachedFor(work, { id, workers });
+    if (!rows.some(row => row.activity.length || row.outputs.length)) return { kind: 'none' };
+  }
   const worker = id === open ? undefined : helping(work, open, live ?? work.boards.agents[open], own);
   return {
     kind: worker ? 'above' : 'own',
