@@ -109,7 +109,7 @@ Frontmatter: `title`, `status`, `started`, `completed`, `pr`, `estimate` (minute
 
 ## Stages
 
-This page gives what each stage takes, hands on and passes on. Its rules are printed by `de flow route dev <stage>` and stand nowhere else. The first officer runs it before acting in that stage, also when resuming a card or answering what comes next. A rule a project writes here under a stage is its own and comes before the printed one. If the command prints no rules for one of these six stages, the installed DE is older than this page: update it before going on.
+This page gives what each stage takes, hands on and passes on. For the five stages before `done`, the first officer runs `de flow route dev <stage>` before acting in that stage, also when resuming a card or answering what comes next. The `learn` text includes the rules for closing the card. A rule a project writes here under a stage is its own and comes before the printed one. If the command prints no rules for one of those five stages, the installed DE is older than this page: update it before going on.
 
 <!-- see docs/adr/0021-tried-before-cut.md -->
 <!-- see docs/adr/0022-one-task-for-the-checked-whole.md -->
@@ -172,7 +172,7 @@ Run first: `de flow route dev learn`.
 
 ### `done`
 
-Run first, before the close: `de flow route dev done`.
+The rules for closing are printed by `de flow route dev learn`.
 
 The guard sets `completed` and archives the card.
 

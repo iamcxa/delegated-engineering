@@ -24,7 +24,7 @@ claims:
 
 [Reference index](README.md) · [Architecture](../architecture.md)
 
-A project adopts the method by installing one plugin and copying five workflow pages into its own repository. The plugin supplies the skills, `bin/de`, the scripts and the hooks. The pages are generated from the plugin and the project's settings file. The development page holds the stage definitions, while `de flow route dev <stage>` prints the stage rules from the installed plugin.
+A project adopts the method by installing one plugin and copying five workflow pages into its own repository. The plugin supplies the skills, `bin/de`, the scripts and the hooks. The pages are generated from the plugin and the project's settings file. The development page holds the stage definitions, while `de flow route dev <stage>` prints the installed rules for the five stages before `done`. The `learn` text also gives the closing rules.
 
 ## The plugin
 

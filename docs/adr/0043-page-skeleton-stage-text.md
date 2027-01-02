@@ -25,7 +25,7 @@ The development page carried the routing definition and the full instructions fo
 **Protects:**
 - `bin/de_flow.py` — load the shipped text by workflow and stage while reading routes and skills from the adopted page.
 
-The page keeps the stage definitions and the editor's Inputs, Outputs, Good and Bad fields, with plain instructions for the terminal stage. A first officer runs `de flow route dev <stage>` before acting in each stage. A project's own stage instructions take precedence. For dispatch, `--notes` writes the existing route and skill lines in a separate file and prints the shipped text on screen.
+The page keeps the stage definitions and the editor's Inputs, Outputs, Good and Bad fields, with plain instructions for the terminal stage. A first officer runs `de flow route dev <stage>` before acting in the five stages before `done`. The `learn` text includes the closing rules. Routing `done` prints the route lines. A project's own stage instructions take precedence. For dispatch, `--notes` writes the existing route and skill lines in a separate file and prints the shipped text on screen.
 
 ## Consequences
 

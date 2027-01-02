@@ -1308,15 +1308,16 @@ class FlowRoute(unittest.TestCase):
 
     def test_missing_shipped_text_keeps_the_notes_and_leaves_stdout_empty(self):
         root = self.project(release=ROUTED, dev=ROUTED)
-        legacy = run(root, "flow", "route", "release", "judge")
-        for workflow in ("release", "dev"):
-            with self.subTest(workflow=workflow):
+        for workflow, stage in (("release", "judge"), ("dev", "judge"), ("dev", "done")):
+            with self.subTest(workflow=workflow, stage=stage):
+                legacy = run(root, "flow", "route", "release", stage)
+                self.assertEqual(legacy.returncode, 0, legacy.stderr)
                 notes = root / "notes.txt"
                 notes.write_text("prior")
-                result = run(root, "flow", "route", workflow, "judge", "--notes", str(notes))
+                result = run(root, "flow", "route", workflow, stage, "--notes", str(notes))
                 self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
                 self.assertEqual(notes.read_bytes(), legacy.stdout.encode())
-                self.assertEqual(run(root, "flow", "route", workflow, "judge").stdout, legacy.stdout)
+                self.assertEqual(run(root, "flow", "route", workflow, stage).stdout, legacy.stdout)
 
     def test_route_failure_leaves_notes_unpublished(self):
         root = self.project(dev=DEV)

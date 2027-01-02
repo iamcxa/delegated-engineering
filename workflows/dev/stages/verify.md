@@ -32,4 +32,4 @@ A task whose scope has a `Handoff:` line has the plan's criteria walked here thr
 
 Once both pass on the same commit and `de check walk` passes, record `Checked whole: <commit>` on the task card and enter `review`.
 
-Next: `de flow route dev review`.
+Next: `de flow route dev review`. On a return to `build`, run `de flow route dev build` first.

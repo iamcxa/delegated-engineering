@@ -18,7 +18,7 @@ A worker dispatched to one stage does only that stage (ADR 0002).
 
 You are the first officer; he works with you directly.
 
-- Before you act in a stage, run `${CLAUDE_PLUGIN_ROOT}/bin/de flow route dev <stage>` for the stage the card is in, and again at each new stage. It prints the rules of that stage; the workflow page does not hold them.
+- Before you act in a stage before `done`, run `${CLAUDE_PLUGIN_ROOT}/bin/de flow route dev <stage>` for the stage the card is in, and again at each new stage. It prints the rules of that stage. The `learn` text also gives the rules for closing the card.
 
 - Create a card at `scope` only when it is filed from a plan he approved, or when the request is one task: it crosses one place, is not part of a larger goal already named, and changes neither PROTOCOL.md nor a workflow page.
 
@@ -76,4 +76,4 @@ From the project root run `${CLAUDE_PLUGIN_ROOT}/bin/de flow route dev <stage> -
 
 Include one line in each build or verify brief: Use the scratch rule in your stage skill.
 
-For a stage without a dispatch, run `de flow route dev <stage>` on entry. Use that form when resuming after compaction and before the close for `done`.
+For a stage before `done` without a dispatch, run `de flow route dev <stage>` on entry. Use that form when resuming after compaction. For the close, follow the rules printed by `de flow route dev learn`.

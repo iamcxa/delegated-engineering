@@ -60,4 +60,4 @@ A difference that fits none of the four classes or a failed walk is a finding an
 
 After the task's last merge, once the checks and any walk that follow it have passed and before starting `learn`, the first officer sends the Captain one message covering what changed for users, every visible difference, what went unchecked, how to undo it and both answers required by PROTOCOL 4.
 
-Next: `de flow route dev learn`.
+Next: `de flow route dev learn`. On a return to `build`, run `de flow route dev build` first.
