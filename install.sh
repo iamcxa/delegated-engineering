@@ -264,7 +264,7 @@ PY
 }
 codex_has() {
   local list
-  list=$(codex plugin list --json) || return
+  list=$(codex plugin list --marketplace "${1##*@}" --json) || return
   python3 -I -c '
 import json, sys
 print("yes" if any(e.get("pluginId") == sys.argv[2] for e in json.loads(sys.argv[1])["installed"]) else "")
@@ -272,7 +272,7 @@ print("yes" if any(e.get("pluginId") == sys.argv[2] for e in json.loads(sys.argv
 }
 codex_disabled() {
   local list
-  list=$(codex plugin list --json) || return
+  list=$(codex plugin list --marketplace "${1##*@}" --json) || return
   python3 -I -c '
 import json, sys
 print("yes" if any(e.get("pluginId") == sys.argv[2] and e.get("enabled") is False for e in json.loads(sys.argv[1])["installed"]) else "")

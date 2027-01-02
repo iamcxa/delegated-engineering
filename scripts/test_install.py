@@ -71,9 +71,14 @@ FAKE_CODEX = textwrap.dedent("""\
           echo "Failed to upgrade marketplace \\`$name\\`: git clone marketplace source timed out after 30s" >&2; exit 1
         fi
         echo "{\\"errors\\": [${UPGRADE_ERROR:-}]}" ;;
-      "plugin list --json")
-        entries=; for f in "$state"/*.installed; do [ -f "$f" ] && entries="$entries${entries:+,}{\\"pluginId\\": \\"$(cat "$f")\\", \\"enabled\\": ${ENABLED:-true}}"; done
-        echo "{\\"installed\\": [$entries]}" ;;
+      "plugin list --marketplace")
+        [ "$#" -eq 5 ] && [ -n "$4" ] && [ "$5" = --json ] || exit 2
+        entry=; f="$state/$4.installed"
+        if [ -f "$f" ]; then
+          entry="{\\"pluginId\\": \\"$(cat "$f")\\", \\"enabled\\": ${ENABLED:-true}}"
+        fi
+        echo "{\\"installed\\": [$entry]}" ;;
+      "plugin list "*) exit 2 ;;
       "plugin add "*)
         echo "$3" > "$state/$name.installed"
         path="${CODEX_HOME:-$HOME/.codex}/plugins/cache/$name/delegated-engineering/0.17.0"
@@ -144,7 +149,7 @@ class Install(unittest.TestCase):
         home.mkdir(exist_ok=True)
         self.home = home
         env = {"PATH": str(bin_dir) if lacks else f"{bin_dir}:/usr/bin:/bin", "CALLS": str(work / "calls"), "LS_JSON": str(work / "ls.json"), "HOME": str(home),
-               "CRONTAB": str(home / "crontab"),
+               "CRONTAB": str(home / "crontab"), "TMPDIR": str(work),
                "PLUGINS": str(work / "plugins.json"), "MARKETS": str(work / "markets.json")}
         if path:
             env["PATH"] = f"{path}:{env['PATH']}"
@@ -649,6 +654,29 @@ class Install(unittest.TestCase):
         self.assertIn("codex plugin remove delegated-engineering@de-next".split(), self.argv())
         self.assertIn("automatic", self.said(run, "Codex"))
         self.assertEqual(self.launch_agents(home), [])
+
+    def test_codex_list_names_one_marketplace(self):
+        home = self.shared_home()
+        codex_home = home / ".codex"
+        for phase, marketplace, other, settings in (
+            ("first install", "de-next", "de-edge", {}),
+            ("second run", "de-next", "de-edge", {}),
+            ("disabled plugin", "de-next", "de-edge", {"ENABLED": "false"}),
+            ("switch to edge", "de-edge", "de-next", {"DE_CHANNEL": "edge"}),
+            ("switch to stable", "de-next", "de-edge", {}),
+        ):
+            with self.subTest(phase=phase):
+                run, _ = self.run_script(claude=False, paseo=False, codex=True, home=home,
+                                         extra={"CODEX_HOME": str(codex_home), **settings})
+                self.assertEqual(run.returncode, 0, run.stderr)
+                queries = [args for args in self.argv() if args[:3] == ["codex", "plugin", "list"]]
+                self.assertEqual(queries, [
+                    ["codex", "plugin", "list", "--marketplace", name, "--json"]
+                    for name in (marketplace, marketplace, other)
+                ])
+                installed = {path.read_text().strip()
+                             for path in (codex_home / "fake-codex").glob("*.installed")}
+                self.assertEqual(installed, {f"delegated-engineering@{marketplace}"})
 
     def test_codex_at_another_ref_is_left_alone_and_the_printed_lines_replace_it(self):
         home = self.shared_home()
