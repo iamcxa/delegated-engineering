@@ -162,7 +162,7 @@ The session-start learning check reports missing learning evidence. Proposal dec
 | PreToolUse | `Edit\|Write\|MultiEdit` | `scripts/learn.py guard` |
 | SessionStart | all | `scripts/learn.py check --hook`, `scripts/practice.py start` and `bin/de_temp.py sweep` |
 | UserPromptSubmit | all | `scripts/practice.py submit` |
-| SessionStart | `compact` | `cat PROTOCOL.md` restores the protocol text, then `echo` tells the first officer of an open development card to run `de flow route dev <stage>` for its current stage before acting |
+| SessionStart | `compact` | `cat PROTOCOL.md` puts the protocol text back in context, and `echo` asks the first officer of an open development card to run `de flow route dev <stage>` for its current stage before acting |
 | PostToolUse | `Bash` | `extensions/progress/sync.py` and `scripts/learn.py guard --after` |
 
 `scope_check.py guard` is not registered. A change to `hooks/`, `scripts/learn.py` or `workflows/learn/` needs the Captain's first-hand word (PROTOCOL 11). `.githooks/pre-push` is a git hook, enabled per clone with `git config core.hooksPath`; it runs `scripts/private-markers.sh` on every commit the push makes readable.
@@ -196,4 +196,4 @@ Run from the repository root. Each command runs a program or tests and passes on
 8. `python3 -B -m unittest discover -s scripts -p 'test_*.py'` exits 0: the whole suite, as `.github/workflows/ci.yml` runs it.
 9. `python3 -B -m unittest scripts.test_de_flow.FlowRoute.test_compaction_hook_routes_to_each_shipped_dev_stage` runs the compaction hook commands and uses the printed route command to recover each shipped stage's text in a scratch project.
 
-What no check covers: the total hook count in `hooks/hooks.json`, the contents of the commands outside the `compact` group and the SessionStart `de_temp.py sweep` command, and the absence of `scope_check.py guard`; the other call and import edges listed under Who calls whom; that `private-markers.sh` refuses (exit 1) a tree with a home path or full agent id; that the two copies of the private-marker pattern agree.
+What no check covers: the total hook count in `hooks/hooks.json`, what `cat PROTOCOL.md` prints, the behavior of hook commands beyond the two `compact` commands and the SessionStart `de_temp.py sweep` command, and the absence of `scope_check.py guard`; the other call and import edges listed under Who calls whom; that `private-markers.sh` refuses (exit 1) a tree with a home path or full agent id; that the two copies of the private-marker pattern agree.
