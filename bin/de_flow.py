@@ -167,8 +167,8 @@ without `results:` lists the words those fields route: its on-result words, its 
 and PASSED and REJECTED when it has feedback-to. A line break in a word prints as an escape,
 so each line stays one line. Then each skill in skills: gets one instruction in order, with its
 if: condition when given. A stage without skills adds no lines. Packaged stage text follows
-after a blank line when present. With --notes, the routes and skills go in the named file,
-relative to the working directory, and only the packaged text is printed.
+after a blank line when present. With --notes, the routes and skills are written in place
+to the named file, relative to the working directory, and only the packaged text is printed.
 
 Unquoted values in a page: true, false; integers and decimals, negative ones too (no +, leading zero
 or exponent); text of letters, digits, spaces and _ . / - starting with a letter
@@ -1492,20 +1492,6 @@ def skill_lines(skills):
         yield f"Use `{one_line(name)}`{when}"
 
 
-def write_route_notes(path, notes):
-    temporary = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".de-route-", delete=False) as stream:
-            temporary = Path(stream.name)
-            stream.write(notes.encode("utf-8"))
-        os.replace(temporary, path)
-    except OSError as error:
-        raise Refuse(f"cannot write {path}: {error}") from error
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
-
 def _flow_route(plugin_root, args):
     options, positional = parse_args(args, USAGE["route"], ("--notes",), 2, 3)
     name, stage = positional[:2]
@@ -1539,12 +1525,16 @@ def _flow_route(plugin_root, args):
         raise Refuse(f"cannot read {stage_file}: {error}") from error
 
     if "--notes" in options:
-        write_route_notes(Path(options["--notes"]), notes)
+        path = Path(options["--notes"])
+        try:
+            path.write_bytes(notes.encode("utf-8"))
+        except OSError as error:
+            raise Refuse(f"cannot write {path}: {error}") from error
     else:
-        sys.stdout.write(notes)
+        print(notes, end="")
         if text:
-            sys.stdout.write("\n")
-    sys.stdout.write(text)
+            print()
+    print(text, end="")
     return 0
 
 

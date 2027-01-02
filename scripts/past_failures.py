@@ -361,7 +361,7 @@ def problems(card_text: str, project_root: Union[Path, str]) -> list[str]:
     """What keeps the card's `## Past failures` section from being valid, one line each; empty when it is valid."""
     found = sections(card_text)
     if len(found) != 1:
-        return [f"{HEADING}: is " + ("stated more than once" if found else "missing (workflows/dev/workflow/README.md, `scope`)")]
+        return [f"{HEADING}: is " + ("stated more than once" if found else "missing (see `de flow route dev scope`)")]
     lines = [line.rstrip() for line in found[0][1:] if line.strip()]
     out, searched, none, items = [], [], False, list[Quote]()
     if lines and lines[0].startswith("Searched:"):

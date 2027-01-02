@@ -364,7 +364,9 @@ When the installed plugin contains `workflows/<workflow>/stages/<stage>.md`, the
 
 With `--notes <file>`, the command writes just the route and skill text to the file and prints the shipped stage text to stdout. With no shipped text, stdout is empty. A relative notes path is relative to the command's working directory. The plan, dev and review skills pass the file to `spacedock dispatch build --scope-notes-file` after the command succeeds.
 
-Exit 2 for invalid input, an unknown workflow or stage, malformed skills, an unreadable shipped text or a failed notes write. Skill names and conditions must be nonblank text when present. Read and validate everything before replacing the notes file with a complete write.
+The command reads and validates the route and stage text before writing notes in place. An existing file keeps its permissions and a symbolic link is followed, as with shell redirection.
+
+Exit 2 for invalid input, an unknown workflow or stage, malformed skills, an unreadable shipped text or a failed notes write. Skill names and conditions must be nonblank text when present. A failed notes write names the path and prints no stage text.
 
 `page` writes only the fields it is given and adds one the page lacks where the shipped pages have it: `description`, `entity-type`, `entity-label`, `entity-label-plural`, `trunk`, `state`, the whole `load` list (`--load`, once per entry and in order), and the stages' `defaults` for `concurrency` and `worktree`. It refuses to change a line that ends in a comment, and to replace a `load` list that holds a comment or further settings. No command writes `id-style`, which `add` and `make` set to `slug`.
 

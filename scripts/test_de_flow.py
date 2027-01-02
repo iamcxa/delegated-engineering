@@ -1331,10 +1331,9 @@ class FlowRoute(unittest.TestCase):
                 if path != output:
                     self.assertIn(args[-1], result.stderr)
                 self.assertEqual(output.read_bytes(), b"prior")
-                self.assertFalse(list(root.glob(".de-route-*")))
         self.assertFalse((root / "missing").exists())
 
-    def test_unreadable_text_or_failed_replace_keeps_previous_notes(self):
+    def test_unreadable_text_keeps_previous_notes(self):
         root = self.project(dev=DEV)
         notes = root / "notes.txt"
         notes.write_bytes(b"prior")
@@ -1342,17 +1341,47 @@ class FlowRoute(unittest.TestCase):
         file.parent.mkdir(parents=True)
         file.write_bytes(b"\xff")
         args = ["dev", "build", "--notes", str(notes), str(root)]
-        for readable in (False, True):
-            if readable:
-                file.write_text("stage text")
-            stdout, stderr = io.StringIO(), io.StringIO()
-            with (patch.object(de_flow.os, "replace", side_effect=PermissionError()),
-                  contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr)):
-                self.assertEqual(de_flow.flow_route(root, args), 2)
-            self.assertEqual(stdout.getvalue(), "")
-            self.assertIn(str(notes if readable else file), stderr.getvalue())
-            self.assertEqual(notes.read_bytes(), b"prior")
-            self.assertFalse(list(root.glob(".de-route-*")))
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            self.assertEqual(de_flow.flow_route(root, args), 2)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn(str(file), stderr.getvalue())
+        self.assertEqual(notes.read_bytes(), b"prior")
+
+    @unittest.skipIf(os.geteuid() == 0, "root can open a read-only file for writing")
+    def test_read_only_notes_are_refused_without_changing_the_file(self):
+        root = self.project(dev=DEV)
+        notes = root / "notes.txt"
+        notes.write_bytes(b"prior")
+        notes.chmod(0o444)
+        result = run(root, "flow", "route", "dev", "scope", "--notes", str(notes))
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        self.assertIn(str(notes), result.stderr)
+        self.assertEqual(notes.read_bytes(), b"prior")
+        self.assertEqual(stat.S_IMODE(notes.stat().st_mode), 0o444)
+
+    def test_notes_follow_symlinks_and_keep_target_permissions(self):
+        root = self.project(release=ROUTED)
+        target = root / "target"
+        target.write_bytes(b"prior")
+        target.chmod(0o640)
+        notes = root / "notes.txt"
+        notes.symlink_to(target.name)
+        expected = run(root, "flow", "route", "release", "judge")
+        result = run(root, "flow", "route", "release", "judge", "--notes", str(notes))
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+        self.assertTrue(notes.is_symlink())
+        self.assertEqual(target.read_bytes(), expected.stdout.encode())
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
+
+    def test_route_accepts_closed_stdout(self):
+        root = self.project(release=ROUTED)
+        result = subprocess.run(
+            ["sh", "-c", 'exec "$@" >&-', "route", sys.executable, "-B", str(DE),
+             "flow", "route", "release", "judge"],
+            cwd=root, capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def derived(self, root, stage):
         page = de_flow.parse_page((root / "docs/release/README.md").read_text(), "docs/release/README.md")[1]

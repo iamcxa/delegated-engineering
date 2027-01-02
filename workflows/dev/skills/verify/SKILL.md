@@ -10,7 +10,7 @@ Invocation: `delegated-engineering:verify`
 
 ## Pick the check
 
-For `whole`, use the named branch commit as the head. On a repair, check only the repairs and carry forward each `Walk run:` line that they do not touch. For `piece <n>`, run the three piece checks below in place of the ordinary proof, diff, walk and test assessment. Give the task slug for the review card’s `task:`. Otherwise use the full check. Confirm the named head against the pull request where there is one, and report its ID.
+For `whole`, use the named branch commit as the head. On a repair, check the repairs only: that each finding is gone at every way in, and what the repair commits touch. Carry forward each `Walk run:` line that they do not touch. For `piece <n>`, run the three piece checks below in place of the ordinary proof, diff, walk and test assessment. Give the task slug for the review card’s `task:`. Otherwise use the full check. Confirm the named head against the pull request where there is one, and report its ID.
 
 ## When the card reserves a number, changes the database, or adds an ADR
 
@@ -80,6 +80,8 @@ A failed check blocks the piece, whatever rule 1 of the review workflow page's "
 ## Report
 
 Put the verdict on its own line using the page’s format. Quote the code or output for each finding and say whether it is material. Every finding carries `Cases: <test file or test patch> | <command and its failing output>`, using tests that fail on the current head and cover what a fix must hold (for a design choice, what the design must hold, not one patch). If no test can show it (for example prose, design or a private matter), use `Cases: none | <why>`. Never use a test that greps page words. Push nothing.
+
+The first officer rules on a `Case declined:`, not the checker.
 
 ## Scratch
 
