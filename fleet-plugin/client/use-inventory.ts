@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { useQueries, useQuery, type QueryClient } from '@tanstack/react-query';
 import { getPaseoClient, useHosts, useRpc } from '@getpaseo/plugin/client';
-import { allPages, buildRows, type Machine } from '../shared/build-rows.ts';
+import type { Machine } from '../shared/build-rows.ts';
 import { inventory, projects } from '../shared/inventory.ts';
-import { hostReading } from './reading-state.ts';
+import { hostReading, readFarInventory, unreadReading } from './reading-state.ts';
 
 const interval = 30_000;
 const hostTimeout = 5_000;
@@ -21,7 +21,7 @@ async function withinHostTimeout<T>(read: () => Promise<T>) {
   }
 }
 
-export function useInventory(host: string, cache: QueryClient) {
+export function useInventory(host: string, cache: QueryClient, lastDisconnected: Map<string, number>) {
   const directory = useHosts();
   const readInventory = useRpc(inventory);
   const readProjects = useRpc(projects);
@@ -41,31 +41,28 @@ export function useInventory(host: string, cache: QueryClient) {
     queryKey: ['projects', host, 'local'],
     queryFn: () => readProjects({ scope: 'local' }), refetchInterval: 120_000, ...readOptions,
   }, cache);
-  const lastDisconnected = useRef(new Map<string, number>());
   const seenHosts = useRef(new Set<string>());
   const localPending = hostReading('online', local).pending;
   useEffect(() => {
     const now = Date.now();
     const present = new Set(directory.map(item => item.serverId));
     for (const id of seenHosts.current) {
-      if (!present.has(id)) lastDisconnected.current.set(id, now);
+      if (!present.has(id)) lastDisconnected.set(id, now);
     }
     for (const item of directory) {
-      if (item.status !== 'online') lastDisconnected.current.set(item.serverId, now);
+      if (item.status !== 'online') lastDisconnected.set(item.serverId, now);
     }
     seenHosts.current = present;
-  }, [directory]);
+  }, [directory, lastDisconnected]);
   const remotes = useQueries({ queries: others.map(item => ({
     queryKey: ['inventory', item.serverId, 'far'],
     enabled: !localPending && item.status === 'online',
     queryFn: ({ signal }: { signal: AbortSignal }) => withinHostTimeout(async () => {
-      const client = getPaseoClient(item.serverId);
-      const [workspaces, agents] = await Promise.all([
-        allPages(cursor => client.workspaces.list({ includeBackground: true, page: { limit: 100, cursor } })),
-        allPages(cursor => client.agents.list({ includeBackground: true, filter: { includeInternal: true }, page: { limit: 100, cursor } })),
-      ]);
+      const reading = await readFarInventory(
+        { serverId: item.serverId, machine: item.label, remote: true }, getPaseoClient(item.serverId),
+      );
       if (signal.aborted) throw new Error('Host read cancelled');
-      return buildRows({ serverId: item.serverId, machine: item.label, remote: true }, workspaces, agents);
+      return reading;
     }),
     refetchInterval: interval, ...readOptions,
   })) }, cache);
@@ -90,7 +87,7 @@ export function useInventory(host: string, cache: QueryClient) {
     })),
   ];
   const readings = sources.map(({ machine, status, query, catalog }) => {
-    const disconnectedAt = machine.remote ? lastDisconnected.current.get(machine.serverId) : undefined;
+    const disconnectedAt = machine.remote ? lastDisconnected.get(machine.serverId) : undefined;
     const reading = hostReading(status, query, disconnectedAt);
     const projectReading = hostReading(status, catalog, disconnectedAt);
     return {
@@ -104,7 +101,7 @@ export function useInventory(host: string, cache: QueryClient) {
   return {
     readings,
     data: readings.flatMap(read => read.current ?? []),
-    unread: readings.flatMap(read => read.current?.unread ?? []),
+    unread: readings.flatMap(unreadReading),
     projectsUnread: readings.flatMap(read => read.projectsUnread),
     remotePending,
     remoteReadsPending: remotePending,

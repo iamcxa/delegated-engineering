@@ -66,10 +66,11 @@ function elapsed(since: string | null) {
 
 export default function contribute(client: PluginClientContext) {
   const readingCache = createReadingCache();
+  const lastDisconnected = new Map<string, number>();
   function Screen({ theme, host, navigation, layout }: PluginScreenProps) {
     const { width } = useWindowDimensions();
     const compact = layout.compact || width < 600;
-    const scan = useInventory(host.id, readingCache);
+    const scan = useInventory(host.id, readingCache, lastDisconnected);
     const workspaces = scan.data.flatMap(result => result.workspaces);
     const oldReadings = scan.readings.filter(read => read.old && read.readAt !== null);
     const oldByHost = new Map(oldReadings.map(read => [read.serverId, read.readAt!]));
@@ -125,7 +126,7 @@ export default function contribute(client: PluginClientContext) {
     const pendingCount = scan.readings.filter(read => read.pending || read.projectsPending).length;
     const lastCurrent = Math.max(0, ...current.map(read => read.readAt ?? 0));
     const machineLabel = (read: (typeof scan.readings)[number]) => {
-      if (read.unavailable) return `${read.machine} 連不上${read.readAt ? ' · 停在' + readingTime(read.readAt) : ''}`;
+      if (read.unavailable) return `${read.machine} 連不上${read.readAt ? ' · 停在 ' + readingTime(read.readAt) : ''}`;
       if (read.pending || read.projectsPending) return read.machine + ' 讀取中…';
       return read.machine + (read.readAt ? ' · ' + readingTime(read.readAt) : '');
     };
