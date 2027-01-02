@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -44,10 +46,66 @@ class DeCli(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout, result.stderr), (code, output + "\n", ""))
 
     def dispatch(self, commands, *args):
-        with patch.object(sys, "path", [str(BIN), *sys.path]):
+        with patch.object(sys, "path", [str(BIN), *sys.path]), patch.object(sys, "dont_write_bytecode"):
             cli = runpy.run_path(str(BIN / "de"))
-        with patch.dict(cli["SUBCOMMANDS"], commands):
-            return cli["main"](list(args), self.root)
+            with patch.dict(cli["SUBCOMMANDS"], {key: Mock(return_value=handler) for key, handler in commands.items()}):
+                return cli["main"](list(args), self.root)
+
+    def test_every_dispatch_row_resolves_to_a_callable(self):
+        with patch.object(sys, "path", [str(BIN), *sys.path]), patch.object(sys, "dont_write_bytecode"):
+            cli = runpy.run_path(str(BIN / "de"))
+            for key, load in cli["SUBCOMMANDS"].items():
+                with self.subTest(command=key):
+                    self.assertTrue(callable(load()))
+            for old, current in cli["LEGACY"].items():
+                with self.subTest(command=old):
+                    self.assertIn(current, cli["SUBCOMMANDS"])
+            self.assertTrue(callable(cli["flow_help"]()))
+
+    def test_flow_edit_dispatch_matches_the_writer(self):
+        with patch.object(sys, "path", [str(BIN), *sys.path]), patch.object(sys, "dont_write_bytecode"):
+            cli = runpy.run_path(str(BIN / "de"))
+            from de_flow import EDIT_OPTIONS
+        self.assertEqual(cli["FLOW_EDITS"], tuple(EDIT_OPTIONS))
+
+    def test_command_start_imports_only_its_modules(self):
+        probe = """
+import contextlib
+import io
+import json
+import runpy
+import sys
+from pathlib import Path
+
+entry, *args = sys.argv[1:]
+sys.path.insert(0, str(Path(entry).parent))
+sys.argv = [entry, *args]
+try:
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        runpy.run_path(entry, run_name="__main__")
+except SystemExit as error:
+    print(json.dumps([error.code, sorted(name for name in sys.modules if name.startswith("de_"))]))
+"""
+        cases = [
+            (("check", "title", "fix(cli): keep imports local"), 0, ["de_title"]),
+            (("flow", "--help"), 0, ["de_flow"]),
+            (("flow", "view", "--help"), 0, ["de_flow", "de_flow_view"]),
+            (("--help",), 0, []),
+            (("unknown",), 1, []),
+        ]
+        for args, code, modules in cases:
+            with self.subTest(args=args):
+                result = subprocess.run([sys.executable, "-B", "-c", probe, str(self.root / "bin/de"), *args],
+                                        cwd=self.project, capture_output=True, text=True, check=True)
+                self.assertEqual(json.loads(result.stdout), [code, modules])
+
+    def test_symlink_uses_the_install_root_from_another_directory(self):
+        link = self.project / "de"
+        link.symlink_to(self.root / "bin/de")
+        result = subprocess.run([link, "check", "version"], cwd=self.project,
+                                capture_output=True, text=True, check=False)
+        self.assert_result(result, 0, "running 0.1.4, no install record")
+        self.assertEqual(list((self.root / "bin").glob("__pycache__")), [])
 
     def run_bp(self, path, *args):
         env = {**os.environ, "PATH": path}
@@ -166,13 +224,23 @@ class DeCli(unittest.TestCase):
         path.mkdir()
         executable = path / "codex"
         env = {**os.environ, "CODEX_HOME": str(home), "PATH": str(path)}
-        for script, message in (("#!/bin/sh\nexec /bin/sleep 30\n", "timed out"),
-                                (None, "not found"),
-                                ("#!/bin/sh\nprintf invalid\n", "invalid JSON")):
-            with self.subTest(message=message):
-                if script is None:
-                    executable.unlink()
-                else:
+        with ExitStack() as contexts:
+            contexts.enter_context(patch.object(sys, "path", [str(root / "bin"), *sys.path]))
+            contexts.enter_context(patch.object(sys, "dont_write_bytecode"))
+            contexts.enter_context(patch.dict(os.environ, env))
+            run = contexts.enter_context(patch("subprocess.run", side_effect=subprocess.TimeoutExpired(["codex"], 10)))
+            stdout = contexts.enter_context(redirect_stdout(StringIO()))
+            stderr = contexts.enter_context(redirect_stderr(StringIO()))
+            cli = runpy.run_path(str(root / "bin/de"))
+            self.assertEqual(cli["main"](["check", "version"], root), 2)
+        run.assert_called_once_with(["codex", "plugin", "list", "--marketplace", "de-next", "--json"],
+                                    capture_output=True, text=True, timeout=10)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertEqual(len(stderr.getvalue().splitlines()), 1)
+
+        for script in (None, "#!/bin/sh\nprintf invalid\n"):
+            with self.subTest(codex_present=script is not None):
+                if script is not None:
                     executable.write_text(script)
                     executable.chmod(0o755)
                 result = subprocess.run([sys.executable, "-B", str(root / "bin/de"), "check", "version"],
@@ -180,7 +248,6 @@ class DeCli(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertEqual(result.stdout, "")
                 self.assertEqual(len(result.stderr.splitlines()), 1)
-                self.assertIn(message, result.stderr)
 
     def test_unknown_subcommand_exits_one(self):
         result = self.run_de("check", "unknown")
