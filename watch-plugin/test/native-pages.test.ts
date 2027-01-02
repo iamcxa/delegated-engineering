@@ -418,7 +418,7 @@ function checkSteps(pop: Pop, width: number) {
 
 type Mounted = {
   ref?: { current: NativeView };
-  style: { marginBottom?: number; maxHeight?: string | number; height?: number };
+  style: { marginBottom?: number; maxHeight?: string | number; height?: number; flexShrink?: number };
   value?: string;
   onLayout?: () => void;
   onFocus?: () => void;
@@ -427,7 +427,7 @@ type Mounted = {
 };
 let fields: Map<string, Mounted> | undefined;
 
-function menuPage(t: import('node:test').TestContext, pop: Pop, chinese = false, phone = true) {
+function drawer(t: import('node:test').TestContext, pop: Pop, chinese = false, phone = true) {
   const old = native.Platform.OS;
   const cleanup: (() => void)[] = [];
   native.Platform.OS = 'android';
@@ -441,10 +441,10 @@ function menuPage(t: import('node:test').TestContext, pop: Pop, chinese = false,
   });
   const screen = screenFor(pop);
   const say = sayIn(chinese);
-  setup({ ...screen, say, chinese, phone }, false);
-  provide('waiting-list', 'RoundCarrier', { ...round, others: [question({ key: 'other' })] });
   const hooks = paneHooks();
-  const draw = () => {
+  const draw = (width = screen.width) => {
+    setup({ ...screen, width, wide: width > 440, say, chinese, phone }, false);
+    provide('waiting-list', 'RoundCarrier', { ...round, others: [question({ key: 'other' })] });
     fields = new Map();
     parents.clear();
     presses.clear();
@@ -466,11 +466,7 @@ function menuPage(t: import('node:test').TestContext, pop: Pop, chinese = false,
     }
     return fields;
   };
-  draw();
-  presses.get('work-more-acts')!();
-  draw();
-  draw();
-  const layout = (width: number) => {
+  const layout = (width: number, pane = screen.width) => {
     for (const [id, bounds] of [
       ['work-more-anchor', [286, 90, 64, 44]],
       ['work-menu-outside', [16, 70, width, 560]],
@@ -479,11 +475,97 @@ function menuPage(t: import('node:test').TestContext, pop: Pop, chinese = false,
       if (view) Object.assign(view, { measureInWindow: (read: (...args: number[]) => void) => read(...bounds) });
     }
     fields?.get('work-menu-outside')?.onLayout?.();
-    draw();
+    return draw(pane);
   };
-  layout(390);
+  const openMenu = (width = screen.width) => {
+    presses.get('work-more-acts')!();
+    draw(width);
+    draw(width);
+    return layout(width, width);
+  };
+  return { draw, say, layout, openMenu, work: screen.work };
+}
+
+function menuPage(t: import('node:test').TestContext, pop: Pop, chinese = false, phone = true) {
+  const { draw, say, layout, openMenu } = drawer(t, pop, chinese, phone);
+  draw();
+  openMenu();
   return { draw, say, layout };
 }
+
+type Measured = {
+  children: { props: Measured }[];
+  onLayout: (event: ReturnType<typeof sized>) => void;
+  style: { flexWrap?: string };
+};
+const sized = (width: number, x = 0) => ({ nativeEvent: { layout: { width, x } } });
+
+test('native piece footer measures both long labels together and restores them after widening', t => {
+  const { draw, work } = drawer(t, { kind: 'work', id: board });
+  work.boards.purposes.push(purposeOf('beds', [stepOf('working')]));
+  const turns = ['work-turn-before', 'work-turn-after'];
+  const resize = (room: number, pair: number) => {
+    const bar = output.get('FootBar')?.props as Measured;
+    bar.onLayout(sized(room));
+    bar.children[0].props.onLayout(sized(pair, -5));
+    draw(room + 32);
+    return turns.flatMap(id => labels.get(id));
+  };
+  const first = draw(320);
+  const bar = output.get('FootBar')?.props as Measured;
+  assert.equal(bar.children[0].props.style.flexWrap, 'nowrap');
+  for (const id of turns) assert.equal(first.get(id)?.style.flexShrink, 0);
+  const short = ['Previous', 'Next'];
+  const full = ['Previous piece of work', 'Next piece of work'];
+  assert.deepEqual(resize(288, 300), short);
+  assert.deepEqual(resize(288, 293), short);
+  assert.deepEqual(resize(340, 345), full);
+  assert.deepEqual(resize(288, 300), short);
+});
+
+test('native question tools move into More and back as the drawer grows from narrow', t => {
+  const { draw, openMenu } = drawer(t, { kind: 'question', question: question() }, false, false);
+  const actions = ['work-later', 'work-turn-list'];
+  const resize = (width: number, space: number, needed: number, inline: boolean) => {
+    const sheet = fields?.get('work-sheet') as unknown as Measured;
+    const bar = sheet.children[1].props;
+    const gap = bar.children.find(child => child?.props.onLayout);
+    assert.ok(gap);
+    gap.props.onLayout(sized(space));
+    const tools = output.get('WaitingView')?.props.tools as { props: Measured };
+    assert.notEqual(tools.props.style.flexWrap, 'wrap');
+    tools.props.onLayout(sized(needed));
+    const view = draw(width);
+    for (const id of actions) assert.equal(view.has(id), inline);
+  };
+  draw(390);
+  resize(580, 367, 76, true);
+  resize(460, 247, 312, false);
+  resize(460, 247, 76, false);
+  const menu = openMenu(460);
+  for (const id of actions) assert.ok(menu.has(id));
+  presses.get('work-more-acts')!();
+  draw(460);
+  resize(580, 367, 76, true);
+  resize(460, 247, 312, false);
+});
+
+test('native Workflow has a full label column and bet values use body text', t => {
+  const { draw, work, say } = drawer(t, { kind: 'work', id: board });
+  const outcome = work.outcomes[0];
+  const step = stepOf('working', { stage_of_card: 'build' });
+  work.boards.purposes = [purposeOf(board, [step], { outcome: outcome.id, bet: 'pots' })];
+  draw(320);
+  assert.equal((painted.get(say('workflowLine'))?.style as { width: number } | undefined)?.width, 60);
+  const missing = painted.get(say('noBetYet'));
+  assert.equal(missing?.tone, 'muted');
+  assert.equal(missing?.as ?? 'body', 'body');
+  outcome.bets = [{ ...outcome, id: 'pots', title: 'Clay pots' }];
+  draw(320);
+  const bet = painted.get('Clay pots');
+  assert.ok(bet);
+  assert.equal(bet.as ?? 'body', 'body');
+});
 
 function checkMenuRow(id: string, word: string, height: number) {
   assert.deepEqual(labels.get(id), [word]);

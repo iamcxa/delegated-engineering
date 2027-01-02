@@ -511,7 +511,7 @@ export function Empty({ text }: { text: string }) {
 export function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <View style={{ flexDirection: 'row', gap: 12, paddingVertical: 4 }}>
-      <Words as="small" tone="muted" style={{ width: 52, marginTop: 1.5 }}>
+      <Words as="small" tone="muted" style={{ width: 60, marginTop: 1.5 }}>
         {label}
       </Words>
       <View style={{ flex: 1, minWidth: 0 }}>

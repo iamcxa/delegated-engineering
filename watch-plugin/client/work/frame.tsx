@@ -230,7 +230,7 @@ function toolsStyle(inline: boolean, phone: boolean) {
   if (!inline) return inBar;
   return { ...inBar, top: phone ? -52 : -42, height: phone ? 44 : 32, right: phone ? 56 : 52 };
 }
-function Turn({ to, unit, pop, compact }: { to: 'previous' | 'next'; unit: Word; pop?: Pop; compact: boolean }) {
+function Turn({ to, unit, pop, compact }: { to: 'previous' | 'next'; unit: Word; pop?: Pop; compact?: boolean }) {
   const { say } = useScreen();
   const { brief, turnTo } = useContext(FrameContext);
   const args = { unit: say(unit), name: pop ? brief(pop) : '' };
@@ -241,6 +241,7 @@ function Turn({ to, unit, pop, compact }: { to: 'previous' | 'next'; unit: Word;
       testID={to === 'previous' ? 'work-turn-before' : 'work-turn-after'}
       word={say(pop ? named : none, args)}
       short={say(short, compact ? { unit: '' } : args).trim()}
+      style={compact === false ? { flexShrink: 0 } : undefined}
       off={!pop}
       onPress={() => pop && turnTo(pop)}
     />
@@ -261,7 +262,7 @@ function FootBar({ unit, beside, act, spread }: Foot) {
   const [room, setRoom] = useState(Infinity);
   const [pair, setPair] = useState(0);
   const measure = !chinese && unit === 'unitWork' && !!beside;
-  const compact = measure && pair > room;
+  const compact = measure ? pair > room : undefined;
   const separate = spread && !wide && !chinese && unit === 'unitQuestion' && beside;
   return (
     <View
@@ -276,7 +277,13 @@ function FootBar({ unit, beside, act, spread }: Foot) {
               }
             : undefined
         }
-        style={{ ...line, flexGrow: spread ? 0 : 1, gap: phone ? 0 : 4, marginLeft: phone ? -5 : -8 }}
+        style={{
+          ...line,
+          flexWrap: measure && !compact ? 'nowrap' : 'wrap',
+          flexGrow: spread ? 0 : 1,
+          gap: phone ? 0 : 4,
+          marginLeft: phone ? -5 : -8,
+        }}
       >
         {unit && beside && (
           <>
