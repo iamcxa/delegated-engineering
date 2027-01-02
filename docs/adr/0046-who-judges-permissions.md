@@ -16,10 +16,16 @@ An agent is a first officer if it started a Progress run, owns a registered piec
 
 For a helper, Watch follows parent IDs to the nearest first officer present in the agent list and not archived. An unloaded process still qualifies. If the chain ends, breaks or loops without an open officer, the person sees the request immediately with the notice failure. Watch checks the judge again before sending.
 
-After three minutes Watch queues one notice to the officer under the receipt rules of ADR 0036. The helper still appears stopped on its page and in the agent list. Its request stays out of the waiting list, pill and stuck count. At thirteen minutes from the oldest open request, or sooner if the notice fails or delivery is uncertain, Watch shows a reminder about the officer. It names no command and offers only the officer’s conversation. Each officer with reminders counts once in all three places under the existing filter. The reminder shows the longest wait and leaves when the last such request closes.
+After three minutes Watch queues a notice to the officer. Watch keeps a receipt per receiver for the requests open together under ADR 0036. A failed check before a fallback send cannot use up the officer’s notice. A queued or uncertain send to the same receiver is never repeated. If a read identifies a different judge after three minutes, Watch tells that officer immediately. This includes finding the previous judge archived at the final check or later. With no open officer left, the person gets the request itself.
+
+The helper still appears stopped on its page and in the agent list. Its request stays out of the waiting list, pill and stuck count. Watch shows one reminder once both thirteen minutes have passed since the oldest open request and ten minutes have passed since the queue accepted this officer’s notice. A failed or uncertain notice to this officer shows the reminder immediately. It names no command and offers only the officer’s conversation. Each officer with reminders counts once in all three places under the existing filter. The reminder shows the longest wait and leaves when the last such request closes.
 
 ## Consequences
 
-Watch reuses the server’s board, register and agent reads. Until those records are readable it follows ADR 0036. The same in-memory clock and receipt survive a change of route. Watch adds no polling, stored data or authority to grant permission. Queue acceptance does not prove the officer read the notice.
+Watch reuses the server’s board, register and agent reads. If the agent list, register or board records cannot be read, it follows ADR 0036 until they recover. Unrelated card, map and history failures leave the judge in place. The in-memory request clock and each receiver’s receipt survive changes of route. Watch adds no polling, stored data or authority to grant permission. Queue acceptance does not prove the officer read the notice.
+
+Until a pane has read the boards since the plugin started, ADR 0036 applies.
+
+In a project no read has identified yet, Watch follows the parents, so a first officer known only from a run there is treated as a helper and its parent is notified until a read identifies the officer.
 
 A helper working inside an officer’s own session can appear to Watch as the officer. Without a separate agent identity Watch treats the request as the officer’s own and never infers the helper from its words.

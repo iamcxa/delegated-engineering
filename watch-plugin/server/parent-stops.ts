@@ -9,11 +9,20 @@ export type Seen = Pick<
 > & { lastUserMessageAt?: string | null };
 export type TurnStatus = 'running' | 'idle' | 'error' | 'canceled';
 type Stop = Stopped & { key: string; detail: string; description?: string; command?: string };
+type Publish = (archived?: Seen) => void;
 type Notice = {
+  officer: boolean;
+  sentAt?: number;
   parent: string;
   deadline: number;
   state: 'checking' | 'sending' | 'sent' | 'failed' | 'uncertain';
 };
+function accepted(receipt: Notice) {
+  if (receipt.state !== 'sending' || Date.now() >= receipt.deadline) return;
+  receipt.state = 'sent';
+  receipt.sentAt = Date.now();
+}
+
 const minute = 60_000;
 const live = (row: Seen) => !row.archivedAt && row.status !== 'closed';
 const short = (text: string) => oneLine(text.trim(), 160);
@@ -75,7 +84,7 @@ export class ParentStops {
   private failures = new Map<string, { since: string; detail: string; retryAt?: number }>();
   private requested = new Map<string, string>();
   private resolved = new Set<string>();
-  private notices = new Map<string, Notice>();
+  private notices = new Map<string, Map<string, Notice>>();
   private timer?: ReturnType<typeof setTimeout>;
   private due = Infinity;
   private closed = false;
@@ -133,7 +142,7 @@ export class ParentStops {
     clearTimeout(this.timer);
   }
 
-  read(agents: Map<string, Seen>, api: Paseo['agents'], again: () => void, ready = true, officers?: Officers) {
+  read(agents: Map<string, Seen>, api: Paseo['agents'], again: Publish, ready = true, officers?: Officers) {
     this.agents = agents;
     this.officers = officers;
     clearTimeout(this.timer);
@@ -156,7 +165,7 @@ export class ParentStops {
     agent: Seen,
     group: Stop[],
     api: Paseo['agents'],
-    again: () => void,
+    again: Publish,
     ready: boolean,
   ): Stopped & { key: string } {
     const row = group[0];
@@ -181,10 +190,7 @@ export class ParentStops {
   }
 
   private pending(group: Stop[], id: string, agent?: Seen): NonNullable<Stopped['parent']> {
-    const sent = group.some(stop => {
-      const receipt = this.notices.get(stop.key);
-      return receipt?.parent === id && receipt.state === 'sent';
-    });
+    const sent = group.some(stop => this.notices.get(stop.key)?.get(id)?.state === 'sent');
     return { id, name: agent?.title ?? null, failed: false, waiting: sent ? 'notified' : 'pending' };
   }
 
@@ -204,10 +210,26 @@ export class ParentStops {
   }
 
   private unreachable(group: Stop[], info: { id: string; name: string | null }, previous?: Notice) {
-    const attempted = previous && ['uncertain', 'sending', 'sent'].includes(previous.state);
+    const error = group[0].why === 'error';
+    const attempted =
+      previous && (error || previous.parent === info.id) && ['uncertain', 'sending', 'sent'].includes(previous.state);
     // An unavailable direct parent during fallback must not replace a judge's receipt.
-    if (!previous || group[0].why === 'error') this.record(group, info.id, attempted ? 'uncertain' : 'failed');
+    if (!previous || error) this.record(group, info.id, attempted ? 'uncertain' : 'failed');
     return { ...info, failed: true, ...(attempted && { uncertain: true }) };
+  }
+
+  private previous(group: Stop[], id: string, officer: boolean) {
+    const receipts = group.flatMap(stop => [...(this.notices.get(stop.key)?.values() ?? [])]);
+    // The fallback may have failed before a send was possible. Never retry an uncertain send.
+    const same = receipts.find(r => r.parent === id);
+    const previous = officer ? same : (same ?? receipts[0]);
+    if (!previous) return;
+    if (Date.now() >= previous.deadline) {
+      if (previous.state === 'sending') previous.state = 'uncertain';
+      if (previous.state === 'checking') previous.state = 'failed';
+    }
+    if (officer && !previous.officer && previous.state === 'failed') return;
+    return previous;
   }
 
   private check(
@@ -215,7 +237,7 @@ export class ParentStops {
     id: string,
     parent: Seen | undefined,
     api: Paseo['agents'],
-    again: () => void,
+    again: Publish,
     ready: boolean,
     officer: boolean,
   ) {
@@ -229,7 +251,7 @@ export class ParentStops {
     };
     // An incomplete list cannot establish a failed attempt. Leave the notice due.
     if (!ready && !parent) return this.waiting(deadline) ? undefined : { ...info, failed: false };
-    const previous = group.map(stop => this.notices.get(stop.key)).find(Boolean);
+    const previous = this.previous(group, id, officer);
     if (
       !parent ||
       (!officer && !live(parent)) ||
@@ -238,30 +260,41 @@ export class ParentStops {
     ) {
       return this.unreachable(group, info, previous);
     }
-    if (previous) return this.result(previous, deadline, info);
+    if (previous) return this.result(previous, deadline, info, officer);
     if (this.waiting(since + noticeDelay)) return;
-    const notice = this.record(group, id, 'checking');
-    void this.tell(api, notice, group).then(() => {
-      if (!this.closed) again();
+    const notice = this.record(group, id, 'checking', officer);
+    void this.tell(api, notice, group).then(archived => {
+      if (!this.closed) again(archived);
     });
-    return this.result(notice, deadline, info);
+    return this.result(notice, deadline, info, officer);
   }
 
-  private record(group: Stop[], parent: string, state: Notice['state']) {
-    const receipt = { parent, state, deadline: Date.now() + minute };
-    for (const stop of group) this.notices.set(stop.key, receipt);
+  private record(group: Stop[], parent: string, state: Notice['state'], officer = false) {
+    const receipt: Notice = { parent, state, officer, deadline: Date.now() + minute };
+    for (const stop of group) {
+      const prior = stop.why === 'permission' && this.notices.get(stop.key);
+      const receipts = prior || new Map<string, Notice>();
+      receipts.set(parent, receipt);
+      this.notices.set(stop.key, receipts);
+    }
     return receipt;
   }
 
-  private result(notice: Notice, deadline: number, info: { id: string; name: string | null; detail?: string }) {
+  private result(
+    notice: Notice,
+    deadline: number,
+    info: { id: string; name: string | null; detail?: string },
+    officer: boolean,
+  ) {
+    // During fallback, do not send the direct parent a judge's notice or claim they received it.
+    if (notice.parent !== info.id) return this.waiting(deadline) ? undefined : { ...info, failed: false };
     if (notice.state === 'checking' || notice.state === 'sending') {
-      if (this.waiting(notice.deadline)) {
-        if (this.waiting(deadline)) return;
-        return { ...info, failed: true, uncertain: true };
-      }
-      notice.state = notice.state === 'sending' ? 'uncertain' : 'failed';
+      this.waiting(notice.deadline);
+      if (officer || this.waiting(deadline)) return;
+      return { ...info, failed: true, uncertain: true };
     }
-    if (notice.state === 'sent' && this.waiting(deadline)) return;
+    const due = officer && notice.sentAt !== undefined ? Math.max(deadline, notice.sentAt + 10 * minute) : deadline;
+    if (notice.state === 'sent' && this.waiting(due)) return;
     return { ...info, failed: notice.state !== 'sent', ...(notice.state === 'uncertain' && { uncertain: true }) };
   }
 
@@ -270,11 +303,11 @@ export class ParentStops {
     const pending = agent ? this.current(agent) : [];
     const keys = new Set(pending.map(stop => stop.key));
     for (const { key } of group) {
-      if (this.notices.get(key) !== receipt || (this.clocks.has(key) && keys.has(key))) continue;
+      if (this.notices.get(key)?.get(receipt.parent) !== receipt || (this.clocks.has(key) && keys.has(key))) continue;
       this.notices.delete(key);
       if (this.clocks.has(key)) this.resolved.add(key);
     }
-    return pending.find(stop => this.notices.get(stop.key) === receipt);
+    return pending.find(stop => this.notices.get(stop.key)?.get(receipt.parent) === receipt);
   }
 
   private stillJudge(child: Seen, receiver: Seen, known?: Set<string>) {
@@ -288,9 +321,13 @@ export class ParentStops {
       const [child, receiver] = await Promise.all([api.ref(group[0].id).refresh(), parent.refresh()]);
       if (this.closed || receipt.state !== 'checking' || Date.now() >= receipt.deadline) return;
       const current = this.confirm(group, receipt, child?.agent);
-      if (!current) return;
-      const known = current.why === 'permission' && child ? this.officers?.for(child.agent, this.agents) : undefined;
-      if (!receiver || !child || !this.stillJudge(child.agent, receiver.agent, known)) {
+      if (!current || !child) return;
+      const known = current.why === 'permission' ? this.officers?.for(child.agent, this.agents) : undefined;
+      if (known && receiver?.agent.archivedAt) {
+        receipt.state = 'failed';
+        return receiver.agent;
+      }
+      if (!receiver || !this.stillJudge(child.agent, receiver.agent, known)) {
         receipt.state = 'failed';
         return;
       }
@@ -298,7 +335,7 @@ export class ParentStops {
       receipt.state = 'sending';
       receipt.deadline = Date.now() + minute;
       await parent.send(message(current, !!known), { activeTurnBehavior: 'queue' });
-      if (receipt.state === 'sending' && Date.now() < receipt.deadline) receipt.state = 'sent';
+      accepted(receipt);
     } catch {
       if (receipt.state === 'sending') receipt.state = 'uncertain';
       if (receipt.state === 'checking') receipt.state = 'failed';

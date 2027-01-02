@@ -18,7 +18,9 @@ export class Officers {
   }
 
   update(root: string, work?: Work) {
-    if (!work || work.failed.length || !work.boards.agents_read || work.register?.failed.length) {
+    // Only board records (including skipped lines) and the register contribute issues.
+    // The broader failed list also covers unrelated cards, goals and history.
+    if (!work || work.issues?.length || !work.boards.agents_read || work.register?.failed.length) {
       this.starters.delete(root);
       return;
     }

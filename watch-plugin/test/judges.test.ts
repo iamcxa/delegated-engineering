@@ -27,19 +27,25 @@ const officer = maker('Grower', lead.id);
 const helper = maker('Planter', officer.id, true);
 const records = (starters = [officer.id]) => workOf({ starters, starts: { 'shed:garden': at(0) } });
 
+const brokenBoard = () => workOf({}, { failed: ['unavailable'], issues: [{ kind: 'board', name: 'shed' }] });
+
 async function garden(
   t: TestContext,
   initial = [lead, officer, helper],
-  data = records(),
+  firstRead: ReturnType<typeof records> | null = records(),
   fail?: 'send' | 'timeout' | 'check',
 ) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: Date.parse(at(0)) });
   const agents = new Map(initial.map(a => [a.id, a]));
   const sent: string[] = [];
+  let acceptance: Promise<void> | undefined;
   let list = true;
   let lookups = 0;
   let update!: (row: object) => void;
   const watch = agentWatch();
+  let data = firstRead ?? records();
+  let fresh: typeof lead | undefined;
+  watch.scope('garden', 'shed');
   const reader = new WorkCommand(async () => ({ de: '' }), undefined, watch.records);
   let runs = 0;
   t.mock.method(reader, 'command' as never, async () => {
@@ -50,10 +56,13 @@ async function garden(
     data = next;
     reader.lookAgain('shed');
     await reader.boards('shed');
+    await turn();
   };
-  await read(data);
-  await reader.boards('shed');
-  assert.equal(runs, 1);
+  if (firstRead) {
+    await read(data);
+    await reader.boards('shed');
+    assert.equal(runs, 1);
+  }
   t.after(
     watch.start({
       subscribe: (fn: typeof update) => {
@@ -68,13 +77,14 @@ async function garden(
         refresh: async () => {
           lookups++;
           if (fail === 'check') throw Error('unavailable');
-          return { agent: agents.get(id) };
+          return { agent: fresh?.id === id ? fresh : agents.get(id) };
         },
         send: async (_text: string, options: object) => {
           assert.deepEqual(options, { activeTurnBehavior: 'queue' });
           sent.push(id);
           if (fail === 'send') throw Error('unavailable');
           if (fail === 'timeout') await new Promise(() => {});
+          await acceptance;
         },
       }),
     } as never),
@@ -101,6 +111,19 @@ async function garden(
     read,
     agents,
     lookups: () => lookups,
+    holdSend: () => {
+      let accept!: () => void;
+      acceptance = new Promise<void>(resolve => {
+        accept = resolve;
+      });
+      return accept;
+    },
+    recover: () => {
+      fail = undefined;
+    },
+    onRefresh: (agent: typeof lead) => {
+      fresh = agent;
+    },
     listing: (ok: boolean) => {
       list = ok;
     },
@@ -194,6 +217,7 @@ test('a closed process still receives the notice, an archived judge yields the r
   const [stop] = g.count(1).rows;
   assert.ok(stop.parent?.failed && !stop.helpers);
   assert.equal(stop.command, 'inspect watering');
+  assert.deepEqual(g.sent, [lead.id]);
 });
 
 test('an archived judge before the reminder returns the permission immediately', async t => {
@@ -227,7 +251,7 @@ for (const fault of ['boards', 'agents'])
   test(`losing and recovering ${fault} preserves the receipt and the clock`, async t => {
     const g = await garden(t, [lead, officer, maker('Middle', officer.id), maker('Leaf', 'Middle', true)]);
     await g.tick(3);
-    if (fault === 'boards') await g.read({ ...records(), failed: ['unavailable'] });
+    if (fault === 'boards') await g.read(brokenBoard());
     else g.listing(false);
     await g.tick(2);
     assert.equal(g.watch.now()[0].parent?.id, 'Middle');
@@ -268,7 +292,7 @@ test('a worker error still goes to the direct parent even with readable records'
 test('a temporary record failure cannot turn a successful notice to an unloaded officer into a failed one', async t => {
   const g = await garden(t, [{ ...lead, status: 'closed' }, maker(helper.id, lead.id, true)]);
   await g.tick(3);
-  await g.read({ ...records(), failed: ['unavailable'] });
+  await g.read(brokenBoard());
   assert.equal(g.count(1).rows[0].helpers, undefined);
   await g.read(records());
   g.count(0);
@@ -295,4 +319,180 @@ test('a rejected check shows only the officer and a definite failure', async t =
   const [row] = g.count(1).rows;
   assert.ok(row.helpers && row.parent?.failed && !row.parent.uncertain);
   assert.deepEqual(g.sent, []);
+});
+
+type Garden = Awaited<ReturnType<typeof garden>>;
+function told(g: Garden, judge: string, sent: string[]) {
+  assert.deepEqual(g.sent, sent);
+  const { quiet } = g.count(0);
+  assert.equal(quiet[0].parent?.id, judge);
+  assert.equal(quiet[0].parent?.waiting, 'notified');
+}
+
+async function reminder(g: Garden, judge: string, sent: string[]) {
+  told(g, judge, sent);
+  await g.tick(9);
+  told(g, judge, sent);
+  await g.tick(1);
+  const [row] = g.count(1).rows;
+  assert.equal(row.helpers, 1);
+  assert.equal(row.parent?.id, judge);
+  assert.equal(row.parent?.failed, false);
+  assert.equal(row.since, at(0));
+  assert.deepEqual(g.sent, sent);
+}
+
+function withPerson(g: Garden, sent: string[]) {
+  const [row] = g.count(1).rows;
+  assert.equal(row.helpers, undefined);
+  assert.equal(row.command, 'inspect watering');
+  assert.deepEqual(g.sent, sent);
+}
+
+for (const when of [2, 5, 14]) {
+  test(`an unloaded judge after a failed board read recovers at minute ${when}`, async t => {
+    const g = await garden(t, [lead, { ...officer, status: 'closed' }, helper]);
+    await g.tick(1);
+    await g.read(brokenBoard());
+    withPerson(g, []);
+    await g.tick(when - 1);
+    await g.read(records());
+    if (when < 3) {
+      assert.deepEqual(g.sent, []);
+      assert.equal(g.count(0).quiet[0].parent?.waiting, 'pending');
+      await g.tick(3 - when);
+    }
+    await reminder(g, officer.id, [officer.id]);
+  });
+}
+
+test('the first board read in the first minute restores the unloaded judge', async t => {
+  const g = await garden(t, [lead, { ...officer, status: 'closed' }, helper], null);
+  withPerson(g, []);
+  await g.tick(0.5);
+  await g.read(records());
+  g.count(0);
+  await g.tick(2.5);
+  await reminder(g, officer.id, [officer.id]);
+});
+
+const middle = maker('Middle', officer.id);
+const branch = [lead, officer, middle, maker('Leaf', middle.id, true)];
+for (const when of [4, 5, 14]) {
+  test(`the middle helper's notice leaves the judge a full ten minutes from minute ${when}`, async t => {
+    const g = await garden(t, branch, when === 4 ? null : records());
+    if (when !== 4) {
+      await g.tick(1);
+      await g.read(brokenBoard());
+      await g.tick(2);
+    } else await g.tick(3);
+    told(g, middle.id, [middle.id]);
+    await g.tick(when - 3);
+    if (when >= 13) withPerson(g, [middle.id]);
+    await g.read(records());
+    await reminder(g, officer.id, [middle.id, officer.id]);
+    await g.read(brokenBoard());
+    withPerson(g, [middle.id, officer.id]);
+    await g.read(records());
+    assert.equal(g.count(1).rows[0].parent?.id, officer.id);
+    assert.deepEqual(g.sent, [middle.id, officer.id]);
+  });
+}
+
+for (const when of [4, 14]) {
+  test(`archiving the judge at minute ${when} tells the next judge immediately`, async t => {
+    const g = await garden(t);
+    await g.tick(3);
+    told(g, officer.id, [officer.id]);
+    await g.tick(when - 3);
+    g.change({ ...officer, archivedAt: at(when) });
+    await turn();
+    await reminder(g, lead.id, [officer.id, lead.id]);
+    g.change(officer);
+    assert.equal(g.count(1).rows[0].parent?.id, officer.id);
+    assert.deepEqual(g.sent, [officer.id, lead.id]);
+  });
+}
+
+for (const next of [true, false])
+  test(`the final refresh finds the judge archived, another judge available: ${next}`, async t => {
+    const g = await garden(t, next ? [lead, officer, helper] : [officer, helper]);
+    const archived = { ...officer, archivedAt: at(3) };
+    g.onRefresh(archived);
+    await g.tick(3);
+    if (next) told(g, lead.id, [lead.id]);
+    else withPerson(g, []);
+    g.change(archived);
+    await turn();
+    if (next) await reminder(g, lead.id, [lead.id]);
+    else withPerson(g, []);
+  });
+
+test('unrelated card, map or history failures cannot hide an officer', async t => {
+  const data = { ...records(), failed: ['garden.md: unreadable', 'map.json: unavailable', 'history missing'] };
+  const g = await garden(t, [lead, maker(officer.id, lead.id, true)]);
+  await g.read(data);
+  withPerson(g, []);
+  await g.tick(14);
+  withPerson(g, []);
+});
+
+test('an earlier successful fallback to the same receiver counts only once', async t => {
+  const g = await garden(t, undefined, null);
+  await g.tick(3);
+  told(g, officer.id, [officer.id]);
+  await g.tick(2);
+  await g.read(records());
+  told(g, officer.id, [officer.id]);
+  await g.tick(8);
+  assert.equal(g.count(1).rows[0].parent?.id, officer.id);
+  assert.deepEqual(g.sent, [officer.id]);
+});
+
+test('a failed fallback check cannot consume the real notice to the same judge', async t => {
+  const g = await garden(t, undefined, null, 'check');
+  await g.tick(3);
+  withPerson(g, []);
+  g.recover();
+  await g.tick(1);
+  await g.read(records());
+  await reminder(g, officer.id, [officer.id]);
+});
+
+test('uncertain delivery in fallback must not send a second time to that officer', async t => {
+  const g = await garden(t, undefined, null, 'send');
+  await g.tick(3);
+  withPerson(g, [officer.id]);
+  g.recover();
+  await g.read(records());
+  const [row] = g.count(1).rows;
+  assert.ok(row.helpers && row.parent?.uncertain);
+  assert.deepEqual(g.sent, [officer.id]);
+});
+
+test('the judge has ten minutes from queue acceptance even if the send took time', async t => {
+  const g = await garden(t);
+  const accept = g.holdSend();
+  await g.tick(3);
+  await g.tick(0.5);
+  accept();
+  await turn();
+  await g.tick(9.5);
+  told(g, officer.id, [officer.id]);
+  await g.tick(0.5);
+  const [row] = g.count(1).rows;
+  assert.equal(row.parent?.id, officer.id);
+  assert.equal(row.helpers, 1);
+  assert.deepEqual(g.sent, [officer.id]);
+});
+
+test('a board line or register failure can hide an officer and requires the fallback', async t => {
+  const g = await garden(t, branch);
+  await g.read({ ...records(), issues: [{ kind: 'lines', name: 'shed', count: 1 }] });
+  await g.tick(3);
+  told(g, middle.id, [middle.id]);
+  await g.read({ ...records(), register: { pieces: [], events: [], cut: false, failed: ['unavailable'] } });
+  told(g, middle.id, [middle.id]);
+  await g.read(records());
+  await reminder(g, officer.id, [middle.id, officer.id]);
 });

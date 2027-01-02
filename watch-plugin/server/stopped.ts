@@ -42,8 +42,16 @@ export function agentWatch() {
   let release: (() => Promise<void>) | undefined;
   let reading: Set<string> | undefined;
 
-  const publish = () => {
+  // The final check before a notice can see an archive before the subscription does.
+  const archive = (agent: Seen) => {
+    const seen = found.get(agent.id);
+    if (!seen || Date.parse(seen.updatedAt) > Date.parse(agent.updatedAt)) return;
+    found.set(agent.id, agent);
+    reading?.add(agent.id);
+  };
+  const publish = (archived?: Seen) => {
     if (closed) return;
+    if (archived) archive(archived);
     const all = [...found.values()].filter(row => !row.archivedAt);
     const rows = parents.read(found, api, publish, ready, readable ? officers : undefined);
     const running = all.filter(row => row.status === 'running').map(row => row.id);
