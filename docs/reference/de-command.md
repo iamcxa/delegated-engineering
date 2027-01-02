@@ -19,14 +19,15 @@ claims:
 ## Dispatch
 
 - No arguments, `--help` or `-h`: prints the usage and exit-code lines to stdout, exit 0. No command modules are imported.
-- An unknown subcommand: prints `Unknown subcommand. Run de --help.` and the usage to stderr, exit 1. No command modules are imported. `de flow` and its help forms load `de_flow` for flow-specific help.
+- An unmatched top-level command prints `Unknown subcommand. Run de --help.` and the usage to stderr, exit 1. No command modules are imported. An incomplete command under a known flow verb, such as `de flow stage`, uses the same response.
+- `de flow`, `de flow --help` and `de flow -h` load `de_flow` and print flow usage to stdout, exit 0. An unknown verb after `flow` also loads `de_flow` and prints `Unknown subcommand. Run de flow --help.` to stderr, exit 1.
 - A subcommand that raises `OSError`, `ValueError`, `KeyError`, `TypeError`, `AttributeError`, `IndexError` or `subprocess.SubprocessError` prints `de: <error>` to stderr and exits 2 for `eval run` or when the first argument is `check`, `code`, `dispatch`, `merge`, `pages`, `flow` or `setup` (npm missing from `PATH`), and 1 for other subcommands (including `eval check`, `eval score`, `eval show`, `bp`, `progress`, `map` and `blueprint sync`).
 
 Holds:
 - The longest matching prefix wins (`test_longest_matching_prefix_wins`); trailing arguments reach the subcommand (`test_subcommand_receives_trailing_arguments`).
 - Unknown subcommand exits 1 (`test_unknown_subcommand_exits_one`).
 - `--help` states the exit conventions (`test_help_lists_check_exit_convention`) and lists `check version` (`test_help_lists_check_version`).
-- The table resolves every handler (`test_every_dispatch_row_resolves_to_a_callable`), the flow edit names match the writer (`test_flow_edit_dispatch_matches_the_writer`), and the tested commands and help forms import only the expected command modules (`test_command_start_imports_only_its_modules`).
+- The table resolves every handler (`test_every_dispatch_row_resolves_to_a_callable`), the flow edit names match the writer (`test_flow_edit_dispatch_matches_the_writer`), and every dispatch row imports only the module it selects and that module’s dependencies (`test_command_start_imports_only_its_modules`).
 
 ## Subcommands
 

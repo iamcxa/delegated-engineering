@@ -23,7 +23,7 @@ class DeCli(unittest.TestCase):
         self.project.mkdir()
         self.plugins = Path(scratch.name) / "plugins"
         self.root = self.plugins / "cache" / "de-next" / "delegated-engineering" / "0.1.4"
-        shutil.copytree(BIN, self.root / "bin")
+        shutil.copytree(BIN, self.root / "bin", ignore=shutil.ignore_patterns("__pycache__"))
         manifest = self.root / ".claude-plugin"
         manifest.mkdir()
         (manifest / "plugin.json").write_text('{"name": "delegated-engineering", "version": "0.1.4"}')
@@ -71,38 +71,94 @@ class DeCli(unittest.TestCase):
     def test_command_start_imports_only_its_modules(self):
         probe = """
 import contextlib
+from importlib import import_module
 import io
 import json
 import runpy
 import sys
 from pathlib import Path
 
-entry, *args = sys.argv[1:]
-sys.path.insert(0, str(Path(entry).parent))
-sys.argv = [entry, *args]
-try:
+entry = Path(sys.argv[1])
+root = entry.parent.parent
+sys.path.insert(0, str(entry.parent))
+
+
+def command_modules():
+    return sorted(name for name in sys.modules if name.startswith("de_"))
+
+
+def clear_command_modules():
+    for name in command_modules():
+        del sys.modules[name]
+
+
+def resolve_without_running(load):
+    def resolve():
+        load()
+        return lambda root, args: 0
+    return resolve
+
+
+def start(args, resolve_only=False):
+    clear_command_modules()
+    cli = runpy.run_path(str(entry))
+    main = cli["main"]
+    requested = []
+
+    def track_import(name):
+        requested.append(name)
+        return import_module(name)
+
+    main.__globals__["import_module"] = track_import
+    if resolve_only:
+        table = cli["SUBCOMMANDS"]
+        table.update({key: resolve_without_running(load) for key, load in table.items()})
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-        runpy.run_path(entry, run_name="__main__")
-except SystemExit as error:
-    print(json.dumps([error.code, sorted(name for name in sys.modules if name.startswith("de_"))]))
+        code = main(list(args), root)
+    return code, command_modules(), requested
+
+
+cli = runpy.run_path(str(entry))
+standalone = {}
+rows = []
+for args in (*cli["SUBCOMMANDS"], *cli["LEGACY"]):
+    # Stop before the handler runs. An import performed by dispatch itself
+    # must also be present when the target module is imported on its own.
+    code, loaded, requested = start(args, resolve_only=True)
+    target = requested[0]
+    if target not in standalone:
+        clear_command_modules()
+        import_module(target)
+        standalone[target] = command_modules()
+    rows.append((args, code, loaded, standalone[target]))
+
+entry_cases = [
+    (), ("--help",), ("-h",), ("unknown",),
+    ("flow",), ("flow", "--help"), ("flow", "-h"), ("flow", "unknown"),
+    ("flow", "stage"), ("flow", "view", "--help"),
+    ("check", "title", "fix(cli): keep imports local"),
+]
+print(json.dumps([rows, [start(args)[:2] for args in entry_cases]]))
 """
-        cases = [
-            (("check", "title", "fix(cli): keep imports local"), 0, ["de_title"]),
-            (("flow", "--help"), 0, ["de_flow"]),
-            (("flow", "view", "--help"), 0, ["de_flow", "de_flow_view"]),
-            (("--help",), 0, []),
-            (("unknown",), 1, []),
-        ]
-        for args, code, modules in cases:
+        result = subprocess.run([sys.executable, "-B", "-c", probe, str(self.root / "bin/de")],
+                                cwd=self.project, capture_output=True, text=True, check=True)
+        rows, entry_results = json.loads(result.stdout)
+        for args, code, loaded, standalone in rows:
             with self.subTest(args=args):
-                result = subprocess.run([sys.executable, "-B", "-c", probe, str(self.root / "bin/de"), *args],
-                                        cwd=self.project, capture_output=True, text=True, check=True)
-                self.assertEqual(json.loads(result.stdout), [code, modules])
+                self.assertEqual(code, 0)
+                self.assertEqual(loaded, standalone)
+        self.assertEqual(entry_results, [
+            [0, []], [0, []], [0, []], [1, []],
+            [0, ["de_flow"]], [0, ["de_flow"]], [0, ["de_flow"]], [1, ["de_flow"]],
+            [1, []], [0, ["de_flow", "de_flow_view"]], [0, ["de_title"]],
+        ])
 
     def test_symlink_uses_the_install_root_from_another_directory(self):
         link = self.project / "de"
         link.symlink_to(self.root / "bin/de")
-        result = subprocess.run([link, "check", "version"], cwd=self.project,
+        env = os.environ.copy()
+        env.pop("PYTHONDONTWRITEBYTECODE", None)
+        result = subprocess.run([link, "check", "version"], cwd=self.project, env=env,
                                 capture_output=True, text=True, check=False)
         self.assert_result(result, 0, "running 0.1.4, no install record")
         self.assertEqual(list((self.root / "bin").glob("__pycache__")), [])
@@ -236,9 +292,11 @@ except SystemExit as error:
         run.assert_called_once_with(["codex", "plugin", "list", "--marketplace", "de-next", "--json"],
                                     capture_output=True, text=True, timeout=10)
         self.assertEqual(stdout.getvalue(), "")
-        self.assertEqual(len(stderr.getvalue().splitlines()), 1)
+        timeout_message = "de: Codex plugin list timed out after 10 seconds\n"
+        self.assertEqual(stderr.getvalue(), timeout_message)
 
-        for script in (None, "#!/bin/sh\nprintf invalid\n"):
+        for script, message in ((None, "de: codex executable not found in PATH\n"),
+                                ("#!/bin/sh\nprintf invalid\n", "de: Codex plugin list returned invalid JSON\n")):
             with self.subTest(codex_present=script is not None):
                 if script is not None:
                     executable.write_text(script)
@@ -247,7 +305,7 @@ except SystemExit as error:
                                         cwd=self.project, env=env, capture_output=True, text=True, timeout=15)
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertEqual(result.stdout, "")
-                self.assertEqual(len(result.stderr.splitlines()), 1)
+                self.assertEqual(result.stderr, message)
 
     def test_unknown_subcommand_exits_one(self):
         result = self.run_de("check", "unknown")
