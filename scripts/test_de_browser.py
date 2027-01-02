@@ -1,6 +1,7 @@
 """Exercise the browser entry point with isolated, disposable processes."""
 from contextlib import contextmanager
 import fcntl
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 import hashlib
 import json
@@ -669,35 +670,46 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual([row["path"] for row in self.rows().values()], [folder])
         self.assertEqual(self.listed(), {folder: "browser"})
 
+    def meet_registry_fault(self, case, plant):
+        """One fault, in folders of its own, so that the faults can be met side by side."""
+        runtime, outside = case / "run", case / "outside"
+        root = case / "parent" / "scratch"
+        for made in (runtime, outside, root.parent):
+            made.mkdir(mode=0o700, parents=True)
+        (outside / "file").write_text("not ours")
+        folder = self.session_folder(runtime)
+        plant(root, self.row_name(folder) + ".json", outside)
+        untouched = self.contents(outside)
+        env = {"XDG_RUNTIME_DIR": str(runtime), "DE_SCRATCH_ROOT": str(root)}
+        try:
+            opened = self.run_de("open", "--headed", **env)
+            self.assertEqual(opened.returncode, 0, opened.stderr)
+            self.assertIn("pid", json.loads(opened.stdout))
+            self.assertEqual(self.run_de("close", **env).returncode, 0)
+            # The guard marks the session closed on its next look, up to a second later.
+            self.closed(folder)
+            ran = self.run_wrapper(sys.executable, "-c", "pass", **env)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            self.assertEqual(list(runtime.glob("de-browser-*/run-*")), [])
+            self.assertEqual(self.contents(outside), untouched)
+        finally:
+            for sealed in (root, root / "registry"):
+                if sealed.is_dir() and not sealed.is_symlink():
+                    sealed.chmod(0o700)
+
     def test_an_unusable_registry_leaves_the_browser_commands_succeeding(self):
-        for number, (fault, plant) in enumerate(unusable_registries().items()):
+        faults = unusable_registries()
+        with ThreadPoolExecutor(len(faults)) as pool:
+            met = {fault: pool.submit(self.meet_registry_fault, self.root / str(number), plant)
+                   for number, (fault, plant) in enumerate(faults.items())}
+        # One at a time: each reads the whole process table, and threads only slow each other.
+        for number in range(len(faults)):
+            folder = self.session_folder(self.root / str(number) / "run")
+            if (folder / "record.json").exists():
+                stop_marked(self.process, read_record(folder).token)
+        for fault, outcome in met.items():
             with self.subTest(fault):
-                case = self.root / str(number)
-                runtime, outside = case / "run", case / "outside"
-                root = case / "parent" / "scratch"
-                for made in (runtime, outside, root.parent):
-                    made.mkdir(mode=0o700, parents=True)
-                (outside / "file").write_text("not ours")
-                folder = self.session_folder(runtime)
-                plant(root, self.row_name(folder) + ".json", outside)
-                untouched = self.contents(outside)
-                env = {"XDG_RUNTIME_DIR": str(runtime), "DE_SCRATCH_ROOT": str(root)}
-                try:
-                    opened = self.run_de("open", "--headed", **env)
-                    self.assertEqual(opened.returncode, 0, opened.stderr)
-                    self.assertIn("pid", json.loads(opened.stdout))
-                    self.assertEqual(self.run_de("close", **env).returncode, 0)
-                    self.closed(folder)
-                    ran = self.run_wrapper(sys.executable, "-c", "pass", **env)
-                    self.assertEqual(ran.returncode, 0, ran.stderr)
-                    self.assertEqual(list(runtime.glob("de-browser-*/run-*")), [])
-                    self.assertEqual(self.contents(outside), untouched)
-                finally:
-                    if (folder / "record.json").exists():
-                        stop_marked(self.process, read_record(folder).token)
-                    for sealed in (root, root / "registry"):
-                        if sealed.is_dir() and not sealed.is_symlink():
-                            sealed.chmod(0o700)
+                outcome.result()
 
     def test_a_root_behind_too_many_links_leaves_the_browser_commands_succeeding(self):
         (self.root / "chain").mkdir()
