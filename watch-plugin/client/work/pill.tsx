@@ -58,7 +58,15 @@ function useWaits(footer: boolean) {
   const { agents, pieces } = all.blocks;
   const [first] = agents;
   const [piece] = pieces;
-  const agent = first && { id: first.id, name: nameOfStopped(first), why: first.why, here: conversation === first.id };
+  const target =
+    first?.helpers && first.parent?.id ? { ...first, id: first.parent.id, name: first.parent.name } : first;
+  const agent = target && {
+    id: target.id,
+    name: nameOfStopped(target),
+    why: target.why,
+    helpers: target.helpers,
+    here: conversation === target.id,
+  };
   const asked = (rows: typeof round.waits) =>
     rows
       .filter(({ key }) => asks.has(key))
@@ -163,8 +171,8 @@ function Does({ left, children }: { left: number; children: ReactNode }) {
   );
 }
 function Sign({ sign, count, danger, fresh }: Pick<Pill, 'sign' | 'count'> & { danger: string; fresh: boolean }) {
-  if (sign === 'permission' || sign === 'error')
-    return <Icon name={sign === 'permission' ? 'Hand' : 'TriangleAlert'} size={16} color={his.fill} />;
+  if (sign === 'permission' || sign === 'officer' || sign === 'error')
+    return <Icon name={sign === 'error' ? 'TriangleAlert' : 'Hand'} size={16} color={his.fill} />;
   if (sign === 'stuck') return <Icon name="TriangleAlert" size={16} color={danger} />;
   if (sign === 'count' && !count) return null;
   return (

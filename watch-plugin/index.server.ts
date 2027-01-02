@@ -99,11 +99,13 @@ export default function contribute(server: PluginServerContext) {
   const membership = new Membership();
   const command = new DeTool();
   const stopTools = attachRecordTools(server, { command, parentOf: watching.parentOf });
-  const rootsOf = (context: PluginHandlerContext, workspaceId: string) => {
-    return membership.projectRoots(workspaceId, context);
+  const rootsOf = async (context: PluginHandlerContext, workspaceId: string) => {
+    const projects = await membership.projectRoots(workspaceId, context);
+    if (projects[0]) watching.scope(workspaceId, projects[0].root);
+    return projects;
   };
   const service = (server as PluginServerContext & { paseo?: Paseo }).paseo;
-  const work = new WorkCommand(() => command.tool(), service?.agents);
+  const work = new WorkCommand(() => command.tool(), service?.agents, watching.records);
   // A call may still be going on when the plugin is cleaned up; it opens no file any more.
   let stopped = false;
   const mustRun = () => {

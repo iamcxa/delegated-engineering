@@ -52,7 +52,9 @@ export class WorkCommand {
   private service?: Paseo['agents'];
   private settled = new Map<string, Work>();
 
-  constructor(tool: Tool, service?: Paseo['agents']) {
+  private records?: (root: string, data?: Work) => void;
+  constructor(tool: Tool, service?: Paseo['agents'], records?: (root: string, data?: Work) => void) {
+    this.records = records;
     this.tool = tool;
     this.service = service;
   }
@@ -235,6 +237,9 @@ export class WorkCommand {
       ),
     };
     const command = entry.read;
+    if (part === 'boards' && this.records) {
+      void command.then(read => this.records?.(root, read.ok ? read.data : undefined));
+    }
     if (part === 'work') entry.read = this.waitForHistory(root, entry);
     this.kept.set(key, entry);
     this.running.set(key, entry.read);

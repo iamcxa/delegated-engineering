@@ -438,3 +438,12 @@ test('an agent alone can call for permission even on a project with no tickets',
   const pill = pillFor({} as Parameters<typeof pillFor>[0]);
   assert.ok(pill({ workspaceId: 'w', host: { id: 'host' } } as Parameters<typeof pill>[0]));
 });
+
+test('an officer reminder in the current chat never offers to allow a request', () => {
+  const agent = { ...waiting('Grower'), helpers: 3 };
+  const pill = pillOf(sayIn(false), { ...none, blocks: { pieces: 0, stops: 1, agent } });
+  assert.equal(pill?.count, 1);
+  assert.equal(pill?.does, 'Open conversation');
+  assert.match(pill?.whole ?? '', /Grower has not handled requests from 3 helpers/);
+  assert.deepEqual(pill?.to, { kind: 'agent', id: 'Grower' });
+});

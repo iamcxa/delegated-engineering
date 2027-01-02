@@ -69,13 +69,32 @@ export function useReveal() {
   return { visit, hint: (id: string) => (id === hint ? say('permissionBelow') : undefined) };
 }
 
+const receiver = (row: Halt) => (row.helpers ? row.parent?.id : row.id);
+function reminder(row: Halt, name: string, time: string, say: Say) {
+  const officer = row.parent?.name || say('unnamed');
+  const count = row.helpers ?? 1;
+  const many = count > 1;
+  return {
+    name: officer,
+    act: 'talk' as const,
+    words: say('openRecipient'),
+    title: say(many ? 'officerMany' : 'officerOne', { officer, count }),
+    bits: [
+      !many && name,
+      say(many ? 'officerLongest' : 'officerWait', { time }),
+      row.parent?.failed && parentLine(row, say),
+    ],
+  };
+}
 export function useStop(row: Halt, on?: boolean) {
   const { say, work } = useScreen();
-  const { here, press, reveal } = useConversation(row.id);
+  const { here, press, reveal } = useConversation(receiver(row));
   const name = useStoppedName()(row);
   const { visit, hint } = useReveal();
   const words = say(row.why === 'permission' ? 'seeCommand' : 'seeWhy');
   const open = reveal ?? press;
+  if (row.helpers)
+    return { ...reminder(row, name, ago(row.since, work.at, say), say), here, go: open, hint: undefined };
   const go = !on && open ? () => visit(row.id, row.why === 'permission', open) : undefined;
   const piece = row.unit && pieceTitle(row.unit.row, row.unit.record);
   const title = on ? piece || name : whyOf(row, say);
@@ -86,7 +105,7 @@ export function useStop(row: Halt, on?: boolean) {
     row.command ?? row.parent?.command,
     row.parent && parentLine(row, say),
   ];
-  return { here, go, name, words, bits, title, hint: hint(row.id) };
+  return { here, go, name, words, bits, title, act: 'inspect' as const, hint: hint(row.id) };
 }
 function stopReason(permission: boolean, id: string | undefined, say: Say) {
   return {
@@ -96,7 +115,7 @@ function stopReason(permission: boolean, id: string | undefined, say: Say) {
 }
 export function StoppedRow({ row, lead, on, stopped }: { row: Halt; lead?: boolean; on?: boolean; stopped?: boolean }) {
   const { say, colors } = useScreen();
-  const { here, go, name, words, bits, title, hint } = useStop(row, on);
+  const { here, go, name, words, bits, title, hint, act } = useStop(row, on);
   const piece = row.unit;
   const permission = row.why === 'permission';
   const id = piece && pieceNumber(piece.row, piece.record);
@@ -121,9 +140,9 @@ export function StoppedRow({ row, lead, on, stopped }: { row: Halt; lead?: boole
       act={
         go && (
           <IconButton
-            act="inspect"
+            act={act}
             style={waitAction}
-            testID={`work-chat-${row.id}`}
+            testID={`work-chat-${receiver(row)}`}
             onPress={go}
             look={lead ? 'lead' : 'end'}
             word={words}
@@ -133,7 +152,7 @@ export function StoppedRow({ row, lead, on, stopped }: { row: Halt; lead?: boole
       }
       beside={on && <Icon name="Check" size={16} color={colors.foregroundMuted} />}
       pop={!on && piece ? { kind: 'work', id: piece.id } : undefined}
-      onPress={row.unit ? undefined : go}
+      onPress={row.unit || row.helpers ? undefined : go}
     />
   );
 }
@@ -209,7 +228,7 @@ export function useWent(over: RefObject<boolean>, agents: Halt[]) {
     setWent(rows => [...rows.filter(({ id }) => !still.has(id)), ...gone]);
   }, [all]);
   useLayoutEffect(() => {
-    before.current = agents;
+    before.current = agents.filter(row => !row.helpers);
   });
   useEffect(() => {
     if (!went.length) return;

@@ -2,7 +2,7 @@ import { holdFor } from '../../shared/answer.ts';
 import { stopWords } from './reveal.ts';
 import type { Say } from './words.ts';
 
-type Agent = { id: string; name: string; why: 'permission' | 'error'; here: boolean };
+type Agent = { id: string; name: string; why: 'permission' | 'error'; here: boolean; helpers?: number };
 // A piece of work: `number` where he knows it by one.
 type Work = { id: string; number?: string; name: string };
 type Asked = { arrival?: string; key: string; id: string; title: string };
@@ -17,7 +17,7 @@ export type To = { kind: 'agent' | 'work' | 'question' | 'ask' | 'back'; id: str
 // `says`: what holds and how many wait, the number for this page; `does`: what a press does; `whole`: all of it with
 // nothing cut. `sign`: what the colour stands on.
 export type Pill = {
-  sign: Agent['why'] | 'stuck' | 'count' | 'ask' | 'back';
+  sign: Agent['why'] | 'officer' | 'stuck' | 'count' | 'ask' | 'back';
   count: number;
   says: (string | number)[];
   does: string;
@@ -31,6 +31,11 @@ const opens = (say: Say, { number }: Work) => (number ? say('openPiece', { id: n
 const joined = (parts: (string | number)[][]) =>
   parts.filter(part => part.length).flatMap((part, at) => (at ? [' · ', ...part] : part));
 
+function stopTitle(agent: Agent, officer: string, say: Say) {
+  if (agent.helpers) return say(agent.helpers > 1 ? 'officerMany' : 'officerOne', { officer, count: agent.helpers });
+  return officer + say(agent.why === 'permission' ? 'haltPermission' : 'haltError');
+}
+
 function wordsOf(
   say: Say,
   { blocks: { agent, pieces }, questions: { others } }: Waits,
@@ -38,7 +43,7 @@ function wordsOf(
   name: (s: string) => string,
 ) {
   const waiting = agent || pieces ? [`${say('waiting')} `, count] : [say('waiting')];
-  const stopped = agent && name(agent.name) + say(agent.why === 'permission' ? 'haltPermission' : 'haltError');
+  const stopped = agent && stopTitle(agent, name(agent.name), say);
   const stuck = pieces ? [say('pillStuck', { count: pieces })] : [];
   const rest = others.length ? [say('pillOthers', { count: others.length })] : [];
   if (stopped) return joined([waiting, [stopped], stuck, rest]);
@@ -86,9 +91,16 @@ export function pillOf(say: Say, waits: Waits): Pill | undefined {
   const question = questions.mine[0] ?? questions.others[0];
   const says = (clip: (s: string) => string) => wordsOf(say, waits, count, clip);
   const told = (does: string, more: string, to: To): Pill => ({
-    ...{ sign: agent?.why ?? (work ? 'stuck' : 'count'), count, says: says(cut), does, to },
+    ...{
+      sign: agent?.helpers ? 'officer' : (agent?.why ?? (work ? 'stuck' : 'count')),
+      count,
+      says: says(cut),
+      does,
+      to,
+    },
     whole: say('pillSays', { says: says(name => name).join(''), does: more }),
   });
+  if (agent?.helpers) return told(say('openRecipient'), say('openRecipient'), { kind: 'agent', id: agent.id });
   if (agent) {
     const { short, word } = stopWords(say, agent.why, agent.here, agent.name);
     return told(short, word, {

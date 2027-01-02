@@ -1,3 +1,5 @@
+import { Officers } from './officers.ts';
+import type { Work } from '../shared/work.ts';
 import { background, type Senders } from './senders.ts';
 import type { PluginServerContext } from '@getpaseo/plugin/server';
 import { stopUpdates, type StopSnapshot, type Stopped } from '../shared/stops.ts';
@@ -28,12 +30,14 @@ async function pages(api: Agents, first: Awaited<ReturnType<Agents['list']>>) {
 
 // One agent list for the host, including while no screen is open.
 export function agentWatch() {
+  const officers = new Officers();
   const parents = new ParentStops();
   const heard = new Set<() => void>();
   let found = new Map<string, Seen>();
   let snapshot: Omit<StopSnapshot, 'rows'> & { rows: ReturnType<ParentStops['read']> } = { rows: [], running: [] };
   let api: Agents;
   let ready = false;
+  let readable = false;
   let closed = false;
   let release: (() => Promise<void>) | undefined;
   let reading: Set<string> | undefined;
@@ -41,7 +45,7 @@ export function agentWatch() {
   const publish = () => {
     if (closed) return;
     const all = [...found.values()].filter(row => !row.archivedAt);
-    const rows = parents.read(found, api, publish, ready);
+    const rows = parents.read(found, api, publish, ready, readable ? officers : undefined);
     const running = all.filter(row => row.status === 'running').map(row => row.id);
     const stand = ready ? short(all.map(asRead).sort().join()) : undefined;
     const messages = Object.fromEntries(
@@ -77,12 +81,24 @@ export function agentWatch() {
       const list = await pages(api, first);
       merge(list, changes);
       ready = true;
+      readable = true;
       publish();
+    } catch (error) {
+      readable = false;
+      publish();
+      throw error;
     } finally {
       reading = undefined;
     }
   };
   return {
+    scope(workspace: string, root: string) {
+      if (officers.scope(workspace, root) && api) publish();
+    },
+    records(root: string, work?: Work) {
+      officers.update(root, work);
+      if (api) publish();
+    },
     turn(id: string, status: TurnStatus, error?: string) {
       parents.turn(id, status, error);
       if (status === 'canceled') return;
@@ -207,6 +223,8 @@ export function watchStops(server: PluginServerContext, senders: Senders) {
   });
   return {
     parentOf: watch.parentOf,
+    scope: watch.scope,
+    records: watch.records,
     close() {
       for (const off of hooks) off?.();
       stop?.();

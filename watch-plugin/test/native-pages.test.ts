@@ -2319,3 +2319,55 @@ test('a pop-up keeps the row in place with fresh words until release, then light
   t.mock.timers.tick(1200);
   assert.equal(draw(false, true), false);
 });
+
+for (const chinese of [true, false])
+  for (const many of [false, true]) {
+    test(`only the officer and one chat button for ${many ? 'several helpers' : 'one helper'} in ${chinese ? 'Chinese' : 'English'}`, () => {
+      const { useQueue, WaitingSection } = load(
+        './waiting-list.tsx',
+      ) as typeof import('../client/work/waiting-list.tsx');
+      const screen = screenFor({ kind: 'asks' });
+      const stopped = Array.from({ length: many ? 3 : 1 }, (_, index) => ({
+        id: 'seed' + index,
+        name: 'Planter',
+        workspaceId: workspace,
+        why: 'permission',
+        since: at(46 + index),
+        command: 'do not display',
+        parent: { id: 'lead', name: 'Grower', failed: true, officer: true, command: 'also private' },
+      }));
+      const say = sayIn(chinese);
+      setup({ ...screen, stopped, say }, false);
+      const opened: string[] = [];
+      provide('answering', 'AnsweringCarrier', { ...answering, openAgent: (id: string) => opened.push(id) });
+      const queue = useQueue();
+      assert.equal(queue.count, 1);
+      words.length = 0;
+      presses.clear();
+      painted.clear();
+      mount(WaitingSection({ queue }));
+      const title = chinese
+        ? many
+          ? 'Grower還沒處理 3 個幫手的請求'
+          : 'Grower還沒處理幫手的請求'
+        : many
+          ? 'Grower has not handled requests from 3 helpers'
+          : "Grower has not handled a helper's request";
+      assert.ok(words.includes(title), words.join(' '));
+      const text = words.join(' ').replaceAll(' ', ' ');
+      assert.ok(
+        text.includes(
+          chinese ? (many ? '最久等了 14 分鐘' : '等了 14 分鐘') : many ? 'longest 14 min' : 'waited 14 min',
+        ),
+        text,
+      );
+      assert.equal(text.includes('Planter'), !many);
+      assert.ok(text.includes(say('parentFailed', { name: 'Grower' })));
+      assert.doesNotMatch(text, /do not display|also private|看指令|See command|Allow|Deny/);
+      assert.ok(text.includes(say('openRecipient')));
+      presses.get('work-chat-lead')?.();
+      assert.deepEqual(opened, ['lead']);
+      for (const cleanup of release.splice(0).reverse()) cleanup();
+      effects.length = 0;
+    });
+  }

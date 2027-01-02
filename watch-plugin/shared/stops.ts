@@ -16,6 +16,7 @@ const stopped = z.object({
       id: z.string().optional(),
       name: z.string().nullable(),
       failed: z.boolean(),
+      officer: z.literal(true).optional(),
       waiting: z.enum(['pending', 'notified']).optional(),
       uncertain: z.boolean().optional(),
       detail: z.string().optional(),

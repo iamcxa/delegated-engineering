@@ -5,7 +5,7 @@ import type { Piece, Place } from './view.ts';
 import { inConversation, labelled, placedSteps } from './whose.ts';
 import type { Say } from './words.ts';
 
-export type Halt = Stopped & { unit?: Unit; step?: Step; observed?: number };
+export type Halt = Stopped & { unit?: Unit; step?: Step; observed?: number; helpers?: number };
 export function whyOf(row: Stopped, say: Say) {
   const detail = row.detail ?? row.parent?.detail;
   if (row.why === 'permission') {
@@ -51,6 +51,13 @@ function findUnit(work: Work) {
   };
 }
 
+function withParent(work: Work, row: Stopped) {
+  const parent = row.parent;
+  if (!parent?.id || parent.name) return row;
+  const name = work.boards.agents[parent.id]?.name || work.boards.people[parent.id]?.name;
+  return name ? { ...row, parent: { ...parent, name } } : row;
+}
+
 export function stopsOf(work: Work, stopped: Stopped[], observed?: number) {
   const halted = new Map<Step, Halt>();
   const agents: Halt[] = [];
@@ -58,13 +65,23 @@ export function stopsOf(work: Work, stopped: Stopped[], observed?: number) {
   if (!stopped.length) return { agents, halted, quiet };
   const find = findUnit(work);
   for (const row of [...stopped].sort((a, b) => Number(a.why === 'error') - Number(b.why === 'error'))) {
-    const agent: Halt = { ...row, ...find(row) };
-    const parent = row.parent;
-    if (parent?.id && !parent.name) {
-      const name = work.boards.agents[parent.id]?.name || work.boards.people[parent.id]?.name;
-      if (name) agent.parent = { ...parent, name };
+    const agent: Halt = { ...withParent(work, row), ...find(row) };
+    if (agent.parent?.officer) {
+      const { id, name, workspaceId, why, since } = row;
+      const { id: judge, name: title, failed, uncertain, waiting } = agent.parent;
+      const stop = {
+        id,
+        name,
+        workspaceId,
+        why,
+        since,
+        parent: { id: judge, name: title, failed, uncertain, waiting, officer: true as const },
+      };
+      quiet.push({ ...stop, unit: agent.unit, step: agent.step, observed });
+      if (!waiting) agents.push(stop);
+      continue;
     }
-    if (parent?.waiting) {
+    if (agent.parent?.waiting) {
       quiet.push({ ...agent, observed });
       continue;
     }
@@ -111,12 +128,36 @@ export function reasonOf(step: Step, say: Say) {
 }
 export const blockedStep = (piece: Piece) => piece.steps.find(step => step.state === 'stuck') ?? piece.steps[0];
 
+// Group only after applying the conversation filter. Never attach a judge's reminder to the helper's step.
+function reminders(rows: Halt[]) {
+  const judges = new Map<string, Halt>();
+  return rows
+    .map(row => ({ ...row }))
+    .filter(row => {
+      const parent = row.parent;
+      if (!parent?.officer || !parent.id) return true;
+      const first = judges.get(parent.id);
+      if (!first) {
+        row.helpers = 1;
+        judges.set(parent.id, row);
+        return true;
+      }
+      first.helpers = (first.helpers ?? 1) + 1;
+      if (Date.parse(row.since) < Date.parse(first.since)) {
+        first.since = row.since;
+        first.name = row.name;
+      }
+      if (parent.uncertain || (parent.failed && !first.parent?.failed)) first.parent = parent;
+      return false;
+    });
+}
+
 // Count each stopped agent even without a piece, and each separate block reported by the board.
 export function blocksOf(place: Place, stopped: Halt[], open: Piece[]) {
-  if (place.kind === 'all' && place.missing) return { agents: [], others: stopped, pieces: [], count: 0 };
+  if (place.kind === 'all' && place.missing) return { agents: [], others: reminders(stopped), pieces: [], count: 0 };
   const visible = new Set(open.map(piece => piece.unit.id));
   const mine = (row: Halt) => place.kind === 'mine' && inConversation(place.whose, row.id);
-  const agents = stopped
+  const visibleStops = stopped
     .map(row => {
       if (place.kind !== 'mine' || !row.unit || !place.whose.visible) return row;
       const unit = place.whose.visible.find(unit => unit.id === row.unit?.id);
@@ -128,7 +169,8 @@ export function blocksOf(place: Place, stopped: Halt[], open: Piece[]) {
       if (row.unit && !visible.has(row.unit.id)) return false;
       return place.kind !== 'work' || row.unit?.id === place.unit.id;
     });
-  const others = place.kind === 'mine' ? stopped.filter(row => !mine(row)) : [];
+  const agents = reminders(visibleStops);
+  const others = place.kind === 'mine' ? reminders(stopped.filter(row => !mine(row))) : [];
   const rank = (piece: Piece) => Number(!wordsOf(blockedStep(piece)));
   const pieces = open
     .filter(
