@@ -7,7 +7,7 @@ import { average7, github, githubRefreshMs, sum, type Metrics } from '../shared/
 import { workspaceStates, type Workspace } from '../shared/inventory.ts';
 import { unassignedProduct, type Product } from '../shared/products.ts';
 import { noRecord, notRead, readingTime, readTime, Sparkline, stateMarks, stateWords, type Presentation } from './presentation.tsx';
-import { workspaceRoute } from './workspace-route.ts';
+import { noWatchNote, workspaceRoute } from './workspace-route.ts';
 
 type ProductRead = { metrics?: Metrics; pending: boolean; unread: boolean };
 const waitingReads: Array<() => void> = [];
@@ -71,7 +71,7 @@ const columns = [
 ];
 const metricsWeight = sum(columns.slice(2).map(column => column.weight));
 
-export function Products({ items, reads, ui, wide, pending, unread, oldByHost, failed, onOpen }: {
+export function Products({ items, reads, ui, wide, pending, unread, oldByHost, failed, withoutWatch, onOpen }: {
   items: Product[];
   reads: ProductReads;
   ui: Presentation;
@@ -80,6 +80,7 @@ export function Products({ items, reads, ui, wide, pending, unread, oldByHost, f
   unread: boolean;
   oldByHost: ReadonlyMap<string, number>;
   failed: string | null;
+  withoutWatch: ReadonlySet<string>;
   onOpen?: (workspace: Workspace) => void;
 }) {
   const [expanded, setExpanded] = useState<string[]>([]);
@@ -148,7 +149,8 @@ export function Products({ items, reads, ui, wide, pending, unread, oldByHost, f
         {product.workspaces.filter(ws => unassigned || ws.state === 'running' || ws.state === 'parked' || !ws.state).map(ws => {
           const key = ws.serverId + '/' + ws.workspaceId;
           const oldAt = oldByHost.get(ws.serverId);
-          const { label } = workspaceRoute(ws.remote);
+          const watchMissing = withoutWatch.has(key);
+          const { label } = workspaceRoute(ws.remote, watchMissing);
           const content = <>
             <Text style={[ui.small, ws.state && { color: ui.status[ws.state] }]}>
               {ws.state ? `${stateMarks[ws.state]} ${stateWords[ws.state]}` : notRead}
@@ -160,6 +162,7 @@ export function Products({ items, reads, ui, wide, pending, unread, oldByHost, f
             </View>
             {!oldAt && onOpen && <View>
               <Text style={[ui.small, { lineHeight: wide ? 32 : 44 }]}>{'↗ ' + label}</Text>
+              {watchMissing && <Text style={ui.small}>{noWatchNote}</Text>}
               {failed === key && <Text style={ui.small}>打不開</Text>}
             </View>}
           </>;

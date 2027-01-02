@@ -11,7 +11,7 @@ import { Flow } from './client/flow.tsx';
 import { Events } from './client/events.tsx';
 import { openQuestionPanel } from './client/open-question.ts';
 import { useInventory } from './client/use-inventory.ts';
-import { workspaceRoute } from './client/workspace-route.ts';
+import { noWatchNote, workspaceRoute } from './client/workspace-route.ts';
 
 function Entry({ openScreen }: PluginSidebarItemProps) {
   return <SidebarRow icon="ListChecks" label="Fleet" onPress={() => openScreen({ screenId: 'fleet' })} />;
@@ -77,6 +77,7 @@ export default function contribute(client: PluginClientContext) {
     const workspaceProducts = productsByWorkspace(productsList);
     const { reads: productReads, refresh: refreshGitHub } = useProductReads(host.id, productsList);
     const [failed, setFailed] = useState<string | null>(null);
+    const [withoutWatch, setWithoutWatch] = useState<ReadonlySet<string>>(() => new Set());
     const [machinesOpen, setMachinesOpen] = useState(false);
     const colors = theme.colors;
     const light = theme.appearance === 'light';
@@ -144,12 +145,15 @@ export default function contribute(client: PluginClientContext) {
       const key = serverId + '/' + workspaceId;
       try {
         setFailed(null);
-        if (workspaceRoute(serverId !== host.id).kind === 'workspace') {
+        if (workspaceRoute(serverId !== host.id, withoutWatch.has(key)).kind === 'workspace') {
           navigation.openWorkspace({ workspaceId, serverId });
           return;
         }
         const workspace = client.workspaceLayout(workspaceId);
-        openQuestionPanel(workspace);
+        if (!openQuestionPanel(workspace)) {
+          setWithoutWatch(previous => new Set([...previous, key]));
+          return;
+        }
         if (layout.compact) {
           navigation.openWorkspace({ workspaceId, serverId });
           // The phone's shared Explorer closes as navigation changes screens.
@@ -205,7 +209,9 @@ export default function contribute(client: PluginClientContext) {
           const project = product?.repository ? product.name : row.project;
           const oldAt = oldByHost.get(row.serverId);
           const filled = waits && index === 0 && !row.remote && !oldAt && Boolean(navigation);
-          const label = row.target.kind === 'stuck' ? workspaceRoute(row.remote).label : actionLabel[row.target.kind];
+          const watchMissing = row.target.kind !== 'permission' && withoutWatch.has(key);
+          const label = row.target.kind === 'stuck' || watchMissing
+            ? workspaceRoute(row.remote, watchMissing).label : actionLabel[row.target.kind];
           const questionTitle = waits ? row.title : null;
           const headline = questionTitle ?? row.workspace;
           const card = {
@@ -231,6 +237,7 @@ export default function contribute(client: PluginClientContext) {
                 backgroundColor: filled ? wait : softAction,
                 color: filled ? '#1b1410' : colors.foreground,
               }]}>{'↗ ' + label}</Text>
+              {watchMissing && <Text style={small}>{noWatchNote}</Text>}
               {key === failed && <Text style={small}>打不開</Text>}
             </View>}
           </>;
@@ -276,7 +283,7 @@ export default function contribute(client: PluginClientContext) {
           </View>
           <Products items={productsList} reads={productReads} ui={ui}
             wide={!compact && width >= (sideBySide ? 1950 : 1200)}
-            pending={productsPending} unread={productsIncomplete} oldByHost={oldByHost} failed={failed}
+            pending={productsPending} unread={productsIncomplete} oldByHost={oldByHost} failed={failed} withoutWatch={withoutWatch}
             onOpen={navigation && openDetails} />
           {!sideBySide && eventSection}
           <Flow ui={ui} reads={productReads} stacked={compact || width < 900} empty={empty}
