@@ -101,7 +101,7 @@ Holds: the accepted and refused forms (`test_titles`); argument counts (`test_ar
 
 ### `de check version`
 
-Compares the `version` of this plugin's `.claude-plugin/plugin.json` with the installed version for the current project (`CLAUDE_PROJECT_DIR`, else the working folder). It reads `installed_plugins.json` for a Claude install, and runs `codex plugin list --json` when the plugin root sits in the Codex plugin cache. A project install wins over a user install. Prints `running X, installed Y`. Exit 0 when equal or when no install record exists; exit 1 when they differ; exit 2 when the registry or the Codex list cannot be read.
+Compares the `version` of this plugin's `.claude-plugin/plugin.json` with the installed version for the current project (`CLAUDE_PROJECT_DIR`, else the working folder). It reads `installed_plugins.json` for a Claude install, and runs `codex plugin list --marketplace <name> --json` with the marketplace name from the Codex plugin cache path for a Codex install. A project install wins over a user install. Prints `running X, installed Y`. Exit 0 when equal or when no install record exists; exit 1 when they differ; exit 2 when the registry or the Codex list cannot be read.
 
 Holds: `test_project_install_takes_precedence_over_user_install`, `test_missing_registry_is_no_install_record`, `test_malformed_registry_cannot_be_read`, `test_codex_list_failures_exit_two`.
 
