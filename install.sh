@@ -264,19 +264,16 @@ PY
 }
 codex_has() {
   local list
-  list=$(codex plugin list --json) || return
+  list=$(codex plugin list --marketplace "${1##*@}" --json) || return
   python3 -I -c '
 import json, sys
-print("yes" if any(e.get("pluginId") == sys.argv[2] for e in json.loads(sys.argv[1])["installed"]) else "")
-' "$list" "$1"
-}
-codex_disabled() {
-  local list
-  list=$(codex plugin list --json) || return
-  python3 -I -c '
-import json, sys
-print("yes" if any(e.get("pluginId") == sys.argv[2] and e.get("enabled") is False for e in json.loads(sys.argv[1])["installed"]) else "")
-' "$list" "$1"
+plugin_id, mode = sys.argv[2:]
+installed = json.loads(sys.argv[1])["installed"]
+found = any(entry.get("pluginId") == plugin_id and
+            (mode != "disabled" or entry.get("enabled") is False)
+            for entry in installed)
+print("yes" if found else "")
+' "$list" "$1" "${2:-}"
 }
 # NAME=value for each named variable that is set, a folder made absolute, for a command printed to be run elsewhere.
 assignments() {
@@ -329,7 +326,7 @@ sys.exit(any(m["name"] == sys.argv[2] and m.get("marketplaceSource", {}).get("so
     codex_conflict
     return 1
   fi
-  disabled=$(codex_disabled "$plugin")
+  disabled=$(codex_has "$plugin" disabled)
   if ! out=$(codex_upgrade 2>&1); then
     printf '%s\n' "$out" >&2
     grep -q "git clone marketplace source timed out" <<< "$out" || return 1
