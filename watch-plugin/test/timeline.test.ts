@@ -559,7 +559,7 @@ for (const shared of [false, true]) {
     const orphan = ['output D2', 'noted A2'];
     const child = ['output D1', 'noted A1'];
     await check(view.placeOf(undefined, true), [...tied, ...active, ...orphan, ...child], 6);
-    await check(page(agent), shared ? tied : [...tied, ...orphan], shared ? 3 : 4);
+    await check(page(agent), tied, 3);
     await check(page(other), [...active, ...child], 2);
     work.boards.agents_read = false;
     await check(page(agent), tied, 3);

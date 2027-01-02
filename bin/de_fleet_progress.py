@@ -279,12 +279,10 @@ def watch_roster(progress, folders):
 
 def records(w, folders, events, now, failed, watch):
     roster = {}
-    histories = {}
     whole = False
 
     def prepare(progress):
-        nonlocal whole, histories
-        histories = progress.boards
+        nonlocal whole
         result = None
         if watch:
             try:
@@ -298,37 +296,16 @@ def records(w, folders, events, now, failed, watch):
         roster.update(result)
 
     register, paths = snapshot(roster, now, events, prepare)
-    return roster, whole, register, paths, histories
+    return roster, whole, register, paths
 
 
-def only_starter(told, starter, officers, linked):
-    sharing = {by for run in told.runs for by in run.signers if by in officers}
-    return sharing.union(linked) == {starter}
-
-
-def archived_page(signer, roster, agents, fallback):
-    if not roster.get(signer, {}).get("labels", {}).get("paseo.parent-agent-id"):
-        return fallback
-    return next((who for who in lineage(signer, roster) if who in agents), None)
-
-
-def pages_for_missing(boards, histories, roster, pieces):
+def pages_for_missing(boards, roster):
     """Keep the signer on the row. Only the timeline needs the archived parent chain."""
     agents = boards["agents"]
-    officers = set(boards["starters"]) | {p["owner"] for p in pieces if not p["legacy"]}
-    linked = {}
-    for piece in pieces:
-        if piece["link"] and piece["owner"]:
-            linked.setdefault(piece["link"]["board"], set()).add(piece["owner"])
     for group in boards.get("unattached", []):
-        board, starter = group["board"], group["starter"]
-        told = histories.get(board)
-        fallback = None
-        if told and starter in agents and only_starter(told, starter, officers, linked.get(board, ())):
-            fallback = starter
         signers = {row["by"] for row in group["activity"] + group["outputs"] if row["by"]}
         for signer in sorted(signers - agents.keys()):
-            parent = archived_page(signer, roster, agents, fallback)
+            parent = next((who for who in lineage(signer, roster) if who in agents), None)
             if parent:
                 group.setdefault("pages", {})[signer] = parent
 
@@ -353,7 +330,7 @@ def collect(w, root, plugin_root, only, now):
         # The register also visits the project boards. Share their replay only within this collection.
         events = cache(read_events)
         watch = only == "boards" and os.getenv("DE_WATCH_ROSTER") == "1"
-        roster, whole, register, paths, histories = records(w, folders, events, now, failed, watch)
+        roster, whole, register, paths = records(w, folders, events, now, failed, watch)
         agents = {key: a for key, a in roster.items() if not a.get("archivedAt")}
         boards = read_boards(Path.home(), folders, cards, lambda key: top_of(cards, key), now, agents, events)
         failed += boards.pop("failed")
@@ -365,7 +342,7 @@ def collect(w, root, plugin_root, only, now):
         boards["people"], boards["agents"] = people_of(agents, ids)
         boards["agents_read"] = whole
         if whole:
-            pages_for_missing(boards, histories, roster, register["pieces"])
+            pages_for_missing(boards, roster)
     if only != "boards":
         history, stages = read_history(root, plugin_root)
         rows = dict(each(((key, key) for key in cards), lambda key: (key, piece(key, cards[key], history.get(key, []), stages.get(key[0], []), now)), failed))

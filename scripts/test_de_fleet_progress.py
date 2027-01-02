@@ -259,7 +259,7 @@ class FleetProgress(unittest.TestCase):
         self.assertEqual([(a["id"], a["by"]) for a in rows["activity"]], [("A1", None), ("A2", WORKER), ("A4", None)])
         self.assertEqual([(d["id"], d["by"], d["ticket"]) for d in rows["outputs"]], [("D1", None, None), ("D2", WORKER, None), ("D4", AGENT, None)])
 
-    def test_archived_signers_keep_their_parent_or_the_only_board_starter(self):
+    def test_archived_signers_follow_their_parent_chain(self):
         self.board(event("run.start", title="Garden"),
                    event("activity.add", id="A1", text="Wind", by=WORKER),
                    dict(event("deliverable.add", id="D1", title="Forecast", path="soil.md", by=HELPER), kind="file"))
@@ -270,34 +270,24 @@ class FleetProgress(unittest.TestCase):
         self.assertEqual(rows.get("pages"), {WORKER: AGENT, HELPER: AGENT})
         self.assertEqual(set(boards["agents"]), {AGENT})
         self.assertEqual((rows["activity"][0]["by"], rows["outputs"][0]["by"]), (WORKER, HELPER))
-        self.agents({"id": AGENT})
-        self.assertEqual(self.boards()["unattached"][0].get("pages"), {WORKER: AGENT, HELPER: AGENT})
         self.agents({"id": AGENT}, {"id": 3})
         self.assertNotIn("pages", self.boards()["unattached"][0])
 
-    def test_linked_owner_counts_even_without_a_signature(self):
-        self.board(event("run.start", 10, title="Garden"), ticket("T01", 8, "seed.md", WORKER, status="working"),
-                   ticket("T02", 7, "soil.md", WORKER), event("activity.add", id="A1", text="Rain", by=WORKER))
-        record = self.home / ".local/state/delegated-engineering/pieces.jsonl"
-        record.parent.mkdir(parents=True)
-        link = dict(board=name_of(self.root), run=ago(10), ticket="T01")
-        record.write_text(json.dumps(dict(v=1, kind="add", at=ago(5), id="P1", owner=HELPER, by=HELPER,
-                                          title="Seeds", link=link, place="doing")) + "\n")
-        record.chmod(0o600)
+    def test_an_orphan_signer_never_inherits_the_board_starter(self):
         self.agents({"id": AGENT}, {"id": HELPER}, {"id": WORKER, "archivedAt": ago(1)})
-        boards = self.boards()
-        self.assertEqual(boards["tickets"][0]["piece_id"], "P1")
-        self.assertNotIn("pages", boards["unattached"][0])
-
-    def test_an_officer_signed_only_an_earlier_run(self):
-        self.board(event("run.start", 12, ws=OTHER, title="Shed", by=HELPER),
-                   event("run.start", 10, title="Path"), ticket("T01", 9, by=HELPER),
-                   event("run.start", 6, title="Garden"), event("activity.add", id="A1", text="Rain", by=WORKER))
-        for labels in ({}, {"paseo.parent-agent-id": HELPER}):
-            with self.subTest(labels=labels):
-                self.agents({"id": AGENT}, {"id": HELPER, "archivedAt": ago(2)},
-                            {"id": WORKER, "archivedAt": ago(1), "labels": labels})
-                self.assertNotIn("pages", self.boards()["unattached"][0])
+        for signed in ("never", "earlier", "now"):
+            with self.subTest(signed=signed):
+                events = []
+                if signed == "earlier":
+                    events.extend([event("run.start", 20, title="Path"),
+                                   event("activity.add", 15, id="A2", text="Sun", by=HELPER)])
+                events.append(event("run.start", 10, title="Garden"))
+                if signed == "now":
+                    events.append(event("activity.add", 5, id="A2", text="Sun", by=HELPER))
+                self.board(*events, event("activity.add", id="A1", text="Rain", by=WORKER))
+                rows, = self.boards()["unattached"]
+                self.assertIn(WORKER, {row["by"] for row in rows["activity"]})
+                self.assertNotIn("pages", rows)
 
     def test_a_missing_parent_is_not_the_board_starter(self):
         self.board(event("run.start", title="Garden"), event("activity.add", id="A1", text="Rain", by=WORKER))
@@ -308,17 +298,6 @@ class FleetProgress(unittest.TestCase):
             with self.subTest(parent=parent):
                 self.agents({"id": AGENT}, worker, *parent)
                 self.assertNotIn("pages", self.boards()["unattached"][0])
-
-    def test_a_second_officer_on_this_run_rules_out_guessing_the_page(self):
-        self.board(event("run.start", ws="shed", by=HELPER, title="Shed"),
-                   event("run.start", title="Garden"),
-                   event("activity.add", id="A1", text="Rain", by=HELPER),
-                   event("activity.add", id="A2", text="Wind", by=WORKER))
-        self.agents({"id": AGENT}, {"id": HELPER})
-        self.assertNotIn("pages", self.boards()["unattached"][0])
-        self.agents({"id": AGENT}, {"id": HELPER},
-                    {"id": WORKER, "archivedAt": ago(1), "labels": {"paseo.parent-agent-id": HELPER}})
-        self.assertEqual(self.boards()["unattached"][0].get("pages"), {WORKER: HELPER})
 
     def test_a_board_without_tickets_keeps_only_the_current_runs_notes(self):
         self.board(event("run.start", title="Soil"), event("activity.add", id="A1", text="Mixed"),
