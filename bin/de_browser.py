@@ -23,6 +23,8 @@ import tempfile
 import time
 from typing import Any, Callable, Iterator, Optional
 
+from de_temp import browser_row, run_row
+
 
 # See docs/adr/0040-test-browser-idle-close.md.
 IDLE_MINUTES = 10
@@ -281,6 +283,7 @@ def write_record(folder: Path, record: Record) -> None:
         data.pop("downloaded_only")
     temporary.write_text(json.dumps(data) + "\n")
     temporary.replace(folder / "record.json")
+    browser_row(folder, not record.closed)
 
 
 def private_directory(folder: Path) -> None:
@@ -941,7 +944,10 @@ def run_wrapped(args: list[str], delivery: Optional[LinuxSignals] = None) -> int
                 return run_wrapped(args, current)
         adopt_orphans()
     token = secrets.token_hex(16)
-    folder = Path(tempfile.mkdtemp(prefix="run-", dir=runtime_directory()))
+    runtime = runtime_directory()
+    folder = Path(tempfile.mkdtemp(prefix="run-", dir=runtime))
+    # Since Python 3.12 `mkdtemp` collapses `link/..` in the name it returns.
+    made = runtime / folder.name
     env = {**os.environ, MARK: token, RUN_MARK: token, SOCKET_DIR: str(folder)}
     children: list[Identity] = []
 
@@ -956,6 +962,7 @@ def run_wrapped(args: list[str], delivery: Optional[LinuxSignals] = None) -> int
             notice(f"cannot tell whether all wrapped browser processes ended in {folder}; left them alone")
         else:
             shutil.rmtree(folder)
+            retire_row()
 
     def capture_children() -> None:
         try:
@@ -964,10 +971,12 @@ def run_wrapped(args: list[str], delivery: Optional[LinuxSignals] = None) -> int
         except OSError:
             notice("cannot read the wrapped command's descendants before stopping it")
 
+    retire_row = run_row(made)
     try:
         child = subprocess.Popen(args[1:], env=env)
     except OSError:
         shutil.rmtree(folder)
+        retire_row()
         raise
     if delivery is not None:
         return wait_linux_child(child, delivery, cleanup, reap_orphans=True)

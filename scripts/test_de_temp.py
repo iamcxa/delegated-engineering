@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import types
+import unicodedata
 import unittest
 from unittest import mock
 
@@ -1562,6 +1563,293 @@ class Aside(Stand):
                 self.assertEqual(codes, ["outside-worktree"])
                 self.assertTrue((folder / "repository" / ".git").is_dir())
                 self.record(folder).unlink()
+
+
+class BrowserRows(Stand):
+    def browser_row(self, folder, live, **shell):
+        with mock.patch.dict(os.environ, self.environment(**shell)):
+            de_temp.browser_row(folder, live)
+
+    def run_row(self, folder):
+        """Publish a run folder's row, and return its retirement, in the same environment."""
+        env = self.environment()
+        with mock.patch.dict(os.environ, env):
+            retire = de_temp.run_row(folder)
+
+        def retired():
+            with mock.patch.dict(os.environ, env):
+                retire()
+
+        return retired
+
+    def row_files(self):
+        return sorted(file.name for file in self.registry.iterdir())
+
+    def test_a_row_is_named_by_the_resolved_folder(self):
+        (self.outside / "session").mkdir()
+        (self.base / "through").symlink_to(self.outside)
+        folder = str(self.outside / "session")
+        name = "browser-" + hashlib.sha256(os.fsencode(folder)).hexdigest()[:16]
+        self.browser_row(self.base / "through" / "session", True)
+        self.assertEqual(self.row_files(), [f"{name}.json"])
+        self.assertEqual(json.loads((self.registry / f"{name}.json").read_text())["path"], folder)
+        self.browser_row(folder, False)
+        self.assertEqual(self.row_files(), [])
+
+    def test_list_marks_a_browser_row_whose_folder_is_gone_and_the_sweep_keeps_it(self):
+        (self.outside / "here").mkdir()
+        (self.outside / "file").write_text("x")
+        folders = {self.outside / "here": "browser", self.outside / "left": "gone",
+                   self.outside / "file" / "under": "gone"}
+        for folder in folders:
+            self.browser_row(folder, True)
+        before = manifest(self.root)
+        now = time.time() + 30 * DAY
+        listed = {row.path: row.code for row in de_temp.listing(self.settings(now))}
+        self.assertEqual(listed, {str(folder): code for folder, code in folders.items()})
+        self.assertEqual([row.code for row in de_temp.sweep(self.settings(now))], ["browser"] * 3)
+        after = manifest(self.root)
+        del after["lock"]
+        self.assertEqual(after, before)
+
+    @contextlib.contextmanager
+    def renaming(self, linked):
+        """With `linked`, the filesystem cannot rename without replacing, so a hard link is used."""
+        refused = OSError(errno.ENOTSUP, "planted")
+        with mock.patch.object(de_temp, "move", side_effect=refused) if linked else contextlib.nullcontext():
+            yield
+
+    def test_a_retirement_that_waits_for_the_folder_keeps_the_row_while_anything_is_there(self):
+        plants = {"the folder": Path.mkdir, "a file": Path.touch,
+                  "a fifo": os.mkfifo}
+        for number, (case, plant) in enumerate(plants.items()):
+            with self.subTest(case):
+                folder = self.outside / f"run-{number}"
+                folder.mkdir()
+                retire = self.run_row(folder)
+                rows = self.row_files()
+                if case != "the folder":
+                    folder.rmdir()
+                    plant(folder)
+                retire()
+                self.assertEqual(self.row_files(), rows)
+                # Without the condition, as for a session, the row goes while the folder stays.
+                self.browser_row(folder, False)
+                self.assertEqual(len(self.row_files()), len(rows) - 1)
+
+    def test_a_retirement_that_waits_for_the_folder_removes_the_row_once_it_is_gone(self):
+        for case in ("nothing at the path", "a file where its parent was"):
+            with self.subTest(case):
+                parent = self.outside / case
+                folder = parent / "run"
+                folder.mkdir(parents=True)
+                retire = self.run_row(folder)
+                self.assertEqual(len(self.row_files()), 1)
+                folder.rmdir()
+                if case != "nothing at the path":
+                    parent.rmdir()
+                    parent.touch()
+                retire()
+                self.assertEqual(self.row_files(), [])
+
+    @unittest.skipIf(os.getuid() == 0, "root looks into any folder")
+    def test_a_retirement_that_waits_for_the_folder_keeps_the_row_of_a_path_it_cannot_look_at(self):
+        parent = self.outside / "closed"
+        folder = parent / "run"
+        folder.mkdir(parents=True)
+        retire = self.run_row(folder)
+        rows = self.row_files()
+        folder.rmdir()
+        parent.chmod(0)
+        try:
+            retire()
+            self.assertEqual(self.row_files(), rows)
+        finally:
+            parent.chmod(0o700)
+        retire()
+        self.assertEqual(self.row_files(), [])
+
+    def test_a_run_retires_no_row_but_the_one_under_its_fixed_name(self):
+        """Whatever the folder's name leads to by then."""
+        prior = self.outside / "prior"
+        prior.mkdir()
+        self.browser_row(prior, True)
+        prior.rmdir()
+        written, = self.row_files()
+        untouched = (self.registry / written).read_bytes()
+        folder = self.outside / "run"
+        folder.mkdir()
+        retire = self.run_row(folder)
+        rows = self.row_files()
+        folder.rmdir()
+        folder.symlink_to(prior)
+        retire()
+        self.assertEqual(self.row_files(), rows)
+        folder.unlink()
+        # Nothing about the row is worked out again.
+        refused = RuntimeError("planted")
+        with mock.patch.object(de_temp, "folder_opened", side_effect=refused), \
+                mock.patch.object(de_temp, "settings_from", side_effect=refused):
+            retire()
+        self.assertEqual(self.row_files(), [written])
+        self.assertEqual((self.registry / written).read_bytes(), untouched)
+
+    def test_a_run_whose_row_was_not_published_retires_what_is_at_its_name(self):
+        folder = self.outside / "run"
+        name = "browser-" + hashlib.sha256(os.fsencode(str(folder))).hexdigest()[:16] + ".json"
+        de_temp.open_root(self.settings(0), create=True)
+        (self.registry / name).write_text("not ours")
+        self.run_row(folder)()
+        self.assertEqual(self.row_files(), [])
+
+    def test_a_run_whose_row_path_was_never_established_retires_nothing(self):
+        folder = self.outside / "run"
+        self.browser_row(folder, True)
+        rows = self.row_files()
+        with mock.patch.object(de_temp, "folder_opened", side_effect=RuntimeError("planted")):
+            retire = self.run_row(folder)
+        retire()
+        self.assertEqual(self.row_files(), rows)
+
+    def test_a_row_is_written_once(self):
+        for linked in (False, True):
+            with self.subTest(linked=linked), self.renaming(linked):
+                folder = self.outside / f"session-{linked}"
+                self.browser_row(folder, True, DE_SCRATCH_NOW="1000000")
+                name = "browser-" + hashlib.sha256(os.fsencode(str(folder))).hexdigest()[:16] + ".json"
+                written = (self.registry / name).read_bytes()
+                self.browser_row(folder, True, DE_SCRATCH_NOW="2000000")
+                self.assertEqual((self.registry / name).read_bytes(), written)
+                self.assertEqual(self.row_files(), [name])
+                self.browser_row(folder, False)
+                self.assertEqual(self.row_files(), [])
+
+    def test_what_is_already_at_a_row_name_is_not_replaced(self):
+        folder = self.outside / "session"
+        name = "browser-" + hashlib.sha256(os.fsencode(str(folder))).hexdigest()[:16] + ".json"
+        de_temp.open_root(self.settings(0), create=True)
+        (self.registry / name).write_text("not ours")
+        before = manifest(self.registry)
+        for linked in (False, True):
+            with self.subTest(linked=linked), self.renaming(linked):
+                self.browser_row(folder, True)
+                self.assertEqual(manifest(self.registry), before)
+
+    def test_no_exception_from_any_step_of_a_write_or_removal_comes_out(self):
+        """Whatever its type: the browser command calls this and must go on."""
+        class Unforeseen(Exception):
+            pass
+
+        steps = ((de_temp, "settings_from"), (de_temp.os.path, "realpath"), (de_temp.os.path, "dirname"),
+                 (de_temp.os, "fsencode"), (de_temp.hashlib, "sha256"), (de_temp, "open_root"),
+                 (de_temp, "stamp"), (de_temp.json, "dumps"), (de_temp.secrets, "token_hex"),
+                 (de_temp.os, "open"), (de_temp.os, "fdopen"), (de_temp, "publish"), (de_temp.os, "unlink"),
+                 (de_temp.os, "lstat"))
+        if sys.platform == "darwin":
+            steps += ((de_temp.fcntl, "fcntl"),)
+        kinds = (OSError, ValueError, RecursionError, RuntimeError, KeyError, TypeError, AttributeError,
+                 MemoryError, ZeroDivisionError, de_temp.Keep, Unforeseen)
+        folder = self.outside / "session"
+        # The spelling is read only from a folder that is there.
+        present = self.outside / "present"
+        present.mkdir()
+        env = self.environment()
+        for place, name in steps:
+            spot = present if name == "fcntl" else folder
+            for kind in kinds:
+                for live in (True, False):
+                    with self.subTest(step=name, kind=kind.__name__, live=live):
+                        with mock.patch.dict(os.environ, env), \
+                                mock.patch.object(place, name, side_effect=kind("planted")) as planted:
+                            de_temp.browser_row(spot, live)
+                        if live:
+                            planted.assert_called()
+                with self.subTest(step=name, kind=kind.__name__, run=True):
+                    # A fault at the publication, then one at the retirement alone.
+                    with mock.patch.dict(os.environ, env):
+                        with mock.patch.object(place, name, side_effect=kind("planted")):
+                            de_temp.run_row(spot)()
+                        retire = de_temp.run_row(spot)
+                        with mock.patch.object(place, name, side_effect=kind("planted")):
+                            retire()
+        # The faults were the planted ones: the same calls work without them.
+        self.browser_row(folder, False)
+        self.browser_row(folder, True)
+        name = "browser-" + hashlib.sha256(os.fsencode(str(folder))).hexdigest()[:16] + ".json"
+        self.assertIn(name, self.row_files())
+
+    def test_one_folder_has_one_row_however_it_is_spelled(self):
+        folder = self.outside / "Runtime" / "Caf\u00e9"
+        folder.mkdir(parents=True)
+        other = self.outside / "runtime" / unicodedata.normalize("NFD", "CAF\u00c9")
+        if not other.exists():
+            self.skipTest("the volume tells these spellings apart")
+        name = "browser-" + hashlib.sha256(os.fsencode(str(folder))).hexdigest()[:16] + ".json"
+        for first, second in ((other, folder), (folder, other)):
+            with self.subTest(first=str(first.relative_to(self.outside))):
+                self.browser_row(first, True)
+                self.browser_row(second, True)
+                self.assertEqual(self.row_files(), [name])
+                self.assertEqual(json.loads((self.registry / name).read_text())["path"], str(folder))
+                self.browser_row(second, False)
+                self.assertEqual(self.row_files(), [])
+        retire = self.run_row(other)
+        self.assertEqual(self.row_files(), [name])
+        folder.rmdir()
+        retire()
+        self.assertEqual(self.row_files(), [])
+
+    def test_a_row_names_the_folder_the_system_opens(self):
+        (self.base / "a" / "b").mkdir(parents=True)
+        (self.base / "a" / "r" / "session").mkdir(parents=True)
+        (self.base / "a" / "session").mkdir()
+        (self.base / "link").symlink_to("a/b")
+        (self.base / "twice").symlink_to("link")
+        spellings = {"one level": f"{self.base}/link/../r/session",
+                     "through two links": f"{self.base}/twice/../r/session",
+                     "the link before the last part": f"{self.base}/link/../session",
+                     "two levels": f"{self.base}/link/../../a/r/session"}
+        for case, spelled in spellings.items():
+            with self.subTest(case):
+                folder = os.path.realpath(spelled)
+                self.assertTrue(os.path.samefile(folder, spelled))
+                name = "browser-" + hashlib.sha256(os.fsencode(folder)).hexdigest()[:16] + ".json"
+                self.browser_row(spelled, True)
+                self.assertEqual(self.row_files(), [name])
+                self.assertEqual(json.loads((self.registry / name).read_text())["path"], folder)
+                listed = {row.path: row.code for row in de_temp.listing(self.settings(time.time()))}
+                self.assertEqual(listed, {folder: "browser"})
+                self.browser_row(spelled, False)
+                self.assertEqual(self.row_files(), [])
+
+    def test_list_marks_what_is_not_a_folder_at_a_browser_rows_path_as_replaced(self):
+        target = self.outside / "target"
+        target.mkdir()
+        (self.outside / "file").write_text("x")
+        plants = {"a file": lambda path: path.write_text("x"),
+                  "a link to a folder": lambda path: path.symlink_to(target),
+                  "a link to a file": lambda path: path.symlink_to(self.outside / "file"),
+                  "a link to nothing": lambda path: path.symlink_to(self.outside / "none"),
+                  "a fifo": os.mkfifo}
+        expected = {}
+        for number, (case, plant) in enumerate(plants.items()):
+            folder = self.outside / f"session-{number}"
+            folder.mkdir()
+            self.browser_row(folder, True)
+            folder.rmdir()
+            plant(folder)
+            expected[str(folder)] = "replaced"
+        # A row that names no folder is listed under its own file, which is not judged as one.
+        self.add_record("bare", version=1, kind="browser")
+        expected[str(self.registry / "bare.json")] = "browser"
+        before = manifest(self.root)
+        now = time.time() + 30 * DAY
+        listed = {row.path: row.code for row in de_temp.listing(self.settings(now))}
+        self.assertEqual({path: listed[path] for path in expected}, expected)
+        self.assertEqual({row.code for row in de_temp.sweep(self.settings(now))}, {"browser"})
+        after = manifest(self.root)
+        del after["lock"]
+        self.assertEqual(after, before)
 
 
 class Commands(Stand):

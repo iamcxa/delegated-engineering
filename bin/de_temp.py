@@ -8,6 +8,7 @@ import contextlib
 import ctypes
 import errno
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -743,6 +744,96 @@ def write_record(settings: Settings, folder: str, found: os.stat_result, task: s
     publish(str(staged), str(registry / f"{name}.json"))
 
 
+def folder_opened(spelled: Path) -> str:
+    """The folder the system opens at `spelled`.
+
+    A link is followed before the `..` after it, which `canonical` collapses first.
+    macOS gives an opened folder's names as the disk has them, so the spellings one
+    folder takes on a volume that ignores case come to one.
+    """
+    path = os.path.realpath(spelled)
+    if sys.platform == "darwin":
+        # What cannot be opened as a folder keeps the spelling it came with.
+        with contextlib.suppress(OSError):
+            descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                opened = fcntl.fcntl(descriptor, fcntl.F_GETPATH, bytes(1024))
+                path = os.fsdecode(opened.split(b"\0", 1)[0])
+            finally:
+                os.close(descriptor)
+    return path
+
+
+def row_of(folder: Path) -> tuple[Settings, Path, str]:
+    """The settings, registry file and path of the row for a `de browser` folder."""
+    settings = settings_from(dict(os.environ))
+    path = folder_opened(folder)
+    name = "browser-" + hashlib.sha256(os.fsencode(path)).hexdigest()[:16]
+    return settings, settings.root / "registry" / f"{name}.json", path
+
+
+def publish_row(settings: Settings, file: Path, path: str) -> None:
+    now = stamp(settings.now)
+    record = {"version": 1, "kind": "browser", "id": file.stem, "path": path,
+              "made": now, "last_used": now}
+    staged = file.parent / f".{file.stem}.{secrets.token_hex(8)}.tmp"
+    descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(record))
+        # What is already at the name stays: FileExistsError.
+        publish(str(staged), str(file))
+    finally:
+        # Still there when nothing was published, or a hard link did it.
+        with contextlib.suppress(OSError):
+            os.unlink(staged)
+
+
+def browser_row(folder: Path, live: bool) -> None:
+    """Keep a session folder's row while it is `live`, and take it away after.
+
+    No exception comes out, whatever its type: the row is a note beside the browser
+    command, which goes on without it. There is no lock here; the caller holds the
+    session's lock.
+    """
+    with contextlib.suppress(Exception):
+        settings, file, path = row_of(folder)
+        if not open_root(settings, create=True):
+            return
+        if live:
+            publish_row(settings, file, path)
+        else:
+            os.unlink(file)
+
+
+def run_row(folder: Path) -> Callable[[], None]:
+    """Publish a run folder's row and return what retires that same row.
+
+    The retirement works nothing out again: the wrapped command can change what the
+    folder's name leads to. It takes the row away only when nothing is seen at the
+    row's path, since what was removed can be another name than that one. With no name
+    and path established it does nothing. No exception comes out of either.
+    """
+    held: Optional[tuple[Settings, Path, str]] = None
+    with contextlib.suppress(Exception):
+        held = row_of(folder)
+        if open_root(held[0], create=True):
+            publish_row(*held)
+
+    def retire() -> None:
+        with contextlib.suppress(Exception):
+            if held is None or not open_root(held[0], create=True):
+                return
+            _settings, file, path = held
+            # Any other error leaves through the guard above, and the row stays.
+            with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+                os.lstat(path)
+                return
+            os.unlink(file)
+
+    return retire
+
+
 def discard(folder: str, made: os.stat_result) -> None:
     """Remove the folder just made, if its name still holds it and it is empty."""
     with contextlib.suppress(OSError):
@@ -823,6 +914,24 @@ def unrecorded(settings: Settings, named: Set[str], recorded: Set[Tuple[str, int
     return rows
 
 
+def mark_browser(row: Row, record: Dict[str, object]) -> Row:
+    """Say what a browser row's path holds when it is not its folder.
+
+    Only `list` does: a sweep drops what is `gone`. A record that names no folder
+    is listed under its own file, which is not judged as one.
+    """
+    if row.code == "browser" and isinstance(record.get("path"), str):
+        try:
+            found = os.lstat(row.path)
+        except (FileNotFoundError, NotADirectoryError):
+            return row._replace(code="gone", detail="the browser folder")
+        except (OSError, ValueError):
+            return row
+        if not stat.S_ISDIR(found.st_mode):
+            return row._replace(code="replaced", detail="a link or a file, not the browser folder")
+    return row
+
+
 def listing(settings: Settings) -> List[Row]:
     rows = []
     judged: List[Tuple[Row, Dict[str, object]]] = []
@@ -830,7 +939,7 @@ def listing(settings: Settings) -> List[Row]:
         paseo = Paseo(settings)
         judged = [judge_file(file, settings, paseo)[:2] for file in record_files(settings)]
         unmovable = why_unmovable(settings)
-        rows = [held_up(row, record, unmovable) for row, record in judged]
+        rows = [held_up(mark_browser(row, record), record, unmovable) for row, record in judged]
     # A recorded folder is left out by what it is, at its path or aside; a name alone is
     # enough only where the record does not say what the folder was.
     named: Set[str] = set()
