@@ -218,18 +218,28 @@ export class ParentStops {
     return { ...info, failed: true, ...(attempted && { uncertain: true }) };
   }
 
+  // No direct-parent receipt. A failed check sent nothing, so neither route has used up its send.
+  private fallback(group: Stop[], receipts: Notice[]) {
+    for (const { key } of group) {
+      const byReceiver = this.notices.get(key);
+      byReceiver?.forEach((receipt, id) => {
+        if (receipt.state === 'failed') byReceiver.delete(id);
+      });
+    }
+    return receipts.find(r => r.state === 'uncertain') ?? receipts.find(r => r.state !== 'failed');
+  }
+
   private previous(group: Stop[], id: string, officer: boolean) {
     const receipts = group.flatMap(stop => [...(this.notices.get(stop.key)?.values() ?? [])]);
-    // The fallback may have failed before a send was possible. Never retry an uncertain send.
-    const same = receipts.find(r => r.parent === id);
-    const previous = officer ? same : (same ?? receipts[0]);
-    if (!previous) return;
-    if (Date.now() >= previous.deadline) {
-      if (previous.state === 'sending') previous.state = 'uncertain';
-      if (previous.state === 'checking') previous.state = 'failed';
+    for (const receipt of receipts) {
+      if (Date.now() < receipt.deadline) continue;
+      if (receipt.state === 'sending') receipt.state = 'uncertain';
+      if (receipt.state === 'checking') receipt.state = 'failed';
     }
-    if (officer && !previous.officer && previous.state === 'failed') return;
-    return previous;
+    const same = receipts.find(r => r.parent === id);
+    if (officer) return same?.state === 'failed' && !same.officer ? undefined : same;
+    if (same || group[0].why === 'error') return same ?? receipts[0];
+    return this.fallback(group, receipts);
   }
 
   private check(
@@ -280,14 +290,20 @@ export class ParentStops {
     return receipt;
   }
 
+  private otherReceiver(notice: Notice, deadline: number, info: { id: string; name: string | null }) {
+    if (notice.state !== 'uncertain') return this.waiting(deadline) ? undefined : { ...info, failed: false };
+    // Only the actual receiver might have missed the notice.
+    const name = this.agents.get(notice.parent)?.title ?? null;
+    return { ...info, id: notice.parent, name, failed: true, uncertain: true };
+  }
+
   private result(
     notice: Notice,
     deadline: number,
     info: { id: string; name: string | null; detail?: string },
     officer: boolean,
   ) {
-    // During fallback, do not send the direct parent a judge's notice or claim they received it.
-    if (notice.parent !== info.id) return this.waiting(deadline) ? undefined : { ...info, failed: false };
+    if (notice.parent !== info.id) return this.otherReceiver(notice, deadline, info);
     if (notice.state === 'checking' || notice.state === 'sending') {
       this.waiting(notice.deadline);
       if (officer || this.waiting(deadline)) return;

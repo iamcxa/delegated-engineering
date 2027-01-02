@@ -39,6 +39,7 @@ async function garden(
   const agents = new Map(initial.map(a => [a.id, a]));
   const sent: string[] = [];
   let acceptance: Promise<void> | undefined;
+  let check: Promise<void> | undefined;
   let list = true;
   let lookups = 0;
   let update!: (row: object) => void;
@@ -77,6 +78,7 @@ async function garden(
         refresh: async () => {
           lookups++;
           if (fail === 'check') throw Error('unavailable');
+          if (check && id === officer.id) await check;
           return { agent: fresh?.id === id ? fresh : agents.get(id) };
         },
         send: async (_text: string, options: object) => {
@@ -111,6 +113,13 @@ async function garden(
     read,
     agents,
     lookups: () => lookups,
+    holdCheck: () => {
+      let finish!: () => void;
+      check = new Promise<void>(resolve => {
+        finish = resolve;
+      });
+      return finish;
+    },
     holdSend: () => {
       let accept!: () => void;
       acceptance = new Promise<void>(resolve => {
@@ -492,6 +501,66 @@ test('a board line or register failure can hide an officer and requires the fall
   await g.tick(3);
   told(g, middle.id, [middle.id]);
   await g.read({ ...records(), register: { pieces: [], events: [], cut: false, failed: ['unavailable'] } });
+  told(g, middle.id, [middle.id]);
+  await g.read(records());
+  await reminder(g, officer.id, [middle.id, officer.id]);
+});
+
+test('a failed officer check leaves the direct parent due in fallback, then the judge on recovery', async t => {
+  const g = await garden(t, branch, records(), 'check');
+  await g.tick(3);
+  assert.equal(g.count(1).rows[0].parent?.failed, true);
+  assert.deepEqual(g.sent, []);
+  g.recover();
+  await g.tick(2);
+  await g.read(brokenBoard());
+  told(g, middle.id, [middle.id]);
+  await g.tick(5);
+  told(g, middle.id, [middle.id]);
+  await g.read(records());
+  await reminder(g, officer.id, [middle.id, officer.id]);
+});
+
+test('an uncertain officer send stays visible through fallback without another send', async t => {
+  const g = await garden(t, branch, records(), 'send');
+  await g.tick(3);
+  assert.ok(g.count(1).rows[0].parent?.uncertain);
+  g.recover();
+  await g.tick(2);
+  await g.read(brokenBoard());
+  for (const minutes of [0, 5, 3]) {
+    await g.tick(minutes);
+    const [row] = g.count(1).rows;
+    assert.ok(row.parent?.uncertain);
+    assert.equal(row.parent.id, officer.id);
+    assert.deepEqual(g.sent, [officer.id]);
+  }
+  await g.read(records());
+  assert.ok(g.count(1).rows[0].parent?.uncertain);
+  assert.deepEqual(g.sent, [officer.id]);
+});
+
+test('an accepted officer notice keeps fallback quiet until minute thirteen', async t => {
+  const g = await garden(t, branch);
+  await g.tick(3);
+  told(g, officer.id, [officer.id]);
+  await g.tick(2);
+  await g.read(brokenBoard());
+  assert.equal(g.count(0).quiet[0].parent?.waiting, 'pending');
+  await g.tick(7);
+  g.count(0);
+  await g.tick(1);
+  withPerson(g, [officer.id]);
+});
+
+test('a board failure during the officer check leaves one send per receiver possible', async t => {
+  const g = await garden(t, branch);
+  const finish = g.holdCheck();
+  await g.tick(3);
+  assert.equal(g.lookups(), 2);
+  await g.read(brokenBoard());
+  finish();
+  await turn();
   told(g, middle.id, [middle.id]);
   await g.read(records());
   await reminder(g, officer.id, [middle.id, officer.id]);
