@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -21,7 +23,7 @@ class DeCli(unittest.TestCase):
         self.project.mkdir()
         self.plugins = Path(scratch.name) / "plugins"
         self.root = self.plugins / "cache" / "de-next" / "delegated-engineering" / "0.1.4"
-        shutil.copytree(BIN, self.root / "bin")
+        shutil.copytree(BIN, self.root / "bin", ignore=shutil.ignore_patterns("__pycache__"))
         manifest = self.root / ".claude-plugin"
         manifest.mkdir()
         (manifest / "plugin.json").write_text('{"name": "delegated-engineering", "version": "0.1.4"}')
@@ -44,10 +46,128 @@ class DeCli(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout, result.stderr), (code, output + "\n", ""))
 
     def dispatch(self, commands, *args):
-        with patch.object(sys, "path", [str(BIN), *sys.path]):
+        with patch.object(sys, "path", [str(BIN), *sys.path]), patch.object(sys, "dont_write_bytecode"):
             cli = runpy.run_path(str(BIN / "de"))
-        with patch.dict(cli["SUBCOMMANDS"], commands):
-            return cli["main"](list(args), self.root)
+            with patch.dict(cli["SUBCOMMANDS"], {key: Mock(return_value=handler) for key, handler in commands.items()}):
+                return cli["main"](list(args), self.root)
+
+    def test_every_dispatch_row_resolves_to_a_callable(self):
+        with patch.object(sys, "path", [str(BIN), *sys.path]), patch.object(sys, "dont_write_bytecode"):
+            cli = runpy.run_path(str(BIN / "de"))
+            for key, load in cli["SUBCOMMANDS"].items():
+                with self.subTest(command=key):
+                    self.assertTrue(callable(load()))
+            for old, current in cli["LEGACY"].items():
+                with self.subTest(command=old):
+                    self.assertIn(current, cli["SUBCOMMANDS"])
+            self.assertTrue(callable(cli["flow_help"]()))
+
+    def test_flow_edit_dispatch_matches_the_writer(self):
+        with patch.object(sys, "path", [str(BIN), *sys.path]), patch.object(sys, "dont_write_bytecode"):
+            cli = runpy.run_path(str(BIN / "de"))
+            from de_flow import EDIT_OPTIONS
+        self.assertEqual(cli["FLOW_EDITS"], tuple(EDIT_OPTIONS))
+
+    def test_command_start_imports_only_its_modules(self):
+        probe = """
+import contextlib
+from importlib import import_module
+from inspect import getclosurevars
+import io
+import json
+import os
+import runpy
+import sys
+from pathlib import Path
+
+entry = Path(sys.argv[1])
+root = entry.parent.parent
+probe_pid = os.getpid()
+sys.path.insert(0, str(entry.parent))
+
+
+def command_modules():
+    return sorted(name for name in sys.modules if name.startswith("de_"))
+
+
+def clear_command_modules():
+    for name in command_modules():
+        del sys.modules[name]
+
+
+def resolve_without_running(load, handlers):
+    def resolve():
+        handlers.append(load())
+        return lambda root, args: 0
+    return resolve
+
+
+def start(args, resolve_only=False):
+    clear_command_modules()
+    cli = runpy.run_path(str(entry))
+    main = cli["main"]
+    handlers = []
+    if resolve_only:
+        table = cli["SUBCOMMANDS"]
+        table.update({key: resolve_without_running(load, handlers) for key, load in table.items()})
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        code = main(list(args), root)
+    # On Linux the browser worker returns into main in the forked child.
+    if os.getpid() != probe_pid:
+        raise SystemExit(code)
+    return code, command_modules(), handlers
+
+
+cli = runpy.run_path(str(entry))
+standalone = {}
+rows = []
+for args in (*cli["SUBCOMMANDS"], *cli["LEGACY"]):
+    # Stop before the handler runs. An import performed by dispatch itself
+    # must also be present when the target module is imported on its own.
+    code, loaded, handlers = start(args, resolve_only=True)
+    handler, = handlers
+    handler = getattr(handler, "func", handler)
+    if handler.__module__ == cli["__name__"]:
+        # The browser run adapter closes over the handler defined in de_browser.
+        handler = getclosurevars(handler).nonlocals["handler"]
+    target = handler.__module__
+    if target not in standalone:
+        clear_command_modules()
+        import_module(target)
+        standalone[target] = command_modules()
+    rows.append((args, code, loaded, standalone[target]))
+
+entry_cases = [
+    (), ("--help",), ("-h",), ("unknown",),
+    ("flow",), ("flow", "--help"), ("flow", "-h"), ("flow", "unknown"),
+    ("flow", "stage"), ("flow", "view", "--help"),
+    ("check", "title", "fix(cli): keep imports local"), ("browser", "run"),
+]
+print(json.dumps([rows, [start(args)[:2] for args in entry_cases]]))
+"""
+        result = subprocess.run([sys.executable, "-B", "-c", probe, str(self.root / "bin/de")],
+                                cwd=self.project, capture_output=True, text=True, check=True)
+        rows, entry_results = json.loads(result.stdout)
+        for args, code, loaded, standalone in rows:
+            with self.subTest(args=args):
+                self.assertEqual(code, 0)
+                self.assertEqual(loaded, standalone)
+        self.assertEqual(entry_results, [
+            [0, []], [0, []], [0, []], [1, []],
+            [0, ["de_flow"]], [0, ["de_flow"]], [0, ["de_flow"]], [1, ["de_flow"]],
+            [1, []], [0, ["de_flow", "de_flow_view"]], [0, ["de_title"]],
+            [1, ["de_browser", "de_temp"]],
+        ])
+
+    def test_symlink_uses_the_install_root_from_another_directory(self):
+        link = self.project / "de"
+        link.symlink_to(self.root / "bin/de")
+        env = os.environ.copy()
+        env.pop("PYTHONDONTWRITEBYTECODE", None)
+        result = subprocess.run([link, "check", "version"], cwd=self.project, env=env,
+                                capture_output=True, text=True, check=False)
+        self.assert_result(result, 0, "running 0.1.4, no install record")
+        self.assertEqual(list((self.root / "bin").glob("__pycache__")), [])
 
     def run_bp(self, path, *args):
         env = {**os.environ, "PATH": path}
@@ -166,21 +286,32 @@ class DeCli(unittest.TestCase):
         path.mkdir()
         executable = path / "codex"
         env = {**os.environ, "CODEX_HOME": str(home), "PATH": str(path)}
-        for script, message in (("#!/bin/sh\nexec /bin/sleep 30\n", "timed out"),
-                                (None, "not found"),
-                                ("#!/bin/sh\nprintf invalid\n", "invalid JSON")):
-            with self.subTest(message=message):
-                if script is None:
-                    executable.unlink()
-                else:
+        with ExitStack() as contexts:
+            contexts.enter_context(patch.object(sys, "path", [str(root / "bin"), *sys.path]))
+            contexts.enter_context(patch.object(sys, "dont_write_bytecode"))
+            contexts.enter_context(patch.dict(os.environ, env))
+            run = contexts.enter_context(patch("subprocess.run", side_effect=subprocess.TimeoutExpired(["codex"], 10)))
+            stdout = contexts.enter_context(redirect_stdout(StringIO()))
+            stderr = contexts.enter_context(redirect_stderr(StringIO()))
+            cli = runpy.run_path(str(root / "bin/de"))
+            self.assertEqual(cli["main"](["check", "version"], root), 2)
+        run.assert_called_once_with(["codex", "plugin", "list", "--marketplace", "de-next", "--json"],
+                                    capture_output=True, text=True, timeout=10)
+        self.assertEqual(stdout.getvalue(), "")
+        timeout_message = "de: Codex plugin list timed out after 10 seconds\n"
+        self.assertEqual(stderr.getvalue(), timeout_message)
+
+        for script, message in ((None, "de: codex executable not found in PATH\n"),
+                                ("#!/bin/sh\nprintf invalid\n", "de: Codex plugin list returned invalid JSON\n")):
+            with self.subTest(codex_present=script is not None):
+                if script is not None:
                     executable.write_text(script)
                     executable.chmod(0o755)
                 result = subprocess.run([sys.executable, "-B", str(root / "bin/de"), "check", "version"],
                                         cwd=self.project, env=env, capture_output=True, text=True, timeout=15)
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertEqual(result.stdout, "")
-                self.assertEqual(len(result.stderr.splitlines()), 1)
-                self.assertIn(message, result.stderr)
+                self.assertEqual(result.stderr, message)
 
     def test_unknown_subcommand_exits_one(self):
         result = self.run_de("check", "unknown")

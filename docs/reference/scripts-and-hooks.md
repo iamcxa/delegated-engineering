@@ -169,6 +169,8 @@ The session-start learning check reports missing learning evidence. Proposal dec
 
 ## Who calls whom
 
+`bin/de` imports the selected command's module on demand. Top-level help and unknown top-level commands print usage without importing command modules. The entry point disables bytecode writes.
+
 - Workflow pages and skills run `bin/de` (`merge`, `check version`, `check title`, `check walk`, `check handoff`, `check ia`, `check blueprint`, `check docs`, `progress`, `dispatch model`, `flow route`, `design story`, `design draw`, `design look`, `temp new`, `browser`, `browser run`), the scripts named in the entries below, `spacedock`, `gh` (the review skill's `gh pr view`) and `paseo-progress` (`question ask`).
 - `bin/de browser` calls `bin/de_temp.py` to keep a row for each open browser folder in the scratch registry ([de-command.md](de-command.md#de-browser---idle-minutes-agent-browser-arguments)).
 - `bin/de temp new` and `bin/de temp list` run `bin/de_temp.py`, which runs `paseo ls` when a folder a Paseo agent made is over 24 hours unchanged ([de-command.md](de-command.md#de-temp-new-task)).
