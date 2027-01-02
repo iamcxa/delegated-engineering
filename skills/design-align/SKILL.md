@@ -75,21 +75,23 @@ Commit only the version he approved, with at most one picture per required state
 
 **Draw.** Give the drawer the skill if any, brief, data and frame. Start any reading sessions yourself. Send only the applicable opening and shared instructions.
 
-> This round: the first picture. He agreed to what the screen holds. He has yet to approve any drawing. Draw only one person finishing one real task in three to five clickable steps. Leave all other states and widths for later.
+> This round: the first picture, in three versions. He agreed to what the screen holds. He has yet to approve any drawing. Draw only one person finishing one real task in three to five clickable steps. The three hold the same task, facts and words and differ in arrangement: what comes first, what stands beside what, where the state shows. Another colour, size or spacing is not a version. Say in one line each what it puts first and what that costs. Leave all other states and widths for later.
 
-After Look, show him the first picture. His yes settles direction only. Wait for it before sending:
+After Look, show him the three together, at one size, as A, B and C, and recommend one with a reason. He may pick one or mix parts. His pick settles direction only. Wait for it before sending:
 
-> This round: the rest, he said yes to the first. Draw every state, theme and width named in the brief.
+> This round: the rest, he picked <version, with any parts he mixed in>. Draw only that one, in every state, theme and width named in the brief.
 
-When he questions the look or motion of a built screen, send only this round, for one yes:
+When he questions the look or motion of a built screen, send this round, then the rest as above:
 
-> This round: a built screen whose look or motion he questions. What it holds and does stays. Draw every state, theme and width named in the brief.
+> This round: a built screen whose look or motion he questions, in three versions. What it holds and does stays. Draw the state he questions. The three differ in arrangement or, for motion, in what moves; another colour, size or spacing alone is a version only when that is what he questions. Say in one line each what it puts first and what that costs.
+
+When his remark already names the exact change, draw that one alone, in every state, theme and width named in the brief, for one yes.
 
 Shared instructions:
 
-> Return a pressable `index.html` for this round and `choices.md` (ten lines maximum). The brief wins. Record unresolved choices in `choices.md`. Show an action as an icon with its word beside it. An icon stands alone only for close, find and zoom, or in a list or row where its word stands once in view, with its name on hover and focus. Start nobody, interview nobody and offer no directions. Write no product or design document except files the chosen skill's commands require. Download, commit, send or add hooks only as expressly approved in the brief.
+> Return a pressable `index.html` for each version due this round and one `choices.md` (ten lines maximum). The brief wins. Record unresolved choices in `choices.md`. Show an action as an icon with its word beside it. An icon stands alone only for close, find and zoom, or in a list or row where its word stands once in view, with its name on hover and focus. Start nobody and interview nobody. Offer no versions beyond this round's. Write no product or design document except files the chosen skill's commands require. Download, commit, send or add hooks only as expressly approved in the brief.
 
-**Look each round.** Capture each state, theme and width due this round. Give the pictures and relevant brief requirements to one reader who did not draw. Ask four questions (what needs you, what do you press, what moves, what is wrong). Any reader he named looks too. Hold if a required reader is unavailable.
+**Look each round.** Capture each state, theme and width due this round. Give the pictures and relevant brief requirements to one reader who did not draw, one for each version, none seeing two. Ask four questions (what needs you, what do you press, what moves, what is wrong). Any reader he named looks too. Hold if a required reader is unavailable.
 
 Drive a browser of your own with `de browser <arguments>`, from a script too. Run a script that launches its own browser inside `de browser run -- <command>`, which stops what the script leaves behind when it ends. `de design look` needs neither. Put this paragraph in the brief of anyone you start who may open a page.
 
