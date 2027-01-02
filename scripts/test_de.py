@@ -75,12 +75,14 @@ from importlib import import_module
 from inspect import getclosurevars
 import io
 import json
+import os
 import runpy
 import sys
 from pathlib import Path
 
 entry = Path(sys.argv[1])
 root = entry.parent.parent
+probe_pid = os.getpid()
 sys.path.insert(0, str(entry.parent))
 
 
@@ -110,6 +112,9 @@ def start(args, resolve_only=False):
         table.update({key: resolve_without_running(load, handlers) for key, load in table.items()})
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         code = main(list(args), root)
+    # On Linux the browser worker returns into main in the forked child.
+    if os.getpid() != probe_pid:
+        raise SystemExit(code)
     return code, command_modules(), handlers
 
 
@@ -136,7 +141,7 @@ entry_cases = [
     (), ("--help",), ("-h",), ("unknown",),
     ("flow",), ("flow", "--help"), ("flow", "-h"), ("flow", "unknown"),
     ("flow", "stage"), ("flow", "view", "--help"),
-    ("check", "title", "fix(cli): keep imports local"),
+    ("check", "title", "fix(cli): keep imports local"), ("browser", "run"),
 ]
 print(json.dumps([rows, [start(args)[:2] for args in entry_cases]]))
 """
@@ -151,6 +156,7 @@ print(json.dumps([rows, [start(args)[:2] for args in entry_cases]]))
             [0, []], [0, []], [0, []], [1, []],
             [0, ["de_flow"]], [0, ["de_flow"]], [0, ["de_flow"]], [1, ["de_flow"]],
             [1, []], [0, ["de_flow", "de_flow_view"]], [0, ["de_title"]],
+            [1, ["de_browser", "de_temp"]],
         ])
 
     def test_symlink_uses_the_install_root_from_another_directory(self):
