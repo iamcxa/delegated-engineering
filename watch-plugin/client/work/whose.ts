@@ -226,9 +226,13 @@ export const inConversation = (whose: Team, id: string | null) =>
 export function unattachedFor(work: Work, team?: Team) {
   const rows = work.boards.unattached ?? [];
   if (!team) return rows;
-  return rows.map(({ board, starter, activity, outputs }) => {
+  return rows.map(({ board, starter, pages, activity, outputs }) => {
     const owner = starter && work.boards.agents[starter] ? starter : null;
-    const here = ({ by }: { by: string | null }) => inConversation(team, by ?? owner);
+    const here = ({ by }: { by: string | null }) => {
+      if (!by) return inConversation(team, owner);
+      const page = work.boards.agents_read && !work.boards.agents[by] ? pages?.[by] : undefined;
+      return inConversation(team, page ?? by);
+    };
     return { board, activity: activity.filter(here), outputs: outputs.filter(here) };
   });
 }

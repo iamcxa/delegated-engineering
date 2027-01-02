@@ -248,7 +248,15 @@ export const work = z.object({
     purposes: z.array(purpose),
     tickets: z.array(lone),
     unattached: z
-      .array(z.object({ board: z.string(), starter: by, activity: z.array(activity), outputs: z.array(deliverable) }))
+      .array(
+        z.object({
+          board: z.string(),
+          starter: by,
+          pages: z.record(z.string(), z.string()).optional(),
+          activity: z.array(activity),
+          outputs: z.array(deliverable),
+        }),
+      )
       .optional(),
     questions: z.array(question),
     // Each board that was read, with the time before which no question it was asked can wait any more; and the questions

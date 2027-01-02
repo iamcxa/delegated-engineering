@@ -13,6 +13,7 @@ from pathlib import Path
 
 from de_fleet_boards import agent_rows, board_file, each, read_agents, read_boards, read_events, when
 from de_fleet_says import read_says, tell
+from de_piece_progress import lineage
 from de_piece_record import snapshot
 from de_walk import read_walks
 
@@ -278,10 +279,12 @@ def watch_roster(progress, folders):
 
 def records(w, folders, events, now, failed, watch):
     roster = {}
+    histories = {}
     whole = False
 
     def prepare(progress):
-        nonlocal whole
+        nonlocal whole, histories
+        histories = progress.boards
         result = None
         if watch:
             try:
@@ -295,7 +298,27 @@ def records(w, folders, events, now, failed, watch):
         roster.update(result)
 
     register, paths = snapshot(roster, now, events, prepare)
-    return roster, whole, register, paths
+    return roster, whole, register, paths, histories
+
+
+def pages_for_missing(boards, histories, roster, pieces):
+    """Keep the signer on the row. Only the timeline needs the archived parent chain."""
+    agents = boards["agents"]
+    officers = set(boards["starters"]) | {p["owner"] for p in pieces if not p["legacy"]}
+    for group in boards.get("unattached", []):
+        starter = group["starter"]
+        told = histories.get(group["board"])
+        fallback = None
+        if told and starter in agents:
+            sharing = {run.starter for run in told.runs if run.starter}
+            sharing.update(officers.intersection(told.runs[-1].signers))
+            if sharing == {starter}:
+                fallback = starter
+        signers = {row["by"] for row in group["activity"] + group["outputs"] if row["by"]}
+        for signer in sorted(signers - agents.keys()):
+            parent = next((who for who in lineage(signer, roster) if who in agents), fallback)
+            if parent:
+                group.setdefault("pages", {})[signer] = parent
 
 
 def collect(w, root, plugin_root, only, now):
@@ -318,7 +341,7 @@ def collect(w, root, plugin_root, only, now):
         # The register also visits the project boards. Share their replay only within this collection.
         events = cache(read_events)
         watch = only == "boards" and os.getenv("DE_WATCH_ROSTER") == "1"
-        roster, whole, register, paths = records(w, folders, events, now, failed, watch)
+        roster, whole, register, paths, histories = records(w, folders, events, now, failed, watch)
         agents = {key: a for key, a in roster.items() if not a.get("archivedAt")}
         boards = read_boards(Path.home(), folders, cards, lambda key: top_of(cards, key), now, agents, events)
         failed += boards.pop("failed")
@@ -329,6 +352,8 @@ def collect(w, root, plugin_root, only, now):
         ids = {row["by"] for row in boards["purposes"] + steps + boards["tickets"] + boards["questions"] if row["by"]}
         boards["people"], boards["agents"] = people_of(agents, ids)
         boards["agents_read"] = whole
+        if whole:
+            pages_for_missing(boards, histories, roster, register["pieces"])
     if only != "boards":
         history, stages = read_history(root, plugin_root)
         rows = dict(each(((key, key) for key in cards), lambda key: (key, piece(key, cards[key], history.get(key, []), stages.get(key[0], []), now)), failed))

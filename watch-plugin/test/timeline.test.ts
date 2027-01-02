@@ -479,6 +479,61 @@ test('shared board notes and outputs without tickets follow their signer or the 
   assert.equal((await read(all)).length, 5);
 });
 
+for (const shared of [false, true]) {
+  test(`a board with ${shared ? 'two officers' : 'one officer'} keeps notes and outputs after archiving`, async t => {
+    const other = agent.replace('1', '2');
+    const helper = agent.replace('1', '3');
+    const gone = agent.replace('1', '4');
+    const listed = agent.replace('1', '5');
+    const pair = (by: string, n: number, ticket?: string) => [
+      { type: 'activity.add', id: `A${n}`, text: 'Weather', by, ticket },
+      { type: 'deliverable.add', id: `D${n}`, title: 'Forecast', kind: 'file', path: 'rain.md', by, ticket },
+    ];
+    const { root } = await projectWithBoard(t, [
+      ...(shared ? [{ type: 'run.start', title: 'Earlier', by: other }] : []),
+      { type: 'run.start', title: 'Garden' },
+      { type: 'ticket.add', id: 'T01', title: 'Seeds', status: 'working', source: { path: 'seed.md' } },
+      { type: 'ticket.add', id: 'T02', title: 'Soil', status: 'working', source: { path: 'soil.md' } },
+      ...pair(helper, 1),
+      ...pair(gone, 2),
+      ...pair(listed, 3),
+      ...pair(helper, 4, 'T01'),
+    ]);
+    const labels = { 'paseo.parent-agent-id': other };
+    await fleetTools(t, [
+      { id: agent },
+      { id: other },
+      { id: helper, archivedAt: at(20), labels },
+      { id: gone, archivedAt: at(20) },
+      { id: listed, labels },
+    ]);
+    const { work } = await endpoint([root])(workRead);
+    assert.ok(work?.boards.agents_read);
+    assert.equal(work.boards.agents[helper], undefined);
+    const page = (id: string) => view.placeOf(whoseOf(work, id), false);
+    const check = async (place: Of['place'], files: string[], moves: number) => {
+      const { rows, counts } = await timelineOf(work, { place }, { talks: { why: null, rows: [], found: 0 } });
+      assert.deepEqual(
+        rows.filter(row => /^(output|noted) /.test(String(row))),
+        files,
+      );
+      assert.equal(counts.output, files.length / 2);
+      assert.equal(counts.move, moves);
+      assert.equal(rows.length, counts.output + moves);
+    };
+    const tied = ['output D4 T01 Seeds', 'noted A4 T01 Seeds'];
+    const active = ['output D3', 'noted A3'];
+    const orphan = ['output D2', 'noted A2'];
+    const child = ['output D1', 'noted A1'];
+    await check(view.placeOf(undefined, true), [...tied, ...active, ...orphan, ...child], 6);
+    await check(page(agent), shared ? tied : [...tied, ...orphan], shared ? 3 : 4);
+    await check(page(other), [...active, ...child], 2);
+    work.boards.agents_read = false;
+    await check(page(agent), tied, 3);
+    await check(page(other), active, 1);
+  });
+}
+
 test('on the page of a step stands what belongs to it alone, and nothing there says again which step it is', async () => {
   const other = stepOf('done', { id: 'T02', line });
   const work = workOf({ purposes: [{ ...shed, steps: [sand, other] }], questions: [asked], people });

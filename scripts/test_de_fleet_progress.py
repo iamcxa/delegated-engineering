@@ -259,6 +259,33 @@ class FleetProgress(unittest.TestCase):
         self.assertEqual([(a["id"], a["by"]) for a in rows["activity"]], [("A1", None), ("A2", WORKER), ("A4", None)])
         self.assertEqual([(d["id"], d["by"], d["ticket"]) for d in rows["outputs"]], [("D1", None, None), ("D2", WORKER, None), ("D4", AGENT, None)])
 
+    def test_archived_signers_keep_their_parent_or_the_only_board_starter(self):
+        self.board(event("run.start", title="Garden"),
+                   event("activity.add", id="A1", text="Wind", by=WORKER),
+                   dict(event("deliverable.add", id="D1", title="Forecast", path="soil.md", by=HELPER), kind="file"))
+        self.agents({"id": AGENT}, {"id": WORKER, "archivedAt": ago(1), "labels": {"paseo.parent-agent-id": HELPER}},
+                    {"id": HELPER, "archivedAt": ago(1), "labels": {"paseo.parent-agent-id": AGENT}})
+        boards = self.boards()
+        rows, = boards["unattached"]
+        self.assertEqual(rows.get("pages"), {WORKER: AGENT, HELPER: AGENT})
+        self.assertEqual(set(boards["agents"]), {AGENT})
+        self.assertEqual((rows["activity"][0]["by"], rows["outputs"][0]["by"]), (WORKER, HELPER))
+        self.agents({"id": AGENT})
+        self.assertEqual(self.boards()["unattached"][0].get("pages"), {WORKER: AGENT, HELPER: AGENT})
+        self.agents({"id": AGENT}, {"id": 3})
+        self.assertNotIn("pages", self.boards()["unattached"][0])
+
+    def test_a_second_officer_on_this_run_rules_out_guessing_the_page(self):
+        self.board(event("run.start", ws="shed", by=HELPER, title="Shed"),
+                   event("run.start", title="Garden"),
+                   event("activity.add", id="A1", text="Rain", by=HELPER),
+                   event("activity.add", id="A2", text="Wind", by=WORKER))
+        self.agents({"id": AGENT}, {"id": HELPER})
+        self.assertNotIn("pages", self.boards()["unattached"][0])
+        self.agents({"id": AGENT}, {"id": HELPER},
+                    {"id": WORKER, "archivedAt": ago(1), "labels": {"paseo.parent-agent-id": HELPER}})
+        self.assertEqual(self.boards()["unattached"][0].get("pages"), {WORKER: HELPER})
+
     def test_a_board_without_tickets_keeps_only_the_current_runs_notes(self):
         self.board(event("run.start", title="Soil"), event("activity.add", id="A1", text="Mixed"),
                    event("run.start", title="Seeds", by=None), event("activity.add", id="A2", text="Planted", by=None))
