@@ -1,3 +1,4 @@
+import { useWritten } from './draft.ts';
 import { type ReactNode, useState, useLayoutEffect, useSyncExternalStore } from 'react';
 import { View, useWindowDimensions } from 'react-native';
 import { ScrollView, Icon } from '@getpaseo/plugin/client/ui';
@@ -200,7 +201,8 @@ function Expanded({
   const cancel = useCancelChange(question, fold);
   const { lostOf, historyOf } = useAnswering();
   const { reach } = useReach()(question);
-  const { buttons, enter, both } = useSending(question, !!pending, prior ? fold : undefined, prior);
+  const after = prior ? fold : undefined;
+  const { buttons, both } = useSending(question, !!pending, after, prior);
   const split = phone && both;
   const head = !prior && <Facts question={question} />;
   const page = (
@@ -248,7 +250,8 @@ function Expanded({
           prior={prior}
           failed={lostOf(question) || reach === 'failed'}
           beside={false}
-          send={enter}
+          shut={!!pending}
+          after={after}
           compact={choices => (
             <Body>
               {head}
@@ -275,17 +278,13 @@ function Expanded({
 function pageOnly(read: ReturnType<ReturnType<typeof useReach>>) {
   return read.reach === 'nobody' || read.given?.state === 'gone' || read.given?.unsure;
 }
-function phoneBit(
-  states: ReturnType<ReturnType<typeof useWaitBit>>,
-  asker: string | false | null | undefined,
-  time: string,
-) {
+function phoneBit(states: ReturnType<typeof useWaitBit>, asker: string | false | null | undefined, time: string) {
   return [states.find(Boolean) || asker || time];
 }
 function compactDetails(
   { say, conversation, phone, work }: Screen,
   question: Question,
-  states: ReturnType<ReturnType<typeof useWaitBit>>,
+  states: ReturnType<typeof useWaitBit>,
   given?: Given,
 ) {
   const asker = conversation !== question.by && calledOf(work, question.by, say);
@@ -311,7 +310,7 @@ function Folded({
   const { say, colors, phone } = screen;
   const read = useReach()(question);
   const mine = isHis(standingOf(question, read));
-  const states = useWaitBit()(question);
+  const states = useWaitBit(question);
   if (read.rest?.state === 'putOff') return <RestCount question={question} rest={read.rest} />;
   const page = pageOnly(read);
   const details = compactDetails(screen, question, states, read.given);
@@ -583,7 +582,7 @@ function useFocus(rows: Question[], agentId: string) {
   const attention = useAgent(agentId, a => a.attentionReason === 'permission');
   const permission = !!attention || !!stopped?.some(row => row.id === agentId && row.why === 'permission');
   const [key, select] = useState<string>();
-  const { draftOf, pickOf } = useAnswering();
+  const { boxOf: box, pickOf } = useAnswering();
 
   const [allowed, allow] = useState(false);
   useLayoutEffect(() => {
@@ -593,7 +592,7 @@ function useFocus(rows: Question[], agentId: string) {
   useLayoutEffect(() => {
     if (focus && key !== '') select(boxOf(focus));
   }, [focus, key]);
-  const typing = focus && (draftOf(focus) || pickOf(focus));
+  const typing = useWritten(permission && focus ? box(focus) : undefined) || (focus && pickOf(focus));
   const folded = key === '' || (permission && !typing && !allowed);
   return { focus: folded ? undefined : focus, select, allow: () => allow(permission) };
 }
@@ -604,7 +603,7 @@ function usePlacement(rows: Question[], visible?: Question, held?: Question) {
   const { height } = useWindowDimensions();
   const { phone } = useScreen();
   const max = rest.length > (visible || held ? 3 : 4) ? 2 : rest.length;
-  const { draftOf } = useAnswering();
+  const { boxOf: box } = useAnswering();
   const short = phone && visible && height < 760;
   const keep = short ? 0 : max;
   const shown = rest.filter((q, i) => i < keep || read(q).rest?.state === 'putOff');
@@ -612,7 +611,7 @@ function usePlacement(rows: Question[], visible?: Question, held?: Question) {
   const above = shown.filter(q => rows.indexOf(q) < index);
   const below = shown.filter(q => !above.includes(q));
   const remaining = rest.length - shown.length;
-  const inline = short && draftOf(visible).trim() ? remaining : 0;
+  const inline = useWritten(short ? box(visible) : undefined) ? remaining : 0;
   return { above, below, count: remaining - inline, inline };
 }
 function useCard(agentId: string, rows: Question[]) {

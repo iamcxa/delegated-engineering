@@ -92,7 +92,7 @@ export function TalkRow({ talk, full }: { talk: Said; full?: boolean }) {
   const { open, say } = useScreen();
   const { of, tied } = useFollowing();
   const held = usePausedRow(talk);
-  const bits = useTalkBits()(talk);
+  const bits = useTalkBits(talk);
   const going = useTaking().of(talkThing(talk.key));
   const back = useTalkBack(talk);
   if (going?.state === 'held') return <AwayCount last={going} id={talk.id} out="away" />;

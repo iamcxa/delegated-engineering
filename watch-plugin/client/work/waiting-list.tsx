@@ -1,3 +1,4 @@
+import { useWritten } from './draft.ts';
 import type { Rest } from '../../shared/resting.ts';
 import { stopsOf } from './halts.ts';
 import { RestCount, RestLine } from './later.tsx';
@@ -293,11 +294,12 @@ export function useMissedBit() {
 // The same, else whether he began to write; nothing while it just waits. Of a question that is over it says what the
 // record holds, beside what became of an answer that is not that one.
 
-export function useWaitBit() {
+export function useWaitBit(question: Question): Bit[] {
   const { say } = useScreen();
   const reachOf = useReach();
   const bitOf = useReachBit();
-  const { draftOf, pickOf, resting } = useAnswering();
+  const { boxOf: box, pickOf, resting } = useAnswering();
+  const written = useWritten(pickOf(question) ? undefined : box(question));
   const missed = useMissedBit();
   const over = (question: Question, lost: Bit): Bit[] => {
     const read = reachOf(question);
@@ -317,19 +319,17 @@ export function useWaitBit() {
       return [when, { text: say(failed.word, { id: question.id }), tone: 'danger' }];
     return [when];
   };
-  return (question: Question): Bit[] => {
-    const read = reachOf(question);
-    const { reach } = read;
-    const lost = missed(question);
-    if (!question.waits) return over(question, lost);
-    const begun = !!pickOf(question) || !!draftOf(question).trim();
-    const half: Bit = begun && { text: say('halfWritten'), tone: 'his' };
-    const when = later(question, read);
-    if (when) return [...when, lost, read.rest?.state === 'back' && half];
-    if (lost) return [lost];
-    if (isAnswered(reach) || (reach === 'back' && !begun) || read.given?.kind === 'ask') return [bitOf(read)];
-    return half ? [half] : [];
-  };
+  const read = reachOf(question);
+  const { reach } = read;
+  const lost = missed(question);
+  if (!question.waits) return over(question, lost);
+  const begun = !!pickOf(question) || written;
+  const half: Bit = begun && { text: say('halfWritten'), tone: 'his' };
+  const when = later(question, read);
+  if (when) return [...when, lost, read.rest?.state === 'back' && half];
+  if (lost) return [lost];
+  if (isAnswered(reach) || (reach === 'back' && !begun) || read.given?.kind === 'ask') return [bitOf(read)];
+  return half ? [half] : [];
 }
 
 // Who asked, by name, or that nobody is there any more.
@@ -395,7 +395,7 @@ export function WaitingRow({
   const { say } = useScreen();
   const read = useReach()(question);
   const standing = standingOf(question, read);
-  const status = useWaitBit()(question);
+  const status = useWaitBit(question);
   const states = first && read.given?.state === 'sending' ? [say('going')] : status;
   const under = useWordsUnder()(question);
   const counts = useWays().some(row => row.question.key === question.key);

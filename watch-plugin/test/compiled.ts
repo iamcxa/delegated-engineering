@@ -10,9 +10,14 @@ export function compiled(file: string, modules: Record<string, unknown>, exports
     fileName: filename,
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   });
-  compileFunction(outputText, ['exports', 'require'], { filename })(exports, (name: string) => modules[name] ?? {});
+  compileFunction(outputText, ['exports', 'require'], { filename })(
+    exports,
+    (name: string) => modules[name] ?? (name === './draft.ts' ? drafts : {}),
+  );
   return exports;
 }
+
+const drafts = compiled('draft.ts', { react: { useSyncExternalStore: (_: unknown, read: () => unknown) => read() } });
 
 export function onPlatform(file: string, OS: string, modules: Record<string, unknown>) {
   const native = { ...(modules['react-native'] as object), Platform: { OS } };

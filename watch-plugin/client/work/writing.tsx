@@ -1,3 +1,4 @@
+import { useDraft } from './draft.ts';
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
   useWindowDimensions,
@@ -30,7 +31,7 @@ export const isSending = ({ key, shiftKey, isComposing, keyCode, repeat }: Key) 
 const growing = { minHeight: 40, maxHeight: 8 * 21 + 18, fieldSizing: 'content' } as TextStyle;
 // Where he writes in his own words: one line high at first, eight at most, and then it scrolls.
 export function OwnBox({
-  box: { value, onChange, onOpen, onSave, onLeave },
+  box,
   label,
   named,
   compact,
@@ -59,6 +60,8 @@ export function OwnBox({
   const { height } = useWindowDimensions();
   const { colors, phone, say } = useScreen();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const value = useDraft(box);
+  const { name, onChange, onOpen, onSave, onLeave } = box;
   const fieldEvents = useField(input);
   useEffect(() => {
     if (!focus) return;
@@ -67,11 +70,12 @@ export function OwnBox({
     return () => clearTimeout(timer);
   }, [focus]);
   const [focused, setFocused] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each box
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the focused box keeps a private copy
   useEffect(() => {
+    if (!focused) return;
     onOpen?.();
     return onLeave;
-  }, []);
+  }, [focused, name]);
   const field = (
     <TextInput
       ref={input}

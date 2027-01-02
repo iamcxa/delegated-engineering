@@ -104,7 +104,7 @@ async function rowsOf(
         ...{ of: (question: Question) => standsOf(question).given, here: work.boards.questions, held: [] },
         ...{ pressedOf: nothing, leftOf: () => 5000, give: accepted, takeBack: nothing },
         unsavedOf: nothing,
-        boxOf: nothing,
+        boxOf: () => ({ value: draft }),
       }),
     },
     './files.tsx': { useFiles: () => ({ openOf: nothing }) },
@@ -240,8 +240,11 @@ async function rowsOf(
     },
     // What opens after he sent the answer to this one.
     after: (question: Question) => {
-      const page = views.WaitingView({ question }) as { props: { foot: { act: { props: { onPress: () => void } } } } };
-      page.props.foot.act.props.onPress();
+      const page = views.WaitingView({ question }) as {
+        props: { foot: { act: { type: (props: unknown) => { props: { onPress: () => void } }; props: unknown } } };
+      };
+      const { type, props } = page.props.foot.act;
+      type(props).props.onPress();
       return went.at(-1);
     },
     // The ones whose answers he can still take back; `Q1 unheard` for another way to stand there.
@@ -1159,6 +1162,7 @@ test('an explicit ask stays on its row, is never told and calls again on its own
 });
 test('two explicit buttons share the text but only the answer sends the picked letter', async () => {
   let picked = '';
+  let words = 'Which lasts';
   let width = 580;
   let chinese = true;
   const sent: unknown[] = [];
@@ -1170,7 +1174,8 @@ test('two explicit buttons share the text but only the answer sends the picked l
     './parts.tsx': { useScreen: () => ({ say: sayIn(chinese), width, phone: width === 390 }) },
     './answering.tsx': {
       useAnswering: () => ({
-        draftOf: () => 'Which lasts?',
+        draftOf: () => words,
+        boxOf: () => ({ value: words }),
         pickOf: () => picked,
         give: (_: Question, answer: unknown) => sent.push(answer),
       }),
@@ -1205,6 +1210,7 @@ test('two explicit buttons share the text but only the answer sends the picked l
   picked = 'A';
   const both = choices();
   assert.equal(both[1].props.short, '送出 A 和補充');
+  words += '?';
   for (const b of both) b.props.onPress();
   assert.deepEqual(sent, [
     { words: 'Which lasts?', choice: null, ask: true },
@@ -1383,6 +1389,23 @@ for (const times of [[3], [9], [0, 3]]) {
 
 const earlier = question({ by: other, id: 'Q1', key: 'yard#Q1', asked: at(1) });
 const later = question({ id: 'Q2', key: 'yard#Q2', asked: at(5) });
+for (const action of ['answer', 'put off']) {
+  test(`an earlier arrival waits behind the standing question during the ${action} countdown`, async () => {
+    const pane = await rowsOf([later, row]);
+    pane.page();
+    if (action === 'answer') pane.count(row.id);
+    pane.become({ questions: [earlier, later, row] }, q => {
+      if (q !== row) return { reach: 'open' };
+      return action === 'answer'
+        ? { reach: 'held' }
+        : { reach: 'open', rest: { state: 'putOff', until: Date.parse(at(120)), due: Date.parse(at(61)) } };
+    });
+    pane.page();
+    const waits = pane.round().waits.map(q => q.key);
+    assert.ok(waits.includes(later.key) && waits.includes(earlier.key));
+    assert.ok(waits.indexOf(later.key) < waits.indexOf(earlier.key));
+  });
+}
 for (const stop of [true, false]) {
   test(`a new filter starts a fresh order during a countdown, stop: ${stop}`, async () => {
     const mine = { kind: 'mine', whose: { id: agent } } as Place;

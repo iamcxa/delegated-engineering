@@ -447,7 +447,12 @@ async function pressChange(t: TestContext, surface: string, timing: string) {
     './model.ts': model,
     './parts.tsx': { useScreen: () => screen },
     './answering.tsx': {
-      useAnswering: () => ({ draftOf: () => give.answer.words, pickOf: () => '', give: send }),
+      useAnswering: () => ({
+        draftOf: () => give.answer.words,
+        boxOf: () => ({ value: give.answer.words }),
+        pickOf: () => '',
+        give: send,
+      }),
     },
   })) as typeof import('../client/work/waiting.tsx');
   sending(row, false, () => opened.push('close'), currentAnswer(row)).enter?.();

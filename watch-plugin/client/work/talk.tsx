@@ -1,3 +1,4 @@
+import { useWritten } from './draft.ts';
 import { useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { boxOf } from '../../shared/answer.ts';
@@ -39,23 +40,22 @@ const states: Partial<Record<NonNullable<Said['state']>, Word>> = {
 };
 // The small line of a talk: how far the answer to his last word is, whom he asked, when it last went on, how many
 // rounds, and whether he began to write.
-export function useTalkBits() {
+export function useTalkBits(talk: Said): Bit[] {
   const { say, work, timeline, place } = useScreen();
-  const { of, draftOf } = useFollowing();
+  const { of, boxOf: box } = useFollowing();
+  const written = useWritten(box(talk.key));
   const showName = !timeline || place.kind !== 'mine';
   const name = (talk: Said) => (talk.closed ? say('awayNow', { name: talk.name }) : showName && talk.name);
-  return (talk: Said): Bit[] => {
-    const rows = of(talk.key);
-    const { open, answer } = newestOf(talk.answer, rows);
-    const word = answer ? 'talkAnswered' : ((open ? far[open] : talk.state && states[talk.state]) ?? 'talkAsking');
-    return [
-      word === 'talkFailed' ? { text: say(word), tone: 'danger' } : say(word),
-      name(talk),
-      !timeline && dayTime(rows.at(-1)?.sent ?? talk.at, work.at, say),
-      rows.length > 0 && say('rounds', { count: rows.length + 1 }),
-      draftOf(talk.key).trim() !== '' && { text: say('halfWritten'), tone: 'his' },
-    ];
-  };
+  const rows = of(talk.key);
+  const { open, answer } = newestOf(talk.answer, rows);
+  const word = answer ? 'talkAnswered' : ((open ? far[open] : talk.state && states[talk.state]) ?? 'talkAsking');
+  return [
+    word === 'talkFailed' ? { text: say(word), tone: 'danger' } : say(word),
+    name(talk),
+    !timeline && dayTime(rows.at(-1)?.sent ?? talk.at, work.at, say),
+    rows.length > 0 && say('rounds', { count: rows.length + 1 }),
+    written && { text: say('halfWritten'), tone: 'his' },
+  ];
 }
 
 function Told({ text, loud, children }: { text: string; loud?: boolean; children?: ReactNode }) {
@@ -197,10 +197,9 @@ function Box({ talk, write, send }: { talk: Said; write?: boolean; send?: () => 
 // What a press on the button does, or why nothing can go out now.
 function useSending(talk: Said) {
   const { say } = useScreen();
-  const { of, draftOf, ask, askingOf } = useFollowing();
+  const { of, draftOf, ask, askingOf, boxOf: box } = useFollowing();
   const { key, name } = talk;
-  const text = draftOf(key);
-  const empty = !text.trim();
+  const empty = !useWritten(box(key));
   const last = of(key).at(-1);
   const out = !!askingOf(key) || last?.state === 'held' || last?.state === 'sending';
   const why = out ? 'cannotSendOut' : !nextMove(last) ? 'cannotSendTalk' : empty && 'cannotSendEmpty';
@@ -208,7 +207,7 @@ function useSending(talk: Said) {
     word: say(why || 'sendTalkDoes', { name }),
     short: say(empty ? 'sendNoWords' : 'sendOwn'),
     off: !!why,
-    go: () => ask(talk, text),
+    go: () => ask(talk, draftOf(key)),
   };
 }
 

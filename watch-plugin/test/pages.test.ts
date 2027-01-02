@@ -170,7 +170,7 @@ test('in the discussion a talk says in one line what came of it and has the way 
       './talk-count.tsx': { useTalkBack: () => undefined },
       './taking.tsx': { useTaking: () => ({ of: () => undefined }) },
       '../../shared/away.ts': { talkThing: () => undefined },
-      './talk.tsx': { useTalkBits: () => () => [] },
+      './talk.tsx': { useTalkBits: () => [] },
     })) as {
       TalkRow: (props: object) => {
         props: { under: string[]; beside: { props: { act: string; onPress: () => void } } };
@@ -242,7 +242,7 @@ test('a discussion opened by its piece title leads to the original run', async (
     './answering.tsx': { useAnswering: () => ({}) },
     './following.tsx': { useFollowing: () => ({ of: () => [], tied: { rows: [] } }) },
     './talk-count.tsx': { useTalkBack: () => undefined },
-    './talk.tsx': { useTalkBits: () => () => [] },
+    './talk.tsx': { useTalkBits: () => [] },
     './taking.tsx': { useTaking: () => ({ of: () => undefined }) },
     '../../shared/away.ts': { talkThing: () => undefined },
     './talking.ts': talking,

@@ -1,3 +1,4 @@
+import { useWritten } from './draft.ts';
 import { useProjectWorkspaces } from './stopped.ts';
 import { ChatButton } from './who.tsx';
 import { LaterNote } from './later.tsx';
@@ -279,6 +280,54 @@ function useWritingLabel(question: Question, chosen: string, compact: boolean, p
   return { label: question.by && !prior ? say('wordsYours') : say(label, { letter: chosen }), hint };
 }
 
+type Reply = { question: Question; shut?: boolean; after?: () => void; prior?: Prior };
+
+function Goes({ question, chosen }: { question: Question; chosen: string }) {
+  const { say } = useScreen();
+  const written = useWritten(useAnswering().boxOf(question));
+  const { goes } = sending(chosen, written, question.options.length > 0);
+  return goes && say(goes);
+}
+
+function ReplyBox({
+  question,
+  compact,
+  asked,
+  clear,
+  ...rest
+}: Reply & { compact: boolean; asked: number; clear: () => void }) {
+  const { say } = useScreen();
+  const { boxOf } = useAnswering();
+  const { chosen, written, enter } = useReply({ question, ...rest });
+  const { label, hint } = useWritingLabel(question, chosen, compact, rest.prior);
+  const unpick = chosen && chosen !== inOwnWords && written && say('unpick', { letter: chosen });
+  return (
+    <OwnBox
+      compact={compact}
+      box={boxOf(question)}
+      testID="work-own-words"
+      label={label}
+      named
+      beside={
+        unpick && (
+          <IconButton
+            style={{ height: 22, marginVertical: -2, paddingHorizontal: 4 }}
+            act="clear"
+            look="small"
+            testID="work-unpick"
+            word={unpick}
+            short={unpick}
+            onPress={clear}
+          />
+        )
+      }
+      hint={say(hint)}
+      focus={asked}
+      send={enter}
+    />
+  );
+}
+
 // `beside`: another answer of his stands above, so the one that `failed` is told apart from it.
 export function Ask({
   question,
@@ -286,17 +335,15 @@ export function Ask({
   prior,
   failed,
   beside,
-  send,
-}: {
-  question: Question;
+  shut = false,
+  after,
+}: Reply & {
   compact?: (choices: ReactNode) => ReactNode;
-  prior?: Prior;
   failed: boolean;
   beside: boolean;
-  send?: () => void;
 }) {
   const { say, work } = useScreen();
-  const { boxOf, draftOf, pickOf, pick, unsavedOf, changedOf, of } = useAnswering();
+  const { boxOf, pickOf, pick, unsavedOf, changedOf, of } = useAnswering();
   function failureWord(): Word {
     // The editor may already have advanced. Compare the board with the refused press.
     const tried = prior && changedOf(question);
@@ -307,11 +354,9 @@ export function Ask({
     return beside ? 'otherNotSent' : 'notSent';
   }
   const [asked, setAsked] = useState(0);
-  const chosen = choiceOf(pickOf(question), draftOf(question));
-  const { label, hint } = useWritingLabel(question, chosen, !!compact, prior);
-  const words = !!draftOf(question).trim();
-  const unpick = chosen && chosen !== inOwnWords && words && say('unpick', { letter: chosen });
-  const { goes } = sending(chosen, words, question.options.length > 0);
+  const picked = pickOf(question);
+  const own = useWritten(!question.by && !picked ? boxOf(question) : undefined);
+  const chosen = own ? inOwnWords : picked;
   const choose = (choice: string) => {
     pick(question, choice);
     if (choice === inOwnWords) setAsked(asked + 1);
@@ -329,8 +374,8 @@ export function Ask({
         compact={!!compact}
         question={question}
         current={prior?.choice}
-        chosen={question.by ? pickOf(question) : chosen}
-        goes={prior ? 'changeToThis' : goes}
+        chosen={chosen}
+        goes={prior ? say('changeToThis') : <Goes question={question} chosen={chosen} />}
         choose={choose}
       />
     </>
@@ -338,28 +383,14 @@ export function Ask({
   const controls = (
     <>
       {compact ? compact(choices) : choices}
-      <OwnBox
+      <ReplyBox
+        question={question}
+        after={after}
+        shut={shut}
+        prior={prior}
         compact={!!compact}
-        box={boxOf(question)}
-        testID="work-own-words"
-        label={label}
-        named
-        beside={
-          unpick && (
-            <IconButton
-              style={{ height: 22, marginVertical: -2, paddingHorizontal: 4 }}
-              act="clear"
-              look="small"
-              testID="work-unpick"
-              word={unpick}
-              short={unpick}
-              onPress={() => choose('')}
-            />
-          )
-        }
-        hint={say(hint)}
-        focus={asked}
-        send={send}
+        asked={asked}
+        clear={() => choose('')}
       />
       {unsavedOf(question) && <NotSaved />}
     </>
@@ -393,22 +424,33 @@ function sizes(phone: boolean, selected: boolean) {
   };
 }
 
-export function useSending(question: Question, shut: boolean, after?: () => void, prior?: Prior) {
-  const { say, phone, open, popped, width } = useScreen();
-  const { draftOf, pickOf, give } = useAnswering();
-  const words = draftOf(question);
-  const chosen = choiceOf(pickOf(question), words);
-  const { off, does, short } = sending(chosen, !!words.trim(), question.options.length > 0);
-  const label = question.options.find(({ letter }) => letter === chosen)?.label ?? '';
+function useReply({ question, shut, after, prior }: Reply) {
+  const { open, popped } = useScreen();
+  const { boxOf, draftOf, pickOf, give } = useAnswering();
+  const written = useWritten(boxOf(question));
+  const chosen = choiceOf(pickOf(question), draftOf(question));
+  const action = sending(chosen, written, question.options.length > 0);
   const choice = chosen === inOwnWords ? null : chosen;
-  const both = !!question.by && !prior && !!words.trim();
+  const both = !!question.by && !prior && written;
   const showMissing = () => {
     if (prior) after?.();
     if (!popped) open(asPop(question));
   };
   const send = () => {
-    give(question, { choice, words, change: prior?.at }, undefined, after, showMissing);
+    give(question, { choice, words: draftOf(question), change: prior?.at }, undefined, after, showMissing);
   };
+  const disabled = shut || !!action.off || (!!prior && !!choice && choice === prior.choice);
+  const ask = () =>
+    give(question, { choice: null, words: draftOf(question), ask: true }, undefined, undefined, showMissing);
+  const enter = disabled || both ? undefined : send;
+  return { chosen, written, enter, choice, both, disabled, send, ask, ...action };
+}
+
+export function useSending(question: Question, shut: boolean, after?: () => void, prior?: Prior) {
+  const { say, phone, width } = useScreen();
+  const reply = useReply({ question, shut, after, prior });
+  const { chosen, choice, both, disabled, send, ask, off, does, short, enter } = reply;
+  const label = question.options.find(({ letter }) => letter === chosen)?.label ?? '';
   const plain = both && !choice;
   const action = (brief = false) => {
     if (prior && !off) return say(choice ? 'instead' : 'replaceWords', { letter: chosen });
@@ -417,7 +459,6 @@ export function useSending(question: Question, shut: boolean, after?: () => void
       return say(brief && narrow ? 'asAnswerShort' : 'asAnswer');
     }
   };
-  const disabled = shut || !!off || (!!prior && !!choice && choice === prior.choice);
   const size = sizes(phone, !!choice);
   const button = (
     <IconButton
@@ -431,7 +472,6 @@ export function useSending(question: Question, shut: boolean, after?: () => void
       onPress={send}
     />
   );
-  const ask = () => give(question, { choice: null, words, ask: true }, undefined, undefined, showMissing);
   const buttons = both ? (
     <View
       style={{
@@ -456,7 +496,11 @@ export function useSending(question: Question, shut: boolean, after?: () => void
   ) : (
     button
   );
-  return { buttons, both: !!both, enter: disabled || both ? undefined : send };
+  return { buttons, both, enter };
+}
+
+function ReplyButtons({ question, shut = false, after, prior }: Reply) {
+  return useSending(question, shut, after, prior).buttons;
 }
 
 // Advance only the answer the board refused. The pick and draft stay in their own boxes.
@@ -487,7 +531,6 @@ export function useCancelChange(question: Question, close: () => void) {
 }
 export function ChangePage({ question, prior, cancel }: { question: Question; prior: Prior; cancel: () => void }) {
   const { say, work } = useScreen();
-  const { buttons, enter } = useSending(question, false, cancel, prior);
   const { lostOf } = useAnswering();
   const discard = useCancelChange(question, cancel);
   return (
@@ -511,12 +554,12 @@ export function ChangePage({ question, prior, cancel }: { question: Question; pr
               short={say('keepAnswer')}
               onPress={discard}
             />
-            {buttons}
+            <ReplyButtons question={question} after={cancel} prior={prior} />
           </View>
         ),
       }}
     >
-      <Ask question={question} prior={prior} send={enter} failed={lostOf(question)} beside={false} />
+      <Ask question={question} prior={prior} after={cancel} failed={lostOf(question)} beside={false} />
       <Background question={question} />
       <FilesPart question={question} />
       <QuestionTalk question={question} />
@@ -630,16 +673,22 @@ function useQuestionTools(question: Question, read: ReturnType<ReturnType<typeof
   };
 }
 
+function useSpread(question: Question, sent: boolean) {
+  const { phone } = useScreen();
+  const { boxOf } = useAnswering();
+  return useWritten(phone && question.by && !sent ? boxOf(question) : undefined);
+}
+
 // A question he can answer, one at a time, in the order of the list; or one he answered, and how far that is.
 export function WaitingView({ question, change }: { question: Question; change?: (prior: Prior) => void }) {
-  const { phone, say, work } = useScreen();
+  const { say, work } = useScreen();
   const lost = useAnswering().lostOf(question);
   const read = useReach()(question);
   const { given, reach } = read;
   const turn = useTurn(question);
   const { away, sent, shut } = standOf(question, lost, given, reach);
   const goOn = useGoOn(question, isGone(work, question));
-  const { buttons, enter, both } = useSending(question, shut, goOn);
+  const spread = useSpread(question, sent);
   const { tools, box, note } = useQuestionTools(question, read, sent);
   const when = (answered: boolean) => {
     const time = ago(question.asked, work.at, say);
@@ -656,8 +705,12 @@ export function WaitingView({ question, change }: { question: Question; change?:
       foot={{
         unit: 'unitQuestion',
         beside: turn && besideOf(turn.rows, turn.at, asPop),
-        spread: phone && both && !sent,
-        act: !sent ? buttons : <ChangeButton question={question} change={change} />,
+        spread,
+        act: !sent ? (
+          <ReplyButtons question={question} shut={shut} after={goOn} />
+        ) : (
+          <ChangeButton question={question} change={change} />
+        ),
       }}
     >
       {note}
@@ -677,7 +730,7 @@ export function WaitingView({ question, change }: { question: Question; change?:
               <After question={question} given={given} reach={reach} />
             </Section>
           )}
-          <Ask question={question} failed={lost || reach === 'failed'} beside={away} send={enter} />
+          <Ask question={question} failed={lost || reach === 'failed'} beside={away} shut={shut} after={goOn} />
         </>
       )}
       <Holds question={question} />

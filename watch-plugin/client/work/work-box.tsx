@@ -1,3 +1,4 @@
+import { useDraft, useWritten } from './draft.ts';
 import { useState } from 'react';
 import { View } from 'react-native';
 import { ScrollView } from '@getpaseo/plugin/client/ui';
@@ -100,7 +101,6 @@ function useRecipient(row: Lone | Purpose, step?: Step, fixed?: string) {
   const busy = held || !!pending || last?.state === 'held' || last?.state === 'sending';
   const locked = busy && !(preparing || (!pending && last?.preset));
   const box = tied.boxOf(key);
-  const written = !!box.value.trim() && !busy;
   const aim: Aim = { where, timeZone, workspaceId, agent: agent ?? '', language: chinese ? 'zh' : 'en', talk };
   const failed = unsent(piece).filter(r => !fixed || r.talk === fixed);
   const lost = tied.lostOf(key);
@@ -120,7 +120,6 @@ function useRecipient(row: Lone | Purpose, step?: Step, fixed?: string) {
     held,
     stop,
     busy,
-    written,
     failed,
     lost,
     unknown,
@@ -150,7 +149,8 @@ export function useWorkAsk(row: Lone | Purpose, step?: Step, preset?: string) {
 
 function useTarget(row: Lone | Purpose, step?: Step, fixed?: string) {
   const target = useRecipient(row, step, fixed);
-  const { aim, written, last, prior, available } = target;
+  const { aim, last, prior, available } = target;
+  const written = useWritten(target.box) && !target.busy;
   const prepare = useRpc(prepareWork);
   const preview = useQuery({
     networkMode: 'always',
@@ -162,7 +162,7 @@ function useTarget(row: Lone | Purpose, step?: Step, fixed?: string) {
     retry: false,
   });
 
-  return { ...target, preview, failed: target.failed.filter(r => !r.preset) };
+  return { ...target, written, preview, failed: target.failed.filter(r => !r.preset) };
 }
 
 type Target = ReturnType<typeof useTarget>;
@@ -291,10 +291,11 @@ function Enclosure({ along }: { along: string }) {
 
 function Failed({ target: { failed, lost, box, available, locked } }: { target: Target }) {
   const { say } = useScreen();
+  const text = useDraft(failed.length || lost ? box : undefined);
   if (!failed.length && !lost) return null;
-  const shown = available && !locked ? box.value : '';
+  const shown = available && !locked ? text : '';
   const rows = new Map(failed.map(({ said, press }) => [said, press]));
-  if (lost && box.value) rows.set(box.value, 'draft');
+  if (lost && text) rows.set(text, 'draft');
   rows.delete(shown);
   return (
     <ScrollView style={{ maxHeight: 120 }} keyboardShouldPersistTaps="handled">

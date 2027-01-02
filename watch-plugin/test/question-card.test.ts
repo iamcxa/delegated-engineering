@@ -56,6 +56,7 @@ async function onScreen(
     of,
     pressedOf: () => undefined,
     draftOf: () => draft,
+    boxOf: () => ({ value: draft }),
     pickOf: () => pick,
     changedOf: () => changed,
     leftOf: () => 3000,
@@ -90,7 +91,7 @@ async function onScreen(
     './whose.ts': whose,
     './model.ts': model,
     './reach.ts': reach,
-    './waiting-list.tsx': { useWaitBit: () => () => [], useRound: () => ({ waits, others: [] }) },
+    './waiting-list.tsx': { useWaitBit: () => [], useRound: () => ({ waits, others: [] }) },
     './answering.tsx': {
       useAnswering: () => answering,
       useReach: () => (q: Question) => ({

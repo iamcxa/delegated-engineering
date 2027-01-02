@@ -41,6 +41,7 @@ test('the question page advances a refused correction only, keeping the pick and
         lostOf: () => !!refused,
         changedOf: () => refused,
         draftOf: () => 'Try plum',
+        boxOf: () => ({ value: 'Try plum' }),
         pickOf: () => 'B',
         give: (_q: unknown, press: (typeof sent)[number]) => {
           sent.push(press);

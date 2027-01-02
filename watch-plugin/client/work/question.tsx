@@ -32,7 +32,7 @@ export function AskedRow({ question, among, step }: { question: Question; among?
   const read = useReach()(question);
   const waiting = isHis(standingOf(question, read));
   const own = useOwnWords()(question);
-  const waits = useWaitBit()(question);
+  const waits = useWaitBit(question);
   const missed = useMissedBit()(question);
   const file = useFiles().openOf(question.key);
   const asker = useAsker()(question);

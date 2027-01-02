@@ -73,15 +73,27 @@ export function useAnswering() {
 }
 
 type Moment = 'onOpen' | 'onSave' | 'onLeave';
-export type Box = { value: string; onChange?: (text: string) => void } & Partial<Record<Moment, () => void>>;
+type Notify = () => void;
+export type Box = {
+  name?: string;
+  subscribe?: (notify: Notify) => Notify;
+  value: string;
+  onChange?: (text: string) => void;
+} & Partial<Record<Moment, () => void>>;
 type Edit = { text: string; timer?: ReturnType<typeof setTimeout> };
 // What he is writing, by what it is for: on the screen at once, with the host a moment later or as soon as he leaves the
 // box. An open box keeps what stood in it when it opened, also nothing while the host has not answered yet; what comes
 // from the host (`hosted`) stands in the next one that opens.
 export function useTyped(save: (key: string, text: string) => Promise<unknown>, hosted?: Record<string, string>) {
   const [typed, setTyped] = useState<Record<string, { text: string; failed?: boolean }>>({});
-  const host = useRef({ save, flush: () => {}, edits: new Map<string, Edit>(), open: new Set<string>() }).current;
-  const { edits, open } = host;
+  const host = useRef({
+    save,
+    flush: () => {},
+    edits: new Map<string, Edit>(),
+    open: new Set<string>(),
+    listeners: new Map<string, Set<Notify>>(),
+  }).current;
+  const { edits, open, listeners } = host;
   host.save = save;
   const show = (key: string, text: string, failed?: boolean) =>
     setTyped(before => ({ ...before, [key]: { text, failed: failed ?? before[key]?.failed } }));
@@ -104,14 +116,16 @@ export function useTyped(save: (key: string, text: string) => Promise<unknown>, 
   const flush = () => {
     for (const [key, edit] of edits) if (edit.timer) send(key, edit);
   };
-  const type = (key: string, text: string) => {
+  const type = (key: string, text: string, typing = false) => {
     const edit: Edit = { text };
     clearTimeout(edits.get(key)?.timer);
     edit.timer = setTimeout(() => send(key, edit), 400);
     edits.set(key, edit);
-    show(key, text);
+    if (typing) {
+      for (const notify of listeners.get(key) ?? []) notify();
+    } else show(key, text);
   };
-  const of = (key: string) => typed[key]?.text ?? hosted?.[key] ?? '';
+  const of = (key: string) => edits.get(key)?.text ?? typed[key]?.text ?? hosted?.[key] ?? '';
   host.flush = flush;
   useEffect(() => () => host.flush(), [host]);
   return {
@@ -123,8 +137,20 @@ export function useTyped(save: (key: string, text: string) => Promise<unknown>, 
     type,
     // `beside`: what else he leaves as it is while he is at this box.
     boxOf: (key: string, ...beside: string[]) => ({
-      value: of(key),
-      onChange: (text: string) => type(key, text),
+      name: key,
+      get value() {
+        return of(key);
+      },
+      subscribe: (notify: Notify) => {
+        const set = listeners.get(key) ?? new Set<Notify>();
+        listeners.set(key, set);
+        set.add(notify);
+        return () => {
+          set.delete(notify);
+          if (!set.size) listeners.delete(key);
+        };
+      },
+      onChange: (text: string) => type(key, text, true),
       onOpen: () => {
         for (const name of [key, ...beside]) {
           open.add(name);

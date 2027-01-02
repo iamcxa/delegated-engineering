@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { View } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Question } from '../../shared/work.ts';
@@ -59,9 +60,8 @@ function Name({
   text: string | null;
   bold: boolean;
   tag?: Word;
-  goes?: Word;
+  goes?: ReactNode;
 }) {
-  const { say } = useScreen();
   return (
     <View style={{ flexDirection: 'row', gap: 10 }}>
       <View style={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8 }}>
@@ -71,7 +71,7 @@ function Name({
       </View>
       {goes && (
         <Words testID="work-goes" as="small" tone="soft" style={{ lineHeight: 20 }}>
-          {say(goes)}
+          {goes}
         </Words>
       )}
     </View>
@@ -94,7 +94,7 @@ function Choice({
   on: boolean;
   tag?: Word;
   present?: boolean;
-  goes?: Word;
+  goes?: ReactNode;
   choose?: () => void;
 }) {
   const { colors, phone } = useScreen();
@@ -158,7 +158,7 @@ export function Options({
   question: Question;
   chosen: string | null;
   current?: string | null;
-  goes?: Word;
+  goes?: ReactNode;
   choose?: (choice: string) => void;
 }) {
   const { say } = useScreen();

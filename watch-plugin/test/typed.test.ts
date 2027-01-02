@@ -30,9 +30,16 @@ async function paneWith(save: Save, reading = false) {
   let ref: object | undefined;
   let close: () => void = () => {};
   let begun = false;
+  let updates = 0;
   const react = {
     createContext: () => ({}),
-    useState: () => [state, (next: (before: Typed['typed']) => Typed['typed']) => (state = next(state))],
+    useState: () => [
+      state,
+      (next: (before: Typed['typed']) => Typed['typed']) => {
+        updates++;
+        state = next(state);
+      },
+    ],
     useRef: (current: object) => (ref ??= { current }),
     useEffect: (effect: () => () => void) => {
       if (!begun) close = effect();
@@ -49,7 +56,7 @@ async function paneWith(save: Save, reading = false) {
   const answered = () => {
     host.hosted = hosted;
   };
-  return { now, hosted, answered, close: () => close() };
+  return { now, hosted, answered, updates: () => updates, close: () => close() };
 }
 const turn = () => new Promise(resolve => setImmediate(resolve));
 
@@ -60,10 +67,110 @@ const openAnswer = (nothing: () => null) => ({
   useAnswering: () => ({
     of: nothing,
     draftOf: () => 'Dark',
+    boxOf: () => ({ value: 'Dark' }),
     pickOf: () => '',
     lostOf: nothing,
     give: accepted,
   }),
+});
+
+test('typing updates the live box without rendering the pane, and a turn flushes the old question', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const saved: string[][] = [];
+  const pane = await paneWith(async (...edit) => saved.push(edit));
+  const box = pane.now().boxOf('plant');
+  box.onOpen();
+  const changes = pane.updates();
+  const seen: string[] = [];
+  const stop = box.subscribe(() => seen.push(box.value));
+  const other = pane
+    .now()
+    .boxOf('water')
+    .subscribe(() => assert.fail('another draft changed'));
+  box.onChange('blue');
+  box.onChange('blue pot');
+  assert.equal(pane.updates(), changes);
+  assert.deepEqual(seen, ['blue', 'blue pot']);
+  stop();
+  other();
+  assert.equal(box.value, 'blue pot');
+  const next = pane.now().boxOf('water');
+  box.onLeave();
+  assert.deepEqual(saved, [['plant', 'blue pot']]);
+  next.onChange('daily');
+  pane.close();
+  t.mock.timers.tick(401);
+  assert.deepEqual(saved, [
+    ['plant', 'blue pot'],
+    ['water', 'daily'],
+  ]);
+});
+
+test('pane and pop-up share edits immediately, the pill sees a save, and another save never replaces typing', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const save = async (key: string, text: string) => {
+    pane.hosted[key] = pill.hosted[key] = text;
+  };
+  const pane = await paneWith(save);
+  const pill = await paneWith(save);
+  const pop = pane.now().boxOf('garden');
+  pop.onOpen();
+  pop.onChange('New pot');
+  assert.equal(pane.now().boxOf('garden').value, 'New pot');
+  t.mock.timers.tick(400);
+  await turn();
+  const card = pill.now().boxOf('garden');
+  assert.equal(card.value, 'New pot');
+  card.onOpen();
+  card.onChange('Blue pot');
+  pop.onChange('Clay pot');
+  pop.onLeave();
+  await turn();
+  assert.equal(pill.now().boxOf('garden').value, 'Blue pot');
+  card.onLeave();
+  await turn();
+  assert.equal(pane.now().boxOf('garden').value, 'Blue pot');
+});
+
+test('changing the question and closing its pop-up each flush the focused field without a blur', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const saved: string[][] = [];
+  const pane = await paneWith(async (...edit) => saved.push(edit));
+  const hooks = paneHooks();
+  let close: (() => void) | undefined;
+  let previous: unknown[] = [];
+  const { OwnBox } = compiled('writing.tsx', {
+    'react/jsx-runtime': jsx,
+    react: {
+      ...hooks.react,
+      useEffect: (begin: () => (() => void) | undefined, deps: unknown[]) => {
+        if (deps.length < 2 || deps.every((value, i) => previous[i] === value)) return;
+        close?.();
+        previous = deps;
+        close = begin();
+      },
+    },
+    'react-native': { useWindowDimensions: () => ({ height: 840 }) },
+    '@getpaseo/plugin/client/ui': { TextInput: 'input' },
+    './parts.tsx': { useScreen: () => ({ colors: {} }), type: {}, faded: accepted },
+    './keyboard.ts': { useField: () => undefined },
+  }) as { OwnBox: (props: { box: Box }) => { props: { onFocus: () => void; onChangeText: (text: string) => void } } };
+  const field = (name: string) => {
+    hooks.begin();
+    return OwnBox({ box: pane.now().boxOf(name) }).props;
+  };
+  field('pot').onFocus();
+  field('pot').onChangeText('Clay');
+  field('soil').onChangeText('Light');
+  assert.deepEqual(saved, [['pot', 'Clay']]);
+  close?.();
+  assert.deepEqual(saved, [
+    ['pot', 'Clay'],
+    ['soil', 'Light'],
+  ]);
+  pane.close();
+  t.mock.timers.tick(400);
+  assert.equal(saved.length, 2);
 });
 
 test('what he typed last is saved when the pane closes, and once', async t => {
@@ -285,7 +392,7 @@ async function popUpOf(
       useAnswering: () => ({
         draftOf: () => draft,
         pickOf: () => '',
-        boxOf: nothing,
+        boxOf: () => ({ value: draft }),
         lostOf: () => lost,
         changedOf: nothing,
         historyOf: () => [],
@@ -911,10 +1018,13 @@ test('the next question is the first that still waits by the newest read, in the
   assert.deepEqual(await after(third, seen, [over(first), over(second), third, idle]), ['Q5'], 'the oldest too');
   assert.deepEqual(await after(third, seen, [over(first), over(second), third, over(idle)]), []);
 });
-type Pressable = { props: { children: { props: { testID: string; onPress: () => void } }[] } };
+type Pressable = {
+  type: (props: unknown) => { props: { children: { props: { testID: string; onPress: () => void } }[] } };
+  props: unknown;
+};
 function questionActions(foot: Pressable) {
   const press = (id: string) => {
-    const action = foot.props.children.find(child => child.props.testID === id);
+    const action = foot.type(foot.props).props.children.find(child => child.props.testID === id);
     assert.ok(action);
     action.props.onPress();
   };
@@ -965,7 +1075,7 @@ async function talkWith(row?: Row, asking?: Row) {
           draftOf: () => 'next',
         },
         ...{ askingOf: () => asking && { at: at(1), ...asking }, lostOf: nothing, leftOf: nothing },
-        ...{ unsavedOf: nothing, boxOf: nothing },
+        ...{ unsavedOf: nothing, boxOf: () => ({ value: 'next' }) },
       }),
     },
     './frame.tsx': { PopView: 'PopView', besideOf: nothing },
