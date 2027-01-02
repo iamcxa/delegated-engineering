@@ -605,7 +605,7 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual({row["path"] for row in self.rows().values()}, kept)
                 self.assertEqual(self.listed(), {path: "browser" for path in kept})
 
-    def test_a_run_retires_only_the_row_it_published(self):
+    def test_a_run_retires_no_row_but_the_one_under_its_fixed_name(self):
         # The folder removed is another than the one the row names, which is then
         # swapped for a link to a gone folder that has a row of its own.
         script = (

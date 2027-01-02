@@ -1570,9 +1570,16 @@ class BrowserRows(Stand):
             de_temp.browser_row(folder, live)
 
     def run_row(self, folder):
-        """Publish a run folder's row, and return its retirement."""
-        with mock.patch.dict(os.environ, self.environment()):
-            return de_temp.run_row(folder)
+        """Publish a run folder's row, and return its retirement, in the same environment."""
+        env = self.environment()
+        with mock.patch.dict(os.environ, env):
+            retire = de_temp.run_row(folder)
+
+        def retired():
+            with mock.patch.dict(os.environ, env):
+                retire()
+
+        return retired
 
     def row_files(self):
         return sorted(file.name for file in self.registry.iterdir())
@@ -1661,7 +1668,7 @@ class BrowserRows(Stand):
         retire()
         self.assertEqual(self.row_files(), [])
 
-    def test_a_run_retires_only_the_row_it_published(self):
+    def test_a_run_retires_no_row_but_the_one_under_its_fixed_name(self):
         """Whatever the folder's name leads to by then."""
         prior = self.outside / "prior"
         prior.mkdir()
