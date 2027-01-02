@@ -165,6 +165,7 @@ test('in the discussion a talk says in one line what came of it and has the way 
     const { TalkRow } = (await compiled('talks.tsx', {
       ...{ react, 'react/jsx-runtime': jsx, './talking.ts': talking },
       './parts.tsx': { useScreen: () => ({ say: (word: string) => word, open: (pop: object) => opened.push(pop) }) },
+      './answering.tsx': { useAnswering: () => ({}) },
       './following.tsx': { useFollowing: () => ({ of: () => rounds }) },
       './talk-count.tsx': { useTalkBack: () => undefined },
       './taking.tsx': { useTaking: () => ({ of: () => undefined }) },
@@ -238,6 +239,7 @@ test('a discussion opened by its piece title leads to the original run', async (
     'react/jsx-runtime': jsx,
     './model.ts': model,
     './parts.tsx': { useScreen: () => ({ work: workOf(), say: (word: string) => word }) },
+    './answering.tsx': { useAnswering: () => ({}) },
     './following.tsx': { useFollowing: () => ({ of: () => [], tied: { rows: [] } }) },
     './talk-count.tsx': { useTalkBack: () => undefined },
     './talk.tsx': { useTalkBits: () => () => [] },

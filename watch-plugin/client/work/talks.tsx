@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import { discussionRead, type Talk, type Talks } from '../../shared/discussion.ts';
 import { IconButton } from './acts.tsx';
+import { useAnswering } from './answering.tsx';
 import { useFollowing } from './following.tsx';
 import { calledOf, clock } from './model.ts';
 import { useScreen, type Said } from './parts.tsx';
@@ -13,7 +14,7 @@ import { useTaking } from './taking.tsx';
 import { newestOf } from './talking.ts';
 import { TalkCount, useTalkBack } from './talk-count.tsx';
 import { inTalk } from '../../shared/work-talks.ts';
-import { statusOf } from './work-conversation.tsx';
+import { PausedTalkRow, statusOf } from './work-conversation.tsx';
 import { useTalkBits } from './talk.tsx';
 
 const page = 20;
@@ -74,15 +75,28 @@ export function useSaid(agents: Talks['agents'] = {}) {
   };
 }
 
+function usePausedRow(talk: Said) {
+  const { of, tied } = useFollowing();
+  const { paused } = useAnswering();
+  if (talk.where) {
+    const row = tied.rows.find(r => r.talk === talk.key && paused?.(r));
+    return row && <PausedTalkRow talk={talk} at={row.at} said={row.said} testID="work-discussion" />;
+  }
+  const follow = of(talk.key).find(r => paused?.(r));
+  return follow && <PausedTalkRow talk={talk} at={follow.sent} said={follow.said} testID="work-talk" />;
+}
+
 // One question of his: how far the answer to it is, whom he asked and when. A press opens the whole talk. `full`: with one
 // line of what came of it, the answer or his newest question, and a button that opens it ready to write.
 export function TalkRow({ talk, full }: { talk: Said; full?: boolean }) {
   const { open, say } = useScreen();
   const { of, tied } = useFollowing();
+  const held = usePausedRow(talk);
   const bits = useTalkBits()(talk);
   const going = useTaking().of(talkThing(talk.key));
   const back = useTalkBack(talk);
   if (going?.state === 'held') return <AwayCount last={going} id={talk.id} out="away" />;
+  if (held) return held;
   if (talk.where) {
     const last = tied.rows.filter(r => r.talk === talk.key && inTalk(r)).at(-1);
     return (

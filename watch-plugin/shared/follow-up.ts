@@ -34,6 +34,8 @@ export const followStates = [
 const followUp = z.object({
   id: z.string(),
   press: z.string().optional(),
+  // The recipient of a talk, which has no board question to look up.
+  agent: z.string().optional(),
   key: z.string(),
   said: z.string(),
   // When it went out, or will.

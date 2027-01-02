@@ -803,6 +803,7 @@ test('the real box lets the row retry its question without displacing a differen
     react: { useState: () => [] },
     './parts.tsx': { useScreen: () => ({ work, say: zh }) },
     './words.ts': { sayIn },
+    './answering.tsx': { useAnswering: () => ({}) },
     './following.tsx': { useFollowing: () => ({ tied }) },
     './acts.tsx': { IconButton: 'Button' },
     './halts.ts': await import('../client/work/halts.ts'),

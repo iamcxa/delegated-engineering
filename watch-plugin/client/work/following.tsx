@@ -56,17 +56,15 @@ export function useThreads(hostId: string, workspaceId: string) {
       return state.data?.rows.some(isMoving) ? 4000 : 20_000;
     },
   });
-  return { queryKey, query };
+  return { queryKey, query, tied: useWorkRounds(hostId, workspaceId) };
 }
 
 export function FollowingProvider({
-  threads: { queryKey, query },
-  hostId,
+  threads: { queryKey, query, tied },
   workspaceId,
   children,
 }: {
   threads: ReturnType<typeof useThreads>;
-  hostId: string;
   workspaceId: string;
   children: ReactNode;
 }) {
@@ -90,7 +88,7 @@ export function FollowingProvider({
   const here = useRef(new Map<string, Said>()).current;
   const lastOf = (key: string) => query.data?.rows.filter(row => row.key === key).at(-1);
   const following: Following = {
-    tied: useWorkRounds(hostId, workspaceId),
+    tied,
     held: [...here.values()].filter(({ key }) => lastOf(key)?.state === 'held'),
     of: key => query.data?.rows.filter(row => row.key === key) ?? [],
     leftOf: ({ sent }) => leftBy(Date.parse(sent), query.data?.now, query.dataUpdatedAt),

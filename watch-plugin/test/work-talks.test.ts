@@ -28,14 +28,19 @@ function fixture(t: TestContext) {
   const where = onWork(work, ticket);
   const aim: Aim = { workspaceId: workspace, where, agent, talk: null, language: 'en' };
   const modes: string[] = [];
+  const ids: (string | undefined)[] = [];
   const live = {
     workspaceId: workspace,
     refresh: async () => true,
     provider: 'codex',
     current: () => ({ provider: live.provider }),
     pendingPermissions: [] as object[],
-    send: async (text: string, { activeTurnBehavior }: { activeTurnBehavior: string }) => {
+    send: async (
+      text: string,
+      { activeTurnBehavior, messageId }: { activeTurnBehavior: string; messageId?: string },
+    ) => {
       sent.push(text);
+      ids.push(messageId);
       modes.push(activeTurnBehavior);
     },
   };
@@ -59,8 +64,17 @@ function fixture(t: TestContext) {
     t.mock.timers.tick(holdFor);
     await new Promise(resolve => setImmediate(resolve));
   };
-  return { dir, live, store, work, ticket, open, send, later, sent, modes, where, aim };
+  return { dir, live, store, work, ticket, open, send, later, sent, modes, where, aim, ids };
 }
+
+test('a work ask and its follow-up each use their own press in the queue', async t => {
+  const { send, later, ids } = fixture(t);
+  const first = await send('Ready?');
+  await later();
+  const second = await send('When?', first.row.talk);
+  await later();
+  assert.deepEqual(ids, [`watch-${first.press}`, `watch-${second.press}`]);
+});
 
 test('taking it back leaves a draft and no talk, delivery or drop', async t => {
   const { store, send, sent, later, where } = fixture(t);

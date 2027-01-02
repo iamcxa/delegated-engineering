@@ -1483,6 +1483,91 @@ for (const way of [
   });
 }
 
+function checkPausedRow(page: string, pages: (Pop | null)[], say: ReturnType<typeof sayIn>) {
+  assert.ok(words.includes(say('pausedRow')), words.join(' '));
+  assert.equal(painted.get(say('pausedRow'))?.tone, 'danger');
+  assert.equal(painted.get(say('pausedRow'))?.as, 'small');
+  assert.ok(!words.includes(say('releaseAsk')) && !seen.has('watch-paused-chat'));
+  const id = page === 'timeline' ? 'work-discussion' : page === 'discussion' ? 'work-talk' : 'work-ask-row';
+  presses.get(id)?.();
+  const target = pages.at(-1);
+  assert.ok(target?.kind === 'talk' && target.talk.key === talk.key);
+}
+
+for (const page of ['piece', 'step', 'thread', 'timeline', 'discussion']) {
+  test(`a paused talk on the ${page} leads to the recipient’s chat and adds no waiting question`, t => {
+    const where = { board, piece: board, run: at(0), step: page === 'step' ? 'plant' : null };
+    const pop: Pop =
+      page === 'piece'
+        ? { kind: 'work', id: board }
+        : page === 'step'
+          ? { kind: 'step', board, id: 'plant' }
+          : { kind: 'talk', talk: { ...talk, where } };
+    const screen = screenFor(pop);
+    screen.work.boards.starts = { [board]: where.run };
+    screen.work.boards.agents = workOf({
+      people: { [agent]: { name: talk.name, seat: null, workspaceId: workspace } },
+    }).boards.agents;
+    const row = {
+      where,
+      talk: talk.key,
+      agent,
+      press: 'pot',
+      at: at(3),
+      due: Date.parse(at(3)),
+      sent: at(3),
+      said: 'Which pot?',
+      state: 'sent',
+    };
+    const opened: string[] = [];
+    const say = sayIn(page === 'piece');
+    const pages: (Pop | null)[] = [];
+    setup({ ...screen, say, timeline: true, open: (pop: Pop | null) => pages.push(pop) }, false);
+    provide('answering', 'AnsweringCarrier', {
+      ...answering,
+      paused: (r: typeof row) => r.press === row.press,
+      openAgent: (id: string) => opened.push(id),
+    });
+    provide('following', 'FollowingCarrier', {
+      ...drafts,
+      of: () => (page === 'discussion' ? [{ ...row, state: 'unseen' }] : []),
+      askingOf: empty,
+      tied: { ...drafts, ready: true, rows: [row], goingOf: empty, unsaved: empty, fresh: empty },
+    });
+    t.after(() => {
+      for (const cleanup of release.splice(0).reverse()) cleanup();
+      effects.length = 0;
+    });
+    const { useQueue } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
+    assert.equal(useQueue().count, 0);
+    words.length = 0;
+    presses.clear();
+    seen.clear();
+    if (page === 'timeline' || page === 'discussion') {
+      const { TalkRow } = load('./talks.tsx') as typeof import('../client/work/talks.tsx');
+      mount(TalkRow({ talk: page === 'timeline' ? { ...talk, where } : talk, full: true }));
+    } else mount(PopUp({ stack: [{ id: 1, pop, kept: {} }], scrolled: { current: 0 } }));
+    if (page === 'thread') {
+      assert.ok(words.includes(say('pausedAsk', { name: talk.name })), words.join(' '));
+      assert.ok(words.includes(say('releaseAsk')));
+      presses.get('watch-paused-chat')?.();
+      assert.deepEqual(opened, [agent]);
+    } else {
+      checkPausedRow(page, pages, say);
+    }
+    assert.ok(!words.includes(say('talkUnseen')));
+    for (const id of [
+      'work-ask-box',
+      'work-ask-send',
+      'work-ask-copy',
+      'work-go-on',
+      'work-follow-again',
+      'work-follow-copy',
+    ])
+      assert.ok(!seen.has(id), id);
+  });
+}
+
 test('a paused follow-up also closes the send box in the thread he just used', () => {
   const pop = { kind: 'talk' as const, talk: { ...talk, kind: 'question' as const }, write: true };
   setup(screenFor(pop), false);

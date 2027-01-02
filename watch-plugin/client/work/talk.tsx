@@ -4,7 +4,7 @@ import { boxOf } from '../../shared/answer.ts';
 import type { FollowUp } from '../../shared/follow-up.ts';
 import { CopyButton, IconButton } from './acts.tsx';
 import { useAnswering } from './answering.tsx';
-import { Paused } from './question-talk.tsx';
+import { PausedAsk } from './question-talk.tsx';
 import { talkThing } from '../../shared/away.ts';
 import { useAwayFoot, useAwayTool } from './away.tsx';
 import { Counting } from './counting.tsx';
@@ -88,7 +88,7 @@ function Far({ row, talk }: { row: FollowUp; talk: Said }) {
   const { say } = useScreen();
   const { ask } = useFollowing();
   const { paused } = useAnswering();
-  if (paused?.(row)) return <Paused question={{ by: talk.agent }} row={{ kind: 'ask', to: null }} />;
+  if (paused?.(row)) return <PausedAsk agent={row.agent ?? talk.agent} />;
   if (row.state === 'held') return null;
   if (row.state === 'sending') return <Told text={say('onItsWay')} />;
   if (row.state === 'waiting') return <Told text={say('waitsForReply', { name: talk.name })} />;

@@ -4,6 +4,8 @@ import { isThere } from '../../shared/work.ts';
 import { locate, inTalk, type Location, type Round } from '../../shared/work-talks.ts';
 import { talkThing } from '../../shared/away.ts';
 import { CopyButton, IconButton } from './acts.tsx';
+import { useAnswering } from './answering.tsx';
+import { PausedAsk } from './question-talk.tsx';
 import { useAwayFoot, useAwayTool } from './away.tsx';
 import { Counting, NumberedLine } from './counting.tsx';
 import { useFollowing } from './following.tsx';
@@ -48,6 +50,7 @@ function PieceAnswer({ text }: { text: string }) {
 function Answer({ row, full }: { row: Round; full: boolean }) {
   const { say, work, popped, timeline } = useScreen();
   const { mark, fresh } = useFollowing().tied;
+  const { paused } = useAnswering();
   const view = useRef<View>(null);
   const unread = popped && fresh(row);
   useEffect(() => {
@@ -60,6 +63,7 @@ function Answer({ row, full }: { row: Round; full: boolean }) {
     return () => observer.disconnect();
   }, [unread, row.press, mark]);
   if (row.state === 'held') return null;
+  if (paused?.(row)) return <PausedAsk agent={row.agent} />;
   if (!row.reply)
     return (
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -108,6 +112,21 @@ export function statusOf(row: Round) {
   return 'onItsWay';
 }
 
+export function PausedTalkRow({ talk, at, said, testID }: { talk: Said; at: string; said: string; testID: string }) {
+  const { say, work } = useScreen();
+  const title = talk.pieceTitle ?? said;
+  return (
+    <Row
+      testID={testID}
+      id={talk.id}
+      title={title}
+      bits={[talk.name, dayTime(at, work.at, say), { text: say('pausedRow'), tone: 'danger' }]}
+      under={[said !== title && said]}
+      pop={{ kind: 'talk', talk }}
+    />
+  );
+}
+
 export function WorkTalkRow({ rows }: { rows: Round[] }) {
   const { work, say, open, popped } = useScreen();
   const last = rows[rows.length - 1];
@@ -129,6 +148,9 @@ export function WorkTalkRow({ rows }: { rows: Round[] }) {
   const undo = useUndo(last);
   const held = last.state === 'held';
   const see = useSight(!!popped && held);
+  const { paused } = useAnswering();
+  const waiting = rows.find(row => paused?.(row));
+  if (waiting) return <PausedTalkRow talk={talk} at={waiting.at} said={waiting.said} testID="work-ask-row" />;
   const pop = { kind: 'talk', talk } as const;
   const bits = [
     (!popped || !!last.reply) && say(statusOf(last)),

@@ -328,6 +328,55 @@ const sentHere = (state: Given['state'], more: Partial<Given> = {}): Given => ({
   ...{ at: at(1), due: Date.parse(at(1)), state, ...more },
 });
 
+function queueProbe() {
+  const { react, begin } = paneHooks();
+  const sent = { agent, press: 'oak', state: 'sent' };
+  let checked: unknown;
+  let waiting = false;
+  const before = { paused: ['oak', 'elm'] };
+  type Queue = { queryKey: unknown[]; placeholderData?: (data: typeof before) => typeof before };
+  const { AnsweringProvider } = compiled('answering.tsx', {
+    react,
+    'react/jsx-runtime': jsx,
+    '../../shared/answer.ts': shapes,
+    './parts.tsx': { useAway: () => {}, useScreen: () => ({ work: workOf() }) },
+    '@getpaseo/plugin/client': { useRpc: () => () => {} },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({}),
+      useQuery: ({ queryKey: [name, , rows], placeholderData }: Queue) => {
+        if (name !== 'work-paused') return {};
+        checked = rows;
+        return { data: waiting ? placeholderData?.(before) : before };
+      },
+    },
+  }) as { AnsweringProvider: (props: object) => { props: { value: { paused: (row: object) => boolean } } } };
+  const show = (rounds: object[]) => {
+    begin();
+    const threads = [{ key: 'tree', agent: 'helper', press: 'elm', state: 'unseen' }];
+    const { paused } = AnsweringProvider({ threads, rounds }).props.value;
+    waiting = true;
+    return { checked, oak: paused(sent), elm: paused(threads[0]) };
+  };
+  return { sent, show };
+}
+
+test('work rounds and talk follow-ups share the queue check without needing a question', () => {
+  const { sent, show } = queueProbe();
+  const { checked } = show([sent, { ...sent, press: 'bud', reply: {} }, { ...sent, press: 'leaf', state: 'held' }]);
+  assert.deepEqual(checked, [
+    { agent: 'helper', press: 'elm' },
+    { agent, press: 'oak' },
+  ]);
+});
+
+test('a queue refresh retains only pauses still being checked', () => {
+  const { sent, show } = queueProbe();
+  show([sent]);
+  const next = show([{ ...sent, press: 'pine' }]);
+  assert.equal(next.elm, true);
+  assert.equal(next.oak, false);
+});
+
 test('only an unrecorded answer paused at its actual destination counts again, without changing the saved send', () => {
   const q = question();
   const given = sentHere('sent', { press: 'first', kind: 'answer', to: 'helper' });
@@ -985,6 +1034,7 @@ test('the work box previews the chosen talk and sends only the draft he pressed 
     '../../shared/work.ts': await import('../shared/work.ts'),
     '../../shared/need.ts': await import('../shared/need.ts'),
     './model.ts': model,
+    './answering.tsx': { useAnswering: () => ({}) },
     './following.tsx': { useFollowing: () => ({ tied }) },
     './parts.tsx': { useScreen: () => ({ work, workspaceId: 'bread', say: (word: string) => word }) },
   })) as { useWorkBox: (piece: typeof row) => { act?: { props: { off: boolean; onPress: () => void } } } };

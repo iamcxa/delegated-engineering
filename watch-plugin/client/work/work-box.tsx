@@ -78,6 +78,7 @@ function stopOf(row: Lone | Purpose, step?: Step) {
 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 function useRecipient(row: Lone | Purpose, step?: Step, fixed?: string) {
   const { work, workspaceId, chinese } = useScreen();
+  const { paused } = useAnswering();
   const { tied } = useFollowing();
   const where = onWork(work, row, step);
   const key = locationKey(where);
@@ -95,7 +96,8 @@ function useRecipient(row: Lone | Purpose, step?: Step, fixed?: string) {
   const stop = stopOf(row, step);
   const pending = tied.goingOf(key, stop);
   const preparing = !!pending?.preset;
-  const busy = !!pending || last?.state === 'held' || last?.state === 'sending';
+  const held = here.some(r => r.agent === agent && (!fixed || r.talk === fixed) && paused?.(r));
+  const busy = held || !!pending || last?.state === 'held' || last?.state === 'sending';
   const locked = busy && !(preparing || (!pending && last?.preset));
   const box = tied.boxOf(key);
   const written = !!box.value.trim() && !busy;
@@ -115,6 +117,7 @@ function useRecipient(row: Lone | Purpose, step?: Step, fixed?: string) {
     box,
     locked,
     preparing,
+    held,
     stop,
     busy,
     written,
@@ -310,10 +313,13 @@ function Failed({ target: { failed, lost, box, available, locked } }: { target: 
   );
 }
 
+const hintFor = (talk: string | null, step?: Step) => (talk ? 'goOnHint' : step ? 'askStep' : 'askPiece');
+
 export function useWorkBox(row: Lone | Purpose, step?: Step, fixed?: string, focus?: boolean | number) {
   const { say, work } = useScreen();
   const { tied } = useFollowing();
   const target = useTarget(row, step, fixed);
+  if (target.held) return {};
   const { agent, workspace, available, aim, preview, key, talk, box, locked, written, unknown } = target;
   if (!available)
     return {
@@ -325,7 +331,7 @@ export function useWorkBox(row: Lone | Purpose, step?: Step, fixed?: string, foc
       ),
     };
   const name = calledOf(work, agent, say) ?? say('holder');
-  const hint = say(talk ? 'goOnHint' : step ? 'askStep' : 'askPiece', { name });
+  const hint = say(hintFor(talk, step), { name });
   const send =
     written && preview.data
       ? () => {

@@ -45,6 +45,10 @@ export function ChangeButton({ question, change }: { question: Question; change?
 }
 
 type Round = { question: Question; row: Given; compact?: boolean };
+export function PausedAsk({ agent }: { agent: string }) {
+  return <Paused question={{ by: agent }} row={{ kind: 'ask', to: null }} />;
+}
+
 export function Paused({
   question,
   row,

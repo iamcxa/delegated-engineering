@@ -17,9 +17,11 @@ import {
   takeAnswerBack,
   type Given,
   type Kept,
+  type QueuedPress,
 } from '../../shared/answer.ts';
 import type { Question, Step } from '../../shared/work.ts';
 import type { FollowUp } from '../../shared/follow-up.ts';
+import type { Round } from '../../shared/work-talks.ts';
 import { whoOf } from './model.ts';
 import { watch } from './stopped.ts';
 import { awaitingReply, isBack, reachIn, takenUp, lateReply } from './reach.ts';
@@ -274,13 +276,21 @@ function followOn(q: Question, row: FollowUp): Given {
   };
 }
 
+function talkPresses(threads: FollowUp[], rounds: Round[]) {
+  const sent: QueuedPress[] = [];
+  // Talks share the queue read, but never enter a question's history or count.
+  for (const { agent, press } of threads) if (agent && press) sent.push({ agent, press });
+  for (const { agent, press, state, reply } of rounds) if (state === 'sent' && !reply) sent.push({ agent, press });
+  return sent;
+}
+
 // A record older than the send still stands above a paused correction or follow-up.
-function usePaused(hostId: string, kept?: Kept, threads: FollowUp[] = []) {
+function usePaused(hostId: string, kept?: Kept, threads: FollowUp[] = [], rounds: Round[] = []) {
   const { work } = useScreen();
   const check = useRpc(checkQueue);
   const questions = new Map(work.boards.questions.map(q => [nameOf(q), q]));
   const follows = threads.flatMap(row => {
-    const q = row.press && questions.get(row.key);
+    const q = row.press && !row.agent && questions.get(row.key);
     return q ? [followOn(q, row)] : [];
   });
   const history = kept?.history ?? kept?.given ?? [];
@@ -292,16 +302,19 @@ function usePaused(hostId: string, kept?: Kept, threads: FollowUp[] = []) {
     const agent = row.to ?? q.by;
     return agent ? [{ agent, press: row.press }] : [];
   });
+  sent.push(...talkPresses(threads, rounds));
   const query = useQuery({
     networkMode: 'always',
     queryKey: ['work-paused', hostId, sent],
     queryFn: () => check({ sent }),
     enabled: sent.length > 0,
+    placeholderData: before => before,
     retry: false,
     refetchInterval: 5000,
   });
+  const current = new Set(sent.map(row => row.press));
   const ids = new Set(sent.length && !query.isError ? query.data?.paused : []);
-  const paused = (row: Pick<Given, 'press'>) => !!row.press && ids.has(row.press);
+  const paused = ({ press }: Pick<Given, 'press'>) => !!press && current.has(press) && ids.has(press);
   const latest = new Map(kept?.given.map(row => [nameOf(row), row]));
   for (const row of candidates.filter(paused)) {
     const key = nameOf(row);
@@ -318,6 +331,7 @@ function usePaused(hostId: string, kept?: Kept, threads: FollowUp[] = []) {
 
 export function AnsweringProvider({
   threads,
+  rounds,
   resting,
   hostId,
   workspaceId,
@@ -325,6 +339,7 @@ export function AnsweringProvider({
   children,
 }: {
   threads?: FollowUp[];
+  rounds?: Round[];
   hostId: string;
   workspaceId: string;
   resting: Answering['resting'];
@@ -360,7 +375,7 @@ export function AnsweringProvider({
       state.state.data?.given.some(row => row.state === 'held' || row.state === 'sending') ? 1000 : 5000,
   });
   const kept = query.data;
-  const { paused, of: givenTo, historyOf } = usePaused(hostId, kept, threads);
+  const { paused, of: givenTo, historyOf } = usePaused(hostId, kept, threads, rounds);
   const leftOf = (due: number) => leftBy(due, kept?.now, kept?.since);
   const atWork = useAtWork(hostId, kept?.given ?? [], leftOf);
   const { typed, of, type, show, restore, boxOf, forget, flush } = useTyped(

@@ -389,6 +389,18 @@ test('a question an agent asked him is gone on from with what he answered; witho
   assert.equal(askedAs(question({ by: null }), project), undefined);
 });
 
+test('a talk follow-up carries the queue id and recipient even without a board question', async t => {
+  const live = paseoWith('idle');
+  const { kept, sendOut } = await panelAt(t, sendFollowUp(live.paseo));
+  const target = talkedAs('red', project, [red], []);
+  assert.ok(target);
+  await kept.ask(target, 'Why?', undefined, 'paint');
+  await sendOut();
+  assert.deepEqual(live.sent[0][2], { activeTurnBehavior: 'steer', messageId: 'watch-paint' });
+  const { rows } = await threadsOf(kept, project, live.paseo);
+  assert.deepEqual(rows[0], { ...rows[0], press: 'paint', agent: target.agent });
+});
+
 test('a question follow-up can be found by the same press in the recipient’s queue', async t => {
   const live = paseoWith('idle');
   const { kept, sendOut } = await panelAt(t, sendFollowUp(live.paseo));

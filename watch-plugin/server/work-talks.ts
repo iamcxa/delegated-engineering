@@ -47,12 +47,12 @@ type Fresh = (project: string) => Promise<Work>;
 
 export const sendWork =
   (paseo: Paseo, fresh: Fresh): Deliver<Target> =>
-  async (to, { said }, _had, send = tell) => {
+  async (to, { said, press }, _had, send = tell) => {
     const agent = await reached(paseo, to.agent, workspaceOf(to.where.board));
     if (!agent) return 'failed';
     if (!recipient(await fresh(to.project), to)) return 'failed';
     makeDrop(to.drop);
-    await send(agent, `${said}\n\n${to.along}`);
+    await send(agent, `${said}\n\n${to.along}`, false, false, press);
     return 'sent';
   };
 

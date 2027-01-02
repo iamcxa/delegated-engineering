@@ -38,12 +38,13 @@ export function Held({
     <ScreenProvider value={{ ...screen, progress }}>
       <AnsweringProvider
         threads={threads.query.data?.rows}
+        rounds={threads.tied.rows}
         resting={resting}
         hostId={hostId}
         workspaceId={workspaceId}
         openAgent={openAgent}
       >
-        <FollowingProvider threads={threads} hostId={hostId} workspaceId={workspaceId}>
+        <FollowingProvider threads={threads} workspaceId={workspaceId}>
           <TakingProvider hostId={hostId} workspaceId={workspaceId}>
             <NeedingProvider hostId={hostId} workspaceId={workspaceId}>
               <RoundProvider still={stack.length > 0} over={over}>
