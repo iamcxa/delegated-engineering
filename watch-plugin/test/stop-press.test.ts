@@ -60,14 +60,21 @@ function setup(t: TestContext, requests: Request[], error = false) {
     ...(error && ended),
   } as Agent;
   let reading: Promise<unknown> | undefined;
+  let sending: Promise<unknown> | undefined;
   const calls: unknown[] = [];
+  const observers = new Set<Parameters<Handle['subscribe']>[0]>();
   const ref = {
+    subscribe(listener: Parameters<Handle['subscribe']>[0]) {
+      observers.add(listener);
+      return () => observers.delete(listener);
+    },
     async refresh() {
       if (reading) await reading;
       return live && { agent: live, project: null };
     },
     async respondToPermission(payload: unknown) {
       calls.push(payload);
+      await sending;
     },
     async send(text: string) {
       calls.push(text);
@@ -89,11 +96,20 @@ function setup(t: TestContext, requests: Request[], error = false) {
     calls,
     entry,
     tick,
+    blockSend: (until: Promise<unknown>) => {
+      sending = until;
+    },
     blockRead: (until: Promise<unknown>) => {
       reading = until;
     },
     replace: (requests: Request[]) => {
       if (live) live = { ...live, pendingPermissions: requests };
+    },
+    update: (changes: Partial<Agent>) => {
+      if (live) live = { ...live, ...changes };
+    },
+    publish: () => {
+      if (live) for (const listener of observers) listener({ kind: 'upsert', agent: live });
     },
     unreadable: () => {
       live = null;
@@ -233,4 +249,83 @@ test('a request seen to disappear stays canceled if the host reuses its ID', asy
   pane.replace([request]);
   await pane.tick(holdFor);
   assert.deepEqual(pane.calls, []);
+});
+
+for (const action of ['allow', 'deny', 'retry'] as const) {
+  test(`the open card keeps the sent ${action} receipt until the stop leaves`, async t => {
+    const retry = action === 'retry';
+    const pane = setup(t, retry ? [] : [request], retry);
+    await pane.open();
+    pane.start(action);
+    await pane.tick(holdFor);
+    pane.update({ pendingPermissions: [], status: 'running' });
+    await pane.actions.read(pane.row);
+    assert.deepEqual(
+      pane.actions.card(pane.row.id)?.entries.map(entry => entry.phase),
+      ['sent'],
+    );
+    pane.actions.depart(pane.row);
+    assert.equal(pane.actions.open(), undefined);
+    assert.equal(pane.actions.card(pane.row.id), undefined);
+    assert.deepEqual(pane.calls, [retry ? rule.retryText : answer(request.id, action)]);
+  });
+}
+
+test('retry followed immediately by the same error opens a fresh, ready error', async t => {
+  const pane = setup(t, [], true);
+  await pane.open();
+  const previous = pane.entry().text;
+  pane.start('retry');
+  await pane.tick(holdFor);
+  const updatedAt = new Date(Date.now()).toISOString();
+  pane.update({ ...ended, updatedAt });
+  pane.publish();
+  assert.equal(pane.entry().phase, 'ready');
+  assert.equal(pane.entry().text.text, previous.text);
+  assert.notEqual(pane.entry().text.mark, previous.mark);
+  assert.equal(pane.entry().text.at, updatedAt);
+  assert.equal(pane.entry().previous, undefined);
+  assert.deepEqual(pane.calls, [rule.retryText]);
+});
+
+test('Claude Bash labels stay out of the command while execution options remain', async t => {
+  const input = {
+    command: request.detail.command,
+    workdir: cwd,
+    description: 'Read the receipt',
+    timeout: 2000,
+    run_in_background: false,
+    dangerouslyDisableSandbox: false,
+    otherOption: 'keep',
+  };
+  const pane = setup(t, [{ ...request, input }]);
+  await pane.open();
+  const [command, options] = pane.entry().text.text.split('\n\n');
+  assert.equal(command, request.detail.command);
+  assert.deepEqual(JSON.parse(options), {
+    timeout: 2000,
+    run_in_background: false,
+    dangerouslyDisableSandbox: false,
+    otherOption: 'keep',
+  });
+});
+
+test('when the stop leaves before the send call resolves, let the installed went-on row stand alone', async t => {
+  const pane = setup(t, [request]);
+  await pane.open();
+  pane.start('allow');
+  let finish = () => {};
+  pane.blockSend(
+    new Promise<void>(resolve => {
+      finish = resolve;
+    }),
+  );
+  await pane.tick(holdFor);
+  pane.actions.depart(pane.row);
+  assert.equal(pane.entry().phase, 'checking');
+  finish();
+  await pane.tick(1);
+  assert.equal(pane.actions.open(), undefined);
+  assert.equal(pane.actions.holds(pane.row.id), false);
+  assert.deepEqual(pane.calls, [answer(request.id, 'allow')]);
 });

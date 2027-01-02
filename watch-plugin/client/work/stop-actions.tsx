@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { holdFor } from '../../shared/answer.ts';
 import type { Halt } from './halts.ts';
-import { pressAllowed, pressGap, readStop, sendStop, type StopAction, type StopText } from './stop-press.ts';
+import { pressAllowed, pressGap, readStop, sendStop, stopTexts, type StopAction, type StopText } from './stop-press.ts';
 
 type Surface = 'waiting' | 'progress';
 type Phase = 'ready' | 'holding' | 'checking' | 'changed' | 'gone' | 'sent' | 'failed';
@@ -18,6 +18,7 @@ type Entry = {
   text: StopText;
   phase: Phase;
   previous?: StopText;
+  previousErrorAt?: string;
   whole?: boolean;
   action?: StopAction;
   until?: number;
@@ -31,6 +32,8 @@ export function stopActions(paseo: ReturnType<typeof usePaseo>, hostId: string) 
   const reads = new Map<string, object>();
   const known = new Map<string, string>();
   const timers = new Map<Entry, ReturnType<typeof setTimeout>>();
+  const departed = new Set<string>();
+  const retried = new Map<string, () => void>();
   const notices = new Map<string, ReturnType<typeof setTimeout>>();
   const listeners = new Set<() => void>();
   let open: Open | undefined;
@@ -56,12 +59,42 @@ export function stopActions(paseo: ReturnType<typeof usePaseo>, hostId: string) 
     set(id, { entries: entries(id).map(row => (row === old ? entry : row)) });
   };
   const busy = (entry: Entry) => entry.phase === 'holding' || entry.phase === 'checking';
-  const retain = (entry: Entry) => ['checking', 'changed', 'gone', 'failed'].includes(entry.phase);
+  const retain = (entry: Entry) => ['checking', 'changed', 'gone', 'failed', 'sent'].includes(entry.phase);
 
   function cancel(entry: Entry) {
     clearTimeout(timers.get(entry));
     timers.delete(entry);
   }
+
+  function stopWatchingRetry(id: string) {
+    retried.get(id)?.();
+    retried.delete(id);
+  }
+
+  function forget(id: string) {
+    stopWatchingRetry(id);
+    departed.delete(id);
+    cards.delete(id);
+    reads.delete(id);
+    known.delete(id);
+    if (open?.row.id === id) open = undefined;
+    tell();
+  }
+
+  function depart(row: Halt) {
+    const { id } = row;
+    const es = entries(id);
+    if (es.some(busy)) {
+      departed.add(id);
+      if (!es.some(entry => entry.phase === 'checking')) void read(row);
+    } else if (es.some(entry => entry.phase === 'sent') || !holds(id)) {
+      forget(id);
+    } else {
+      void read(row);
+    }
+  }
+
+  const holds = (id: string) => open?.row.id === id || entries(id).some(busy) || notices.has(id);
 
   async function read(row: Halt, initial = false) {
     const { id, why } = row;
@@ -77,7 +110,7 @@ export function stopActions(paseo: ReturnType<typeof usePaseo>, hostId: string) 
     if (!texts) {
       if (before.some(busy)) notice(id);
       for (const entry of before) cancel(entry);
-      set(id, { entries: [], unread: true });
+      set(id, { entries: before.filter(entry => entry.phase === 'sent'), unread: true });
       return;
     }
     const next = texts.map(text => {
@@ -85,6 +118,10 @@ export function stopActions(paseo: ReturnType<typeof usePaseo>, hostId: string) 
       if (!previous) return { text, phase: 'ready' as const };
       if (previous.text.mark === text.mark || previous.phase === 'checking') return previous;
       cancel(previous);
+      if (previous.phase === 'sent') {
+        stopWatchingRetry(id);
+        return { text, phase: 'ready' as const, previousErrorAt: previous.text.at };
+      }
       return { text, phase: 'changed' as const, previous: previous.text };
     });
     const missing = before.filter(entry => !texts.some(text => text.id === entry.text.id));
@@ -129,7 +166,8 @@ export function stopActions(paseo: ReturnType<typeof usePaseo>, hostId: string) 
     const checking: Entry = { ...held, phase: 'checking' };
     put(id, held, checking);
     const active = () => generation === stamp && entries(id).includes(checking);
-    const result = await sendStop(agent(id), held.text, held.action, active);
+    const handle = agent(id);
+    const result = await sendStop(handle, held.text, held.action, active);
     if (!active() || result.state === 'canceled') return;
     if (result.state === 'unread') {
       notice(id);
@@ -138,7 +176,30 @@ export function stopActions(paseo: ReturnType<typeof usePaseo>, hostId: string) 
     if (result.state === 'changed')
       return put(id, checking, { text: result.text, previous: held.text, phase: 'changed' });
     if (result.state === 'gone') notice(id);
-    put(id, checking, { ...checking, phase: result.state });
+    const entry = { ...checking, phase: result.state };
+    put(id, checking, entry);
+    if (result.state === 'sent') afterSend(id, handle, entry);
+  }
+
+  function afterSend(id: string, handle: ReturnType<typeof agent>, entry: Entry) {
+    if (departed.has(id) && !entries(id).some(busy)) return forget(id);
+    if (entry.action === 'retry') observeRetry(id, handle, entry);
+  }
+
+  function observeRetry(id: string, handle: ReturnType<typeof agent>, receipt: Entry) {
+    stopWatchingRetry(id);
+    const fresh = (text?: StopText) => {
+      if (!text || text.mark === receipt.text.mark || !entries(id).includes(receipt)) return;
+      stopWatchingRetry(id);
+      put(id, receipt, { text, phase: 'ready', previousErrorAt: receipt.text.at });
+    };
+    retried.set(
+      id,
+      handle.subscribe(update => {
+        if (update.kind === 'upsert') fresh(stopTexts(update.agent, 'error')[0]);
+      }),
+    );
+    void readStop(handle, 'error').then(texts => fresh(texts?.[0]));
   }
 
   function start(id: string, entry: Entry, action: StopAction) {
@@ -171,12 +232,14 @@ export function stopActions(paseo: ReturnType<typeof usePaseo>, hostId: string) 
       timers.clear();
       for (const timer of notices.values()) clearTimeout(timer);
       notices.clear();
+      for (const id of retried.keys()) stopWatchingRetry(id);
+      departed.clear();
       cards.clear();
       reads.clear();
       known.clear();
       open = undefined;
     },
-    holds: (id: string) => open?.row.id === id || entries(id).some(busy) || notices.has(id),
+    holds,
     hidesWent: (id: string) => entries(id).some(busy) || notices.has(id),
     reads: (id: string) => known.has(id),
     card: (id: string) => cards.get(id),
@@ -194,12 +257,9 @@ export function stopActions(paseo: ReturnType<typeof usePaseo>, hostId: string) 
       touched = Date.now();
       put(id, entry, { text: entry.text, whole: entry.whole, phase: 'ready' });
     },
-    forget(id: string) {
-      cards.delete(id);
-      reads.delete(id);
-      known.delete(id);
-      if (open?.row.id === id) open = undefined;
-      tell();
+    depart,
+    arrived(id: string) {
+      departed.delete(id);
     },
   };
 }
@@ -221,9 +281,10 @@ export function StopActions({ hostId, stopped, children }: { hostId: string; sto
     for (const [id, before] of previous) {
       const now = current.get(id);
       if (!actions.reads(id) || (now && sameStop(now, before))) continue;
-      if (now || actions.holds(id)) void actions.read(now ?? before);
-      else actions.forget(id);
+      if (!now) actions.depart(before);
+      else void actions.read(now);
     }
+    for (const id of current.keys()) actions.arrived(id);
     previous.clear();
     for (const [id, row] of current) previous.set(id, row);
   }, [actions, previous, stopped]);
@@ -236,12 +297,12 @@ export function useStopActions() {
   return actions;
 }
 
-export function useStopCard({ id, why, since, workspaceId, name }: Halt) {
+export function useStopCard({ id, why, since, workspaceId, name }: Halt, enabled: boolean) {
   const actions = useStopActions();
   useEffect(() => {
-    void actions?.read({ id, why, since, workspaceId, name }, true);
-  }, [actions, id, why, since, workspaceId, name]);
-  return actions;
+    if (enabled) void actions?.read({ id, why, since, workspaceId, name }, true);
+  }, [actions, enabled, id, why, since, workspaceId, name]);
+  return enabled ? actions : null;
 }
 
 export type { Entry, Surface };

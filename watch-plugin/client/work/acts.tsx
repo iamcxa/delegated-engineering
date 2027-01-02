@@ -15,6 +15,7 @@ export const icons = {
   back: 'ChevronLeft',
   beside: 'Columns2',
   clear: 'Eraser',
+  allow: 'Check',
   close: 'X',
   copy: 'Copy',
   drop: 'Ban',

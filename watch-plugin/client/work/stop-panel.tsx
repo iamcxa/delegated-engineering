@@ -1,8 +1,10 @@
+import { Icon } from '@getpaseo/plugin/client/ui';
 import type { ReactNode } from 'react';
 import { Platform, View } from 'react-native';
 import { IconButton, waitAction } from './acts.tsx';
 import type { Halt } from './halts.ts';
-import { faded, useScreen, Words } from './parts.tsx';
+import { dayTime } from './model.ts';
+import { isDark, Press, useScreen, Words } from './parts.tsx';
 import { useStopCard, type Entry, type Surface } from './stop-actions.tsx';
 import { hiddenLines, retryText, visibleMarks, type StopText } from './stop-press.ts';
 
@@ -18,17 +20,17 @@ const inspect = {
 const inTime = (row: Entry) => row.phase === 'holding' && row.until;
 const sent = (row: Entry) => row.phase === 'checking' || row.phase === 'sent';
 
-export function useStopPanel(row: Halt, surface: Surface, go?: () => void, lead?: boolean) {
+export function useStopPanel(row: Halt, surface: Surface, go?: () => void, lead?: boolean, enabled = true) {
   const { say } = useScreen();
-  const actions = useStopCard(row);
+  const actions = useStopCard(row, enabled);
   if (!actions) return undefined;
   const { id } = row;
   const card = actions.card(id);
   const open = actions.open();
   const shown = open?.row.id === id && open.surface === surface;
   const entries = card?.entries ?? [];
-  const ready = entries.filter(entry => entry.phase !== 'gone');
-  const text = (ready[0] ?? entries[0])?.text;
+  const ready = entries.filter(entry => entry.phase !== 'gone' && entry.phase !== 'sent');
+  const text = card?.unread ? undefined : (ready[0] ?? entries[0])?.text;
   const view = { actions, row, surface, shown, lead: !open && !!lead, go, text };
   const closed = shown ? undefined : closedState(entries, text);
   const note = card?.unread ? 'stopUnread' : closed?.gone ? 'stopGone' : undefined;
@@ -44,6 +46,7 @@ export function useStopPanel(row: Halt, surface: Surface, go?: () => void, lead?
       )
     ),
     preview: closed?.preview,
+    shown,
     readable: !!card && !card.unread,
     count: ready.length,
     detail: shown && <StopBody id={id} actions={actions} go={go} />,
@@ -154,6 +157,7 @@ function StopBody({ id, actions, go }: { id: string; actions: Actions; go?: () =
             actions={actions}
             entry={entry}
             main={main === entry}
+            unread={card?.unread}
             chat={!narrow && index === entries.length - 1 && chat}
           />
         </View>
@@ -179,14 +183,23 @@ function StopEntry({
   entry,
   main,
   chat,
+  unread,
 }: {
   id: string;
   actions: Actions;
   entry: Entry;
   main: boolean;
   chat: ReactNode;
+  unread?: boolean;
 }) {
-  const { say } = useScreen();
+  const { say, width } = useScreen();
+  if (unread)
+    return (
+      <>
+        <StopStatus entry={entry} />
+        {chat}
+      </>
+    );
   if (entry.text.kind === 'chat' && entry.phase === 'ready')
     return (
       <>
@@ -196,28 +209,28 @@ function StopEntry({
     );
   const { text, previous, phase } = entry;
   const remaining = entry.whole ? 0 : hiddenLines(text);
-  const more = say('stopOtherLines', { count: remaining });
+  const expand = remaining && phase !== 'gone' && !sent(entry) ? () => actions.whole(id, entry) : undefined;
+  const error = text.kind === 'error';
   return (
     <>
       <View style={phase === 'gone' && { opacity: 0.55 }}>
-        <RequestText request={text} remaining={remaining} />
+        <RequestText request={text} remaining={remaining} expand={expand} previousErrorAt={entry.previousErrorAt} />
       </View>
-      {!!remaining && phase !== 'gone' && (
-        <View style={{ alignSelf: 'flex-start' }}>
-          <IconButton
-            act="more"
-            word={more}
-            short={more}
-            testID="work-stop-more"
-            onPress={() => actions.whole(id, entry)}
-          />
-        </View>
-      )}
       {previous && (
         <Words as="small" tone="muted">
           {say('stopChanged')}
           {'\n'}
           {say('stopBefore')} {visibleMarks(previous.text)}
+        </Words>
+      )}
+      {phase === 'failed' && (
+        <Words as="small" tone="danger">
+          {say('stopFailed')}
+        </Words>
+      )}
+      {error && (phase === 'ready' || phase === 'failed') && (
+        <Words as="small" tone="muted">
+          {say('stopRetrySays', { text: retryText })}
         </Words>
       )}
       <View
@@ -226,11 +239,23 @@ function StopEntry({
           alignItems: 'center',
           justifyContent: 'space-between',
           flexWrap: 'wrap',
-          gap: 4,
+          gap: 8,
         }}
       >
-        {chat || <View />}
-        <StopFooter id={id} actions={actions} entry={entry} main={main} remaining={remaining} />
+        {chat}
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            flexWrap: 'wrap',
+            marginLeft: 'auto',
+            gap: 8,
+            ...((width ?? 390) < 360 && { width: '100%' }),
+          }}
+        >
+          <StopFooter id={id} actions={actions} entry={entry} main={main} remaining={remaining} />
+        </View>
       </View>
     </>
   );
@@ -286,43 +311,29 @@ function StopFooter({
       </View>
     );
   }
-  const error = entry.text.kind === 'error';
-  const buttons = error ? (['retry'] as const) : remaining ? (['deny'] as const) : (['deny', 'allow'] as const);
+  const buttons =
+    entry.text.kind === 'error' ? (['retry'] as const) : remaining ? (['deny'] as const) : (['deny', 'allow'] as const);
   return (
     <>
-      {entry.phase === 'failed' && (
-        <Words as="small" tone="danger">
-          {say('stopFailed')}
-        </Words>
-      )}
-      {error && (
+      {buttons.map(action => {
+        const label = say(labels[action]);
+        return (
+          <IconButton
+            key={action}
+            act={action === 'deny' ? 'drop' : action}
+            look={main && action !== 'deny' ? 'lead' : 'end'}
+            word={label}
+            short={label}
+            testID={`work-stop-${action}`}
+            onPress={() => actions.start(id, entry, action)}
+          />
+        );
+      })}
+      {!!remaining && (
         <Words as="small" tone="muted">
-          {say('stopRetrySays', { text: retryText })}
+          {say('stopReadAll')}
         </Words>
       )}
-      <View
-        style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}
-      >
-        {!!remaining && (
-          <Words as="small" tone="muted">
-            {say('stopReadAll')}
-          </Words>
-        )}
-        {buttons.map(action => {
-          const label = say(labels[action]);
-          return (
-            <IconButton
-              key={action}
-              act={action === 'deny' ? 'drop' : action === 'retry' ? 'retry' : 'send'}
-              look={main && action !== 'deny' ? 'lead' : 'plain'}
-              word={label}
-              short={label}
-              testID={`work-stop-${action}`}
-              onPress={() => actions.start(id, entry, action)}
-            />
-          );
-        })}
-      </View>
     </>
   );
 }
@@ -336,59 +347,115 @@ function textParts(parts: string[]) {
   });
 }
 
-function RequestText({ request, remaining }: { request: StopText; remaining: number }) {
+function RequestHeading({ request, previousErrorAt }: { request: StopText; previousErrorAt?: string }) {
+  const { work, say } = useScreen();
+  let label = request.path && visibleMarks(request.path);
+  if (label && request.kind === 'shell') label = say('stopRunsIn', { folder: label });
+  if (request.at) {
+    const at = request.at;
+    const day = dayTime(at, work.at, say);
+    const precise =
+      previousErrorAt && Math.floor(Date.parse(previousErrorAt) / 60_000) === Math.floor(Date.parse(at) / 60_000);
+    const time = precise ? day + ':' + String(new Date(at).getSeconds()).padStart(2, '0') : day;
+    label = say('stopErrorAt', { time });
+  }
+  return (
+    label && (
+      <Words selectable as="small" tone="muted" style={{ paddingHorizontal: 12, paddingTop: 8 }}>
+        {label}
+      </Words>
+    )
+  );
+}
+
+function MoreLines({ remaining, expand }: { remaining: number; expand: () => void }) {
+  const { say, colors, phone } = useScreen();
+  const label = say('stopOtherLines', { count: remaining });
+  return (
+    <Press
+      testID="work-stop-more"
+      label={label}
+      onPress={expand}
+      hover={colors.surface2}
+      style={{
+        minHeight: phone ? 44 : 36,
+        flexDirection: 'row',
+        gap: 6,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderTopWidth: 1,
+        borderColor: colors.border,
+      }}
+    >
+      <Words bold as="small">
+        {label}
+      </Words>
+      <Icon name="ChevronDown" size={14} color={colors.foreground} />
+    </Press>
+  );
+}
+
+function RequestText({
+  request,
+  remaining,
+  expand,
+  previousErrorAt,
+}: {
+  request: StopText;
+  remaining: number;
+  expand?: () => void;
+  previousErrorAt?: string;
+}) {
   const { colors } = useScreen();
   const lines = request.text.split('\n');
   const shown = remaining ? lines.slice(0, 12) : lines;
-  const noBreak = { whiteSpace: 'nowrap', fontFamily: 'ui-monospace, monospace' };
   const mono = {
-    fontFamily: Platform.OS === 'web' ? 'ui-monospace, monospace' : Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontFamily:
+      Platform.OS === 'web'
+        ? 'ui-monospace, SFMono-Regular, Menlo, monospace'
+        : Platform.OS === 'ios'
+          ? 'Menlo'
+          : 'monospace',
     ...(Platform.OS === 'web' && { whiteSpace: 'pre-wrap' as const, overflowWrap: 'anywhere' as const }),
   };
+  const noBreak = { ...mono, whiteSpace: 'nowrap' };
   return (
     <View
       style={{
-        backgroundColor: colors.surface0,
+        backgroundColor: isDark(colors.surface0) ? colors.surface0 : '#fff',
         borderWidth: 1,
         borderColor: colors.border,
         borderRadius: 8,
-        padding: 8,
-        gap: 4,
+        overflow: 'hidden',
       }}
     >
-      {request.path && (
-        <Words selectable as="small" bold>
-          {visibleMarks(request.path)}
-        </Words>
-      )}
-      {request.diff ? (
-        textParts(shown).map(({ part: line, key }) => {
-          const removed = line.startsWith('-');
-          const added = line.startsWith('+');
-          const backgroundColor = removed
-            ? faded(colors.statusDanger, '1f')
-            : added
-              ? faded(colors.statusSuccess, '21')
-              : undefined;
-          return (
-            <Words as="small" selectable key={key} style={{ ...mono, backgroundColor }}>
-              {visibleMarks(removed ? '−' + line.slice(1) : line) || '\u00a0'}
-            </Words>
-          );
-        })
-      ) : (
-        <Words as="small" selectable style={mono}>
-          {textParts(shown.join('\n').split(/(\S+-\S+)/u)).map(({ part, key }) => (
-            <Words
-              key={key}
-              as="small"
-              style={Platform.OS === 'web' && part.includes('-') && part.length <= 24 ? noBreak : undefined}
-            >
-              {visibleMarks(part)}
-            </Words>
-          ))}
-        </Words>
-      )}
+      <RequestHeading request={request} previousErrorAt={previousErrorAt} />
+      <View style={{ paddingTop: 6, paddingBottom: expand ? 0 : 10 }}>
+        {request.diff ? (
+          textParts(shown).map(({ part: line, key }) => {
+            const removed = line.startsWith('-');
+            const backgroundColor = removed ? '#e5837a1f' : line.startsWith('+') ? '#6cb17b22' : undefined;
+            return (
+              <Words as="small" selectable key={key} style={{ ...mono, backgroundColor, paddingHorizontal: 12 }}>
+                {visibleMarks(removed ? '−' + line.slice(1) : line) || '\u00a0'}
+              </Words>
+            );
+          })
+        ) : (
+          <Words as="small" selectable style={{ ...mono, paddingHorizontal: 12 }}>
+            {textParts(shown.join('\n').split(/(\S+-\S+)/u)).map(({ part, key }) =>
+              Platform.OS === 'web' && part.includes('-') && part.length <= 24 ? (
+                <Words key={key} as="small" style={noBreak}>
+                  {visibleMarks(part)}
+                </Words>
+              ) : (
+                visibleMarks(part)
+              ),
+            )}
+          </Words>
+        )}
+      </View>
+      {expand && <MoreLines remaining={remaining} expand={expand} />}
     </View>
   );
 }

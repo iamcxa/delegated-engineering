@@ -98,6 +98,7 @@ function stopReason(permission: boolean, id: string | undefined, say: Say) {
 }
 function titleForStop(row: Halt, title: string, say: Say, panel: ReturnType<typeof useStopPanel>) {
   if (!panel) return title;
+  if (panel.shown && row.why === 'error') return say('errorWhy');
   if (panel.count > 1) return say('stopCount', { count: panel.count });
   const clean = { ...row, command: undefined, detail: undefined, parent: undefined };
   return visibleMarks((panel.readable ? title : whyOf(clean, say)).split('\n')[0]);
@@ -147,7 +148,7 @@ function stopPage(piece: Halt['unit'], on?: boolean) {
 export function StoppedRow({ row, lead, on, stopped }: { row: Halt; lead?: boolean; on?: boolean; stopped?: boolean }) {
   const { say, colors } = useScreen();
   const { here, go, chat, name, words, bits, title, hint } = useStop(row, on);
-  const panel = useStopPanel(row, 'waiting', chat, lead);
+  const panel = useStopPanel(row, 'waiting', chat, lead, !on);
   const stopTitle = titleForStop(row, title, say, on ? undefined : panel);
   const piece = row.unit;
   const permission = row.why === 'permission';

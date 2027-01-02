@@ -14,6 +14,7 @@ export type StopText = {
   mark: string;
   name?: string;
   path?: string;
+  at?: string;
   text: string;
   diff?: boolean;
 };
@@ -30,7 +31,8 @@ const string = (value: unknown) => (typeof value === 'string' ? value : undefine
 
 type RequestText = Pick<StopText, 'kind' | 'path' | 'text' | 'diff'>;
 
-function shellText({ detail, input = {} }: Request, cwd: string): RequestText | undefined {
+function shellText(request: Request, cwd: string): RequestText | undefined {
+  const { detail, input = {} } = request;
   const shell = detail?.type === 'shell' ? detail : undefined;
   const command = string(input.command) ?? string(input.cmd) ?? shell?.command;
   if (command === undefined) return;
@@ -39,6 +41,7 @@ function shellText({ detail, input = {} }: Request, cwd: string): RequestText | 
     Object.entries(input).filter(
       ([key, value]) =>
         !(
+          (request.provider === 'claude' && request.name === 'Bash' && key === 'description') ||
           (['command', 'cmd'].includes(key) && value === command) ||
           (['workdir', 'cwd'].includes(key) && value === path)
         ),
@@ -100,7 +103,7 @@ export function stopTexts(agent: Agent, why: 'permission' | 'error'): StopText[]
   if (why === 'error') {
     const text = agent.lastError;
     return agent.status === 'error' && !agent.pendingPermissions.length && text
-      ? [{ id: 'error', kind: 'error', text, mark: mark([agent.updatedAt, text]) }]
+      ? [{ id: 'error', kind: 'error', at: agent.updatedAt, text, mark: mark([agent.updatedAt, text]) }]
       : [];
   }
   return agent.pendingPermissions.map(request => ({
