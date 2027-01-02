@@ -2,20 +2,22 @@ import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Animated, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps } from '@getpaseo/plugin/client';
 import { SidebarRow } from '@getpaseo/plugin/client/ui';
+import { QueryClient } from '@tanstack/react-query';
 import { longestWaitFirst, type Row } from './shared/inventory.ts';
 import { groupProducts, productsByWorkspace } from './shared/products.ts';
 import { githubReadTime, Products, useProductReads } from './client/products.tsx';
-import type { Presentation } from './client/presentation.tsx';
+import { readingTime, type Presentation } from './client/presentation.tsx';
 import { Flow } from './client/flow.tsx';
 import { Events } from './client/events.tsx';
 import { openQuestionPanel } from './client/open-question.ts';
 import { useInventory } from './client/use-inventory.ts';
+import { workspaceRoute } from './client/workspace-route.ts';
 
 function Entry({ openScreen }: PluginSidebarItemProps) {
   return <SidebarRow icon="ListChecks" label="Fleet" onPress={() => openScreen({ screenId: 'fleet' })} />;
 }
 
-const actionLabel = { progress: '看問題', permission: '看權限', stuck: '開工作區' };
+const actionLabel = { progress: '看問題', permission: '看權限' };
 const stateLabel = { progress: '有問題', permission: '要權限', stuck: '卡住' };
 
 function luminance(hex: string) {
@@ -63,15 +65,19 @@ function elapsed(since: string | null) {
 }
 
 export default function contribute(client: PluginClientContext) {
+  const readingCache = new QueryClient();
   function Screen({ theme, host, navigation, layout }: PluginScreenProps) {
     const { width } = useWindowDimensions();
     const compact = layout.compact || width < 600;
-    const scan = useInventory(host.id);
+    const scan = useInventory(host.id, readingCache);
     const workspaces = scan.data.flatMap(result => result.workspaces);
-    const productsList = groupProducts(workspaces, scan.projects);
+    const oldReadings = scan.readings.filter(read => read.old && read.readAt !== null);
+    const oldByHost = new Map(oldReadings.map(read => [read.serverId, read.readAt!]));
+    const productsList = groupProducts([...workspaces, ...oldReadings.flatMap(read => read.old!.workspaces)], scan.projects);
     const workspaceProducts = productsByWorkspace(productsList);
     const { reads: productReads, refresh: refreshGitHub } = useProductReads(host.id, productsList);
     const [failed, setFailed] = useState<string | null>(null);
+    const [machinesOpen, setMachinesOpen] = useState(false);
     const colors = theme.colors;
     const light = theme.appearance === 'light';
     const canvas = light ? colors.surface2 : colors.surface0;
@@ -100,17 +106,32 @@ export default function contribute(client: PluginClientContext) {
     const { unread, projectsUnread } = scan;
     const countsPartial = scan.pending || unread.length > 0;
     const rows = scan.data.flatMap(result => result.rows);
-    const waiting = longestWaitFirst(rows.filter(row => row.target.kind !== 'stuck'));
+    const waiting = longestWaitFirst(rows.filter(row => row.target.kind !== 'stuck'))
+      .sort((a, b) => Number(a.remote) - Number(b.remote));
     const stuck = rows.filter(row => row.target.kind === 'stuck');
+    const oldRows = oldReadings.flatMap(read => read.old!.rows);
     const productsPending = scan.pending || scan.projectsPending;
     const productsIncomplete = countsPartial || projectsUnread.length > 0;
     const empty = !productsPending && !productsIncomplete && !productsList.length;
     const sideBySide = !compact && width >= 1500;
-    const eventSection = <Events ui={ui} internal={scan.data.flatMap(result => result.events)}
+    const eventSection = <Events ui={ui} internal={scan.local?.events ?? []}
       products={productsList} reads={productReads} wide={sideBySide}
-      pending={productsPending} internalPending={scan.pending}
-      workspaceUnread={unread.length > 0 || scan.data.some(result => result.progressUnread)}
+      pending={productsPending} internalPending={scan.localPending}
+      workspaceUnread={scan.localError || Boolean(scan.local?.progressUnread || scan.local?.unread.length)}
       catalogUnread={unread.length > 0 || projectsUnread.length > 0} />;
+    const current = scan.readings.filter(read => read.current);
+    const pendingCount = scan.readings.filter(read => read.pending || read.projectsPending).length;
+    const lastCurrent = Math.max(0, ...current.map(read => read.readAt ?? 0));
+    const machineLabel = (read: (typeof scan.readings)[number]) => {
+      if (read.unavailable) return `${read.machine}連不上${read.readAt ? ' · 停在 ' + readingTime(read.readAt) : ''}`;
+      if (read.pending || read.projectsPending) return read.machine + '讀取中…';
+      return read.machine + (read.readAt ? ' · ' + readingTime(read.readAt) : '');
+    };
+    const machineLine = [
+      current.length ? `${current.length} 台${current.length === scan.readings.length && !pendingCount ? '都' : ''}讀到了 · ${readingTime(lastCurrent)}` : null,
+      pendingCount ? `還有 ${pendingCount} 台在讀…` : null,
+      ...scan.readings.filter(read => read.unavailable).map(machineLabel),
+    ].filter(Boolean).join(' · ');
     const footer = [
       scan.remoteReadsPending ? '其他機器讀取完會補進來。' : null,
       unread.length ? '未讀取：' + unread.join('、') : null,
@@ -118,40 +139,48 @@ export default function contribute(client: PluginClientContext) {
       githubReadTime(productReads),
     ].filter(Boolean).join(' · ');
 
-    function open(row: Row) {
+    function openDetails({ serverId, workspaceId }: Pick<Row, 'serverId' | 'workspaceId'>) {
       if (!navigation) return;
-      const { target, serverId, workspaceId } = row;
+      const key = serverId + '/' + workspaceId;
       try {
         setFailed(null);
-        if (target.kind === 'permission') {
-          navigation.openAgent({ agentId: target.agentId, serverId });
-        } else {
-          if (target.kind === 'progress') {
-            const workspace = client.workspaceLayout(workspaceId);
-            openQuestionPanel(workspace);
-            if (layout.compact) {
-              navigation.openWorkspace({ workspaceId, serverId });
-              // The phone's shared Explorer closes as navigation changes screens.
-              requestAnimationFrame(() => requestAnimationFrame(() => {
-                try {
-                  workspace.explorer.show();
-                } catch {
-                  setFailed(serverId + '/' + workspaceId);
-                }
-              }));
-              return;
-            }
-            workspace.explorer.show();
-          }
+        if (workspaceRoute(serverId !== host.id).kind === 'workspace') {
           navigation.openWorkspace({ workspaceId, serverId });
+          return;
         }
+        const workspace = client.workspaceLayout(workspaceId);
+        openQuestionPanel(workspace);
+        if (layout.compact) {
+          navigation.openWorkspace({ workspaceId, serverId });
+          // The phone's shared Explorer closes as navigation changes screens.
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            try { workspace.explorer.show(); } catch { setFailed(key); }
+          }));
+          return;
+        }
+        workspace.explorer.show();
+        navigation.openWorkspace({ workspaceId, serverId });
       } catch {
-        setFailed(serverId + '/' + workspaceId);
+        setFailed(key);
+      }
+    }
+
+    function open(row: Row) {
+      if (row.target.kind !== 'permission') {
+        openDetails(row);
+        return;
+      }
+      try {
+        setFailed(null);
+        navigation?.openAgent({ agentId: row.target.agentId, serverId: row.serverId });
+      } catch {
+        setFailed(row.serverId + '/' + row.workspaceId);
       }
     }
 
     function group(title: string, items: Row[], waits: boolean) {
       const accent = waits ? waitInk : colors.statusDanger;
+      const previous = oldRows.filter(row => (row.target.kind !== 'stuck') === waits);
       return <View style={{
         flex: compact ? undefined : 1, minWidth: 0, padding: 12, gap: 8, borderWidth: 1, borderRadius: 12,
         borderColor: colors.border, backgroundColor: groupGround,
@@ -165,27 +194,26 @@ export default function contribute(client: PluginClientContext) {
             backgroundColor: waits ? wait : colors.surface1, color: waits ? '#1b1410' : colors.foreground,
           }]}>{items.length}</Text>}
           {scan.data.length > 0 && countsPartial && <Text style={small}>暫計</Text>}
+          {previous.length > 0 && <Text style={small}>另有 {previous.length} 筆舊的</Text>}
         </View>
-        {!items.length && <Text style={[small, { color: mutedOn(groupGround), paddingVertical: 12 }]}>
+        {!items.length && !previous.length && <Text style={[small, { color: mutedOn(groupGround), paddingVertical: 12 }]}>
           {scan.pending ? '讀取中…' : unread.length ? '有資料未讀取' : waits ? '目前沒有工作區等你' : '目前沒有工作區卡住'}
         </Text>}
-        {items.map((row, index) => {
+        {[...items, ...previous].map((row, index) => {
           const key = row.serverId + '/' + row.workspaceId;
           const product = workspaceProducts.get(key);
           const project = product?.repository ? product.name : row.project;
-          const unverified = row.remote || !navigation;
-          const filled = waits && index === 0 && !unverified;
-          const label = actionLabel[row.target.kind];
+          const oldAt = oldByHost.get(row.serverId);
+          const filled = waits && index === 0 && !row.remote && !oldAt && Boolean(navigation);
+          const label = row.target.kind === 'stuck' ? workspaceRoute(row.remote).label : actionLabel[row.target.kind];
           const questionTitle = waits ? row.title : null;
           const headline = questionTitle ?? row.workspace;
-          return <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${label}，${headline}`}
-            disabled={!navigation} onPress={() => open(row)}
-            style={({ pressed }) => ({
-              flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56,
-              paddingVertical: 12, paddingHorizontal: 12, borderWidth: 1, borderRadius: 8,
-              borderColor: colors.border, backgroundColor: cardGround,
-              opacity: pressed ? 0.85 : 1,
-            })}>
+          const card = {
+            flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56,
+            paddingVertical: 12, paddingHorizontal: 12, borderWidth: 1, borderRadius: 8,
+            borderColor: colors.border, backgroundColor: cardGround,
+          } as const;
+          const content = <>
             <Text style={[body, { color: accent, width: compact ? 12 : 48 }]}>{waits ? '●' : '▲'}</Text>
             <View style={{ minWidth: 0, flex: 1 }}>
               <Text style={[body, { fontWeight: '600' }]}>{headline}</Text>
@@ -194,21 +222,24 @@ export default function contribute(client: PluginClientContext) {
               <Text numberOfLines={compact ? undefined : 2} style={small}>
                 {[row.remote ? row.machine : null, waits ? stateLabel[row.target.kind] : null, project,
                   questionTitle !== null ? row.workspace : null, row.remote ? null : row.machine,
-                  elapsed(row.since)].filter(Boolean).join(' · ')}
+                  oldAt ? readingTime(oldAt) + ' 讀到的' : elapsed(row.since)].filter(Boolean).join(' · ')}
               </Text>
             </View>
-            <View style={{ alignItems: 'center', flexShrink: 0, maxWidth: 128 }}>
+            {!oldAt && navigation && <View style={{ alignItems: 'center', flexShrink: 0, maxWidth: 128 }}>
               <Text style={[body, {
                 paddingHorizontal: 12, lineHeight: compact ? 44 : 32, borderRadius: 8,
-                backgroundColor: filled ? wait : unverified ? 'transparent' : softAction,
-                color: filled ? '#1b1410' : unverified ? mutedOn(cardGround) : colors.foreground,
+                backgroundColor: filled ? wait : softAction,
+                color: filled ? '#1b1410' : colors.foreground,
               }]}>{'↗ ' + label}</Text>
-              {unverified && <Text style={small}>還沒試過能不能開</Text>}
               {key === failed && <Text style={small}>打不開</Text>}
-            </View>
-          </Pressable>;
+            </View>}
+          </>;
+          return oldAt || !navigation
+            ? <View key={key} style={[card, oldAt ? { opacity: 0.6 } : null]}>{content}</View>
+            : <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${label}，${headline}`}
+              onPress={() => open(row)} style={({ pressed }) => [card, pressed && { opacity: 0.85 }]}>{content}</Pressable>;
         })}
-        {waits && <Text style={[small, { color: mutedOn(groupGround) }]}>其他機器的「等你」只包含權限請求。</Text>}
+        {waits && <Text style={[small, { color: mutedOn(groupGround) }]}>別台的題目還看不到，只有權限請求。</Text>}
       </View>;
     }
 
@@ -221,7 +252,6 @@ export default function contribute(client: PluginClientContext) {
             ◌ 在動 {workspaces.filter(ws => ws.state === 'running').length} · 停著 {workspaces.filter(ws => ws.state === 'parked').length}
             {countsPartial || workspaces.some(ws => !ws.state) ? ' · 暫計' : ''}
           </Text>}
-          {scan.remotePending && <Text style={[small, { color: mutedOn(canvas) }]}>其他機器讀取中</Text>}
           {empty && <Text style={[small, { color: mutedOn(canvas) }]}>還沒有登記工作區</Text>}
         </View>
         <Pressable accessibilityRole="button" onPress={() => {
@@ -231,6 +261,13 @@ export default function contribute(client: PluginClientContext) {
           <Text style={[small, { color: mutedOn(canvas), lineHeight: compact ? 44 : 32 }]}>{scan.localPending ? '讀取中…' : '↻ 重新讀取'}</Text>
         </Pressable>
       </View>
+      <Pressable accessibilityRole="button" accessibilityLabel={machineLine} accessibilityState={{ expanded: machinesOpen }}
+        onPress={() => setMachinesOpen(open => !open)}>
+        <Text numberOfLines={1} style={[small, { color: mutedOn(canvas) }]}>{machineLine} {machinesOpen ? '▾' : '▸'}</Text>
+      </Pressable>
+      {machinesOpen && <View style={{ gap: 4 }}>
+        {scan.readings.map(read => <Text key={read.serverId} style={[small, { color: mutedOn(canvas) }]}>{machineLabel(read)}</Text>)}
+      </View>}
       <View style={{ flexDirection: sideBySide ? 'row' : 'column', alignItems: 'stretch', gap: 16 }}>
         <View style={{ flex: sideBySide ? 1 : undefined, minWidth: 0, gap: 16 }}>
           <View style={{ flexDirection: compact ? 'column' : 'row', gap: 16 }}>
@@ -239,8 +276,8 @@ export default function contribute(client: PluginClientContext) {
           </View>
           <Products items={productsList} reads={productReads} ui={ui}
             wide={!compact && width >= (sideBySide ? 1950 : 1200)}
-            pending={productsPending} unread={productsIncomplete}
-            onOpen={navigation && (ws => navigation.openWorkspace({ workspaceId: ws.workspaceId, serverId: ws.serverId }))} />
+            pending={productsPending} unread={productsIncomplete} oldByHost={oldByHost} failed={failed}
+            onOpen={navigation && openDetails} />
           {!sideBySide && eventSection}
           <Flow ui={ui} reads={productReads} stacked={compact || width < 900} empty={empty}
             incomplete={productsIncomplete || productsList.some(product => product.repositoryUnread)}
@@ -254,5 +291,5 @@ export default function contribute(client: PluginClientContext) {
 
   const removeScreen = client.addScreen({ id: 'fleet', title: 'Fleet', Component: Screen });
   const removeEntry = client.addSidebarHeaderItem({ id: 'fleet', title: 'Fleet', Component: Entry });
-  return () => { removeEntry(); removeScreen(); };
+  return () => { removeEntry(); removeScreen(); readingCache.clear(); };
 }

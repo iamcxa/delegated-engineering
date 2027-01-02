@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { z } from 'zod';
 import { inTimeline, type FleetEvent } from '../shared/events.ts';
-import { dayKey, daysThrough, githubRefreshMs, type Metrics } from '../shared/github.ts';
+import { dayKey, daysThrough, githubRefreshMs, repositoryId, type Metrics } from '../shared/github.ts';
 
 type List = (args: string[]) => Promise<unknown>;
 const limit = 1000;
@@ -123,6 +123,7 @@ export class GitHubReader {
   }
 
   get(repository: string, force = false) {
+    repositoryId.parse(repository);
     const now = this.clock();
     const existing = this.cache.get(repository);
     if (existing && (existing.until === Infinity || (!force && existing.until > now.getTime()))) return existing.pending;

@@ -16,6 +16,12 @@ export const stateMarks = { waiting: '●', stuck: '▲', running: '◌', parked
 export const noRecord = '沒有紀錄';
 export const notRead = '未讀取';
 
+export function readingTime(at: number) {
+  const reading = new Date(at);
+  if (reading.toDateString() === new Date().toDateString()) return readTime(reading.toISOString());
+  return reading.toLocaleDateString('zh-TW') + ' ' + readTime(reading.toISOString());
+}
+
 export function readTime(at: string) {
   return new Date(at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
 }

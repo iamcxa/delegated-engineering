@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { githubRefreshMs, githubRepository } from '../shared/github.ts';
+import { github, githubRefreshMs, githubRepository } from '../shared/github.ts';
 import { GitHubReader, readMetrics } from '../server/github.ts';
 
 test('origin identities deduplicate HTTPS and SSH without accepting other hosts', () => {
@@ -8,6 +8,17 @@ test('origin identities deduplicate HTTPS and SSH without accepting other hosts'
   assert.equal(githubRepository('git@github.com:example/test.git'), 'example/test');
   assert.equal(githubRepository('https://github.com.invalid/example/test.git'), null);
   assert.equal(githubRepository('https://github.com/example/..'), null);
+});
+
+test('malformed repository IDs from other hosts are rejected before invoking gh', () => {
+  let calls = 0;
+  const reader = new GitHubReader(async () => { calls++; return []; });
+  for (const repository of ['example/name;fixture', 'example/name&fixture', 'example/..',
+    '../example', 'example/group/name', 'example/' + 'a'.repeat(180), 'example/name\n']) {
+    assert.equal(github.input.safeParse({ repository }).success, false, repository);
+    assert.throws(() => reader.get(repository), { name: 'ZodError' });
+  }
+  assert.equal(calls, 0);
 });
 
 test('a failed list stays unknown while successful empty lists count as zero', async () => {

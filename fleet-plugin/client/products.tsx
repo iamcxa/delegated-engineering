@@ -6,7 +6,8 @@ import { useRpc } from '@getpaseo/plugin/client';
 import { average7, github, githubRefreshMs, sum, type Metrics } from '../shared/github.ts';
 import { workspaceStates, type Workspace } from '../shared/inventory.ts';
 import { unassignedProduct, type Product } from '../shared/products.ts';
-import { noRecord, notRead, readTime, Sparkline, stateMarks, stateWords, type Presentation } from './presentation.tsx';
+import { noRecord, notRead, readingTime, readTime, Sparkline, stateMarks, stateWords, type Presentation } from './presentation.tsx';
+import { workspaceRoute } from './workspace-route.ts';
 
 type ProductRead = { metrics?: Metrics; pending: boolean; unread: boolean };
 const waitingReads: Array<() => void> = [];
@@ -70,13 +71,15 @@ const columns = [
 ];
 const metricsWeight = sum(columns.slice(2).map(column => column.weight));
 
-export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
+export function Products({ items, reads, ui, wide, pending, unread, oldByHost, failed, onOpen }: {
   items: Product[];
   reads: ProductReads;
   ui: Presentation;
   wide: boolean;
   pending: boolean;
   unread: boolean;
+  oldByHost: ReadonlyMap<string, number>;
+  failed: string | null;
   onOpen?: (workspace: Workspace) => void;
 }) {
   const [expanded, setExpanded] = useState<string[]>([]);
@@ -87,17 +90,28 @@ export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
     const metrics = read?.metrics;
     const fallback = read?.pending ? '讀取中…' : product.repository || product.repositoryUnread ? notRead : noRecord;
     const opened = expanded.includes(product.id);
-    const counts = workspaceStates.map(state => ({ state, count: product.workspaces.filter(ws => ws.state === state).length }));
+    const current = product.workspaces.filter(ws => !oldByHost.has(ws.serverId));
+    const old = product.workspaces.filter(ws => oldByHost.has(ws.serverId));
+    const counts = workspaceStates.map(state => ({ state, count: current.filter(ws => ws.state === state).length }));
+    const oldCounts = workspaceStates.flatMap(state => {
+      const count = old.filter(ws => ws.state === state).length;
+      return count ? [`${stateWords[state]} ${count}`] : [];
+    });
+    const siteNames = [...new Map(product.workspaces.map(ws => [ws.serverId, ws.machine])).values()].join(' · ');
     const states = <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 8 }}>
       {counts.filter(({ count }) => count).map(({ state, count }) =>
         <Text key={state} style={[ui.small, { color: ui.status[state] }]}>{stateMarks[state]} {stateWords[state]} {count}</Text>)}
       {!product.workspaces.length && <Text style={ui.small}>{pending ? '讀取中…' : unread ? notRead : '沒有工作區'}</Text>}
-      {product.workspaces.some(ws => ws.stateIncomplete) && <Text style={ui.small}>部分未讀取</Text>}
-      {unassigned && product.workspaces.length > 0 && <Text style={ui.small}>共 {product.workspaces.length} 個</Text>}
+      {current.some(ws => ws.stateIncomplete) && <Text style={ui.small}>部分未讀取</Text>}
+      {unassigned && current.length > 0 && <Text style={ui.small}>共 {current.length} 個</Text>}
+      {old.length > 0 && <Text style={ui.small}>另有舊的 {oldCounts.join(' · ') || `${old.length} 個`}</Text>}
     </View>;
     const cell = (text: string | number | null | undefined) => <Text style={ui.small}>{valueText(text, fallback)}</Text>;
     const cells: ReactNode[] = [
-      <Text style={[ui.text, { fontWeight: '600' }]}>{product.name}</Text>,
+      <View style={{ gap: 2 }}>
+        <Text style={[ui.text, { fontWeight: '600' }]}>{product.name}</Text>
+        {siteNames.length > 0 && <Text style={ui.small}>{siteNames}</Text>}
+      </View>,
       states,
     ];
     if (unassigned) cells.push(<Text style={ui.small}>沒有 GitHub 遠端，點開看工作區</Text>);
@@ -111,6 +125,9 @@ export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
       cell(metrics?.lastMerge ? new Date(metrics.lastMerge).toLocaleDateString('zh-TW') :
         metrics && !metrics.lastMergeUnread ? noRecord : null),
     );
+    const workspaceStyle = {
+      minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8,
+    } as const;
     return <View key={product.id}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: opened }}
         accessibilityLabel={`${product.name}，${opened ? '收合' : '展開'}`}
@@ -125,22 +142,32 @@ export function Products({ items, reads, ui, wide, pending, unread, onOpen }: {
         </View>)}
         <Text style={ui.small}>{opened ? '⌃' : '⌄'}</Text>
       </Pressable>
+      {!unassigned && product.repository && read?.unread &&
+        <Text style={ui.small}>GitHub 讀不到（這台機器讀不到這個 repo）</Text>}
       {opened && <View style={{ paddingBottom: 8, gap: 4 }}>
-        {product.workspaces.filter(ws => unassigned || ws.state === 'running' || ws.state === 'parked' || !ws.state).map(ws =>
-          <Pressable key={ws.serverId + '/' + ws.workspaceId} accessibilityRole="button" disabled={!onOpen}
-            onPress={() => onOpen?.(ws)} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8 }}>
+        {product.workspaces.filter(ws => unassigned || ws.state === 'running' || ws.state === 'parked' || !ws.state).map(ws => {
+          const key = ws.serverId + '/' + ws.workspaceId;
+          const oldAt = oldByHost.get(ws.serverId);
+          const { label } = workspaceRoute(ws.remote);
+          const content = <>
             <Text style={[ui.small, ws.state && { color: ui.status[ws.state] }]}>
               {ws.state ? `${stateMarks[ws.state]} ${stateWords[ws.state]}` : notRead}
             </Text>
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={ui.text} numberOfLines={1}>{ws.workspace}{ws.remote ? ' · ' + ws.machine : ''}</Text>
               {unassigned && ws.project && ws.project !== ws.workspace && <Text style={ui.small}>{ws.project}</Text>}
+              {oldAt && <Text style={ui.small}>{readingTime(oldAt)} 讀到的</Text>}
             </View>
-            <View>
-              <Text style={ui.small}>↗ 開工作區</Text>
-              {(ws.remote || !onOpen) && <Text style={ui.small}>還沒試過能不能開</Text>}
-            </View>
-          </Pressable>)}
+            {!oldAt && onOpen && <View>
+              <Text style={[ui.small, { lineHeight: wide ? 32 : 44 }]}>{'↗ ' + label}</Text>
+              {failed === key && <Text style={ui.small}>打不開</Text>}
+            </View>}
+          </>;
+          return oldAt || !onOpen
+            ? <View key={key} style={[workspaceStyle, oldAt ? { opacity: 0.6 } : null]}>{content}</View>
+            : <Pressable key={key} accessibilityRole="button" accessibilityLabel={`${label}，${ws.workspace}`}
+              onPress={() => onOpen(ws)} style={workspaceStyle}>{content}</Pressable>;
+        })}
         {!unassigned && product.workspaces.some(ws => ws.state === 'waiting' || ws.state === 'stuck') &&
           <Text style={ui.small}>等你和卡住的工作區列在上面。</Text>}
         {product.emptyProjects.map(project => <View key={project.serverId + '/' + project.projectId}

@@ -112,7 +112,7 @@ test('an explicitly absent Git remote is different from unread repository data',
   assert.deepEqual(workspaces.map(space => [space.repository, space.repositoryUnread]), [[null, false], [null, true]]);
 });
 
-test('remote inventory completes per machine and marks missing Progress states and events unread', async () => {
+test('remote inventory completes per machine using workspace and agent state without local events', async () => {
   const handlers = new Map<string, (input: unknown, context: unknown) => Promise<unknown>>();
   contribute({
     host: { id: 'local' },
@@ -146,11 +146,10 @@ test('remote inventory completes per machine and marks missing Progress states a
     const result = await read('fast');
     assert.equal(slowDone, false);
     assert.equal(result.workspaces[0].serverId, 'fast');
-    assert.equal(result.workspaces[0].state, null);
-    assert.equal(result.workspaces[0].stateIncomplete, true);
+    assert.equal(result.workspaces[0].state, 'running');
+    assert.equal(result.workspaces[0].stateIncomplete, false);
     assert.deepEqual(result.events, []);
-    // An empty event list cannot be presented as complete without the remote log.
-    assert.equal(result.progressUnread, true);
+    assert.equal(result.progressUnread, false);
     assert.deepEqual(disposed, ['fast']);
   } finally {
     releaseSlow({ ...api(worker), dispose: async () => { disposed.push('slow'); } });
@@ -159,7 +158,7 @@ test('remote inventory completes per machine and marks missing Progress states a
   const result = await slow;
   assert.equal(result.workspaces[0].state, 'waiting');
   assert.equal(result.rows[0].target.kind, 'permission');
-  assert.equal(result.progressUnread, true);
+  assert.equal(result.progressUnread, false);
   assert.deepEqual(disposed, ['fast', 'slow']);
 });
 

@@ -4,12 +4,14 @@ import { fleetEvent } from './events.ts';
 export { dayKey, daysThrough } from './github-day.ts';
 
 const slug = /^[a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+$/i;
+export const repositoryId = z.string().max(180).regex(slug)
+  .refine(value => value === value.trim() && !value.endsWith('/.') && !value.endsWith('/..'));
 
 export function githubRepository(remote: string | null | undefined) {
   if (!remote) return null;
   const path = /^(?:git@github\.com:|(?:https?|git|ssh):\/\/(?:git@)?github\.com\/)([^?#]+)$/i.exec(remote.trim())?.[1];
   const name = path?.replace(/\/$/, '').replace(/\.git$/i, '');
-  return name && slug.test(name) && !name.endsWith('/.') && !name.endsWith('/..') ? name.toLowerCase() : null;
+  return name && repositoryId.safeParse(name).success ? name.toLowerCase() : null;
 }
 
 const series = z.array(z.number().int().nonnegative()).length(14).nullable();
@@ -36,8 +38,7 @@ export const github = defineRpc({
   name: 'fleet.github',
   // The daemon's gh account is not scoped to a workspace reader's Paseo session.
   permissions: 'daemon.manage',
-  input: z.object({ repository: z.string().max(180).regex(slug)
-    .refine(value => !value.endsWith('/.') && !value.endsWith('/..')), force: z.boolean().optional() }),
+  input: z.object({ repository: repositoryId, force: z.boolean().optional() }),
   output: metrics,
 });
 
