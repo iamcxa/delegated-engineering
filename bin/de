@@ -1,111 +1,91 @@
 #!/usr/bin/env python3
 import subprocess
 import sys
+from functools import partial
+from importlib import import_module
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 
-from de_eval import check_eval
-from de_eval_score import score_eval, show_eval
-from de_eval_run import run_eval
-from de_version import check_version
-from de_dispatch import command as dispatch_model
-from de_temp import command_list as temp_list, command_new as temp_new
-from de_walk import check_walk
-from de_handoff import check_handoff
-from de_title import check_title
-from de_flow_view import flow_view
-from de_merge import merge
-from de_close import close
-from de_learn import learn
-from de_bp import run_blueprint
-from de_check_map import check_map
-from de_progress import progress
-from de_watch import command as fleet
-from de_map_sync import map_sync
-from de_setup_blueprint import setup_blueprint
-from de_docs import check_docs
-from de_tests import check_tests
-from de_code import check_code, install_code, show_code
-from de_ia import check_ia
-from de_design import draw, look, story
-from de_browser import command as browser
-from de_pages import pages_write
-from de_behind import check_behind
-from de_flow import EDIT_OPTIONS, new_edit, flow_apply, flow_add, flow_branch, flow_call, flow_check, flow_help, flow_io, flow_loop, flow_route, flow_set, flow_show, flow_stage_add
+def command(module, select):
+    return lambda: select(import_module(module))
 
 
-def renamed(old, new, command):
-    def run(plugin_root, args):
-        print(f"de: `{old}` is renamed to `{new}`; the old name runs for one release.", file=sys.stderr)
-        return command(plugin_root, args)
-    return run
+def browser_run(handler):
+    return lambda root, args: handler(root, ["run", *args])
 
 
-# The old map names run for one release: each prints one line naming its new command.
+# Keep the old names for one release, with a warning before the command runs.
 LEGACY = {
-    ("check", "map"): renamed("de check map", "de check blueprint", check_map),
-    ("map", "sync"): renamed("de map sync", "de blueprint sync", map_sync),
-    ("setup", "map"): renamed("de setup map", "de setup blueprint", setup_blueprint),
+    ("check", "map"): ("check", "blueprint"),
+    ("map", "sync"): ("blueprint", "sync"),
+    ("setup", "map"): ("setup", "blueprint"),
 }
+
+# These names mirror de_flow.EDIT_OPTIONS so global help needs no command imports.
+FLOW_EDITS = (
+    "make", "page", "title", "how", "workflow-title", "purpose", "openers",
+    "result", "return-to", "link", "unlink", "insert", "delete",
+)
 
 SUBCOMMANDS = {
-    ("eval", "check"): check_eval,
-    ("eval", "run"): run_eval,
-    ("eval", "score"): score_eval,
-    ("eval", "show"): show_eval,
-    ("merge",): merge,
-    ("close",): close,
-    ("temp", "new"): temp_new,
-    ("temp", "list"): temp_list,
-    ("learn", "next"): lambda root, args: learn(root, args, "next"),
-    ("learn", "progress"): lambda root, args: learn(root, args, "progress"),
-    ("check", "title"): check_title,
-    ("check", "version"): check_version,
-    ("check", "walk"): check_walk,
-    ("check", "handoff"): check_handoff,
-    ("check", "blueprint"): check_map,
-    ("check", "docs"): check_docs,
-    ("check", "tests"): check_tests,
-    ("check", "code"): check_code,
-    ("code", "show"): show_code,
-    ("code", "install"): install_code,
-    ("check", "behind"): check_behind,
-    ("check", "ia"): check_ia,
-    ("design", "story"): story,
-    ("design", "draw"): draw,
-    ("design", "look"): look,
-    ("browser",): browser,
-    ("browser", "run"): lambda root, args: browser(root, ["run", *args]),
-    ("bp",): run_blueprint,
-    ("progress",): progress,
-    ("fleet",): fleet,
-    ("blueprint", "sync"): map_sync,
-    ("setup", "blueprint"): setup_blueprint,
-    **LEGACY,
-    ("pages", "write"): pages_write,
-    ("dispatch", "model"): dispatch_model,
-    **{("flow", kind): new_edit(kind) for kind in EDIT_OPTIONS},
-    ("flow", "apply"): flow_apply,
-    ("flow", "show"): flow_show,
-    ("flow", "view"): flow_view,
-    ("flow", "add"): flow_add,
-    ("flow", "stage", "add"): flow_stage_add,
-    ("flow", "set"): flow_set,
-    ("flow", "loop"): flow_loop,
-    ("flow", "io"): flow_io,
-    ("flow", "call"): flow_call,
-    ("flow", "branch"): flow_branch,
-    ("flow", "check"): flow_check,
-    ("flow", "route"): flow_route,
+    ("eval", "check"): command("de_eval", lambda m: m.check_eval),
+    ("eval", "run"): command("de_eval_run", lambda m: m.run_eval),
+    ("eval", "score"): command("de_eval_score", lambda m: m.score_eval),
+    ("eval", "show"): command("de_eval_score", lambda m: m.show_eval),
+    ("merge",): command("de_merge", lambda m: m.merge),
+    ("close",): command("de_close", lambda m: m.close),
+    ("temp", "new"): command("de_temp", lambda m: m.command_new),
+    ("temp", "list"): command("de_temp", lambda m: m.command_list),
+    ("learn", "next"): command("de_learn", lambda m: partial(m.learn, action="next")),
+    ("learn", "progress"): command("de_learn", lambda m: partial(m.learn, action="progress")),
+    ("check", "title"): command("de_title", lambda m: m.check_title),
+    ("check", "version"): command("de_version", lambda m: m.check_version),
+    ("check", "walk"): command("de_walk", lambda m: m.check_walk),
+    ("check", "handoff"): command("de_handoff", lambda m: m.check_handoff),
+    ("check", "blueprint"): command("de_check_map", lambda m: m.check_map),
+    ("check", "docs"): command("de_docs", lambda m: m.check_docs),
+    ("check", "tests"): command("de_tests", lambda m: m.check_tests),
+    ("check", "code"): command("de_code", lambda m: m.check_code),
+    ("code", "show"): command("de_code", lambda m: m.show_code),
+    ("code", "install"): command("de_code", lambda m: m.install_code),
+    ("check", "behind"): command("de_behind", lambda m: m.check_behind),
+    ("check", "ia"): command("de_ia", lambda m: m.check_ia),
+    ("design", "story"): command("de_design", lambda m: m.story),
+    ("design", "draw"): command("de_design", lambda m: m.draw),
+    ("design", "look"): command("de_design", lambda m: m.look),
+    ("browser",): command("de_browser", lambda m: m.command),
+    ("browser", "run"): command("de_browser", lambda m: browser_run(m.command)),
+    ("bp",): command("de_bp", lambda m: m.run_blueprint),
+    ("progress",): command("de_progress", lambda m: m.progress),
+    ("fleet",): command("de_watch", lambda m: m.command),
+    ("blueprint", "sync"): command("de_map_sync", lambda m: m.map_sync),
+    ("setup", "blueprint"): command("de_setup_blueprint", lambda m: m.setup_blueprint),
+    ("pages", "write"): command("de_pages", lambda m: m.pages_write),
+    ("dispatch", "model"): command("de_dispatch", lambda m: m.command),
+    **{("flow", kind): command("de_flow", lambda m, kind=kind: m.new_edit(kind)) for kind in FLOW_EDITS},
+    ("flow", "apply"): command("de_flow", lambda m: m.flow_apply),
+    ("flow", "show"): command("de_flow", lambda m: m.flow_show),
+    ("flow", "view"): command("de_flow_view", lambda m: m.flow_view),
+    ("flow", "add"): command("de_flow", lambda m: m.flow_add),
+    ("flow", "stage", "add"): command("de_flow", lambda m: m.flow_stage_add),
+    ("flow", "set"): command("de_flow", lambda m: m.flow_set),
+    ("flow", "loop"): command("de_flow", lambda m: m.flow_loop),
+    ("flow", "io"): command("de_flow", lambda m: m.flow_io),
+    ("flow", "call"): command("de_flow", lambda m: m.flow_call),
+    ("flow", "branch"): command("de_flow", lambda m: m.flow_branch),
+    ("flow", "check"): command("de_flow", lambda m: m.flow_check),
+    ("flow", "route"): command("de_flow", lambda m: m.flow_route),
 }
+
+FLOW_VERBS = {key[1] for key in SUBCOMMANDS if key[0] == "flow"}
+flow_help = command("de_flow", lambda m: m.flow_help)
 
 
 def print_help(stream):
     print("Usage: de <subcommand>\n\nSubcommands:", file=stream)
     for command in SUBCOMMANDS:
-        if command not in LEGACY:
-            print("  " + " ".join(command), file=stream)
+        print("  " + " ".join(command), file=stream)
     print("\nde check exit codes: 0 pass, 1 the check refuses, 2 cannot read or cannot run", file=stream)
     print("de code show [--since <commit>], de code install and de check code <base>..<head>", file=stream)
     print("de merge exit codes: 0 merged, 1 refuses, 2 cannot run or cannot read the answer", file=stream)
@@ -121,17 +101,20 @@ def main(args, plugin_root):
     if args in ([], ["--help"], ["-h"]):
         print_help(sys.stdout)
         return 0
-    if args[:1] == ["flow"] and (len(args) == 1 or args[1] not in ("apply", "show", "add", "stage", "set", "loop", "io", "call", "branch", "check", "route", "view", *EDIT_OPTIONS)):
-        return flow_help(plugin_root, args[1:])
-    prefix = max((key for key in SUBCOMMANDS if tuple(args[:len(key)]) == key),
+    if args[:1] == ["flow"] and (len(args) == 1 or args[1] not in FLOW_VERBS):
+        return flow_help()(plugin_root, args[1:])
+    prefix = max((key for key in (*SUBCOMMANDS, *LEGACY) if tuple(args[:len(key)]) == key),
                  key=len, default=None)
     if prefix is None:
         print("Unknown subcommand. Run de --help.", file=sys.stderr)
         print_help(sys.stderr)
         return 1
-    command = SUBCOMMANDS[prefix]
+    target = LEGACY.get(prefix, prefix)
+    if target != prefix:
+        old, new = " ".join(prefix), " ".join(target)
+        print(f"de: `de {old}` is renamed to `de {new}`; the old name runs for one release.", file=sys.stderr)
     try:
-        return command(plugin_root, args[len(prefix):])
+        return SUBCOMMANDS[target]()(plugin_root, args[len(prefix):])
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError, subprocess.SubprocessError) as error:
         print(f"de: {error}", file=sys.stderr)
         return 2 if args[:2] == ["eval", "run"] or args[0] in ("check", "code", "dispatch", "merge", "pages", "flow", "setup") else 1
