@@ -1,3 +1,5 @@
+import { useStopPanel } from './stop-panel.tsx';
+import { useStopActions } from './stop-actions.tsx';
 import type { WaitTarget } from './waiting-order.ts';
 import { parentLines, quietBits, quietOf } from './halts.ts';
 import { PieceControls, usePendingPiece } from './piece-controls.tsx';
@@ -167,18 +169,32 @@ function sentence(text: string) {
 }
 function OtherStop({ piece, extra, stop }: Details & { stop: import('./halts.ts').Halt }) {
   const { work, say } = useScreen();
-  const { name, go, words, hint } = useStop(stop);
+  const { name, go, chat, words, hint } = useStop(stop);
+  const panel = useStopPanel(stop, 'progress', chat);
   const text = say(stop.why === 'permission' ? 'haltPermission' : 'haltError').trim();
-  return (
+  const line = (
     <PieceLine
       piece={piece}
       step={stop.step}
       reason={<Reason text={sentence(text)} />}
       bits={[...extra, name, say('waited', { time: ago(stop.since, work.at, say) }), hint]}
       act={
-        go && <IconButton testID="work-check-stop" act="inspect" look="end" word={words} short={words} onPress={go} />
+        panel
+          ? panel.act
+          : go && (
+              <IconButton testID="work-check-stop" act="inspect" look="end" word={words} short={words} onPress={go} />
+            )
       }
     />
+  );
+  return panel?.detail || panel?.summary ? (
+    <>
+      {line}
+      {panel.summary}
+      {panel.detail}
+    </>
+  ) : (
+    line
   );
 }
 function Needs({ piece, extra }: Details) {
@@ -798,11 +814,13 @@ function Group({ rows, order, raised, light }: { rows: Piece[]; order: Order; ra
 function useHeld() {
   const { changes } = useScreen();
   const { keeping } = useRound();
+  const stops = useStopActions();
   const { tied } = useFollowing();
   const taking = useTaking();
   const needing = useNeeding();
   return (
     keeping ||
+    stops?.keeping() ||
     !!taking.held.length ||
     !!needing.held.length ||
     tied.rows.some(r => r.preset && r.state === 'held') ||

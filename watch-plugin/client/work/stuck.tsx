@@ -1,3 +1,5 @@
+import { useStopPanel } from './stop-panel.tsx';
+import { visibleMarks } from './stop-press.ts';
 import { useLayoutEffect, useEffect, useRef, useState, type RefObject } from 'react';
 import { View, Platform } from 'react-native';
 import { revealPermission } from './reveal.ts';
@@ -75,8 +77,8 @@ export function useStop(row: Halt, on?: boolean) {
   const name = useStoppedName()(row);
   const { visit, hint } = useReveal();
   const words = say(row.why === 'permission' ? 'seeCommand' : 'seeWhy');
-  const open = reveal ?? press;
-  const go = !on && open ? () => visit(row.id, row.why === 'permission', open) : undefined;
+  const go = !on && press ? () => visit(row.id, row.why === 'permission', press) : undefined;
+  const chat = !on && reveal ? () => visit(row.id, row.why === 'permission', reveal) : go;
   const piece = row.unit && pieceTitle(row.unit.row, row.unit.record);
   const title = on ? piece || name : whyOf(row, say);
   const bits = [
@@ -86,7 +88,7 @@ export function useStop(row: Halt, on?: boolean) {
     row.command ?? row.parent?.command,
     row.parent && parentLine(row, say),
   ];
-  return { here, go, name, words, bits, title, hint: hint(row.id) };
+  return { here, go, chat, name, words, bits, title, hint: hint(row.id) };
 }
 function stopReason(permission: boolean, id: string | undefined, say: Say) {
   return {
@@ -94,47 +96,95 @@ function stopReason(permission: boolean, id: string | undefined, say: Say) {
     tone: 'plain' as const,
   };
 }
+function titleForStop(row: Halt, title: string, say: Say, panel: ReturnType<typeof useStopPanel>) {
+  if (!panel) return title;
+  if (panel.count > 1) return say('stopCount', { count: panel.count });
+  const clean = { ...row, command: undefined, detail: undefined, parent: undefined };
+  return visibleMarks((panel.readable ? title : whyOf(clean, say)).split('\n')[0]);
+}
+
+function rowBits(
+  id: string | undefined,
+  permission: boolean,
+  bits: ReturnType<typeof useStop>['bits'],
+  masked: boolean,
+  stopped: boolean | undefined,
+  say: Say,
+) {
+  const [name, piece, time, command, parent] = bits;
+  const lines = [name, piece, time, !masked && command, parent];
+  return stopped ? [stopReason(permission, id, say), ...lines] : lines;
+}
+
+function inspectStop(id: string, go: (() => void) | undefined, words: string, lead?: boolean) {
+  return (
+    go && (
+      <IconButton
+        act="inspect"
+        style={waitAction}
+        testID={`work-chat-${id}`}
+        onPress={go}
+        look={lead ? 'lead' : 'end'}
+        word={words}
+        short={words}
+      />
+    )
+  );
+}
+
+function StopSign({ permission }: { permission: boolean }) {
+  return (
+    <View style={{ width: numberWidth, height: 21, justifyContent: 'center' }}>
+      <Icon name={permission ? 'Hand' : 'TriangleAlert'} size={16} color={his?.fill} />
+    </View>
+  );
+}
+
+function stopPage(piece: Halt['unit'], on?: boolean) {
+  return !on && piece ? { kind: 'work' as const, id: piece.id } : undefined;
+}
+
 export function StoppedRow({ row, lead, on, stopped }: { row: Halt; lead?: boolean; on?: boolean; stopped?: boolean }) {
   const { say, colors } = useScreen();
-  const { here, go, name, words, bits, title, hint } = useStop(row, on);
+  const { here, go, chat, name, words, bits, title, hint } = useStop(row, on);
+  const panel = useStopPanel(row, 'waiting', chat, lead);
+  const stopTitle = titleForStop(row, title, say, on ? undefined : panel);
   const piece = row.unit;
   const permission = row.why === 'permission';
   const id = piece && pieceNumber(piece.row, piece.record);
-  const shown = stopped ? [stopReason(permission, id, say), ...bits] : bits;
-  return (
+  const shown = rowBits(id, permission, bits, !!panel, stopped, say);
+  const action = panel ? panel.act : inspectStop(row.id, go, words, lead);
+  const line = (
     <Row
       testID={`work-stopped-${row.id}`}
       waiting
       id={id}
       tone="his"
-      lead={
-        id ? undefined : (
-          <View style={{ width: numberWidth, height: 21, justifyContent: 'center' }}>
-            <Icon name={permission ? 'Hand' : 'TriangleAlert'} size={16} color={his?.fill} />
-          </View>
-        )
-      }
-      title={title}
+      lead={id ? undefined : <StopSign permission={permission} />}
+      title={stopTitle}
       quiet={on}
       under={[!on && !go && here, hint]}
-      bits={on ? [say('wentOn'), row.unit && name] : shown}
-      act={
-        go && (
-          <IconButton
-            act="inspect"
-            style={waitAction}
-            testID={`work-chat-${row.id}`}
-            onPress={go}
-            look={lead ? 'lead' : 'end'}
-            word={words}
-            short={words}
-          />
-        )
-      }
+      bits={on ? [say('wentOn'), piece && name] : shown}
+      act={!on && action}
       beside={on && <Icon name="Check" size={16} color={colors.foregroundMuted} />}
-      pop={!on && piece ? { kind: 'work', id: piece.id } : undefined}
-      onPress={row.unit ? undefined : go}
-    />
+      pop={stopPage(piece, on)}
+      onPress={piece || panel ? undefined : go}
+    >
+      {panel?.summary}
+      {panel?.preview && (
+        <Words as="small" lines={1} tone="muted">
+          {panel.preview}
+        </Words>
+      )}
+    </Row>
+  );
+  return panel?.detail ? (
+    <>
+      {line}
+      {panel.detail}
+    </>
+  ) : (
+    line
   );
 }
 
