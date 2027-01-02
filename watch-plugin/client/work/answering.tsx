@@ -80,7 +80,12 @@ export type Box = {
   value: string;
   onChange?: (text: string) => void;
 } & Partial<Record<Moment, () => void>>;
-type Edit = { text: string; retryFrom?: string; timer?: ReturnType<typeof setTimeout> };
+type Edit = { text: string; sent?: Set<string>; retryFrom?: string; timer?: ReturnType<typeof setTimeout> };
+
+function superseded(edit: Edit, saved?: string) {
+  return saved !== undefined && edit.retryFrom !== undefined && edit.retryFrom !== saved && !edit.sent?.has(saved);
+}
+
 // What he is writing, by what it is for: on the screen at once, with the host a moment later or as soon as he leaves the
 // box. An open box keeps what stood in it when it opened, also nothing while the host has not answered yet; what comes
 // from the host (`hosted`) stands in the next one that opens.
@@ -105,8 +110,9 @@ export function useTyped(
   const send = (key: string, edit: Edit) => {
     clearTimeout(edit.timer);
     edit.timer = undefined;
-    const saved = current()?.[key] ?? '';
-    if (edit.retryFrom !== undefined && edit.retryFrom !== saved) {
+    const drafts = current();
+    const saved = drafts && (drafts[key] ?? '');
+    if (superseded(edit, saved)) {
       edits.delete(key);
       if (!open.has(key)) drop(key);
       return;
@@ -114,12 +120,15 @@ export function useTyped(
     const settled = (failed: boolean) => {
       if (edits.get(key) !== edit) return;
       if (failed) {
-        edit.retryFrom = saved;
+        edit.retryFrom ??= saved;
         edit.timer = setTimeout(() => send(key, edit), 5000);
       } else edits.delete(key);
       if (failed || open.has(key)) show(key, edit.text, failed);
       else drop(key);
     };
+    // A later read may bring back our own earlier save even if its reply never reached us.
+    edit.sent ??= new Set();
+    edit.sent.add(edit.text);
     host.save(key, edit.text).then(
       () => settled(false),
       () => settled(true),
@@ -129,8 +138,9 @@ export function useTyped(
     for (const [key, edit] of edits) if (edit.timer) send(key, edit);
   };
   const type = (key: string, text: string, typing = false) => {
-    const edit: Edit = { text };
-    clearTimeout(edits.get(key)?.timer);
+    const previous = edits.get(key);
+    const edit: Edit = { text, sent: previous?.sent };
+    clearTimeout(previous?.timer);
     edit.timer = setTimeout(() => send(key, edit), 400);
     edits.set(key, edit);
     if (typing) {

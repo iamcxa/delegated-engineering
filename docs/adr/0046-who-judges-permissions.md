@@ -16,7 +16,7 @@ An agent is a first officer if it started a Progress run, owns a registered piec
 
 For a helper, Watch follows parent IDs to the nearest first officer present in the agent list and not archived. An unloaded process still qualifies. If the chain ends, breaks or loops without an open officer, the person sees the request immediately with the notice failure. Watch checks the judge again before sending.
 
-When an officer is archived, Paseo detaches helpers in other workspaces and helpers with an open tab. It archives the remaining helpers in the same workspace. In either case the parent chain no longer leads to the officer above, so Watch does not pass the notice up that chain.
+When an officer is archived, Paseo detaches helpers in other workspaces and helpers with an open tab. Their parent chain no longer leads to the officer above. Paseo archives the remaining helpers in the same workspace. They keep their parent label, but Watch sends no notices for archived helpers.
 
 After three minutes Watch queues a notice to the officer. Watch keeps a receipt per receiver for the requests open together under ADR 0036. A failed check before a fallback send cannot use up the officer’s notice, except in the case named under Consequences. A queued or uncertain send to the same receiver is never repeated. If a read identifies a different judge after three minutes, Watch tells that officer immediately. This also applies if the previous judge is found archived at the final check or later and the current parent chain still identifies another open officer. With no open officer left, the person gets the request itself.
 
