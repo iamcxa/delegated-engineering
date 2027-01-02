@@ -748,8 +748,20 @@ def folder_opened(spelled: Path) -> str:
     """The folder the system opens at `spelled`.
 
     A link is followed before the `..` after it, which `canonical` collapses first.
+    macOS gives an opened folder's names as the disk has them, so the spellings one
+    folder takes on a volume that ignores case come to one.
     """
-    return os.path.realpath(spelled)
+    path = os.path.realpath(spelled)
+    if sys.platform == "darwin":
+        # What cannot be opened as a folder keeps the spelling it came with.
+        with contextlib.suppress(OSError):
+            descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                opened = fcntl.fcntl(descriptor, fcntl.F_GETPATH, bytes(1024))
+                path = os.fsdecode(opened.split(b"\0", 1)[0])
+            finally:
+                os.close(descriptor)
+    return path
 
 
 def row_of(folder: Path) -> tuple[Settings, Path, str]:

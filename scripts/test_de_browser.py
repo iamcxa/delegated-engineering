@@ -95,6 +95,8 @@ if sys.argv[-1] == "close":
     (root / "close").touch()
 else:
     activity.touch()
+    if sys.argv[-2:-1] == ["screenshot"]:
+        Path(sys.argv[-1]).write_bytes(b"shot")
     if not pid_file.exists():
         spawn("daemon", str(root), session)
         while not socket.exists():
@@ -522,11 +524,17 @@ class BrowserTests(unittest.TestCase):
         row_file, = (self.root / "scratch" / "registry").glob("browser-*.json")
         written = row_file.read_bytes()
         # A caller uses the scratch folder: `record.json` is written again.
-        self.run_de("--session", "kept", "screenshot", str(scratch / "kept.png"), DE_SCRATCH_NOW="2000000")
+        used = self.run_de("--session", "kept", "screenshot", str(scratch / "kept.png"),
+                           DE_SCRATCH_NOW="2000000")
+        self.assertEqual(used.returncode, 0, used.stderr)
+        self.assertEqual((scratch / "kept.png").read_bytes(), b"shot")
         self.open_session("--session", "ended", "--headed")
         self.assertEqual(len([name for name in self.rows() if name.startswith("browser-")]), 2)
         self.assertEqual(self.run_de("--session", "ended", "close").returncode, 0)
-        self.closed(self.session_folder(runtime, "ended"))
+        ended = self.session_folder(runtime, "ended")
+        self.closed(ended)
+        # The guard takes the row away after it has written the record.
+        self.wait_until(lambda: f"{self.row_name(ended)}.json" not in self.rows(), timeout=8)
 
         folder = self.session_folder(runtime, "kept")
         name = self.row_name(folder)

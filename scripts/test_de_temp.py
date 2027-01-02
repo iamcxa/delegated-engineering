@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import types
+import unicodedata
 import unittest
 from unittest import mock
 
@@ -1770,6 +1771,27 @@ class BrowserRows(Stand):
         self.browser_row(folder, True)
         name = "browser-" + hashlib.sha256(os.fsencode(str(folder))).hexdigest()[:16] + ".json"
         self.assertIn(name, self.row_files())
+
+    def test_one_folder_has_one_row_however_it_is_spelled(self):
+        folder = self.outside / "Runtime" / "Caf\u00e9"
+        folder.mkdir(parents=True)
+        other = self.outside / "runtime" / unicodedata.normalize("NFD", "CAF\u00c9")
+        if not other.exists():
+            self.skipTest("the volume tells these spellings apart")
+        name = "browser-" + hashlib.sha256(os.fsencode(str(folder))).hexdigest()[:16] + ".json"
+        for first, second in ((other, folder), (folder, other)):
+            with self.subTest(first=str(first.relative_to(self.outside))):
+                self.browser_row(first, True)
+                self.browser_row(second, True)
+                self.assertEqual(self.row_files(), [name])
+                self.assertEqual(json.loads((self.registry / name).read_text())["path"], str(folder))
+                self.browser_row(second, False)
+                self.assertEqual(self.row_files(), [])
+        retire = self.run_row(other)
+        self.assertEqual(self.row_files(), [name])
+        folder.rmdir()
+        retire()
+        self.assertEqual(self.row_files(), [])
 
     def test_a_row_names_the_folder_the_system_opens(self):
         (self.base / "a" / "b").mkdir(parents=True)
