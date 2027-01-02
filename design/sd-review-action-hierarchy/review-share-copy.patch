@@ -1,0 +1,63 @@
+--- a/src/room-header.js
++++ b/src/room-header.js
+@@ -1003,11 +1003,16 @@
+     status.textContent = "Couldn't copy";
+     detail.textContent = 'The link below is selected. Copy it yourself.';
+   };
+-  const confirmCopy = (confirmation = sheet.hasAttribute('data-co-writer-panel') ? 'Page link copied' : 'Link copied') => {
++  const confirmCopy = (
++    confirmation = 'Link copied',
++    description = sheet.hasAttribute('data-co-writer-panel')
++      ? 'Paste it anywhere. Anyone with it can view.'
++      : 'Paste it anywhere to share this review.',
++  ) => {
+     const copied = () => {
+       band.dataset.state = 'copied';
+       status.textContent = confirmation;
+-      detail.textContent = 'Paste it anywhere to share this review.';
++      detail.textContent = description;
+     };
+     if (doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+       copied();
+@@ -1074,13 +1079,7 @@
+   trigger.addEventListener('click', async () => {
+     if (shareOverlay.isOpen) { shareOverlay.close(true); return; }
+     if (sharePressing) return;
+-    if (editPreview()) {
+-      share.band.hidden = true;
+-      share.link.value = canonicalShareUrl(win.location);
+-      share.link.hidden = true;
+-      shareOverlay.open();
+-      return;
+-    }
++    if (editPreview()) share.link.hidden = true;
+     share.band.hidden = false;
+     sharePressing = true;
+     try {
+@@ -1095,7 +1094,6 @@
+     if (sharePressing) return;
+     const redesigned = editPreview();
+     if (redesigned) {
+-      share.sheet.querySelector('[data-review-copy-feedback="briefing"]')?.append(share.band);
+       share.link.hidden = true;
+       share.copy.disabled = true;
+     }
+@@ -1111,13 +1109,14 @@
+       if (redesigned) share.copy.disabled = false;
+     }
+   }, roomEvents);
++  share.sheet.addEventListener('review-share-auto-dismiss', () => {
++    if (editPreview()) shareOverlay.close();
++  }, roomEvents);
++
+   share.invite.addEventListener('review-edit-invite-copied', () => {
+     if (!editPreview() || !shareOverlay.isOpen) return;
+-    const destination = share.invite.querySelector('[data-review-copy-feedback="invite"]');
+-    if (!destination) return;
+-    destination.append(share.band);
+     share.band.hidden = false;
+     share.startCopy();
+-    share.confirmCopy('Edit invitation copied');
++    share.confirmCopy('Edit invitation copied', 'The first signed-in person to accept can edit.');
+   }, roomEvents);
+ }
