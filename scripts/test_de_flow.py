@@ -1375,6 +1375,35 @@ class FlowRoute(unittest.TestCase):
         self.assertEqual(target.read_bytes(), expected.stdout.encode())
         self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o640)
 
+    def test_incomplete_notes_write_removes_the_regular_file(self):
+        root = self.project(dev=DEV)
+        limit_child = (
+            "import os, resource, signal, sys\n"
+            "size = int(sys.argv[1])\n"
+            "resource.setrlimit(resource.RLIMIT_FSIZE, (size, size))\n"
+            "signal.signal(signal.SIGXFSZ, signal.SIG_IGN)\n"
+            "os.execv(sys.executable, [sys.executable, '-B', *sys.argv[2:]])\n"
+        )
+        for size in (0, 64):
+            for linked in (False, True):
+                with self.subTest(size=size, linked=linked):
+                    target = root / f"notes-{size}-{linked}"
+                    target.write_bytes(b"prior")
+                    path = target
+                    if linked:
+                        path = root / f"link-{size}"
+                        path.symlink_to(target.name)
+                    result = subprocess.run(
+                        [sys.executable, "-B", "-c", limit_child, str(size), str(DE),
+                         "flow", "route", "dev", "build", "--notes", str(path)],
+                        cwd=root, capture_output=True, text=True, timeout=30,
+                    )
+                    self.assertEqual((result.returncode, result.stdout), (2, ""))
+                    self.assertIn(str(path), result.stderr)
+                    self.assertFalse(target.exists())
+                    if linked:
+                        self.assertEqual(path.readlink(), Path(target.name))
+
     def test_route_accepts_closed_stdout(self):
         root = self.project(release=ROUTED)
         result = subprocess.run(

@@ -169,6 +169,7 @@ so each line stays one line. Then each skill in skills: gets one instruction in 
 if: condition when given. A stage without skills adds no lines. Packaged stage text follows
 after a blank line when present. With --notes, the routes and skills are written in place
 to the named file, relative to the working directory, and only the packaged text is printed.
+If a write fails after opening a regular file, that file is removed, following any symlink.
 
 Unquoted values in a page: true, false; integers and decimals, negative ones too (no +, leading zero
 or exponent); text of letters, digits, spaces and _ . / - starting with a letter
@@ -1492,6 +1493,19 @@ def skill_lines(skills):
         yield f"Use `{one_line(name)}`{when}"
 
 
+def write_route_notes(path, data):
+    with path.open("wb") as stream:
+        opened = os.fstat(stream.fileno())
+        target = path.resolve()
+        try:
+            stream.write(data)
+            stream.close()
+        except OSError:
+            if stat.S_ISREG(opened.st_mode) and os.path.samestat(opened, target.lstat()):
+                target.unlink()
+            raise
+
+
 def _flow_route(plugin_root, args):
     options, positional = parse_args(args, USAGE["route"], ("--notes",), 2, 3)
     name, stage = positional[:2]
@@ -1527,7 +1541,7 @@ def _flow_route(plugin_root, args):
     if "--notes" in options:
         path = Path(options["--notes"])
         try:
-            path.write_bytes(notes.encode("utf-8"))
+            write_route_notes(path, notes.encode("utf-8"))
         except OSError as error:
             raise Refuse(f"cannot write {path}: {error}") from error
     else:

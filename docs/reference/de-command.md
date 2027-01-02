@@ -368,7 +368,7 @@ When the installed plugin contains `workflows/<workflow>/stages/<stage>.md`, the
 
 With `--notes <file>`, the command writes just the route and skill text to the file and prints the shipped stage text to stdout. With no shipped text, stdout is empty. A relative notes path is relative to the command's working directory. The plan, dev and review skills pass the file to `spacedock dispatch build --scope-notes-file` after the command succeeds.
 
-The command reads and validates the route and stage text before writing notes in place. An existing file keeps its permissions and a symbolic link is followed, as with shell redirection.
+The command reads and validates the route and stage text before writing notes in place. On a successful write, an existing file keeps its permissions and a symbolic link is followed, as with shell redirection. If a write fails after opening a regular file, the command removes that file, leaving any symbolic link in place. A failed open leaves the destination alone. Devices and pipes stay in place.
 
 Exit 2 for invalid input, an unknown workflow or stage, malformed skills, an unreadable shipped text or a failed notes write. Skill names and conditions must be nonblank text when present. A failed notes write names the path and prints no stage text.
 
