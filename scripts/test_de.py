@@ -72,6 +72,7 @@ class DeCli(unittest.TestCase):
         probe = """
 import contextlib
 from importlib import import_module
+from inspect import getclosurevars
 import io
 import json
 import runpy
@@ -92,9 +93,9 @@ def clear_command_modules():
         del sys.modules[name]
 
 
-def resolve_without_running(load):
+def resolve_without_running(load, handlers):
     def resolve():
-        load()
+        handlers.append(load())
         return lambda root, args: 0
     return resolve
 
@@ -103,19 +104,13 @@ def start(args, resolve_only=False):
     clear_command_modules()
     cli = runpy.run_path(str(entry))
     main = cli["main"]
-    requested = []
-
-    def track_import(name):
-        requested.append(name)
-        return import_module(name)
-
-    main.__globals__["import_module"] = track_import
+    handlers = []
     if resolve_only:
         table = cli["SUBCOMMANDS"]
-        table.update({key: resolve_without_running(load) for key, load in table.items()})
+        table.update({key: resolve_without_running(load, handlers) for key, load in table.items()})
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
         code = main(list(args), root)
-    return code, command_modules(), requested
+    return code, command_modules(), handlers
 
 
 cli = runpy.run_path(str(entry))
@@ -124,8 +119,13 @@ rows = []
 for args in (*cli["SUBCOMMANDS"], *cli["LEGACY"]):
     # Stop before the handler runs. An import performed by dispatch itself
     # must also be present when the target module is imported on its own.
-    code, loaded, requested = start(args, resolve_only=True)
-    target = requested[0]
+    code, loaded, handlers = start(args, resolve_only=True)
+    handler, = handlers
+    handler = getattr(handler, "func", handler)
+    if handler.__module__ == cli["__name__"]:
+        # The browser run adapter closes over the handler defined in de_browser.
+        handler = getclosurevars(handler).nonlocals["handler"]
+    target = handler.__module__
     if target not in standalone:
         clear_command_modules()
         import_module(target)
