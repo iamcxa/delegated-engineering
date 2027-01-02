@@ -83,7 +83,7 @@ After Look, show him the three together, at one size, as A, B and C, and recomme
 
 When he questions the look or motion of a built screen, send this round, then the rest as above:
 
-> This round: a built screen whose look or motion he questions, in three versions. What it holds and does stays. Draw the state he questions. The three differ in arrangement or, for motion, in what moves; another colour, size or spacing alone is a version only when that is what he questions. Say in one line each what it puts first and what that costs.
+> This round: a built screen whose look or motion he questions, in three versions. What it holds and does stays. Draw the state he questions. The three differ in what he questions: arrangement, or colour, size or motion when that is his doubt. Say in one line each what it puts first and what that costs.
 
 When his remark already names the exact change, draw that one alone, in every state, theme and width named in the brief, for one yes.
 

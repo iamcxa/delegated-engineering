@@ -23,9 +23,9 @@ A single drawing gave the Captain nothing to judge it against. The rule allowed 
 
 **Protects:** none
 
-The three hold the same task, facts and words, and differ in what comes first and where. Each has a reader of its own who sees no other version. He picks one or mixes parts, and only that one is drawn in full. A remark on a built screen that already names the exact change is drawn alone.
+The three hold the same task, facts and words, and differ in what comes first and where; for a built screen, in what he questions, which can be colour or motion. Each has a reader of its own who sees no other version. He picks one or mixes parts, and only that one is drawn in full. A remark on a built screen that already names the exact change is drawn alone.
 
-This narrows [ADR 0025](0025-the-first-picture-is-one-person-finishing-one-task.md), whose first picture now comes three times, and keeps the brief, look and approval of [ADR 0039](0039-the-drawing-skill-is-replaceable.md).
+This narrows [ADR 0025](0025-the-first-picture-is-one-person-finishing-one-task.md), whose first picture now comes three times, and [ADR 0039](0039-the-drawing-skill-is-replaceable.md), whose one independent reader becomes one for each version. Its brief and approval stay.
 
 ## Consequences
 
