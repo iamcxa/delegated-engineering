@@ -1750,22 +1750,26 @@ class BrowserRows(Stand):
         kinds = (OSError, ValueError, RecursionError, RuntimeError, KeyError, TypeError, AttributeError,
                  MemoryError, ZeroDivisionError, de_temp.Keep, Unforeseen)
         folder = self.outside / "session"
+        # The spelling is read only from a folder that is there.
+        present = self.outside / "present"
+        present.mkdir()
         env = self.environment()
         for place, name in steps:
+            spot = present if name == "fcntl" else folder
             for kind in kinds:
                 for live in (True, False):
                     with self.subTest(step=name, kind=kind.__name__, live=live):
                         with mock.patch.dict(os.environ, env), \
                                 mock.patch.object(place, name, side_effect=kind("planted")) as planted:
-                            de_temp.browser_row(folder, live)
+                            de_temp.browser_row(spot, live)
                         if live:
                             planted.assert_called()
                 with self.subTest(step=name, kind=kind.__name__, run=True):
                     # A fault at the publication, then one at the retirement alone.
                     with mock.patch.dict(os.environ, env):
                         with mock.patch.object(place, name, side_effect=kind("planted")):
-                            de_temp.run_row(folder)()
-                        retire = de_temp.run_row(folder)
+                            de_temp.run_row(spot)()
+                        retire = de_temp.run_row(spot)
                         with mock.patch.object(place, name, side_effect=kind("planted")):
                             retire()
         # The faults were the planted ones: the same calls work without them.
