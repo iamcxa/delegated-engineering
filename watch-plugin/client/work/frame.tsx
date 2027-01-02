@@ -1,4 +1,13 @@
-import { createContext, useContext, useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { Platform, View, type ScrollView as Scroll } from 'react-native';
 import { ScrollView } from '@getpaseo/plugin/client/ui';
 import { IconButton } from './acts.tsx';
@@ -27,7 +36,26 @@ type Frame = {
   scrolled?: RefObject<number>;
 };
 const FrameContext = createContext<Frame>({ turnTo: () => {}, brief: () => '', goOn: () => {} });
-export const FrameProvider = FrameContext.Provider;
+const OverlayContext = createContext<(overlay: ReactNode) => void>(() => {});
+export function FrameProvider({ value, children }: { value: Frame; children: ReactNode }) {
+  const [overlay, show] = useState<ReactNode>(null);
+  return (
+    <FrameContext.Provider value={value}>
+      <OverlayContext.Provider value={show}>{children}</OverlayContext.Provider>
+      {overlay}
+    </FrameContext.Provider>
+  );
+}
+
+// A scrolling title can clip both the menu and its outside press target on native.
+export function OverFrame({ children }: { children: ReactNode }) {
+  const show = useContext(OverlayContext);
+  useLayoutEffect(() => {
+    show(children);
+    return () => show(null);
+  }, [children, show]);
+  return null;
+}
 export const useGoOnTo = () => useContext(FrameContext).goOn;
 export const usePrevious = () => useContext(FrameContext).previous;
 export const useStoodOn = () => useContext(FrameContext).on;

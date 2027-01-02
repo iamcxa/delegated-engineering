@@ -22,7 +22,7 @@ import { Section } from './section.tsx';
 import { useKept } from './stack.tsx';
 import { useRound } from './waiting-list.tsx';
 import { questionThing } from '../../shared/away.ts';
-import { useAwayTool } from './away.tsx';
+import { MenuRow, useAwayTool } from './away.tsx';
 import { asItIs, isGone, nextIn, othersIn, turnIn } from './whose.ts';
 import type { Word } from './words.ts';
 import { NotSaved, OwnBox } from './writing.tsx';
@@ -564,7 +564,7 @@ function Sent({ question, given, reach }: { question: Question; given: Given; re
 }
 
 // The way to all of them, unless he came from there: then the way back leads to it. Its number is that of the rows there.
-function ToList({ question }: { question: Question }) {
+function ToList({ question, menu }: { question: Question; menu: boolean }) {
   const { open, say } = useScreen();
   const round = useRound();
   const fromList = useStoodOn() === 'asks';
@@ -572,7 +572,8 @@ function ToList({ question }: { question: Question }) {
   const others = useOthers(question);
   if (fromList || !others) return null;
   const go = () => open({ kind: 'asks' });
-  return <IconButton act="list" look="small" testID="work-turn-list" word={word} short={word} onPress={go} />;
+  const Button = menu ? MenuRow : IconButton;
+  return <Button act="list" look="small" testID="work-turn-list" word={word} short={word} onPress={go} />;
 }
 
 // What it means to take a question away: who hears of it, and what waits for it.
@@ -592,7 +593,8 @@ function useQuestionTools(question: Question, read: ReturnType<ReturnType<typeof
   const standing = standingOf(question, read);
   const { resting } = useAnswering();
 
-  const list = <ToList question={question} />;
+  const menu = phone || !wide;
+  const list = <ToList question={question} menu={!sent && menu} />;
   const { tool, box } = useAwayTool(
     questionThing(question),
     {
@@ -601,7 +603,7 @@ function useQuestionTools(question: Question, read: ReturnType<ReturnType<typeof
     },
     {
       list: standing === 'rests' ? null : list,
-      menu: phone || !wide,
+      menu,
       question: standing === 'open' || standing === 'rests' ? question : undefined,
       wake: standing === 'rests' && rest ? () => void resting.end(question, rest.until) : undefined,
     },

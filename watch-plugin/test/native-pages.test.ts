@@ -241,13 +241,17 @@ const release: (() => void)[] = [];
 let sheetKeys: unknown;
 const painted = new Map<string, Record<string, unknown>>();
 const output = new Map<string, { props: Record<string, unknown> }>();
-function record(type: unknown, props: Record<string, unknown>) {
+const parents = new Map<string, string>();
+function record(type: unknown, props: Record<string, unknown>, parent: string) {
   if (type === 'Text') lines.set(String(props.children), props.numberOfLines);
   const ground = (props.style as { backgroundColor?: string })?.backgroundColor;
   if (ground === '#bc815f38') seen.add('lit-piece');
   if (ground === '#20202024') seen.add('moved-piece');
   if (props.testID) fields?.set(String(props.testID), props as Mounted);
-  if (props.testID) seen.add(String(props.testID));
+  if (props.testID) {
+    seen.add(String(props.testID));
+    parents.set(String(props.testID), parent);
+  }
   if (props.testID && typeof props.onPress === 'function')
     presses.set(String(props.testID), props.onPress as () => void);
 }
@@ -261,9 +265,11 @@ function recordComponent(
   if (name === 'Words') painted.set(String(props.children), props);
 }
 
-function mount(node: unknown): void {
+function mount(node: unknown, parent = ''): void {
   if (Array.isArray(node)) {
-    node.forEach(mount);
+    node.forEach(child => {
+      mount(child, parent);
+    });
     return;
   }
   if (typeof node === 'string') words.push(node);
@@ -280,15 +286,15 @@ function mount(node: unknown): void {
       } finally {
         react.useState = state;
       }
-      mount(child);
+      mount(child, parent);
       return;
     }
     const child = type(props);
     recordComponent(type.name, props, child);
-    mount(child);
+    mount(child, parent);
     return;
   }
-  record(type, props);
+  record(type, props, parent);
   const ref = props.ref;
   if (ref) {
     const view = new NativeView();
@@ -301,7 +307,7 @@ function mount(node: unknown): void {
     release.push(() => attach(null));
   }
   const start = words.length;
-  mount(props.children);
+  mount(props.children, typeof type === 'symbol' ? parent : String(props.testID ?? type));
   if (props.testID)
     labels.set(
       String(props.testID),
@@ -412,7 +418,7 @@ function checkSteps(pop: Pop, width: number) {
 
 type Mounted = {
   ref?: { current: NativeView };
-  style: { marginBottom?: number; maxHeight?: string | number };
+  style: { marginBottom?: number; maxHeight?: string | number; height?: number };
   value?: string;
   onLayout?: () => void;
   onFocus?: () => void;
@@ -420,6 +426,137 @@ type Mounted = {
   onScroll: (event: { nativeEvent: { contentOffset: { y: number } } }) => void;
 };
 let fields: Map<string, Mounted> | undefined;
+
+function menuPage(t: import('node:test').TestContext, pop: Pop, chinese = false, phone = true) {
+  const old = native.Platform.OS;
+  const cleanup: (() => void)[] = [];
+  native.Platform.OS = 'android';
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  t.after(() => {
+    native.Platform.OS = old;
+    fields = undefined;
+    effects.length = 0;
+    for (const clear of cleanup) clear();
+    for (const clear of release.splice(0).reverse()) clear();
+  });
+  const screen = screenFor(pop);
+  const say = sayIn(chinese);
+  setup({ ...screen, say, chinese, phone }, false);
+  provide('waiting-list', 'RoundCarrier', { ...round, others: [question({ key: 'other' })] });
+  const hooks = paneHooks();
+  const draw = () => {
+    fields = new Map();
+    parents.clear();
+    presses.clear();
+    output.clear();
+    effects.length = 0;
+    hooks.begin();
+    const saved = { useState: react.useState, useRef: react.useRef };
+    react.useState = value => hooks.react.useState(typeof value === 'function' ? value() : value);
+    Object.assign(react, { useRef: hooks.react.useRef });
+    try {
+      mount(PopUp({ stack: [{ id: 1, pop, kept: {} }], scrolled: { current: 0 } }));
+    } finally {
+      Object.assign(react, saved);
+    }
+    for (const clear of cleanup.splice(0)) clear();
+    for (const effect of effects) {
+      const clear = effect();
+      if (clear) cleanup.push(clear);
+    }
+    return fields;
+  };
+  draw();
+  presses.get('work-more-acts')!();
+  draw();
+  draw();
+  const layout = (width: number) => {
+    for (const [id, bounds] of [
+      ['work-more-anchor', [286, 90, 64, 44]],
+      ['work-menu-outside', [16, 70, width, 560]],
+    ] as const) {
+      const view = fields?.get(id)?.ref?.current;
+      if (view) Object.assign(view, { measureInWindow: (read: (...args: number[]) => void) => read(...bounds) });
+    }
+    fields?.get('work-menu-outside')?.onLayout?.();
+    draw();
+  };
+  layout(390);
+  return { draw, say, layout };
+}
+
+function checkMenuRow(id: string, word: string, height: number) {
+  assert.deepEqual(labels.get(id), [word]);
+  const row = Object.assign({}, ...[fields?.get(id)?.style].flat());
+  assert.equal(row.height, height);
+  assert.equal(row.justifyContent, 'flex-start');
+  assert.equal(row.paddingHorizontal, 10);
+  assert.equal(row.gap, 8);
+  assert.equal(row.borderRadius, 6);
+  assert.equal(row.width, '100%');
+  assert.equal(painted.get(word)?.tone ?? 'plain', 'plain');
+}
+
+for (const chinese of [false, true])
+  test(`native question More sizes from the drawer in ${chinese ? 'Chinese' : 'English'}`, t => {
+    const { say, draw } = menuPage(t, { kind: 'question', question: question() }, chinese);
+    const style = output.get('Menu')?.props.style as Record<string, number>;
+    assert.equal(style.width, 216);
+    assert.equal(style.padding, 4);
+    assert.equal(style.top + style.marginTop, 68);
+    assert.equal(style.right, 56);
+    assert.equal(style.zIndex, 4);
+    assert.equal(parents.get('work-menu-outside'), 'work-sheet');
+    assert.equal(parents.get('work-header-menu'), 'work-sheet');
+    for (const [id, word] of [
+      ['work-later', say('askLater')],
+      ['work-turn-list', say('asksAll', { count: 1 })],
+      ['work-take-away', say('takeAwayAsk')],
+    ]) {
+      checkMenuRow(id, word, 44);
+    }
+    presses.get('work-take-away')!();
+    draw();
+    const next = draw();
+    assert.ok(!next.has('work-menu-outside') && next.has('work-away-box'));
+  });
+
+test('native piece More closes from the trigger', t => {
+  const { draw, layout, say } = menuPage(t, { kind: 'work', id: board }, false, false);
+  checkMenuRow('work-take-away', say('takeAwayAsk'), 36);
+  layout(480);
+  assert.equal((output.get('Menu')?.props.style as { right: number } | undefined)?.right, 146);
+  presses.get('work-more-acts')!();
+  draw();
+  assert.ok(!draw().has('work-menu-outside'));
+});
+
+test('native talk More consumes Escape and leaves the sheet open', t => {
+  const { draw } = menuPage(t, { kind: 'talk', talk });
+  let stopped = false;
+  const onMenuKeyDown = output.get('Menu')?.props.onKeyDown as (event: object) => void;
+  onMenuKeyDown({
+    nativeEvent: { key: 'Escape' },
+    stopPropagation: () => {
+      stopped = true;
+    },
+  });
+  draw();
+  const next = draw();
+  assert.ok(stopped && next.has('work-sheet') && !next.has('work-menu-outside'));
+});
+
+test('native practice More dismisses across the sheet outside the scrolling title', t => {
+  const { draw, say } = menuPage(t, { kind: 'practice', id: 'P1' }, true);
+  assert.equal(parents.get('work-menu-outside'), 'work-sheet');
+  assert.equal(parents.get('work-header-menu'), 'work-sheet');
+  const style = fields?.get('work-menu-outside')?.style;
+  assert.deepEqual(style, { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, zIndex: 3 });
+  checkMenuRow('work-take-away', say('takeAwayAsk'), 44);
+  presses.get('work-menu-outside')!();
+  draw();
+  assert.ok(!draw().has('work-menu-outside'));
+});
 
 function keyboardSheet(
   t: import('node:test').TestContext,

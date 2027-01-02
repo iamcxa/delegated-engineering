@@ -8,7 +8,7 @@ import type { Question } from '../../shared/work.ts';
 import { IconButton, icons } from './acts.tsx';
 import { PracticeRow } from './practices.tsx';
 import { Counting, NumberedLine } from './counting.tsx';
-import { PopView, useGoOnTo } from './frame.tsx';
+import { OverFrame, PopView, useGoOnTo } from './frame.tsx';
 import { calledOf, clock, dayTime } from './model.ts';
 import { Press, Words, useScreen, type Pop, type Said } from './parts.tsx';
 import { Empty, Numeral, Row, Small } from './rows.tsx';
@@ -93,16 +93,19 @@ export function useRemoval(
   remove: () => void,
   extra?: Extra,
 ) {
-  const { say } = useScreen();
+  const { say, colors } = useScreen();
   const goOnTo = useGoOnTo();
   const [stage, setStage] = useState<'menu' | 'box' | 'later'>();
+  const trigger = useRef<View>(null);
+  const close = () => setStage(undefined);
   if (hidden) return { tool: null, box: null };
   const spaced = (word: Word) => say(word, { name: /^[A-Z]/.test(named) ? ` ${named}` : named });
   const word = say(extra?.wake ? 'askNow' : 'askLater');
+  const Later = extra?.menu ? MenuRow : IconButton;
   const actions = extra && (
     <>
       {extra.question && (
-        <IconButton
+        <Later
           act={extra.wake ? 'wake' : 'later'}
           look="small"
           testID="work-later"
@@ -120,29 +123,25 @@ export function useRemoval(
   const tool = (
     <>
       {!extra?.menu && actions}
-      <View style={{ zIndex: 3 }}>
+      <View ref={trigger} collapsable={false} testID="work-more-anchor" {...(stage === 'menu' && nativeEscape(close))}>
         <IconButton
           act="more"
           look="small"
           testID="work-more-acts"
+          style={stage === 'menu' ? { backgroundColor: colors.surface2 } : undefined}
           word={say('moreActs')}
           short={say('moreActs')}
           onPress={() => setStage(stage === 'menu' ? undefined : 'menu')}
         />
-        {stage === 'menu' && (
-          <Menu>
-            {extra?.menu && actions}
-            <IconButton
-              act="drop"
-              look="small"
-              testID="work-take-away"
-              word={say('takeAwayAsk')}
-              short={say('takeAwayAsk')}
-              onPress={() => setStage('box')}
-            />
-          </Menu>
-        )}
       </View>
+      {stage === 'menu' && (
+        <OverFrame>
+          <OverlayMenu trigger={trigger} close={close}>
+            {extra?.menu && actions}
+            <MenuRow act="drop" testID="work-take-away" word={say('takeAwayAsk')} onPress={() => setStage('box')} />
+          </OverlayMenu>
+        </OverFrame>
+      )}
     </>
   );
   if (stage === 'later' && extra?.question && !extra.wake)
@@ -324,21 +323,34 @@ export function AwayView() {
 }
 
 type WithTrigger = { trigger?: RefObject<View | null> };
+function nativeEscape(close: () => void) {
+  if (Platform.OS === 'web') return {};
+  return {
+    onAccessibilityEscape: close,
+    onKeyDown: (event: { nativeEvent: { key: string }; stopPropagation: () => void }) => {
+      if (event.nativeEvent.key !== 'Escape') return;
+      event.stopPropagation();
+      close();
+    },
+  };
+}
 function Menu({
   children,
   style,
   dismiss,
   trigger,
-}: WithTrigger & { children: ReactNode; style?: ViewStyle; dismiss?: () => void }) {
+}: WithTrigger & { children: ReactNode; style: ViewStyle; dismiss: () => void }) {
   const { colors } = useScreen();
   const menu = useRef<View>(null);
   useEffect(() => {
-    if (!dismiss || Platform.OS !== 'web' || typeof window === 'undefined') return;
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.preventDefault();
       e.stopImmediatePropagation();
       dismiss();
+      const anchor = trigger?.current as unknown as HTMLElement | null;
+      anchor?.querySelector<HTMLElement>('[role="button"]')?.focus({ preventScroll: true });
     };
     const outside = (e: MouseEvent) => {
       const path: unknown[] = e.composedPath();
@@ -354,10 +366,11 @@ function Menu({
   return (
     <View
       ref={menu}
-      testID={dismiss ? 'work-header-menu' : undefined}
+      testID="work-header-menu"
+      {...nativeEscape(dismiss)}
       role="menu"
       style={{
-        ...{ position: 'absolute', top: '100%', right: 0, marginTop: 4, borderRadius: 9 },
+        ...{ position: 'absolute', marginTop: 4, borderRadius: 9 },
         ...{ backgroundColor: colors.surface2, boxShadow: '0 4px 14px rgba(0,0,0,0.35)' },
         borderColor: colors.surface4 ?? colors.border,
         borderWidth: 1,
@@ -369,32 +382,87 @@ function Menu({
   );
 }
 
+type Edges = { top: number; right: number };
 export function OverlayMenu({
-  top,
-  right,
   close,
   children,
   style,
   trigger,
-}: WithTrigger & {
-  top: number;
-  right: number;
-  close: () => void;
-  children: ReactNode;
-  style?: ViewStyle;
-}) {
+  ...edges
+}: WithTrigger &
+  (Edges | { top?: never; right?: never }) & {
+    close: () => void;
+    children: ReactNode;
+    style?: ViewStyle;
+  }) {
+  const outside = useRef<View>(null);
+  const [anchor, setAnchor] = useState<Edges>();
+  const measure = () => {
+    outside.current?.measureInWindow((left, start, width) => {
+      trigger?.current?.measureInWindow((x, y, w, h) => setAnchor({ top: y + h - start, right: left + width - x - w }));
+    });
+  };
+  const at = edges.top === undefined ? anchor : edges;
   return (
     <>
       <Pressable
+        ref={outside}
+        onLayout={edges.top === undefined ? measure : undefined}
         testID="work-menu-outside"
         accessible={false}
         onPress={close}
         style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, zIndex: 3 }}
       />
-      <Menu trigger={trigger} dismiss={close} style={{ top, right, width: 216, zIndex: 4, padding: 4, ...style }}>
-        {children}
-      </Menu>
+      {at && (
+        <Menu trigger={trigger} dismiss={close} style={{ ...at, width: 216, zIndex: 4, padding: 4, ...style }}>
+          {children}
+        </Menu>
+      )}
     </>
+  );
+}
+
+export function MenuRow({
+  act,
+  testID,
+  word,
+  onPress,
+  count,
+}: {
+  act: keyof typeof icons;
+  testID: string;
+  word: string;
+  onPress: () => void;
+  count?: number;
+}) {
+  const { colors, phone, say } = useScreen();
+  return (
+    <Press
+      testID={testID}
+      label={count === undefined ? word : say('awayCount', { count })}
+      onPress={onPress}
+      hover={colors.surface1}
+      style={{
+        width: '100%',
+        height: phone ? 44 : 36,
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'flex-start',
+        gap: 8,
+        paddingHorizontal: 10,
+        borderRadius: 6,
+      }}
+    >
+      <Icon name={icons[act]} size={16} color={colors.foreground} />
+      <Words as="note" style={{ flex: 1 }}>
+        {word}
+      </Words>
+      {count !== undefined && (
+        <Words as="note" tone="muted">
+          {count}
+        </Words>
+      )}
+    </Press>
   );
 }
 
@@ -404,37 +472,22 @@ export function HeaderMenu({
   close,
   trigger,
 }: WithTrigger & { top: number; right: number; close: () => void }) {
-  const { open, say, practices, work, colors, phone } = useScreen();
+  const { open, say, practices, work, colors } = useScreen();
   const count = useTaking().away.length + useAwaited().length + (practices?.removed.length ?? 0);
   return (
     <OverlayMenu trigger={trigger} top={top} right={right} close={close}>
       {count > 0 && (
         <>
-          <Press
+          <MenuRow
+            act="away"
             testID="work-away"
-            label={say('awayCount', { count })}
+            word={say('awayList')}
+            count={count}
             onPress={() => {
               close();
               open({ kind: 'away' });
             }}
-            hover={colors.surface1}
-            style={{
-              height: phone ? 44 : 36,
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 8,
-              paddingHorizontal: 10,
-              borderRadius: 6,
-            }}
-          >
-            <Icon name={icons.away} size={16} color={colors.foreground} />
-            <Words as="note" style={{ flex: 1 }}>
-              {say('awayList')}
-            </Words>
-            <Words as="note" tone="muted">
-              {count}
-            </Words>
-          </Press>
+          />
           <View
             style={{
               height: 1,
