@@ -24,7 +24,7 @@ claims:
 
 [Reference index](README.md) · [Architecture](../architecture.md)
 
-A project adopts the method by installing one plugin and copying five workflow pages into its own repository. The plugin supplies the skills, `bin/de`, the scripts and the hooks; the pages supply the workflow rules, generated from the plugin and the project's settings file. This page says what is where and what changes together.
+A project adopts the method by installing one plugin and copying five workflow pages into its own repository. The plugin supplies the skills, `bin/de`, the scripts and the hooks. The pages are generated from the plugin and the project's settings file. The development page holds the stage definitions, while `de flow route dev <stage>` prints the stage rules from the installed plugin.
 
 ## The plugin
 
@@ -40,7 +40,7 @@ For Claude Code only, an edge install also adds one user-level timer that update
 | --- | --- |
 | `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json` | plugin manifests: name, version, and the `skills` folders to load |
 | `.claude-plugin/marketplace.json` | the marketplace entry, with a version |
-| `workflows/<name>/` | per workflow: `workflow/README.md` (the page to copy) and `skills/` |
+| `workflows/<name>/` | per workflow: `workflow/README.md` (the page to copy) and `skills/`. The development workflow also ships `stages/` with the text printed on entry. |
 | `PROTOCOL.md`, `MODELS.md`, `OUTCOMES.md` | the agreement, the model table, the outcomes the work serves (read by `scripts/council.py brief`); read from the plugin root |
 | `bin/`, `scripts/`, `hooks/` | see [de-command.md](de-command.md) and [scripts-and-hooks.md](scripts-and-hooks.md) |
 | `extensions/<name>/` | optional joins to a workflow (below) |
