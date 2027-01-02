@@ -151,7 +151,11 @@ export function Words({
   style,
   children,
   testID,
+  selectable,
+  accessibilityLiveRegion,
 }: {
+  selectable?: boolean;
+  accessibilityLiveRegion?: 'polite';
   as?: keyof typeof type;
   tone?: Tone;
   bold?: boolean;
@@ -175,6 +179,8 @@ export function Words({
   return (
     <Text
       testID={testID}
+      selectable={selectable}
+      accessibilityLiveRegion={accessibilityLiveRegion}
       numberOfLines={lines === 'clip' ? 1 : lines}
       ellipsizeMode={lines === 'clip' ? 'clip' : undefined}
       style={[type[as], { color }, tone === 'soft' && { opacity: 0.82 }, bold && { fontWeight: '600' }, style]}

@@ -200,7 +200,7 @@ const modules: Record<string, unknown> = {
   'react/jsx-runtime': jsx,
   'react-native': native,
   './words.ts': { sayIn },
-  '@getpaseo/plugin/client': { useRpc: () => empty, useWorkspaceLayout: empty },
+  '@getpaseo/plugin/client': { useRpc: () => empty, useWorkspaceLayout: empty, usePaseo: () => ({}) },
   '@getpaseo/plugin/client/ui': { Icon: 'Icon', ScrollView: 'ScrollView' },
   '@tanstack/react-query': { useQuery: () => ({}) },
 };
