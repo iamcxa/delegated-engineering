@@ -1290,6 +1290,34 @@ stages:
 class FlowRoute(unittest.TestCase):
     project = FlowShow.project
 
+    def test_compaction_hook_routes_to_each_shipped_dev_stage(self):
+        shipped = ROOT / "workflows" / "dev"
+        root = self.project(dev=(shipped / "workflow" / "README.md").read_text())
+        env = dict(os.environ, CLAUDE_PLUGIN_ROOT=str(ROOT))
+        env["PATH"] = os.pathsep.join((str(DE.parent), env.get("PATH", os.defpath)))
+        session_start = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]["SessionStart"]
+        compact = next(group for group in session_start if group.get("matcher") == "compact")
+        commands = []
+        for hook in compact["hooks"]:
+            result = subprocess.run(
+                ["sh", "-c", hook["command"]], cwd=root, env=env,
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            commands.extend(shlex.split(snippet) for snippet in re.findall(r"`([^`\n]+)`", result.stdout)
+                            if snippet.startswith("de flow route "))
+        self.assertEqual(len(commands), 1, commands)
+        command, = commands
+        stages = sorted((shipped / "stages").glob("*.md"))
+        self.assertTrue(stages)
+        for stage in stages:
+            with self.subTest(stage=stage.stem):
+                args = [arg.replace("<stage>", stage.stem) for arg in command]
+                result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                expected = stage.read_text(encoding="utf-8").replace("${CLAUDE_PLUGIN_ROOT}", str(ROOT))
+                self.assertEqual(result.stdout.partition("\n\n")[2], expected)
+
     def test_shipped_text_is_separate_from_the_project_notes(self):
         shipped_page = (ROOT / "workflows/dev/workflow/README.md").read_text()
         adopted = shipped_page.replace("delegated-engineering:build", "project:build")

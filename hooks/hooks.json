@@ -34,6 +34,10 @@
           {
             "type": "command",
             "command": "cat \"${CLAUDE_PLUGIN_ROOT}/PROTOCOL.md\""
+          },
+          {
+            "type": "command",
+            "command": "echo 'The compaction dropped the rules of the stage you were in. If you are the first officer of an open development card, run `de flow route dev <stage>` for the stage it is in now, before your next act.'"
           }
         ]
       }

@@ -155,14 +155,14 @@ Exit 0 clean, 1 on a hit (prints only `file:line`), `git grep`'s own code on a s
 
 The session-start learning check reports missing learning evidence. Proposal decisions run through `de learn next`.
 
-`hooks/hooks.json` registers eight commands with `CLAUDE_PLUGIN_ROOT` set.
+`hooks/hooks.json` registers nine commands with `CLAUDE_PLUGIN_ROOT` set.
 
 | Event | Matcher | Command |
 | --- | --- | --- |
 | PreToolUse | `Edit\|Write\|MultiEdit` | `scripts/learn.py guard` |
 | SessionStart | all | `scripts/learn.py check --hook`, `scripts/practice.py start` and `bin/de_temp.py sweep` |
 | UserPromptSubmit | all | `scripts/practice.py submit` |
-| SessionStart | `compact` | `cat PROTOCOL.md`, so the protocol text is in context again after a compaction |
+| SessionStart | `compact` | `cat PROTOCOL.md` puts the protocol text back in context, and `echo` asks the first officer of an open development card to run `de flow route dev <stage>` for its current stage before acting |
 | PostToolUse | `Bash` | `extensions/progress/sync.py` and `scripts/learn.py guard --after` |
 
 `scope_check.py guard` is not registered. A change to `hooks/`, `scripts/learn.py` or `workflows/learn/` needs the Captain's first-hand word (PROTOCOL 11). `.githooks/pre-push` is a git hook, enabled per clone with `git config core.hooksPath`; it runs `scripts/private-markers.sh` on every commit the push makes readable.
@@ -175,7 +175,7 @@ The session-start learning check reports missing learning evidence. Proposal dec
 - The dev skill runs `de flow route` on entry to each stage before `done` and after resuming. The `learn` text includes the closing rules. Before dispatch, the plan, dev and review skills give it `--notes <file>`, then pass the file to `spacedock dispatch build --scope-notes-file`. The command prints the packaged stage text and writes the adopted page's routes and skills to the file. Session start refreshes an older generated page through `scripts/learn.py check --hook`, `de check behind` and `de pages write`.
 - `bin/de browser` calls `bin/de_temp.py` to keep a row for each open browser folder in the scratch registry ([de-command.md](de-command.md#de-browser---idle-minutes-agent-browser-arguments)).
 - `bin/de temp new` and `bin/de temp list` run `bin/de_temp.py`, which runs `paseo ls` when a folder a Paseo agent made is over 24 hours unchanged ([de-command.md](de-command.md#de-temp-new-task)).
-- Hooks run `scripts/learn.py`, `scripts/practice.py`, `bin/de_temp.py` ([de-command.md](de-command.md#de-temp-new-task); it runs `paseo ls`) and `extensions/progress/sync.py`, plus `cat` of `PROTOCOL.md` on compaction (see Hooks).
+- Hooks run `scripts/learn.py`, `scripts/practice.py`, `bin/de_temp.py` ([de-command.md](de-command.md#de-temp-new-task); it runs `paseo ls`) and `extensions/progress/sync.py`. On compaction they run `cat` on `PROTOCOL.md` and `echo` the instruction to print the current development stage's rules (see Hooks).
 - Scripts import each other (`scope_check.py` imports `learn` and `past_failures`; `past_failures.py` imports `learn` and `deferred`; `learn.py` imports `bin/de_pages.py` for the settings file; `council.py` imports `workflow_check` and `de_dispatch`; `learn.py`, `scope_check.py`, `close_cleanup.py`, `deferred.py`, `past_failures.py` and `sync.py` import `state_root`), call `spacedock` through `state_root.py` and call `gh` (`pr_comments.py`, `repo_settings.py`, `learn.py`).
 - `sync.py` also runs `paseo-progress`.
 - `de eval run <case> --arm <arm> [--arm <arm> ...]` calls the case's setup with bash, `de dispatch model` for default first-officer seats, and `paseo provider models` plus `paseo run` for overrides and launches. Arms are `normal` or `low`, optionally `,fo=<model>-<reasoning>`; the Claude aliases `sonnet`, `opus`, and `haiku` resolve to the latest numbered listed model. It writes `run.json`, `case/`, and per-arm `project/`, `brief.md`, and `ledger.jsonl` in a new run folder. Exit 0 means launches succeeded; exit 2 means input, listing, setup or launch failed, possibly leaving a partial run.
@@ -194,5 +194,6 @@ Run from the repository root. Each command runs a program or tests and passes on
 6. `python3 -B scripts/workflow_check.py` prints `ok`, exit 0.
 7. `bash scripts/private-markers.sh` exits 0 on a clean tree and prints nothing. It proves only the clean case.
 8. `python3 -B -m unittest discover -s scripts -p 'test_*.py'` exits 0: the whole suite, as `.github/workflows/ci.yml` runs it.
+9. `python3 -B -m unittest scripts.test_de_flow.FlowRoute.test_compaction_hook_routes_to_each_shipped_dev_stage` runs the compaction hook commands and uses the printed route command to recover each shipped stage's text in a scratch project.
 
-What no check covers: the count and content of the hook commands in `hooks/hooks.json` and that `scope_check.py guard` is not among them; the call and import edges listed under Who calls whom; that `private-markers.sh` refuses (exit 1) a tree with a home path or full agent id; that the two copies of the private-marker pattern agree.
+What no check covers: the total hook count in `hooks/hooks.json`, what `cat PROTOCOL.md` prints, the command lines that `hooks/hooks.json` gives for the hooks other than the two `compact` commands and the SessionStart `de_temp.py sweep` command (their programs have their own tests), and the absence of `scope_check.py guard`; the other call and import edges listed under Who calls whom; that `private-markers.sh` refuses (exit 1) a tree with a home path or full agent id; that the two copies of the private-marker pattern agree.
