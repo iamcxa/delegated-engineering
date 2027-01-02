@@ -150,33 +150,37 @@ for (const kind of ['answer', 'pick', 'follow', 'work'] as const) {
     assert.equal(page.value(), newer);
   });
 
-  const [first, next, last] = kind === 'pick' ? ['B', 'C', 'D'] : ['Old pot', 'New pot', 'Tall pot'];
-  for (const [order, writes] of [
-    ['AB', [first, next]],
-    ['AB retry', [first, next, next]],
-    ['ABA retry', [first, next, last, last]],
-    ['AB unmount', [first, next, next, next]],
-  ] as const) {
-    test(`only the latest ${kind} edit retries across providers: ${order}`, async t => {
-      const host = drafts(t, kind, Array(writes.length - 1).fill('failed'));
-      const a = host.pane();
-      const b = host.pane();
-      a.value();
-      await host.release();
-      await a.write(first);
-      await b.write(next);
-      if (order === 'ABA retry') await a.write(last);
-      if (order === 'AB unmount') b.unmount();
-      await turn();
-      t.mock.timers.tick(5000);
-      await turn();
-      const peer = order === 'AB unmount' ? host.pane() : b;
-      assert.deepEqual(host.writes, writes);
-      assert.equal(host.saved(), writes.at(-1));
-      assert.equal(a.value(), host.saved());
-      assert.equal(peer.value(), host.saved());
-    });
-  }
+  test(`a failed ${kind} save still retries after another provider saves`, async t => {
+    const host = drafts(t, kind, ['failed']);
+    const page = host.pane();
+    const text = kind === 'pick' ? 'B' : 'New pot';
+    page.value();
+    await host.release();
+    await page.write(text);
+    const due = Date.now() + 5000;
+    await host.pane().write(kind === 'pick' ? 'A' : 'Old pot');
+    t.mock.timers.tick(due - Date.now() - 1);
+    assert.equal(host.writes.length, 2);
+    t.mock.timers.tick(1);
+    await turn();
+    assert.equal(host.writes[2], text);
+    assert.ok(!page.failed());
+  });
+
+  test(`a failed ${kind} flush on unmount still retries`, async t => {
+    const host = drafts(t, kind, ['failed', 'failed']);
+    const page = host.pane();
+    const text = kind === 'pick' ? 'B' : 'Clay pot';
+    page.value();
+    await host.release();
+    await page.write(text);
+    page.unmount();
+    await turn();
+    t.mock.timers.tick(5000);
+    await turn();
+    assert.deepEqual(host.writes, [text, text, text]);
+    assert.equal(host.saved(), text);
+  });
 }
 
 for (const kind of ['answer', 'follow'] as const) {

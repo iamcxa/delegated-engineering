@@ -56,12 +56,12 @@ export function useWorkRounds(hostId: string, workspaceId: string) {
     void client.cancelQueries({ queryKey });
     client.setQueryData(queryKey, data);
   };
-  const { typed, boxOf, type, forget, flush } = useTyped(client, queryKey, query.data?.drafts, async (key, text) => {
+  const { typed, boxOf, type, forget, flush } = useTyped(async (key, text) => {
     const [board, run, piece, step] = JSON.parse(key);
     await draft({ workspaceId, where: { board, run, piece, step }, text });
     await client.cancelQueries({ queryKey, exact: true });
     client.setQueryData<Rounds>(queryKey, data => data && { ...data, drafts: { ...data.drafts, [key]: text } });
-  });
+  }, query.data?.drafts);
   useAway(flush);
   const { goingOf, lostOf, press } = usePresses<{ said: string; preset: boolean }, Rounds>(query.data, standing);
   const mark = useCallback(

@@ -47,11 +47,11 @@ async function paneWith(save: Save, reading = false) {
     },
   };
   const { useTyped } = (await compiled('answering.tsx', { react, 'react/jsx-runtime': jsx })) as {
-    useTyped: (client: object, key: string[], hosted: Record<string, string> | undefined, save: Save) => Typed;
+    useTyped: (save: Save, hosted?: Record<string, string>) => Typed;
   };
   const hosted: Record<string, string> = {};
   const host = { hosted: reading ? undefined : hosted };
-  const now = () => useTyped(host, ['garden'], host.hosted, save);
+  const now = () => useTyped(save, host.hosted);
   now();
   const answered = () => {
     host.hosted = hosted;

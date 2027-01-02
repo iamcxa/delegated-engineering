@@ -78,7 +78,7 @@ export function FollowingProvider({
     await client.cancelQueries({ queryKey, exact: true });
     client.setQueryData(queryKey, data);
   };
-  const { typed, of, type, show, boxOf, forget, flush } = useTyped(client, queryKey, query.data?.drafts, save);
+  const { typed, of, type, show, boxOf, forget, flush } = useTyped(save, query.data?.drafts);
   useAway(flush);
   // The list of talks leaves out what stands in a thread, so it is read again with the threads.
   const take = (data: Threads) => {
