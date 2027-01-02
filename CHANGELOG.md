@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.22.0](https://github.com/iamcxa/delegated-engineering/compare/v0.21.0...v0.22.0) (2027-01-02)
+
+
+### Features
+
+* **dev:** print stage rules on entry ([#475](https://github.com/iamcxa/delegated-engineering/issues/475)) ([d82c8eb](https://github.com/iamcxa/delegated-engineering/commit/d82c8ebe5f9cc404c205b529cbf509f4772cdb5e))
+* **hooks:** ask for the stage rules again after a compaction ([#478](https://github.com/iamcxa/delegated-engineering/issues/478)) ([c49b590](https://github.com/iamcxa/delegated-engineering/commit/c49b5908cc4acb19d6d460d6eb352b32eb0e05cf))
+* **temp:** list open de browser folders in the scratch registry ([#470](https://github.com/iamcxa/delegated-engineering/issues/470)) ([d106fc1](https://github.com/iamcxa/delegated-engineering/commit/d106fc140163742cb388d68fc7fdbdc02aaddb09))
+
+
+### Bug Fixes
+
+* **installer:** scope codex plugin lists to one marketplace ([#476](https://github.com/iamcxa/delegated-engineering/issues/476)) ([5138fcd](https://github.com/iamcxa/delegated-engineering/commit/5138fcdc8e48aa2aca16ce2bcdba38850626ec4a))
+* **version:** scope Codex plugin lookup to its marketplace ([#471](https://github.com/iamcxa/delegated-engineering/issues/471)) ([645f9dd](https://github.com/iamcxa/delegated-engineering/commit/645f9ddc055359ea92d1f2111f4d6e73b0a8f6f0))
+
+
+### Performance Improvements
+
+* **cli:** load commands on demand ([#474](https://github.com/iamcxa/delegated-engineering/issues/474)) ([e5ce3b3](https://github.com/iamcxa/delegated-engineering/commit/e5ce3b3fe97b7fc665e5c9c5bd769414d2a6eeca))
+
 ## [0.21.0](https://github.com/iamcxa/delegated-engineering/compare/v0.20.0...v0.21.0) (2027-01-01)
 
 
