@@ -10,7 +10,14 @@ export function compiled(file: string, modules: Record<string, unknown>, exports
     fileName: filename,
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   });
-  compileFunction(outputText, ['exports', 'require'], { filename })(exports, (name: string) => modules[name] ?? {});
+  const outsidePane: Record<string, unknown> = {
+    './stop-actions.tsx': { useStopActions: () => null },
+    './stop-panel.tsx': { useStopPanel: () => undefined },
+  };
+  compileFunction(outputText, ['exports', 'require'], { filename })(
+    exports,
+    (name: string) => modules[name] ?? outsidePane[name] ?? {},
+  );
   return exports;
 }
 

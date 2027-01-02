@@ -1,3 +1,4 @@
+import { useStopActions } from './stop-actions.tsx';
 import type { Rest } from '../../shared/resting.ts';
 import { stopsOf } from './halts.ts';
 import { RestCount, RestLine } from './later.tsx';
@@ -22,6 +23,7 @@ import { questionThing } from '../../shared/away.ts';
 import { AwayCount } from './away.tsx';
 import { useIsTaken, useTaking } from './taking.tsx';
 import { useNeeding } from './needing.tsx';
+import { watch } from './stopped.ts';
 import { StoppedRow, useWent, useStuck } from './stuck.tsx';
 import { belongsTo } from './view.ts';
 import { asItIs, isGone, isUnread, placed, roundOf, type Round, type Seen } from './whose.ts';
@@ -491,6 +493,18 @@ function useBright(links: Map<string, string[]>, sent: Set<string>, counted: Set
 
 export function useWaitingItems({ open, blocks: { agents } }: ReturnType<typeof usePieces>) {
   const { waits, counted, late, keeping } = useRound();
+  const actions = useStopActions();
+  const lastStops = useRef(agents);
+  const rows = [
+    ...agents,
+    ...lastStops.current.filter(
+      row =>
+        actions?.holds(row.id) &&
+        (actions.hidesWent(row.id) || !watch.isRunning(row.id)) &&
+        !agents.some(agent => agent.id === row.id),
+    ),
+  ];
+  lastStops.current = rows;
   const previous = useRef<string[]>([]);
   const reach = useReach();
   const sent = new Set(
@@ -503,11 +517,11 @@ export function useWaitingItems({ open, blocks: { agents } }: ReturnType<typeof 
   );
   const { items, targets, links } = waitingItems(
     waits,
-    agents,
+    rows,
     open,
     sent,
     late,
-    keeping ? previous.current : undefined,
+    keeping || actions?.keeping() ? previous.current : undefined,
   );
   previous.current = items.map(item => item.key);
   return { items, targets, links, sent, waits, counted, agents };
@@ -533,7 +547,9 @@ export function WaitingSection({ queue }: { queue: ReturnType<typeof useQueue> }
   const { place, waiting } = useScreen();
   const { resting, over } = useRound();
   const { items, lead, count, agents, sent } = queue;
-  const went = useWent(over, agents);
+  const actions = useStopActions();
+  const leadItem = actions?.open() ? undefined : lead;
+  const went = useWent(over, agents).filter(row => !actions?.hidesWent(row.id));
   const visible = items.length > 0 || went.length > 0;
   useEffect(() => {
     if (!visible) waiting?.section(0, 0);
@@ -553,11 +569,11 @@ export function WaitingSection({ queue }: { queue: ReturnType<typeof useQueue> }
             <WaitingItem key={item.key} id={item.key}>
               <Arrives fresh={arrived.includes(arrivals[i])}>
                 {'stop' in item ? (
-                  <StoppedRow row={item.stop} stopped={!!item.piece} lead={item === lead} />
+                  <StoppedRow row={item.stop} stopped={!!item.piece} lead={item === leadItem} />
                 ) : (
                   <WaitingRow
                     question={item.question}
-                    lead={item === lead}
+                    lead={item === leadItem}
                     first={{ piece: item.piece, sent: sent.has(item.key) }}
                   />
                 )}

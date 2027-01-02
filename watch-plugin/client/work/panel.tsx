@@ -1,3 +1,4 @@
+import { StopActions } from './stop-actions.tsx';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { useRef, useState, type ReactNode } from 'react';
 import { ScrollView, View } from 'react-native';
@@ -413,14 +414,16 @@ export function WorkPanel({ theme, layout, workspaceId, host, navigation }: Plug
           over={over}
         >
           <HintSurface style={{ flex: 1 }}>
-            <Pages
-              key={line[0] + String(shown.off)}
-              setOff={shown.filter}
-              alone={!stack.length}
-              retry={() => void query.refetch()}
-            >
-              <Aside stack={aside} comeBack={comeBack} putAway={putAway} />
-            </Pages>
+            <StopActions key={workspaceId} hostId={host.id} stopped={stopped}>
+              <Pages
+                key={line[0] + String(shown.off)}
+                setOff={shown.filter}
+                alone={!stack.length}
+                retry={() => void query.refetch()}
+              >
+                <Aside stack={aside} comeBack={comeBack} putAway={putAway} />
+              </Pages>
+            </StopActions>
           </HintSurface>
         </Held>
       ) : (
