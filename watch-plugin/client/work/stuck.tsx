@@ -100,6 +100,7 @@ function titleForStop(row: Halt, title: string, say: Say, panel: ReturnType<type
   if (!panel) return title;
   if (panel.shown && row.why === 'error') return say('errorWhy');
   if (panel.count > 1) return say('stopCount', { count: panel.count });
+  if (panel.files && panel.files > 1) return say('stopFileCount', { count: panel.files });
   const clean = { ...row, command: undefined, detail: undefined, parent: undefined };
   return visibleMarks((panel.readable ? title : whyOf(clean, say)).split('\n')[0]);
 }

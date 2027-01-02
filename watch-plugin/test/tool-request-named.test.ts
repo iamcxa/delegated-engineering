@@ -18,7 +18,7 @@ const row: Halt = {
 };
 const read = textReader(['children', 'word']);
 
-async function card(request: object) {
+async function card(request: object, expanded = false) {
   const agent = {
     id: row.id,
     status: 'idle',
@@ -40,6 +40,9 @@ async function card(request: object) {
   await actions.read(row);
   actions.toggle(row, 'waiting');
   await new Promise(resolve => setImmediate(resolve));
+  const first = actions.card(row.id)?.entries[0];
+  if (expanded && first) actions.whole(row.id, first);
+
   const pass = ({ children }: { children?: unknown }) => children;
   const { useStopPanel: renderPanel } = compiled('stop-panel.tsx', {
     'react/jsx-runtime': jsx,
@@ -122,7 +125,7 @@ test('Codex permission envelopes keep their shell and patch previews', async () 
   const patch = await card({
     provider: 'codex',
     name: 'CodexFileChange',
-    detail: { type: 'edit', filePath: '/work/a.txt', unifiedDiff: '-Open\n+Closed' },
+    detail: { type: 'edit', filePath: '/work/a.txt', unifiedDiff: '@@ -1 +1 @@\n-Open\n+Closed' },
   });
   assert.ok(
     mayAllow(patch) && patch.includes('/work/a.txt') && patch.includes('−Open') && patch.includes('+Closed'),
@@ -138,3 +141,27 @@ test('a Claude write still shows its file and new contents', async () => {
   });
   assert.ok(mayAllow(text) && text.includes('/work/a.txt') && text.includes('+Closed'), text);
 });
+
+const fileChange = {
+  provider: 'codex',
+  name: 'CodexFileChange',
+  detail: {
+    type: 'edit',
+    filePath: 'a.txt',
+    unifiedDiff: ['@@ -0,0 +1,16 @@', ...Array.from({ length: 16 }, (_, i) => '+line ' + i)].join('\n'),
+  },
+};
+const otherTool = {
+  name: 'mcp__workspace__update_record',
+  input: { rows: Array.from({ length: 16 }, (_, i) => 'line ' + i) },
+};
+for (const tool of [fileChange, otherTool]) {
+  test(`${tool.name} offers approval only after expanding long text`, async () => {
+    const short = await card(tool);
+    assert.ok(!mayAllow(short));
+    assert.ok(!short.includes('line 15'));
+    const full = await card(tool, true);
+    assert.ok(mayAllow(full));
+    assert.ok(full.includes('line 15'));
+  });
+}

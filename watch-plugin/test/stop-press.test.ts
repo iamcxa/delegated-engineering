@@ -329,3 +329,100 @@ test('when the stop leaves before the send call resolves, let the installed went
   assert.equal(pane.actions.holds(pane.row.id), false);
   assert.deepEqual(pane.calls, [answer(request.id, 'allow')]);
 });
+
+function codexPatch(unifiedDiff: string): Request {
+  return {
+    id: 'patch-1',
+    kind: 'tool',
+    provider: 'codex',
+    name: 'CodexFileChange',
+    title: 'Apply file changes: a.txt',
+    detail: { type: 'edit', filePath: 'a.txt', unifiedDiff },
+  };
+}
+
+test('a Codex approval lists two complete paths and puts the new file under its own heading', async t => {
+  const patch = [
+    'diff --git a/a.txt b/a.txt',
+    '--- a/a.txt',
+    '+++ b/a.txt',
+    '@@ -1 +1 @@',
+    '-Old',
+    '+Edited',
+    '',
+    'diff --git a/b.txt b/b.txt',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/b.txt',
+    '@@ -0,0 +1 @@',
+    '+New',
+  ].join('\n');
+  const pane = setup(t, [codexPatch(patch)]);
+  await pane.open();
+  const { files, text } = pane.entry().text;
+  assert.deepEqual(files, [`${cwd}/a.txt`, `${cwd}/b.txt`]);
+  assert.deepEqual(text.split('\n'), [
+    `  ${cwd}/a.txt`,
+    '-Old',
+    '+Edited',
+    '',
+    `  ${cwd}/b.txt`,
+    'new file mode 100644',
+    '+New',
+  ]);
+});
+
+test('content resembling patch headers survives, along with rename targets and mode changes', async t => {
+  const patch = [
+    'diff --git a/a.txt b/new name.txt',
+    'old mode 100644',
+    'new mode 100755',
+    'rename from a.txt',
+    'rename to new name.txt',
+    '--- a/a.txt',
+    '+++ b/new name.txt',
+    '@@ -1 +1 @@',
+    '--- x',
+    '+++ x',
+  ].join('\n');
+  const pane = setup(t, [codexPatch(patch)]);
+  await pane.open();
+  const { files, text } = pane.entry().text;
+  assert.deepEqual(files, [`${cwd}/a.txt`, `${cwd}/new name.txt`]);
+  assert.deepEqual(text.split('\n'), [
+    `  ${cwd}/a.txt`,
+    `  ${cwd}/new name.txt`,
+    'old mode 100644',
+    'new mode 100755',
+    'rename from a.txt',
+    'rename to new name.txt',
+    '--- x',
+    '+++ x',
+  ]);
+});
+
+test('an unparseable Codex patch is kept verbatim without colouring its headers', async t => {
+  const patch = 'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n--- x\n+++ x\n ';
+  const pane = setup(t, [codexPatch(patch)]);
+  await pane.open();
+  const view = pane.entry().text;
+  assert.equal(view.text, patch);
+  assert.equal(view.diff, undefined);
+});
+
+for (const action of ['allow', 'retry'] as const) {
+  test(`take back ignores a second press on ${action} until the guard expires`, async t => {
+    const isRetry = action === 'retry';
+    const pane = setup(t, isRetry ? [] : [request], isRetry);
+    await pane.open();
+    pane.start(action);
+    await pane.tick(rule.pressGap - 1);
+    pane.actions.undo(pane.row.id, pane.entry());
+    assert.equal(pane.entry().phase, 'holding');
+    await pane.tick(1);
+    pane.actions.undo(pane.row.id, pane.entry());
+    assert.equal(pane.entry().phase, 'ready');
+    await pane.tick(holdFor);
+    assert.deepEqual(pane.calls, []);
+  });
+}

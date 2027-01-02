@@ -41,6 +41,7 @@ export function useStopPanel(row: Halt, surface: Surface, go?: () => void, lead?
     shown,
     readable: !!card && !card.unread,
     count: ready.length,
+    files: text?.files?.length,
     detail: shown && <StopBody id={id} actions={actions} go={go} />,
   };
 }
@@ -123,7 +124,7 @@ function StopStatus({ entry, closed }: { entry: Entry; closed?: boolean }) {
 }
 
 function StopBody({ id, actions, go }: { id: string; actions: Actions; go?: () => void }) {
-  const { colors, say, width } = useScreen();
+  const { colors, say, phone, width } = useScreen();
   const card = actions.card(id);
   const entries = card?.entries ?? [];
   const main = entries.find(
@@ -133,7 +134,7 @@ function StopBody({ id, actions, go }: { id: string; actions: Actions; go?: () =
       (entry.text.kind === 'error' || entry.whole || !hiddenLines(entry.text)),
   );
   const chat = go && <Chat go={go} />;
-  const narrow = (width ?? 390) < 360;
+  const chatBelow = phone || (width ?? 390) < 360 || entries.at(-1)?.phase === 'holding';
   if (!card) return null;
   if (card.unread || !entries.length)
     return (
@@ -158,7 +159,7 @@ function StopBody({ id, actions, go }: { id: string; actions: Actions; go?: () =
                 {index + 1}／{entries.length}
               </Words>
               {'  '}
-              {entry.text.name ?? say('seeWhy')}
+              {requestName(entry.text, say)}
             </Words>
           )}
           <StopEntry
@@ -166,13 +167,18 @@ function StopBody({ id, actions, go }: { id: string; actions: Actions; go?: () =
             actions={actions}
             entry={entry}
             main={main === entry}
-            chat={!narrow && index === entries.length - 1 && chat}
+            chat={!chatBelow && index === entries.length - 1 && chat}
           />
         </View>
       ))}
-      {narrow && chat}
+      {chatBelow && chat}
     </View>
   );
+}
+
+function requestName(request: StopText, say: ReturnType<typeof useScreen>['say']) {
+  const count = request.files?.length ?? 0;
+  return count > 1 ? say('stopFileCount', { count }) : (request.name ?? say('seeWhy'));
 }
 
 function Chat({ go }: { go: () => void }) {
@@ -204,7 +210,7 @@ function StopEntry({
   main: boolean;
   chat: ReactNode;
 }) {
-  const { say, width } = useScreen();
+  const { say, phone, width } = useScreen();
   if (entry.text.kind === 'chat' && entry.phase === 'ready')
     return (
       <>
@@ -217,6 +223,8 @@ function StopEntry({
   const remaining = entry.whole ? 0 : hiddenLines(text);
   const expand = remaining && phase !== 'gone' && !sent(entry) ? () => actions.whole(id, entry) : undefined;
   const error = text.kind === 'error';
+  const showRetry = error && ['ready', 'failed', 'holding'].includes(phase);
+  const fullFooter = phone || (width ?? 390) < 360 || phase === 'holding';
   return (
     <>
       <View style={phase === 'gone' && { opacity: 0.55 }}>
@@ -227,13 +235,13 @@ function StopEntry({
           <Words>
             {say(entry.action === 'allow' && previous.kind === 'shell' ? 'stopCommandChanged' : 'stopChanged')}
           </Words>
-          <Words as="small">
+          <Words as="small" tone="muted">
             {say('stopBefore')} {visibleMarks(previous.text)}
           </Words>
         </View>
       )}
       {phase === 'failed' && <Words tone="danger">{say('stopFailed')}</Words>}
-      {error && (phase === 'ready' || phase === 'failed') && (
+      {showRetry && (
         <Words as="small" tone="muted">
           {say('stopRetrySays', { text: retryText })}
         </Words>
@@ -256,7 +264,7 @@ function StopEntry({
             flexWrap: 'wrap',
             marginLeft: 'auto',
             gap: 8,
-            ...((width ?? 390) < 360 && { width: '100%' }),
+            ...(fullFooter && { width: '100%' }),
           }}
         >
           <StopFooter id={id} actions={actions} entry={entry} main={main} remaining={remaining} />
@@ -281,21 +289,20 @@ function StopFooter({
 }) {
   const { say } = useScreen();
   if (entry.phase === 'gone') return <Words>{say('stopGone')}</Words>;
-  if (entry.phase === 'holding' || sent(entry))
+  if (entry.phase === 'holding')
     return (
       <View
-        style={{
-          flexDirection: 'row',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: 4,
-        }}
+        style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, width: '100%' }}
       >
-        <StopStatus entry={entry} />
-        {entry.phase === 'holding' && <TakeBack id={id} actions={actions} entry={entry} />}
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <StopStatus entry={entry} />
+        </View>
+        <View style={{ flexShrink: 0 }}>
+          <TakeBack id={id} actions={actions} entry={entry} />
+        </View>
       </View>
     );
+  if (sent(entry)) return <StopStatus entry={entry} />;
   if (entry.phase === 'changed') {
     const label = say('stopReconsider');
     return (
@@ -349,7 +356,7 @@ function textParts(parts: string[]) {
 
 function RequestHeading({ request, previousErrorAt }: { request: StopText; previousErrorAt?: string }) {
   const { work, say } = useScreen();
-  const place = request.path ?? request.tool;
+  const place = request.files?.join('\n') ?? request.path ?? request.tool;
   let label = place && visibleMarks(place);
   if (label && request.kind === 'shell') label = say('stopRunsIn', { folder: label });
   if (request.at) {
@@ -369,7 +376,7 @@ function RequestHeading({ request, previousErrorAt }: { request: StopText; previ
         style={{
           paddingHorizontal: 12,
           paddingTop: 8,
-          ...(Platform.OS === 'web' && { overflowWrap: 'anywhere' }),
+          ...(Platform.OS === 'web' && { overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }),
         }}
       >
         {label}

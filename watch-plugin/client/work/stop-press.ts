@@ -1,4 +1,5 @@
 import type { PluginPaseoApi } from '@getpaseo/plugin/client';
+import { absolutePath, stopPatch } from './stop-patch.ts';
 
 type Handle = ReturnType<PluginPaseoApi['agents']['ref']>;
 type Agent = NonNullable<Awaited<ReturnType<Handle['refresh']>>>['agent'];
@@ -15,6 +16,7 @@ export type StopText = {
   name?: string;
   tool?: string;
   path?: string;
+  files?: string[];
   at?: string;
   text: string;
   diff?: boolean;
@@ -30,7 +32,7 @@ function mark(value: unknown): string {
 
 const string = (value: unknown) => (typeof value === 'string' ? value : undefined);
 
-type RequestText = Pick<StopText, 'kind' | 'path' | 'tool' | 'text' | 'diff'>;
+type RequestText = Pick<StopText, 'kind' | 'path' | 'files' | 'tool' | 'text' | 'diff'>;
 
 function shellText(request: Request, cwd: string): RequestText | undefined {
   const { detail, input = {} } = request;
@@ -55,18 +57,33 @@ function shellText(request: Request, cwd: string): RequestText | undefined {
 function fileText({ detail, input = {} }: Request, cwd: string): RequestText | undefined {
   const path = string(input.file_path) ?? string(input.path);
   const patch = string(input.patch) ?? string(input.patchText);
-  if (patch !== undefined) return { kind: 'file', path: path ?? cwd, text: patch, diff: true };
-  if (detail?.type === 'edit' || detail?.type === 'write') return fileDetail(detail, input);
+  if (patch !== undefined) return patchText(patch, path ?? cwd, cwd);
+  if (detail?.type === 'edit' || detail?.type === 'write') return fileDetail(detail, input, cwd);
   if (path) return { kind: 'file', path, text: JSON.stringify(input, null, 2) };
+}
+
+function patchText(patch: string, path: string, cwd: string): RequestText {
+  const parsed = stopPatch(patch, path, cwd);
+  return parsed
+    ? { kind: 'file', ...parsed, diff: true }
+    : { kind: 'file', path: absolutePath(path, cwd), text: patch };
 }
 
 type FileDetail = Extract<Request['detail'], { type: 'edit' | 'write' }>;
 
-function fileDetail(detail: FileDetail, input: Request['input'] = {}): RequestText {
+function fileDetail(detail: FileDetail, input: Request['input'] = {}, cwd: string): RequestText {
   const diff = detail.type === 'edit' ? detail.unifiedDiff : undefined;
   const before = detail.type === 'edit' ? detail.oldString : undefined;
   const after = detail.type === 'edit' ? detail.newString : detail.content;
-  const text = diff || [diffLines(before, '-'), diffLines(after, '+')].filter(Boolean).join('\n');
+  const view =
+    diff !== undefined
+      ? patchText(diff, detail.filePath, cwd)
+      : {
+          kind: 'file' as const,
+          path: detail.filePath,
+          diff: true,
+          text: [diffLines(before, '-'), diffLines(after, '+')].filter(Boolean).join('\n'),
+        };
   const covered = new Map([
     ...['file_path', 'filePath', 'path'].map(key => [key, detail.filePath] as const),
     ...['old_string', 'oldString'].map(key => [key, before] as const),
@@ -74,10 +91,8 @@ function fileDetail(detail: FileDetail, input: Request['input'] = {}): RequestTe
   ]);
   const extra = Object.fromEntries(Object.entries(input).filter(([key, value]) => covered.get(key) !== value));
   return {
-    kind: 'file',
-    path: detail.filePath,
-    diff: true,
-    text: Object.keys(extra).length ? text + '\n\n' + JSON.stringify(extra, null, 2) : text,
+    ...view,
+    text: Object.keys(extra).length ? view.text + '\n\n' + JSON.stringify(extra, null, 2) : view.text,
   };
 }
 
