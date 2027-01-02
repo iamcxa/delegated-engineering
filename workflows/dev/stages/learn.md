@@ -40,7 +40,7 @@ These checks do not prove who wrote the entry.
 
 ## When the host has no hooks
 
-On a host without hooks, run `scripts/learn.py check` by hand.
+On a host without hooks, run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/learn.py" check` by hand.
 
 ## Before the close
 
@@ -50,11 +50,11 @@ After a compaction before the close, run `de flow route dev learn` again.
 
 ### When scope has a Handoff line
 
-Before closing, for each `Handoff:` line add `Ran: direction|outcome | <who ran it end to end, not its builder> | <walk report path>` outside `## Scope` on the task card. Dispatch a stand-in if no one else has run it. Update the existing Progress ticket note with the `Ran:` who-field and `captain_tried`; the two marks share that ticket. Run `${CLAUDE_PLUGIN_ROOT}/bin/de check handoff <card>` and hold the close unless it prints `ok`. It refuses a missing `Ran:` line, a blank who-field, the builder as runner, or a card without `builder:`.
+Before closing, for each `Handoff:` line add `Ran: direction|outcome | <who ran it end to end, not its builder> | <walk report path>` outside `## Scope` on the task card. Dispatch a stand-in if no one else has run it. Update the existing Progress ticket note with the `Ran:` who-field and `captain_tried`; the two marks share that ticket. Run `"${CLAUDE_PLUGIN_ROOT}/bin/de" check handoff <card>` and hold the close unless it prints `ok`. It refuses a missing `Ran:` line, a blank who-field, the builder as runner, or a card without `builder:`.
 
 ### Clean up
 
-Before the close, the first officer runs `python3 scripts/close_cleanup.py <slug> --remove --agents <the Paseo agent listing>` (add `--pr <n>` with the last pull request's number) and pastes its output into the task's card, never into a pull request.
+Before the close, the first officer runs `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/close_cleanup.py" <slug> --remove --agents <the Paseo agent listing>` (add `--pr <n>` with the last pull request's number) and pastes its output into the task's card, never into a pull request.
 
 It removes what is pushed and clean and names what it keeps and why; the first officer archives the Paseo agents it prints.
 

@@ -10,7 +10,7 @@ It saves that worker's whole report as `<task slug>/walk/<N>.md` beside the task
 
 ## Before a cut
 
-Check the whole tried commit with everything that will land, including any owed ADR. The verifier uses it and the reviewer reads the whole branch. Mark briefs `whole` for both the verifier and the `delegated-engineering:review-diff` reviewer. After any agent walk, dispatch them together: both take `complex` and neither built the change. For each run `${CLAUDE_PLUGIN_ROOT}/bin/de dispatch model --task <slug> --role verify --level complex --after <family of the build>`. Give them every way into each changed screen or command and what each could do before. Tell both to run and show any suspected loss of a person’s work even if the review rules would otherwise allow a note. For a piece, mark its verify brief `piece <n>`.
+Check the whole tried commit with everything that will land, including any owed ADR. The verifier uses it and the reviewer reads the whole branch. Mark briefs `whole` for both the verifier and the `delegated-engineering:review-diff` reviewer. After any agent walk, dispatch them together: both take `complex` and neither built the change. For each run `"${CLAUDE_PLUGIN_ROOT}/bin/de" dispatch model --task <slug> --role verify --level complex --after <family of the build>`. Give them every way into each changed screen or command and what each could do before. Tell both to run and show any suspected loss of a person’s work even if the review rules would otherwise allow a note. For a piece, mark its verify brief `piece <n>`.
 
 ## When repairing the whole before a cut
 
@@ -18,7 +18,7 @@ Put the build skill’s whole-repair rule in each repair brief: on the whole bra
 
 ## Before every task leaves verify
 
-Before the task leaves `verify` the first officer runs, from the task's worktree, `${CLAUDE_PLUGIN_ROOT}/bin/de check walk <card> <branch-point>..<head>` (`<branch-point>` is `git merge-base <trunk> HEAD`); anything but `ok` holds it. It also holds a task whose pull request changes a skill or workflow page (a `SKILL.md`, `AGENTS.md`, `CLAUDE.md` or `PROTOCOL.md`, a `workflows/<name>/workflow/README.md`, a `docs/<name>/README.md`) while its scope owes no walk. Exit 2 means the card or the range could not be read, the range is not `<base>..<head>`, or it changes no file: correct the card path, the range or the working directory (the check runs from the task's worktree), then run the check again.
+Before the task leaves `verify` the first officer runs, from the task's worktree, `"${CLAUDE_PLUGIN_ROOT}/bin/de" check walk <card> <branch-point>..<head>` (`<branch-point>` is `git merge-base <trunk> HEAD`); anything but `ok` holds it. It also holds a task whose pull request changes a skill or workflow page (a `SKILL.md`, `AGENTS.md`, `CLAUDE.md` or `PROTOCOL.md`, a `workflows/<name>/workflow/README.md`, a `docs/<name>/README.md`) while its scope owes no walk. Exit 2 means the card or the range could not be read, the range is not `<base>..<head>`, or it changes no file: correct the card path, the range or the working directory (the check runs from the task's worktree), then run the check again.
 
 ## When a required walk line is missing
 

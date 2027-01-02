@@ -117,7 +117,7 @@ This page gives what each stage takes, hands on and passes on. For the five stag
 
 ### `scope`
 
-Run first: `de flow route dev scope`.
+The first officer runs first: `de flow route dev scope`.
 
 The Captain confirms `## Scope` at the gate unless he already approved the first task’s whole, unchanged scope in the plan’s signing package. Approval starts the build.
 
@@ -128,7 +128,7 @@ The Captain confirms `## Scope` at the gate unless he already approved the first
 
 ### `build`
 
-Run first: `de flow route dev build`.
+The first officer runs first: `de flow route dev build`.
 
 If there is nothing the Captain can see or use, open one Draft after the first build without asking him (ADR 0019, 2026-12-22). Otherwise, ask him to try the checked commit by name (PROTOCOL 8) and stay in `build` until his yes. With no answer, follow PROTOCOL 7.
 
@@ -141,7 +141,7 @@ One pull request is the default. Cut a tried commit when several pieces can ship
 
 ### `verify`
 
-Run first: `de flow route dev verify`.
+The first officer runs first: `de flow route dev verify`.
 
 A fresh worker checks the exact head against `## Scope` (PROTOCOL 9). The verifier runs the proof and tries to break the outcome. A rejection returns to `build` without asking him and adds one to `returns`. The rules of a round (the section "Rules of a round" of the review workflow page) govern it: what blocks, how many rounds, and what happens after round 2.
 
@@ -152,7 +152,7 @@ A fresh worker checks the exact head against `## Scope` (PROTOCOL 9). The verifi
 
 ### `review`
 
-Run first: `de flow route dev review`.
+The first officer runs first: `de flow route dev review`.
 
 For every verified pull request, open a review with `delegated-engineering:review` and wait for its verdict; this satisfies the review in PROTOCOL 11. Carry its findings: any that need a fix, including on a piece, send the task to `build`. With a pass, see the pull request through CI and merge under PROTOCOL 11.
 
@@ -163,7 +163,7 @@ For every verified pull request, open a review with `delegated-engineering:revie
 
 ### `learn`
 
-Run first: `de flow route dev learn`.
+The first officer runs first: `de flow route dev learn`.
 
 - **Inputs:** the card and its records, after the last pull request merged.
 - **Outputs:** the committed anchor, or the entry merged on the trunk.

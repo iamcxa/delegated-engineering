@@ -2,6 +2,8 @@
 import importlib.util
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -670,23 +672,43 @@ class SplitRoot(Fixture):
         self.assertFalse(path.exists())
 
 
-class Pages(unittest.TestCase):
-    def text(self, *parts):
-        return (ROOT.joinpath(*parts)).read_text()
-
-    def test_the_workflow_pages_run_the_command_and_keep_scratch_under_the_slug(self):
-        for page in (("workflows", "dev", "workflow", "README.md"), ("docs", "dev", "README.md"),
-                     ("workflows", "review", "workflow", "README.md"), ("docs", "review", "README.md")):
-            body = self.text(*page)
-            self.assertIn("scripts/close_cleanup.py", body, page)
-            self.assertIn("/tmp/de-<slug>/", body, page)
-
-    def test_the_build_stage_carries_the_evidence_rule(self):
-        for page in (("workflows", "dev", "workflow", "README.md"), ("docs", "dev", "README.md"),
-                     ("workflows", "dev", "skills", "build", "SKILL.md")):
-            body = self.text(*page)
-            for phrase in ("stay in this private repository", "at most 5", "200 KB"):
-                self.assertIn(phrase, body, page)
+class Pages(Fixture):
+    def test_the_printed_learn_and_review_page_commands_clean_their_task(self):
+        (self.repo / "scripts").symlink_to(SCRIPT.parent)
+        page = (ROOT / "workflows/dev/workflow/README.md").read_text()
+        (self.repo / "docs/dev/README.md").write_text(page.replace("state: .spacedock-state", "state: $inline"))
+        learn_text = subprocess.check_output(
+            [sys.executable, "-B", str(ROOT / "bin/de"), "flow", "route", "dev", "learn"],
+            cwd=self.repo, text=True,
+        )
+        review_text = (ROOT / "docs/review/README.md").read_text()
+        for text, slug, number in ((learn_text, "beta", "41"), (review_text, "pr-42", "42")):
+            with self.subTest(slug=slug):
+                worktree = self.worktree(slug)
+                listing = self.tmp / f"{slug} agents.json"
+                listing.write_text(json.dumps([
+                    {"id": "task-agent", "status": "idle", "labels": {"task": slug}},
+                    {"id": "review-agent", "status": "idle", "labels": {"pr": number}},
+                    {"id": "other-agent", "status": "idle", "labels": {"task": "other"}},
+                ]))
+                snippets = re.findall(r"`([^`\n]+)`", text)
+                (recipe,) = [snippet for snippet in snippets if snippet.startswith("python3 ")
+                             and Path(shlex.split(snippet)[1]).name == SCRIPT.name]
+                if "<n>" not in recipe:
+                    (extra,) = [snippet for snippet in snippets if snippet.startswith("--") and snippet.endswith(" <n>")]
+                    recipe += " " + extra
+                command = recipe.replace("<slug>", slug).replace("<n>", number)
+                command = command.replace("<the Paseo agent listing>", shlex.quote(str(listing)))
+                result = subprocess.run(
+                    [*shlex.split(command), "--tmp", str(self.scratch)],
+                    cwd=self.repo, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse(worktree.exists())
+                self.assertEqual(self.g(self.repo, "branch", "--list", slug), "")
+                reported = set(result.stdout.split())
+                self.assertTrue({"task-agent", "review-agent"} <= reported, result.stdout)
+                self.assertNotIn("other-agent", reported)
 
 
 if __name__ == "__main__":

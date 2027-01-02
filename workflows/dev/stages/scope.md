@@ -70,7 +70,7 @@ It is a section of its own, so a `## Scope` copied from a signed plan package st
 
 ## Validate and commit the card
 
-From the project root, run `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/scope_check.py <card>` and fill what it names until it prints `ok`. It checks the fields under **Write the scope**, refuses `grep` or `rg` proofs in `Proved by:`, `Proofs:` or `Proof:`, and refuses a missing or invalid `## Past failures`. Commit the card before `spacedock gate prepare`, which refuses an uncommitted card.
+From the project root, run `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scope_check.py" <card>` and fill what it names until it prints `ok`. It checks the fields under **Write the scope**, refuses `grep` or `rg` proofs in `Proved by:`, `Proofs:` or `Proof:`, and refuses a missing or invalid `## Past failures`. Commit the card before `spacedock gate prepare`, which refuses an uncommitted card.
 
 Where a scope is contested or hard to undo, the first officer may have it read once before the gate by a fresh agent on the `complex` level in `MODELS.md` of another family.
 
@@ -84,6 +84,6 @@ Before asking that question, from the project's root, run `python3 "${CLAUDE_PLU
 
 For its own scope question, restate the task and include both answers required by PROTOCOL 4. Ask again if scope changes after his answer, except for changes settled by remarks on a try or a missing walk line added at verify.
 
-Before a message to him holds a fenced command or a link, the first officer runs each such step as far as it goes (PROTOCOL 9), records it in `<task>/steps/<N>.md` and runs `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/steps_check.py <record> --text-file <message>`; a nonzero exit holds the message.
+Before a message to him holds a fenced command or a link, the first officer runs each such step as far as it goes (PROTOCOL 9), records it in `<task>/steps/<N>.md` and runs `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/steps_check.py" <record> --text-file <message>`; a nonzero exit holds the message.
 
 Next: `de flow route dev build`.

@@ -364,7 +364,7 @@ Exit codes are 0 for success, 1 for problems found by `check`, 2 for refusal or 
 
 `route` reads the stage, result routes and skills from the adopted page. The route text has a heading and one line per result with its destination, or one line saying there are no result routes. Each skill follows in page order with its `if` condition when given. The fields are under [A stage's results](#a-stages-results).
 
-When the installed plugin contains `workflows/<workflow>/stages/<stage>.md`, the command prints that stage text after a blank line. Without a shipped text, the route output stays the same. The development closing rules are part of `de flow route dev learn`. The `done` stage has no shipped text. A project can set its own results and skills in the adopted page while using the matching shipped text.
+When the installed plugin contains `workflows/<workflow>/stages/<stage>.md`, the command prints that stage text after a blank line. In the printed text, it replaces `${CLAUDE_PLUGIN_ROOT}` with the root of that plugin. Without a shipped text, the route output stays the same. The development closing rules are part of `de flow route dev learn`. The `done` stage has no shipped text. A project can set its own results and skills in the adopted page while using the matching shipped text.
 
 With `--notes <file>`, the command writes just the route and skill text to the file and prints the shipped stage text to stdout. With no shipped text, stdout is empty. A relative notes path is relative to the command's working directory. The plan, dev and review skills pass the file to `spacedock dispatch build --scope-notes-file` after the command succeeds.
 

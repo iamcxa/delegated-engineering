@@ -167,7 +167,8 @@ without `results:` lists the words those fields route: its on-result words, its 
 and PASSED and REJECTED when it has feedback-to. A line break in a word prints as an escape,
 so each line stays one line. Then each skill in skills: gets one instruction in order, with its
 if: condition when given. A stage without skills adds no lines. Packaged stage text follows
-after a blank line when present. With --notes, the routes and skills are written in place
+after a blank line when present, with ${CLAUDE_PLUGIN_ROOT} filled in from the installed plugin.
+With --notes, the routes and skills are written in place
 to the named file, relative to the working directory, and only the packaged text is printed.
 If a write fails after opening a regular file, that file is removed, following any symlink.
 
@@ -1532,7 +1533,7 @@ def _flow_route(plugin_root, args):
     # see docs/adr/0043-page-skeleton-stage-text.md
     stage_file = plugin_root / "workflows" / name / "stages" / f"{stage}.md"
     try:
-        text = stage_file.read_bytes().decode("utf-8")
+        text = stage_file.read_bytes().decode("utf-8").replace("${CLAUDE_PLUGIN_ROOT}", str(plugin_root))
     except FileNotFoundError:
         text = ""
     except (OSError, UnicodeError) as error:

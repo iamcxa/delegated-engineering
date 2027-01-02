@@ -6,6 +6,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -1301,10 +1302,36 @@ class FlowRoute(unittest.TestCase):
         interactive = run(runner, "flow", "route", "dev", "build", str(root))
         split = run(runner, "flow", "route", "dev", "build", "--notes", "notes.txt", str(root))
         self.assertEqual((interactive.returncode, split.returncode), (0, 0), split.stderr)
-        text = (ROOT / "workflows/dev/stages/build.md").read_text()
-        self.assertEqual(interactive.stdout, legacy.stdout + "\n" + text)
-        self.assertEqual(split.stdout, text)
+        self.assertTrue(split.stdout)
+        self.assertEqual(interactive.stdout, legacy.stdout + "\n" + split.stdout)
         self.assertEqual((runner / "notes.txt").read_bytes(), legacy.stdout.encode())
+
+    def test_printed_plugin_commands_resolve_from_the_adopting_project(self):
+        shipped = (ROOT / "workflows/dev/workflow/README.md").read_text()
+        root = self.project(dev=shipped, custom=shipped)
+        env = os.environ.copy()
+        env.pop("CLAUDE_PLUGIN_ROOT", None)
+        notes = root / "notes.txt"
+        paths = []
+        for stage in ("scope", "build", "verify", "review", "learn"):
+            with self.subTest(stage=stage):
+                baseline = run(root, "flow", "route", "custom", stage)
+                printed = subprocess.run(
+                    [sys.executable, "-B", str(DE), "flow", "route", "dev", stage, "--notes", str(notes)],
+                    cwd=root, env=env, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual((baseline.returncode, printed.returncode), (0, 0), printed.stderr)
+                self.assertEqual(notes.read_bytes(), baseline.stdout.encode())
+                for snippet in re.findall(r"`([^`\n]+)`", printed.stdout):
+                    if snippet.startswith("python3 "):
+                        path = Path(shlex.split(snippet)[1])
+                    elif re.match(r'(?:"[^"]+/bin/de"|\S+/bin/de) ', snippet):
+                        path = Path(shlex.split(snippet)[0])
+                    else:
+                        continue
+                    paths.append(path)
+                    self.assertTrue(path.is_absolute() and path.is_file(), path)
+        self.assertTrue(paths)
 
     def test_missing_shipped_text_keeps_the_notes_and_leaves_stdout_empty(self):
         root = self.project(release=ROUTED, dev=ROUTED)
