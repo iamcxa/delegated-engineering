@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Platform, Text, View, useWindowDimensions, type StyleProp, type ViewStyle } from 'react-native';
+import { uiFont } from './font.ts';
 
 type Box = { x: number; y: number; width: number; height: number };
 // Where a word stands beside its icon, when there is room: below it unless something he may press next lies there.
@@ -61,7 +62,7 @@ export function HintSurface({
               ...{ boxShadow: '0 4px 14px rgba(0,0,0,0.35)', opacity: size.width ? 1 : 0 },
             }}
           >
-            <Text style={{ fontFamily: 'system-ui', fontSize: 13, lineHeight: 18, color: '#fafafa' }}>{told.word}</Text>
+            <Text style={{ ...uiFont, fontSize: 13, lineHeight: 18, color: '#fafafa' }}>{told.word}</Text>
           </View>
         )}
       </View>

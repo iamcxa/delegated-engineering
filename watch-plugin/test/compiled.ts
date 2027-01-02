@@ -14,6 +14,17 @@ export function compiled(file: string, modules: Record<string, unknown>, exports
   return exports;
 }
 
+export function onPlatform(file: string, OS: string, modules: Record<string, unknown>) {
+  const native = { ...(modules['react-native'] as object), Platform: { OS } };
+  return compiled(file, {
+    ...modules,
+    'react-native': native,
+    get './font.ts'() {
+      return compiled('font.ts', { 'react-native': native });
+    },
+  });
+}
+
 // Start a new render while retaining state and refs in hook order.
 export function paneHooks() {
   const held: unknown[] = [];

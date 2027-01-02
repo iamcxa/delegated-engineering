@@ -5,7 +5,7 @@ import * as jsx from 'react/jsx-runtime';
 import * as says from '../client/work/pill-says.ts';
 import { sayIn } from '../client/work/words.ts';
 import * as answers from '../shared/answer.ts';
-import { compiled } from './compiled.ts';
+import { compiled, onPlatform } from './compiled.ts';
 import { at, question, workOf } from './work-harness.ts';
 
 const { pillOf } = says;
@@ -253,7 +253,10 @@ test('Paseo without a place for the pill starts the plugin all the same', async 
   assert.deepEqual(added, []);
 });
 
-type Node = { type: unknown; props: { testID?: string; left?: number; onPress?: () => void; children?: unknown } };
+type Node = {
+  type: unknown;
+  props: { testID?: string; style?: unknown; left?: number; onPress?: () => void; children?: unknown };
+};
 const nodes = (node: unknown): Node[] => {
   if (Array.isArray(node)) return node.flatMap(nodes);
   const { type, props } = (node || {}) as Node;
@@ -297,7 +300,10 @@ test('the pill passes history availability to its work and step pages', () => {
   }
 });
 
-test('the pill takes back the answer it counts down, not an older one to a question of the same number', async () => {
+for (const OS of ['android', 'ios', 'web'])
+  test(`the pill names and takes back the answer it counts down on ${OS}`, () => checkCountdown(OS));
+
+function checkCountdown(OS: string) {
   const given = (minute: number, due: number) => ({ key: 'shed#Q1', asked: at(minute), at: at(minute), due });
   const [older, newer] = [given(1, 1000), given(9, 4000)];
   const back: object[] = [];
@@ -308,11 +314,11 @@ test('the pill takes back the answer it counts down, not an older one to a quest
   let chinese = true;
   const putting = [{ question: current, rest: reminder }];
   const none = { waits: [] as (typeof current)[], others: [current], sent: [], putting };
-  const { pillFor } = (await compiled('pill.tsx', {
+  const { pillFor } = onPlatform('pill.tsx', OS, {
     react: { useRef: () => ({}) },
     'react/jsx-runtime': jsx,
     'react-native': {
-      ...{ Platform: {}, View: 'View', Text: 'Text', Pressable: 'Pressable' },
+      ...{ View: 'View', Text: 'Text', Pressable: 'Pressable' },
       useWindowDimensions: () => ({}),
     },
     '@getpaseo/plugin/client/ui': { Icon: nothing },
@@ -364,8 +370,16 @@ test('the pill takes back the answer it counts down, not an older one to a quest
     },
     './whose.ts': { lineOf: () => [], whoseOf: nothing },
     './words.ts': { isChinese: () => true, sayIn },
-  })) as { pillFor: (client: object) => (props: object) => unknown };
+  }) as { pillFor: (client: object) => (props: object) => unknown };
   const render = () => nodes(pillFor({})({ agentId: 'a', host: {}, layout: {}, theme: {}, workspaceId: 'w' }));
+  assert.deepEqual(render().find(({ props }) => props.testID === 'work-pill-does')?.props.style, {
+    ...(OS === 'android' ? {} : { fontFamily: 'system-ui' }),
+    fontSize: 13,
+    lineHeight: 20,
+    color: undefined,
+    fontWeight: '600',
+    flexShrink: 0,
+  });
   assert.deepEqual(
     render().flatMap(({ props }) => props.left ?? []),
     [4000],
@@ -400,7 +414,7 @@ test('the pill takes back the answer it counts down, not an older one to a quest
   assert.ok(!visible(), 'a different press is not his to undo');
   none.waits.push(current);
   assert.ok(visible() && numbered(), 'clearing the filter makes that question count');
-});
+}
 
 test('the pill counts stops with its own questions and offers Allow only in the requesting chat', () => {
   const blocks = { pieces: 0, stops: 1, agent: { ...waiting(short), here: true } };

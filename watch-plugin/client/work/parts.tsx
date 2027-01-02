@@ -13,6 +13,7 @@ import type { PluginTheme } from '@getpaseo/plugin';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import type { Talk } from '../../shared/discussion.ts';
 import type { Deliverable, Piece, Question, Work } from '../../shared/work.ts';
+import { uiFont } from './font.ts';
 import { useHint, type Hint } from './hints.tsx';
 import type { PracticeBook } from './practice-book.ts';
 import type { Place } from './view.ts';
@@ -135,10 +136,10 @@ export const advice = ({ surface0 }: Colors) =>
   isDark(surface0) ? { ink: '#93c0f8', ground: '#1d2f45' } : { ink: '#1a56b0', ground: '#e3edfc' };
 
 export const type = {
-  title: { fontFamily: 'system-ui', fontSize: 15, lineHeight: 23, fontWeight: '500' },
-  body: { fontFamily: 'system-ui', fontSize: 14, lineHeight: 21 },
-  note: { fontFamily: 'system-ui', fontSize: 13, lineHeight: 20 },
-  small: { fontFamily: 'system-ui', fontSize: 12, lineHeight: 18 },
+  title: { ...uiFont, fontSize: 15, lineHeight: 23, fontWeight: '500' },
+  body: { ...uiFont, fontSize: 14, lineHeight: 21 },
+  note: { ...uiFont, fontSize: 13, lineHeight: 20 },
+  small: { ...uiFont, fontSize: 12, lineHeight: 18 },
 } as const satisfies Record<string, TextStyle>;
 
 // `his`: he moves it, and nothing else has that colour.

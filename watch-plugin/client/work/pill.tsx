@@ -16,6 +16,7 @@ import { useCalm } from './calm.ts';
 import { jumps, useNew } from './calling.tsx';
 import { useEnd } from './counting.tsx';
 import { Drain } from './drain.tsx';
+import { uiFont } from './font.ts';
 import { ForCard, Footer } from './question-card.tsx';
 import { Held } from './held.tsx';
 import { nameOf } from './model.ts';
@@ -132,7 +133,7 @@ function usePress() {
   };
 }
 
-const text = { fontFamily: 'system-ui', fontSize: 13, lineHeight: 20 } as const satisfies TextStyle;
+const text = { ...uiFont, fontSize: 13, lineHeight: 20 } as const satisfies TextStyle;
 // The number of the questions, or the sign of what a press does, on his colour.
 function Disc({ fresh, children }: { fresh: boolean; children: ReactNode }) {
   const calm = useCalm();
