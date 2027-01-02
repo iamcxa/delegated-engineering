@@ -98,7 +98,7 @@ export function Events({ ui, internal, products, reads, wide, pending, internalP
       <Text accessibilityRole="header" style={ui.heading}>事件</Text>
       <Text style={ui.small}>按 repo · 昨天起</Text>
     </View>
-    <Text style={ui.small}>問你、做完了只有這台機器的；其他機器只列 GitHub。</Text>
+    <Text style={ui.small}>問你只有這台機器的；別台列做完了和 GitHub。</Text>
     {workspaceUnread && <Text style={ui.small}>部分工作區或 Progress 事件未讀取。</Text>}
     {externalUnread && <Text style={ui.small}>部分 GitHub 事件未讀取。</Text>}
     {!inside.length && <Text style={ui.small}>工作區事件 · {internalPending ? '讀取中…' : workspaceUnread ? notRead : '昨天起沒有紀錄'}</Text>}

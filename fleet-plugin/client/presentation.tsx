@@ -16,10 +16,14 @@ export const stateMarks = { waiting: '●', stuck: '▲', running: '◌', parked
 export const noRecord = '沒有紀錄';
 export const notRead = '未讀取';
 
-export function readingTime(at: number) {
+export function readingTime(at: number, now = new Date()) {
   const reading = new Date(at);
-  if (reading.toDateString() === new Date().toDateString()) return readTime(reading.toISOString());
-  return reading.toLocaleDateString('zh-TW') + ' ' + readTime(reading.toISOString());
+  const time = readTime(reading.toISOString());
+  if (reading.toDateString() === now.toDateString()) return time;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (reading.toDateString() === yesterday.toDateString()) return '昨天 ' + time;
+  return `${reading.getMonth() + 1}/${reading.getDate()} ${time}`;
 }
 
 export function readTime(at: string) {

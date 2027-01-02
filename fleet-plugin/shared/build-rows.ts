@@ -80,7 +80,7 @@ export function buildRows(
       if (!workspace) continue;
       const parentId = agent.labels?.['paseo.parent-agent-id'];
       const at = agent.attentionTimestamp;
-      if (!machine.remote && !parentId && agent.status !== 'closed' && agent.attentionReason === 'finished' && at && inTimeline(at, eventClock)) {
+      if (!parentId && agent.status !== 'closed' && agent.attentionReason === 'finished' && at && inTimeline(at, eventClock)) {
         events.push({ ...location(workspace), id: machine.serverId + '/' + agent.id + '/' + at,
           at, title: agent.title || (workspace.title || workspace.name), kind: 'finished', unread: agent.requiresAttention });
       }

@@ -2,15 +2,15 @@ import { useEffect, useState } from 'react';
 import { AccessibilityInfo, Animated, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { PluginClientContext, PluginScreenProps, PluginSidebarItemProps } from '@getpaseo/plugin/client';
 import { SidebarRow } from '@getpaseo/plugin/client/ui';
-import { QueryClient } from '@tanstack/react-query';
 import { longestWaitFirst, type Row } from './shared/inventory.ts';
 import { groupProducts, productsByWorkspace } from './shared/products.ts';
 import { githubReadTime, Products, useProductReads } from './client/products.tsx';
-import { readingTime, type Presentation } from './client/presentation.tsx';
+import { readingTime, readTime, type Presentation } from './client/presentation.tsx';
 import { Flow } from './client/flow.tsx';
 import { Events } from './client/events.tsx';
 import { openQuestionPanel } from './client/open-question.ts';
 import { useInventory } from './client/use-inventory.ts';
+import { createReadingCache } from './client/reading-state.ts';
 import { noWatchNote, workspaceRoute } from './client/workspace-route.ts';
 
 function Entry({ openScreen }: PluginSidebarItemProps) {
@@ -65,7 +65,7 @@ function elapsed(since: string | null) {
 }
 
 export default function contribute(client: PluginClientContext) {
-  const readingCache = new QueryClient();
+  const readingCache = createReadingCache();
   function Screen({ theme, host, navigation, layout }: PluginScreenProps) {
     const { width } = useWindowDimensions();
     const compact = layout.compact || width < 600;
@@ -115,24 +115,29 @@ export default function contribute(client: PluginClientContext) {
     const productsIncomplete = countsPartial || projectsUnread.length > 0;
     const empty = !productsPending && !productsIncomplete && !productsList.length;
     const sideBySide = !compact && width >= 1500;
-    const eventSection = <Events ui={ui} internal={scan.local?.events ?? []}
+    const eventSection = <Events ui={ui} internal={scan.data.flatMap(result => result.events)}
       products={productsList} reads={productReads} wide={sideBySide}
       pending={productsPending} internalPending={scan.localPending}
-      workspaceUnread={scan.localError || Boolean(scan.local?.progressUnread || scan.local?.unread.length)}
+      workspaceUnread={Boolean(scan.local?.progressUnread || unread.length)}
       catalogUnread={unread.length > 0 || projectsUnread.length > 0} />;
     const current = scan.readings.filter(read => read.current);
+    const unavailable = scan.readings.filter(read => read.unavailable);
     const pendingCount = scan.readings.filter(read => read.pending || read.projectsPending).length;
     const lastCurrent = Math.max(0, ...current.map(read => read.readAt ?? 0));
     const machineLabel = (read: (typeof scan.readings)[number]) => {
-      if (read.unavailable) return `${read.machine}連不上${read.readAt ? ' · 停在 ' + readingTime(read.readAt) : ''}`;
-      if (read.pending || read.projectsPending) return read.machine + '讀取中…';
+      if (read.unavailable) return `${read.machine} 連不上${read.readAt ? ' · 停在' + readingTime(read.readAt) : ''}`;
+      if (read.pending || read.projectsPending) return read.machine + ' 讀取中…';
       return read.machine + (read.readAt ? ' · ' + readingTime(read.readAt) : '');
     };
-    const machineLine = [
-      current.length ? `${current.length} 台${current.length === scan.readings.length && !pendingCount ? '都' : ''}讀到了 · ${readingTime(lastCurrent)}` : null,
+    const hasOneUnavailable = unavailable.length === 1;
+    const shortSummary = compact && hasOneUnavailable && (pendingCount > 0 || unavailable[0].machine.length > 22);
+    const machineSummary = [
+      current.length ? `${current.length} 台${current.length === scan.readings.length && !pendingCount ? '都' : ''}讀到了${shortSummary ? '' : ' · ' + readTime(new Date(lastCurrent).toISOString())}` : null,
       pendingCount ? `還有 ${pendingCount} 台在讀…` : null,
-      ...scan.readings.filter(read => read.unavailable).map(machineLabel),
     ].filter(Boolean).join(' · ');
+    const unavailableSummary = hasOneUnavailable ? machineLabel(unavailable[0])
+      : unavailable.length > 1 ? `${unavailable.length} 台連不上` : '';
+    const machineLine = [machineSummary, unavailableSummary].filter(Boolean).join(' · ');
     const footer = [
       scan.remoteReadsPending ? '其他機器讀取完會補進來。' : null,
       unread.length ? '未讀取：' + unread.join('、') : null,
@@ -269,11 +274,19 @@ export default function contribute(client: PluginClientContext) {
         </Pressable>
       </View>
       <Pressable accessibilityRole="button" accessibilityLabel={machineLine} accessibilityState={{ expanded: machinesOpen }}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}
         onPress={() => setMachinesOpen(open => !open)}>
-        <Text numberOfLines={1} style={[small, { color: mutedOn(canvas) }]}>{machineLine} {machinesOpen ? '▾' : '▸'}</Text>
+        {machineSummary.length > 0 && <Text numberOfLines={1} style={[small, { minWidth: 0, flexShrink: 1, color: mutedOn(canvas) }]}>
+          {machineSummary} {machinesOpen ? '▾' : '▸'}
+        </Text>}
+        {unavailableSummary.length > 0 && <Text numberOfLines={1} style={[small, { maxWidth: '100%', flexShrink: 0, color: colors.statusDanger }]}>
+          {unavailableSummary}{machineSummary ? '' : machinesOpen ? ' ▾' : ' ▸'}
+        </Text>}
       </Pressable>
       {machinesOpen && <View style={{ gap: 4 }}>
-        {scan.readings.map(read => <Text key={read.serverId} style={[small, { color: mutedOn(canvas) }]}>{machineLabel(read)}</Text>)}
+        {scan.readings.map(read => <Text key={read.serverId} style={[small, {
+          color: read.unavailable ? colors.statusDanger : mutedOn(canvas),
+        }]}>{machineLabel(read)}</Text>)}
       </View>}
       <View style={{ flexDirection: sideBySide ? 'row' : 'column', alignItems: 'stretch', gap: 16 }}>
         <View style={{ flex: sideBySide ? 1 : undefined, minWidth: 0, gap: 16 }}>

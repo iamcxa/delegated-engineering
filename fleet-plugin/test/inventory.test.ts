@@ -112,6 +112,15 @@ test('an explicitly absent Git remote is different from unread repository data',
   assert.deepEqual(workspaces.map(space => [space.repository, space.repositoryUnread]), [[null, false], [null, true]]);
 });
 
+test('a currently read remote machine supplies finished events with its machine name', async () => {
+  const finished = { ...parent, attentionReason: 'finished', attentionTimestamp: at, requiresAttention: true };
+  const { events } = await readMachine(api(finished), machine, Date.parse(at));
+  assert.equal(events.length, 1);
+  assert.equal(events[0].kind, 'finished');
+  assert.equal(events[0].machine, machine.machine);
+  assert.equal(events[0].serverId, machine.serverId);
+});
+
 test('remote inventory completes per machine using workspace and agent state without local events', async () => {
   const handlers = new Map<string, (input: unknown, context: unknown) => Promise<unknown>>();
   contribute({

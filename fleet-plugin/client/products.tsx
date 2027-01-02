@@ -188,7 +188,7 @@ export function Products({ items, reads, ui, wide, pending, unread, oldByHost, f
     <View style={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', columnGap: 8 }}>
       <Text accessibilityRole="header" style={ui.heading}>各產品</Text>
       {items.length > 0 && <Text style={ui.small}>
-        {unread ? '工作區數字暫計 · ' : ''}每天合併的長條，每列各自計算比例
+        {unread ? '工作區數字暫計 · ' : ''}一個 repo 一列 · 含所有機器的 repo
       </Text>}
     </View>
     {!items.length && <Text style={ui.small}>{pending ? '讀取中…' : unread ? '有資料未讀取' : '登記工作區後，這裡會列出各產品。'}</Text>}
