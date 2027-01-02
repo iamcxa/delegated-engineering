@@ -45,17 +45,23 @@ export function ChangeButton({ question, change }: { question: Question; change?
 }
 
 type Round = { question: Question; row: Given; compact?: boolean };
-export function Paused({ question, row }: Round) {
+export function Paused({
+  question,
+  row,
+}: {
+  question: Pick<Question, 'by'>;
+  row: Pick<Given, 'to' | 'kind' | 'from'>;
+}) {
   const { work, say } = useScreen();
   const { openAgent } = useAnswering();
   const by = row.to ?? question.by;
   const name = calledOf(work, by, say) ?? say('anAgent');
-  const ask = row.kind === 'ask';
+  const kind = row.to ? 'Hand' : row.from ? 'Change' : row.kind === 'ask' ? 'Ask' : 'Answer';
   const open = say('openRecipient');
   return (
     <View style={{ gap: 8 }}>
-      <Words>{say(row.to ? 'pausedHand' : ask ? 'pausedAsk' : 'pausedAnswer', { name })}</Words>
-      <Words>{say(row.to ? 'releaseHand' : ask ? 'releaseAsk' : 'releaseAnswer')}</Words>
+      <Words>{say(`paused${kind}`, { name })}</Words>
+      <Words>{say(`release${kind}`)}</Words>
       {by && openAgent && (
         <IconButton
           act="talk"
@@ -107,7 +113,9 @@ function Explanation({ question, row, compact }: Round) {
 function Exchange(props: Round & { covered?: boolean }) {
   const { row, compact } = props;
   const { say, colors, work } = useScreen();
+  const { paused } = useAnswering();
   const { from, choice, said, words, at, kind } = row;
+  const explain = paused?.(row) || kind === 'ask' || (from && !row.to && row.state === 'sent');
   const letter = choice ?? say('wordsAnswer');
   const name = from
     ? say('askedChange', { letter })
@@ -142,7 +150,7 @@ function Exchange(props: Round & { covered?: boolean }) {
       >
         <Words lines={compact ? 3 : undefined}>{[said, words].filter(Boolean).join('\n')}</Words>
       </View>
-      {!props.covered && ((from && !row.to && row.state === 'sent') || kind === 'ask') && (
+      {!props.covered && explain && (
         <View style={{ gap: 4, marginTop: 8 }}>
           <Explanation {...props} />
         </View>
@@ -170,7 +178,7 @@ export function QuestionTalk({
   const latest = history.at(-1);
   const final = latest?.kind === 'answer' && !latest.from ? latest : undefined;
   const pausedAnswer = final && paused?.(final);
-  const rounds = history.filter(row => row.kind === 'ask' || row.from);
+  const rounds = history.filter(row => row.kind === 'ask' || row.from || (!question.waits && paused?.(row)));
   const last = rounds.at(-1);
   if (!last) return null;
   const fold = say(open ? 'foldQuestion' : 'earlierExchanges', { count: rounds.length - 1 });
@@ -193,7 +201,7 @@ export function QuestionTalk({
           row={row}
           question={question}
           compact={compact}
-          covered={pausedAnswer && paused(row)}
+          covered={question.waits && pausedAnswer && paused(row)}
         />
       ))}
       {!compact && final && !pausedAnswer && <Exchange row={final} question={question} />}

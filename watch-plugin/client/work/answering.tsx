@@ -19,6 +19,7 @@ import {
   type Kept,
 } from '../../shared/answer.ts';
 import type { Question, Step } from '../../shared/work.ts';
+import type { FollowUp } from '../../shared/follow-up.ts';
 import { whoOf } from './model.ts';
 import { watch } from './stopped.ts';
 import { awaitingReply, isBack, reachIn, takenUp, lateReply } from './reach.ts';
@@ -33,7 +34,7 @@ type Answering = {
   resting: ReturnType<typeof useResting>;
   historyOf: (question: Asked) => Given[];
   of: (question: Question) => Given | undefined;
-  paused: (row: Given) => boolean;
+  paused: (row: Pick<Given, 'press'>) => boolean;
   // What he wrote and the option he chose, not sent yet.
   draftOf: (question: Asked) => string;
   pickOf: (question: Asked) => string;
@@ -257,15 +258,38 @@ function useAtWork(hostId: string, given: Given[], leftOf: (due: number) => numb
     may(due) && !query.isError && (query.data?.[`${box} ${due}`] ?? (leftOf(due) > -settling && ('checking' as const)));
 }
 
-// A paused send is still on record as sent. A board record or a reply supersedes the queue.
-function usePaused(hostId: string, kept?: Kept) {
+function followOn(q: Question, row: FollowUp): Given {
+  return {
+    key: q.key,
+    asked: q.asked,
+    kind: 'ask',
+    state: 'sent',
+    press: row.press,
+    said: row.said,
+    at: row.sent,
+    due: Date.parse(row.sent),
+    choice: null,
+    words: null,
+    to: null,
+  };
+}
+
+// A record older than the send still stands above a paused correction or follow-up.
+function usePaused(hostId: string, kept?: Kept, threads: FollowUp[] = []) {
   const { work } = useScreen();
   const check = useRpc(checkQueue);
-  const open = new Map(work.boards.questions.filter(q => q.waits && !q.answer).map(q => [nameOf(q), q]));
-  const sent = (kept?.history ?? kept?.given ?? []).flatMap(row => {
+  const questions = new Map(work.boards.questions.map(q => [nameOf(q), q]));
+  const follows = threads.flatMap(row => {
+    const q = row.press && questions.get(row.key);
+    return q ? [followOn(q, row)] : [];
+  });
+  const history = kept?.history ?? kept?.given ?? [];
+  const candidates = [...history, ...follows];
+  const sent = candidates.flatMap(row => {
     if (!row.press || row.state !== 'sent' || row.linked) return [];
-    const q = open.get(nameOf(row));
-    const agent = q && (row.to ?? q.by);
+    const q = questions.get(nameOf(row));
+    if (!q || (q.answer && Date.parse(q.answer.at) >= row.due)) return [];
+    const agent = row.to ?? q.by;
     return agent ? [{ agent, press: row.press }] : [];
   });
   const query = useQuery({
@@ -276,17 +300,31 @@ function usePaused(hostId: string, kept?: Kept) {
     retry: false,
     refetchInterval: 5000,
   });
-  const paused = new Set(sent.length && !query.isError ? query.data?.paused : []);
-  return (row: Given) => !!row.press && paused.has(row.press);
+  const ids = new Set(sent.length && !query.isError ? query.data?.paused : []);
+  const paused = (row: Pick<Given, 'press'>) => !!row.press && ids.has(row.press);
+  const latest = new Map(kept?.given.map(row => [nameOf(row), row]));
+  for (const row of candidates.filter(paused)) {
+    const key = nameOf(row);
+    const prior = latest.get(key);
+    if (!prior || prior.due < row.due) latest.set(key, row);
+  }
+  const of = (question: Question) => {
+    const row = latest.get(nameOf(question));
+    return row && paused(row) ? { ...row, unsure: true as const } : row;
+  };
+  const exchanges = [...(kept?.history ?? []), ...follows.filter(paused)];
+  return { paused, of, historyOf: (q: Asked) => exchanges.filter(row => nameOf(row) === nameOf(q)) };
 }
 
 export function AnsweringProvider({
+  threads,
   resting,
   hostId,
   workspaceId,
   openAgent,
   children,
 }: {
+  threads?: FollowUp[];
   hostId: string;
   workspaceId: string;
   resting: Answering['resting'];
@@ -322,7 +360,7 @@ export function AnsweringProvider({
       state.state.data?.given.some(row => row.state === 'held' || row.state === 'sending') ? 1000 : 5000,
   });
   const kept = query.data;
-  const paused = usePaused(hostId, kept);
+  const { paused, of: givenTo, historyOf } = usePaused(hostId, kept, threads);
   const leftOf = (due: number) => leftBy(due, kept?.now, kept?.since);
   const atWork = useAtWork(hostId, kept?.given ?? [], leftOf);
   const { typed, of, type, show, restore, boxOf, forget, flush } = useTyped(
@@ -334,15 +372,11 @@ export function AnsweringProvider({
     Given,
     Timed<Kept> & { missing?: boolean; refused?: boolean }
   >(kept, ({ given }, box) => given.filter(row => nameOf(row) === box).map(row => idIn(box, row))[0]);
-  const givenTo = (question: Question) => {
-    const row = kept?.given.find(row => row.key === question.key && row.asked === question.asked);
-    return row && paused(row) ? { ...row, unsure: true as const } : row;
-  };
   const answering: Answering = {
     resting,
     paused,
     of: givenTo,
-    historyOf: q => kept?.history?.filter(row => nameOf(row) === nameOf(q)) ?? [],
+    historyOf,
     isAtWork: question => {
       const due = givenTo(question)?.due;
       return due !== undefined && atWork(nameOf(question), due);
@@ -410,7 +444,7 @@ export function AnsweringProvider({
 
 export function useReach() {
   const { work } = useScreen();
-  const { isAtWork, of, pressedOf, resting, historyOf, leftOf, readAt } = useAnswering();
+  const { isAtWork, of, pressedOf, resting, historyOf, leftOf, readAt, paused } = useAnswering();
   return (question: Question) => {
     const pressed = pressedOf(question);
     if (pressed)
@@ -421,7 +455,14 @@ export function useReach() {
     const activity = asking
       ? !late && !!question.by && awaitingReply(watch.isRunning(question.by, readAt), leftOf(given.due))
       : isAtWork(question);
-    return { rest: resting.of(question), given, activity, late, reach: reachIn(work, question, given, !!activity) };
+    return {
+      rest: resting.of(question),
+      given,
+      paused: given && paused?.(given),
+      activity,
+      late,
+      reach: reachIn(work, question, given, !!activity),
+    };
   };
 }
 

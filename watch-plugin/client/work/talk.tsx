@@ -3,6 +3,8 @@ import { View } from 'react-native';
 import { boxOf } from '../../shared/answer.ts';
 import type { FollowUp } from '../../shared/follow-up.ts';
 import { CopyButton, IconButton } from './acts.tsx';
+import { useAnswering } from './answering.tsx';
+import { Paused } from './question-talk.tsx';
 import { talkThing } from '../../shared/away.ts';
 import { useAwayFoot, useAwayTool } from './away.tsx';
 import { Counting } from './counting.tsx';
@@ -85,6 +87,8 @@ function Again({ testID, onPress }: { testID: string; onPress: () => void }) {
 function Far({ row, talk }: { row: FollowUp; talk: Said }) {
   const { say } = useScreen();
   const { ask } = useFollowing();
+  const { paused } = useAnswering();
+  if (paused?.(row)) return <Paused question={{ by: talk.agent }} row={{ kind: 'ask', to: null }} />;
   if (row.state === 'held') return null;
   if (row.state === 'sending') return <Told text={say('onItsWay')} />;
   if (row.state === 'waiting') return <Told text={say('waitsForReply', { name: talk.name })} />;
@@ -320,6 +324,8 @@ export function TalkView({ talk, write }: { talk: Said; write?: boolean }) {
   const { of, askingOf } = useFollowing();
   const { kind, key, said, at, closed } = talk;
   const rows = of(key);
+  const { paused } = useAnswering();
+  const held = rows.some(row => paused?.(row));
   const asking = askingOf(key);
   const beside = useTalksBeside();
   const { go, ...button } = useSending(talk);
@@ -329,7 +335,7 @@ export function TalkView({ talk, write }: { talk: Said; write?: boolean }) {
   const several = rows.length > 0 || !!asking;
   const count = [...rows, asking, kind === 'talk'].filter(Boolean).length;
   // What reached nobody, because the agent is gone, can only be copied.
-  const canSend = !closed && nextMove(rows.at(-1)) !== 'copy';
+  const canSend = !held && !closed && nextMove(rows.at(-1)) !== 'copy';
   const turn = besideOf(
     beside,
     beside.findIndex(row => row.key === key),
@@ -343,13 +349,15 @@ export function TalkView({ talk, write }: { talk: Said; write?: boolean }) {
       quiet={<TalkQuiet talk={talk} at={newest} />}
       tools={kind === 'talk' && !away && tool}
       above={
-        <TalkEnd
-          talk={talk}
-          write={write}
-          box={!away && box}
-          taken={away?.when}
-          send={canSend && !button.off ? go : undefined}
-        />
+        !held && (
+          <TalkEnd
+            talk={talk}
+            write={write}
+            box={!away && box}
+            taken={away?.when}
+            send={canSend && !button.off ? go : undefined}
+          />
+        )
       }
       foot={{
         unit: 'unitTalk',

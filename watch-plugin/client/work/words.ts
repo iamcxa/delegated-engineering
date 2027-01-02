@@ -332,9 +332,11 @@ const chinese = {
   unsureRow: '不知道有沒有送到',
   pausedRow: '停住了，代理還沒讀到',
   pausedAnswer: '{{name}}還沒讀到你的回答。',
+  pausedChange: '{{name}}還沒讀到你改的回答。',
   pausedAsk: '{{name}}還沒讀到你的問題。',
   pausedHand: '{{name}}還沒讀到你交給它的這件事。',
   releaseAnswer: '打開對話，傳一句短話，例如「在嗎」，你的回答就會跟著送到。回答不用重打，不然會送兩次。',
+  releaseChange: '打開對話，傳一句短話，例如「在嗎」，你改的回答就會跟著送到。不用重打，不然會送兩次。',
   releaseAsk: '打開對話，傳一句短話，例如「在嗎」，你的問題就會跟著送到。問題不用重打，不然會送兩次。',
   releaseHand: '打開對話，傳一句短話，例如「在嗎」，這件事就會跟著送到。不用再交一次，不然會送兩次。',
   openRecipient: '開對話',
@@ -1015,10 +1017,13 @@ const english: Words = {
   unsureRow: 'nobody knows whether it arrived',
   pausedRow: 'Held up, not read yet',
   pausedAnswer: "{{name}} hasn't read your answer yet.",
+  pausedChange: "{{name}} hasn't read your changed answer yet.",
   pausedAsk: "{{name}} hasn't read your question yet.",
   pausedHand: "{{name}} hasn't read what you handed over yet.",
   releaseAnswer:
     'Open the conversation and send a short message, such as "hi". Your answer follows right after it. Don\'t type the answer again, or it arrives twice.',
+  releaseChange:
+    'Open the conversation and send a short message, such as "hi". Your changed answer follows right after it. Don\'t type it again, or it arrives twice.',
   releaseAsk:
     'Open the conversation and send a short message, such as "hi". Your question follows right after it. Don\'t type the question again, or it arrives twice.',
   releaseHand:

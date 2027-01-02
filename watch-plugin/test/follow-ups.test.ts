@@ -389,6 +389,18 @@ test('a question an agent asked him is gone on from with what he answered; witho
   assert.equal(askedAs(question({ by: null }), project), undefined);
 });
 
+test('a question follow-up can be found by the same press in the recipient’s queue', async t => {
+  const live = paseoWith('idle');
+  const { kept, sendOut } = await panelAt(t, sendFollowUp(live.paseo));
+  const target = askedAs(question({ waits: false }), project);
+  assert.ok(target);
+  await kept.ask(target, 'How many coats?', undefined, 'next coat');
+  await sendOut();
+  assert.deepEqual(live.sent[0][2], { activeTurnBehavior: 'steer', messageId: 'watch-next-coat' });
+  const { rows } = await threadsOf(kept, project, live.paseo);
+  assert.equal(rows[0].press, 'next coat');
+});
+
 // Paseo joins a steer to a running turn where the agent's provider can; no test here reaches a real one.
 test('it goes as a steer to the agent it was said to, and not to one that is gone', async () => {
   const target = talkedAs('red', project, [red], []);

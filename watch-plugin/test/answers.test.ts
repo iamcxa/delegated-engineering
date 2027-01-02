@@ -392,6 +392,21 @@ test('queue reads group presses by recipient and use only the exact held message
   assert.deepEqual(await read(), []);
 });
 
+test('a slow queue cannot keep a different recipient’s paused answer off the page', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ref = (id: string) => ({
+    queue: { list: async () => (id === agent ? { items: [{ id: 'watch-fast', held: true }] } : new Promise(() => {})) },
+  });
+  const sent = [
+    { agent: 'slow', press: 'missing' },
+    { agent, press: 'fast' },
+  ];
+  const read = pausedPresses({ agents: { ref } } as never, sent);
+  t.mock.timers.tick(5000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(await Promise.race([read, 'still waiting']), ['fast']);
+});
+
 test('"received" needs this answer on the board; an asker that is gone means nobody has it', () => {
   const open = question();
   const his = recorded(null, `${words.trim().replace('\n', '\r\n')}\n`);

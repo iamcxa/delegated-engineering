@@ -102,6 +102,16 @@ function groupsOf(rows: Question[], reach: ReturnType<typeof useReach>) {
   return { sent, resting, putting };
 }
 
+function useWaitingQuestions() {
+  const { work } = useScreen();
+  const { of, paused } = useAnswering();
+  return work.boards.questions.filter(row => {
+    if (row.waits) return true;
+    const given = of(row);
+    return given && paused?.(given);
+  });
+}
+
 // What waits for him now. While a pop-up is open, or something he sent can be taken back, the rows keep their places,
 // so that the order does not change under his hands. `counted`: questions with a countdown or a brief confirmation. `over`: the pointer is over the pane.
 export function RoundProvider({
@@ -119,7 +129,7 @@ export function RoundProvider({
   const isTaken = useIsTaken();
   const known = useRef<Seen[]>([]);
   const gaps = known.current.filter(seen => isUnread(work, seen));
-  const read = work.boards.questions.filter(row => row.waits);
+  const read = useWaitingQuestions();
   known.current = [...read.map(question => ({ question, failed: work.failed })), ...gaps];
   const unread = gaps.map(({ question }) => question);
   const rows = [...read, ...unread].filter(row => !isTaken(row));
@@ -150,7 +160,7 @@ export function useAsked(unread?: Question[]) {
   const reachOf = useReach();
   const round = useContext(RoundContext);
   const isTaken = useIsTaken();
-  const all = [...work.boards.questions.filter(row => row.waits), ...(unread ?? round?.unread ?? [])];
+  const all = [...useWaitingQuestions(), ...(unread ?? round?.unread ?? [])];
   const waits = all.filter(row => !isTaken(row));
   const noted = new Map<string, Noted>();
   const told = new Set<string>();
@@ -291,6 +301,7 @@ export function useWaitBit() {
   const missed = useMissedBit();
   const over = (question: Question, lost: Bit): Bit[] => {
     const read = reachOf(question);
+    if (read.paused) return [bitOf(read)];
     const { given, reach } = read;
     if (!lost && reach === 'received') return [bitOf(read)];
     const other = !!given?.unsure || (isAnswered(reach) && reach !== 'otherwise');

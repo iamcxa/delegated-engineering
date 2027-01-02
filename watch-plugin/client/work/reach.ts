@@ -66,9 +66,9 @@ export const isAnswered = (reach: Reach) => !['open', 'failed', 'back'].includes
 type Standing = 'open' | 'unsure' | 'noted' | 'held' | 'told' | 'over' | 'putOff' | 'rests';
 export function standingOf(
   { waits }: Question,
-  { given, reach, rest }: { given?: Given; reach: Reach; rest: Rest | undefined },
+  { given, reach, rest, paused }: { given?: Given; reach: Reach; rest: Rest | undefined; paused?: boolean },
 ): Standing {
-  if (!waits) return 'over';
+  if (!waits) return paused ? 'unsure' : 'over';
   if (isNoted(reach)) return 'noted';
   if (reach === 'held') return 'held';
   if (reach === 'sent' && given?.unsure) return 'unsure';

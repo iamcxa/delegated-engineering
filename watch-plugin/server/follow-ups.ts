@@ -29,12 +29,12 @@ export const followText = ({ kind, last, ...first }: Followed, words: string) =>
 
 export const sendFollowUp =
   (paseo: Paseo): Deliver<Followed> =>
-  async (target, { said }, _had, send = tell) => {
+  async (target, { said, press }, _had, send = tell) => {
     const agent = paseo.agents.ref(target.agent);
     // Paseo would open an archived agent again. One that moved to another workspace still gets it: what goes out quotes
     // only what that agent itself said or was told.
     if (!(await agent.refresh()) || agent.archivedAt) return 'gone';
-    await send(agent, followText(target, said));
+    await send(agent, followText(target, said), false, false, target.kind === 'question' ? press : undefined);
     return 'sent';
   };
 
@@ -190,6 +190,7 @@ export async function threadsOf(
   const rows = await Promise.all(
     (await kept.rows(project)).map(async of => ({
       ...{ id: idIn(of.key, of), key: of.key, said: of.said, sent: new Date(of.due).toISOString() },
+      ...(of.target.kind === 'question' && of.state === 'sent' && !of.reply && { press: of.press }),
       ...{ state: await standOf(of, busy, now), answer: of.reply?.answer ?? null },
     })),
   );

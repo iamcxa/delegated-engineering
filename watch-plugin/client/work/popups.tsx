@@ -146,10 +146,11 @@ function QuestionView({ question, among }: { question: Question; among?: AskedOf
   const { row, turn, open } = useFound().question(question);
   const [prior, change] = useState<Prior>();
   useRefusedChange(row, prior, change);
-  const { given } = useReach()(row);
+  const { given, paused } = useReach()(row);
   useSeen(row);
   const taken = useIsTaken()(row);
   if (taken && row.waits) return <TakenView question={row} />;
+  if (paused && !row.waits) return <AskedView question={row} turn={turn} among={among} />;
   if (prior) return <ChangePage question={row} prior={prior} cancel={() => change(undefined)} />;
   if (given?.from && (given.state === 'held' || given.state === 'sending')) return <WaitingView question={row} />;
   return open ? (

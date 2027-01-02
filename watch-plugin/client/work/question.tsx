@@ -68,8 +68,11 @@ export function AskedRow({ question, among, step }: { question: Question; among?
 function OwnWords({ question }: { question: Question }) {
   const { colors, say } = useScreen();
   const own = useOwnWords()(question);
-  const { given, reach } = useReach()(question);
-  const sent = reach === 'otherwise' || isUnknown(reach) ? [given?.said, given?.words].flatMap(text => text ?? []) : [];
+  const { given, reach, paused } = useReach()(question);
+  const sent =
+    !paused && (reach === 'otherwise' || isUnknown(reach))
+      ? [given?.said, given?.words].flatMap(text => text ?? [])
+      : [];
   const { answer, options } = question;
   const picked = options.some(({ letter }) => letter !== null && letter === answer?.choice);
   const noted = [picked ? undefined : answer?.choice, answerText(question)?.words];
@@ -95,7 +98,7 @@ function OwnWords({ question }: { question: Question }) {
     >
       {given && said(headOf(given), sent)}
       <NotKnown reach={reach} />
-      {given?.unsure && <Unsure given={given} />}
+      {given?.unsure && !paused && <Unsure given={given} />}
       {said(own ? 'youWrote' : 'youWroteNoted', texts)}
     </View>
   );
@@ -203,7 +206,7 @@ export function AskedView({
 }) {
   const { open, say, work } = useScreen();
   const beside = useAmong(question, turn, among);
-  const { given } = useReach()(question);
+  const { given, paused } = useReach()(question);
   const gone = given?.from && given.state === 'gone' ? given : undefined;
   const shown = gone ? question.answer : (replacementOf(given) ?? question.answer);
   const { answer, by, title, id } = question;
@@ -226,7 +229,7 @@ export function AskedView({
         unit: 'unitQuestion',
         beside,
         spread: true,
-        act: by && (
+        act: by && !paused && (
           <View
             style={{
               flex: 1,

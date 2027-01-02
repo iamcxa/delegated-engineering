@@ -2,7 +2,7 @@ import { useResting } from './resting.ts';
 import { useRef, type ReactNode, type RefObject } from 'react';
 import { AnsweringProvider } from './answering.tsx';
 import { FilesProvider } from './files.tsx';
-import { FollowingProvider } from './following.tsx';
+import { FollowingProvider, useThreads } from './following.tsx';
 import { NeedingProvider } from './needing.tsx';
 import { ScreenProvider, type Screen } from './parts.tsx';
 import { PopUp } from './popups.tsx';
@@ -31,12 +31,19 @@ export function Held({
 }) {
   const { workspaceId } = screen;
   const progress = useRef(new Map<string, import('./view.ts').Positions>()).current;
+  const threads = useThreads(hostId, workspaceId);
   const resting = useResting(hostId, workspaceId);
   const { stack, turnTo, back, goOn, keep } = stacked;
   return (
     <ScreenProvider value={{ ...screen, progress }}>
-      <AnsweringProvider resting={resting} hostId={hostId} workspaceId={workspaceId} openAgent={openAgent}>
-        <FollowingProvider hostId={hostId} workspaceId={workspaceId}>
+      <AnsweringProvider
+        threads={threads.query.data?.rows}
+        resting={resting}
+        hostId={hostId}
+        workspaceId={workspaceId}
+        openAgent={openAgent}
+      >
+        <FollowingProvider threads={threads} hostId={hostId} workspaceId={workspaceId}>
           <TakingProvider hostId={hostId} workspaceId={workspaceId}>
             <NeedingProvider hostId={hostId} workspaceId={workspaceId}>
               <RoundProvider still={stack.length > 0} over={over}>

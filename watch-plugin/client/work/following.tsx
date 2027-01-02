@@ -43,22 +43,9 @@ export function useFollowing() {
 const moving: FollowUp['state'][] = ['held', 'sending', 'waiting'];
 const isMoving = (row?: FollowUp) => !!row && moving.includes(row.state);
 
-export function FollowingProvider({
-  hostId,
-  workspaceId,
-  children,
-}: {
-  hostId: string;
-  workspaceId: string;
-  children: ReactNode;
-}) {
-  const client = useQueryClient();
+export function useThreads(hostId: string, workspaceId: string) {
   const queryKey = ['work-follow-ups', hostId, workspaceId];
   const read = useRpc(followRead);
-  const askCall = useRpc(followAsk);
-  const lookCall = useRpc(followLook);
-  const backCall = useRpc(followBack);
-  const draftCall = useRpc(followDraft);
   const query = useQuery({
     networkMode: 'always',
     queryKey,
@@ -69,6 +56,25 @@ export function FollowingProvider({
       return state.data?.rows.some(isMoving) ? 4000 : 20_000;
     },
   });
+  return { queryKey, query };
+}
+
+export function FollowingProvider({
+  threads: { queryKey, query },
+  hostId,
+  workspaceId,
+  children,
+}: {
+  threads: ReturnType<typeof useThreads>;
+  hostId: string;
+  workspaceId: string;
+  children: ReactNode;
+}) {
+  const client = useQueryClient();
+  const askCall = useRpc(followAsk);
+  const lookCall = useRpc(followLook);
+  const backCall = useRpc(followBack);
+  const draftCall = useRpc(followDraft);
   const { typed, of, type, show, boxOf, forget, flush } = useTyped(
     (key, text) => draftCall({ workspaceId, key, text }).then(data => client.setQueryData(queryKey, data)),
     query.data?.drafts,

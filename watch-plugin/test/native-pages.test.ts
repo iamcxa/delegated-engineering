@@ -1405,13 +1405,31 @@ for (const why of ['permission', 'error'] as const) {
   });
 }
 
-for (const way of ['answer', 'ask', 'hand-over', 'ask then answer', 'ask then uncertain answer']) {
+for (const way of [
+  'answer',
+  'ask',
+  'hand-over',
+  'ask then answer',
+  'ask then uncertain answer',
+  'change',
+  'handed change',
+  'follow-up',
+]) {
   test(`a paused ${way} keeps the words and opens only the recipient’s chat`, () => {
-    const q = question();
+    const recorded = ['change', 'handed change', 'follow-up'].includes(way);
+    const q = recorded ? done : question();
     const pop = { kind: 'question' as const, question: q };
     const screen = screenFor(pop);
-    const to = way === 'hand-over' ? 'helper' : null;
-    const sent = { ...q, kind: way === 'ask' ? 'ask' : 'answer', state: 'sent', to, said: 'Crimson', at: at(5) };
+    const to = way.startsWith('hand') ? 'helper' : null;
+    const sent = {
+      ...q,
+      kind: ['ask', 'follow-up'].includes(way) ? 'ask' : 'answer',
+      state: 'sent',
+      to,
+      said: 'Crimson',
+      at: at(5),
+      from: way.endsWith('change') ? currentAnswer(done) : undefined,
+    };
     const ask = { ...sent, kind: 'ask', said: 'How dark?', at: at(4) };
     const uncertain = way === 'ask then uncertain answer';
     const opened: string[] = [];
@@ -1424,12 +1442,15 @@ for (const way of ['answer', 'ask', 'hand-over', 'ask then answer', 'ask then un
       leftOf: () => 0,
       openAgent: (id: string) => opened.push(id),
     });
-    provide('waiting-list', 'RoundCarrier', { ...round, waits: [q] });
     words.length = 0;
     presses.clear();
-    const { WaitingSection, useQueue } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
+    const { WaitingSection, useQueue, RoundProvider, useAsked } = load(
+      './waiting-list.tsx',
+    ) as typeof import('../client/work/waiting-list.tsx');
+    mount(RoundProvider({ still: false, over: round.over, children: null }));
     const queue = useQueue();
     assert.equal(queue.count, 1);
+    assert.ok(useAsked().asks.has(q.key));
     mount(WaitingSection({ queue }));
     assert.equal(words.join(' ').match(/Held up, not read yet/g)?.length ?? 0, uncertain ? 0 : 1);
     words.length = 0;
@@ -1444,12 +1465,43 @@ for (const way of ['answer', 'ask', 'hand-over', 'ask then answer', 'ask then un
     assert.equal(shown.includes('line broke'), uncertain);
     assert.equal(presses.has('work-copy'), uncertain);
     assert.ok(!presses.has('watch-change'));
+    assert.ok(!presses.has('work-go-on'));
+    if (recorded) {
+      assert.match(shown, /Dark red/);
+      assert.ok(shown.indexOf('Dark red') < shown.indexOf('Crimson'), shown);
+      const kind = {
+        change: 'your changed answer',
+        'handed change': 'what you handed over',
+        'follow-up': 'your question',
+      }[way];
+      assert.ok(shown.includes(`hasn't read ${kind}`), shown);
+    }
     presses.get('watch-paused-chat')?.();
     assert.deepEqual(opened, [to ?? agent]);
     for (const cleanup of release.splice(0).reverse()) cleanup();
     effects.length = 0;
   });
 }
+
+test('a paused follow-up also closes the send box in the thread he just used', () => {
+  const pop = { kind: 'talk' as const, talk: { ...talk, kind: 'question' as const }, write: true };
+  setup(screenFor(pop), false);
+  const row = { id: 'paint', key: talk.key, press: 'paint', sent: at(3), said: 'How dark?', state: 'unseen' };
+  provide('answering', 'AnsweringCarrier', {
+    ...answering,
+    paused: ({ press }: typeof row) => press === row.press,
+    openAgent: empty,
+  });
+  provide('following', 'FollowingCarrier', { ...drafts, of: () => [row], askingOf: empty });
+  words.length = 0;
+  presses.clear();
+  mount(PopUp({ stack: [{ id: 1, pop, kept: {} }], scrolled: { current: 0 } }));
+  assert.match(words.join(' '), /How dark\?.*hasn't read your question/);
+  assert.ok(presses.has('watch-paused-chat'));
+  assert.ok(!presses.has('work-go-on-send'));
+  for (const cleanup of release.splice(0).reverse()) cleanup();
+  effects.length = 0;
+});
 
 test('a linked countdown and receipt name the piece without predicting a restart', () => {
   const q = question({ board });

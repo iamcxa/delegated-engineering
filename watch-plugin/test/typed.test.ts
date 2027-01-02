@@ -58,6 +58,7 @@ const questionWork = (questions: Question[]) => workOf({ questions, people: { [a
 const openAnswer = (nothing: () => null) => ({
   useReach: () => () => ({ reach: 'open' }),
   useAnswering: () => ({
+    of: nothing,
     draftOf: () => 'Dark',
     pickOf: () => '',
     lostOf: nothing,
@@ -334,6 +335,7 @@ test('only an unrecorded answer paused at its actual destination counts again, w
   let paused = ['first'];
   let failed = false;
   let checking: unknown;
+  const threads: object[] = [];
   const { AnsweringProvider } = compiled('answering.tsx', {
     react,
     'react/jsx-runtime': jsx,
@@ -350,13 +352,23 @@ test('only an unrecorded answer paused at its actual destination counts again, w
         return { data: { paused }, isError: failed };
       },
     },
-  }) as { AnsweringProvider: (props: object) => { props: { value: { of: (q: Question) => Given } } } };
+  }) as {
+    AnsweringProvider: (props: object) => {
+      props: { value: { of: (q: Question) => Given; paused: (row: Given) => boolean } };
+    };
+  };
   const standing = () => {
     begin();
-    const shown = AnsweringProvider({}).props.value.of(q);
-    assert.equal(shown.said, given.said);
+    const answer = AnsweringProvider({ threads }).props.value;
+    const shown = answer.of(q);
+    assert.equal(shown.said, threads.length ? 'How many?' : given.said);
     assert.equal(given.unsure, undefined);
-    return reaches.standingOf(q, { given: shown, reach: reaches.reachOf(q, shown, true), rest: undefined });
+    return reaches.standingOf(q, {
+      given: shown,
+      reach: reaches.reachOf(q, shown, true),
+      rest: undefined,
+      paused: answer.paused(shown),
+    });
   };
   assert.equal(standing(), 'unsure');
   assert.deepEqual(checking, [{ agent: 'helper', press: 'first' }]);
@@ -369,10 +381,27 @@ test('only an unrecorded answer paused at its actual destination counts again, w
   paused = [];
   assert.equal(standing(), 'told');
   paused = ['first'];
+  given.linked = { at: at(2), answer: 'Two' };
+  assert.equal(standing(), 'told');
+  assert.equal(checking, false);
+  delete given.linked;
   q.answer = { choice: null, words: given.said, by: agent, at: at(2) };
   q.waits = false;
   assert.equal(standing(), 'over');
   assert.equal(checking, false);
+  given.from = { at: at(2), choice: null, said: given.said, words: null };
+  given.due = Date.parse(at(3));
+  given.at = at(3);
+  given.said = 'Lighter';
+  assert.equal(standing(), 'unsure');
+  assert.deepEqual(checking, [{ agent, press: 'first' }]);
+  q.answer.at = at(3);
+  assert.equal(standing(), 'over');
+  assert.equal(checking, false);
+  threads.push({ key: shapes.boxOf(q), state: 'unseen', press: 'second', sent: at(4), said: 'How many?' });
+  paused = ['second'];
+  assert.equal(standing(), 'unsure');
+  assert.deepEqual(checking, [{ agent, press: 'second' }]);
 });
 
 test('words that never went out stand as unsent, to copy, beside the answer on record, and nothing can be sent', async () => {

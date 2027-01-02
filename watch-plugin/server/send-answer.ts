@@ -41,12 +41,20 @@ export async function pausedPresses(paseo: Paseo, sent: QueuedPress[]) {
     recipients.set(agent, rows);
   }
   const checks = Array.from(recipients, async ([agent, rows]) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const { items } = await paseo.agents.ref(agent).queue.list();
+      const limit = new Promise<null>(resolve => {
+        timer = setTimeout(() => resolve(null), 5000);
+      });
+      const queue = await Promise.race([paseo.agents.ref(agent).queue.list(), limit]);
+      if (!queue) return [];
+      const { items } = queue;
       const held = new Set(items.filter(item => item.held).map(item => item.id));
       return rows.filter(press => held.has(messageId(press)));
     } catch {
       return [];
+    } finally {
+      clearTimeout(timer);
     }
   });
   return (await Promise.all(checks)).flat();

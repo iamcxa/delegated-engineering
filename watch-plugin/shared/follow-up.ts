@@ -33,6 +33,7 @@ export const followStates = [
 ] as const;
 const followUp = z.object({
   id: z.string(),
+  press: z.string().optional(),
   key: z.string(),
   said: z.string(),
   // When it went out, or will.

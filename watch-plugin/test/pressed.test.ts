@@ -91,7 +91,8 @@ async function paneAt(t: TestContext, place: (typeof places)[keyof typeof places
   const pane = () => {
     begin();
     const { [place.provider]: provider } = views as Record<string, (props: object) => { props: { value: Pane } }>;
-    return provider({ hostId: 'host', workspaceId: 'w' }).props.value;
+    const threads = place.provider === 'FollowingProvider' ? { query: host } : undefined;
+    return provider({ hostId: 'host', workspaceId: 'w', threads }).props.value;
   };
   return { pane, host, presses, changes };
 }
