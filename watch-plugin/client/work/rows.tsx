@@ -511,11 +511,11 @@ export function Empty({ text }: { text: string }) {
 export function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <View style={{ flexDirection: 'row', gap: 12, paddingVertical: 4 }}>
-      <Words as="note" tone="muted" style={{ width: 60 }}>
+      <Words as="small" tone="muted" style={{ width: 52, marginTop: 1.5 }}>
         {label}
       </Words>
       <View style={{ flex: 1, minWidth: 0 }}>
-        {typeof children === 'string' ? <Words as="note">{children}</Words> : children}
+        {typeof children === 'string' ? <Words>{children}</Words> : children}
       </View>
     </View>
   );

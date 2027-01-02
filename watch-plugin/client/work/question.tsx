@@ -155,7 +155,7 @@ export function TakenView({ question }: { question: Question }) {
       <Background question={question} />
       <FilesPart question={question} />
       {question.options.length > 0 && (
-        <Section question name={say('couldChoose')}>
+        <Section name={say('couldChoose')}>
           <Options question={question} chosen={null} />
         </Section>
       )}
@@ -252,7 +252,7 @@ export function AskedView({
         ),
       }}
     >
-      <Section question name={say('yourAnswer')}>
+      <Section name={say('yourAnswer')}>
         {!answer && (
           <Words testID="work-waits-no-more" as="note" tone="muted" style={{ marginBottom: 8 }}>
             {say(never ? 'endedUnanswered' : 'waitsNoMore')}

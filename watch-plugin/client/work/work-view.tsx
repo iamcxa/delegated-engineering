@@ -86,7 +86,7 @@ function useCurrent(
     summary,
     description,
     idle,
-    blocked: state === 'stuck' && !!description,
+    blocked: state === 'stuck',
     report: current && reportOf(current),
   };
 }
@@ -197,7 +197,7 @@ export function WorkView({ whole, write }: { whole: Unit; write?: true | string 
         step={description}
         more={[report, ...parentLines(piece, work.at, say)]}
       >
-        {!away && current?.note && state === 'moving' && <Words>{current.note}</Words>}
+        {!away && current?.note && state === 'moving' && <Words style={{ marginTop: 6 }}>{current.note}</Words>}
         {!away &&
           openAgent &&
           stops.map(stop => (

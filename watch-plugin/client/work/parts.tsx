@@ -136,11 +136,33 @@ export const advice = ({ surface0 }: Colors) =>
   isDark(surface0) ? { ink: '#93c0f8', ground: '#1d2f45' } : { ink: '#1a56b0', ground: '#e3edfc' };
 
 export const type = {
+  name: { ...uiFont, fontSize: 22, lineHeight: 30 },
+  part: { ...uiFont, fontSize: 18, lineHeight: 28 },
   title: { ...uiFont, fontSize: 15, lineHeight: 23, fontWeight: '500' },
   body: { ...uiFont, fontSize: 14, lineHeight: 21 },
   note: { ...uiFont, fontSize: 13, lineHeight: 20 },
   small: { ...uiFont, fontSize: 12, lineHeight: 18 },
 } as const satisfies Record<string, TextStyle>;
+
+export function PageTitle({
+  level,
+  children,
+  lines,
+  style,
+  testID,
+}: {
+  level: 1 | 2;
+  children: ReactNode;
+  lines?: number;
+  style?: TextStyle;
+  testID?: string;
+}) {
+  return (
+    <Words as={level === 1 ? 'name' : 'part'} bold lines={lines} style={style} testID={testID}>
+      {children}
+    </Words>
+  );
+}
 
 // `his`: he moves it, and nothing else has that colour.
 export type Tone = 'plain' | 'soft' | 'muted' | 'faint' | 'his' | 'warning' | 'danger' | 'success';

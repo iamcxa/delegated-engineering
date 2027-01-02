@@ -212,11 +212,5 @@ export function QuestionTalk({
       {children}
     </View>
   );
-  return compact ? (
-    body
-  ) : (
-    <Section question name={say(question.waits ? 'yourAsk' : 'askExchange')}>
-      {body}
-    </Section>
-  );
+  return compact ? body : <Section name={say(question.waits ? 'yourAsk' : 'askExchange')}>{body}</Section>;
 }

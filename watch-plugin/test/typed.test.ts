@@ -271,7 +271,7 @@ async function popUpOf(
   const reach = pressed ?? reachIn(work, row, given);
   const nothing = () => null;
   const shared = {
-    react: { useState: (value: unknown) => [value, nothing], useEffect: nothing },
+    react: { useState: (value: unknown) => [value, nothing], useEffect: nothing, useContext: () => Infinity },
     'react/jsx-runtime': jsx,
     './stopped.ts': { useProjectWorkspaces: (id: string) => new Set([id]) },
     './parts.tsx': {
@@ -814,7 +814,10 @@ test('after he sent an answer the next question comes by itself, and with none l
     const opened: unknown[] = [];
     const nothing = () => null;
     const { WaitingView } = (await compiled('waiting.tsx', {
-      ...{ react: { useState: (value: unknown) => [value, nothing], useEffect: nothing }, 'react/jsx-runtime': jsx },
+      ...{
+        react: { useState: (value: unknown) => [value, nothing], useEffect: nothing, useContext: () => Infinity },
+        'react/jsx-runtime': jsx,
+      },
       ...{ './model.ts': model, './reach.ts': reaches, './whose.ts': whose },
       ...{ './counting.tsx': { useWays: () => [] }, './grounds.tsx': {} },
       './parts.tsx': {
@@ -860,6 +863,7 @@ test('the next question is the first that still waits by the newest read, in the
     const shared = {
       react: {
         ...{ createContext: () => ({}), useEffect: nothing, useState: (value: unknown) => [value, nothing] },
+        useContext: () => Infinity,
         useRef: (current: unknown) => (refs[nth++] ??= { current }),
       },
       'react/jsx-runtime': jsx,

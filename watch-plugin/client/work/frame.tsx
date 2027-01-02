@@ -11,7 +11,7 @@ import {
 import { Platform, View, type ScrollView as Scroll } from 'react-native';
 import { ScrollView } from '@getpaseo/plugin/client/ui';
 import { IconButton } from './acts.tsx';
-import { Words, useScreen, type Pop } from './parts.tsx';
+import { PageTitle, useScreen, type Pop } from './parts.tsx';
 import { Small, type Bit } from './rows.tsx';
 import { FootRows, useCounts } from './counts.tsx';
 import { Fields, KeyboardRoom } from './keyboard.ts';
@@ -36,6 +36,7 @@ type Frame = {
   scrolled?: RefObject<number>;
 };
 const FrameContext = createContext<Frame>({ turnTo: () => {}, brief: () => '', goOn: () => {} });
+export const ToolRoom = createContext(Infinity);
 const OverlayContext = createContext<(overlay: ReactNode) => void>(() => {});
 export function FrameProvider({ value, children }: { value: Frame; children: ReactNode }) {
   const [overlay, show] = useState<ReactNode>(null);
@@ -66,10 +67,6 @@ export function useShow() {
   return at === 'question' ? turnTo : open;
 }
 
-function titleSize(quiet: boolean, long: boolean) {
-  if (!quiet) return { fontSize: 18, lineHeight: 26 };
-  return long ? { fontSize: 16, lineHeight: 24 } : { fontSize: 19, lineHeight: 27 };
-}
 // Keep the buttons fixed even when the draft and the receipts above them outgrow the sheet.
 function FootContent({ children }: { children: ReactNode }) {
   const { room, footLimit } = useContext(KeyboardRoom);
@@ -150,7 +147,6 @@ export function PopView({
     scroll.current?.scrollTo({ y: Math.max(0, start - 64), animated: false });
   }, [start]);
   const toolsInHead = !inline && phone;
-  const size = titleSize(!!quiet, title.length > 60);
   const head = (
     <View
       style={
@@ -162,9 +158,9 @@ export function PopView({
       {/* On a phone a menu opens from here over what follows. */}
       <View style={{ flexDirection: 'row', gap: 8, zIndex: 1 }}>
         <View ref={top} tabIndex={-1} style={{ flex: 1, outlineWidth: 0 }}>
-          <Words testID="work-pop-title" bold style={size}>
+          <PageTitle testID="work-pop-title" level={Array.from(title).length > 60 ? 2 : 1}>
             {at === 'question' ? withAddresses(title) : title}
-          </Words>
+          </PageTitle>
         </View>
         {toolsInHead && tools && <View style={{ marginVertical: -8, marginRight: -6 }}>{tools}</View>}
       </View>
@@ -234,7 +230,7 @@ function toolsStyle(inline: boolean, phone: boolean) {
   if (!inline) return inBar;
   return { ...inBar, top: phone ? -52 : -42, height: phone ? 44 : 32, right: phone ? 56 : 52 };
 }
-function Turn({ to, unit, pop, testID }: { to: 'previous' | 'next'; unit: Word; pop?: Pop; testID: string }) {
+function Turn({ to, unit, pop, compact }: { to: 'previous' | 'next'; unit: Word; pop?: Pop; compact: boolean }) {
   const { say } = useScreen();
   const { brief, turnTo } = useContext(FrameContext);
   const args = { unit: say(unit), name: pop ? brief(pop) : '' };
@@ -242,9 +238,9 @@ function Turn({ to, unit, pop, testID }: { to: 'previous' | 'next'; unit: Word; 
   return (
     <IconButton
       act={to}
-      testID={testID}
+      testID={to === 'previous' ? 'work-turn-before' : 'work-turn-after'}
       word={say(pop ? named : none, args)}
-      short={say(short, args)}
+      short={say(short, compact ? { unit: '' } : args).trim()}
       off={!pop}
       onPress={() => pop && turnTo(pop)}
     />
@@ -262,14 +258,30 @@ type Beside = { before?: Pop; after?: Pop };
 type Foot = { unit?: Word; beside?: Beside; act?: ReactNode; spread?: boolean };
 function FootBar({ unit, beside, act, spread }: Foot) {
   const { phone, chinese, wide } = useScreen();
+  const [room, setRoom] = useState(Infinity);
+  const [pair, setPair] = useState(0);
+  const measure = !chinese && unit === 'unitWork' && !!beside;
+  const compact = measure && pair > room;
   const separate = spread && !wide && !chinese && unit === 'unitQuestion' && beside;
   return (
-    <View style={{ ...line, justifyContent: 'space-between', gap: phone ? 0 : 6 }}>
-      <View style={{ ...line, flexGrow: spread ? 0 : 1, gap: phone ? 0 : 4, marginLeft: phone ? -5 : -8 }}>
+    <View
+      onLayout={measure ? e => setRoom(e.nativeEvent.layout.width) : undefined}
+      style={{ ...line, justifyContent: 'space-between', gap: phone ? 0 : 6 }}
+    >
+      <View
+        onLayout={
+          measure
+            ? e => {
+                if (!compact) setPair(e.nativeEvent.layout.width + e.nativeEvent.layout.x);
+              }
+            : undefined
+        }
+        style={{ ...line, flexGrow: spread ? 0 : 1, gap: phone ? 0 : 4, marginLeft: phone ? -5 : -8 }}
+      >
         {unit && beside && (
           <>
-            <Turn testID="work-turn-before" to="previous" unit={unit} pop={beside.before} />
-            <Turn testID="work-turn-after" to="next" unit={unit} pop={beside.after} />
+            <Turn compact={compact} to="previous" unit={unit} pop={beside.before} />
+            <Turn compact={compact} to="next" unit={unit} pop={beside.after} />
           </>
         )}
       </View>

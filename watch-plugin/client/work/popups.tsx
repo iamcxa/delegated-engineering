@@ -11,7 +11,7 @@ import { MapView, OffView } from './everyone.tsx';
 import { FilesCarrier, FileView, useFiles } from './files.tsx';
 import { FollowingCarrier, useFollowing } from './following.tsx';
 import { KeyboardRoom, useKeyboardRoom } from './keyboard.ts';
-import { FrameProvider, PopView } from './frame.tsx';
+import { FrameProvider, PopView, ToolRoom } from './frame.tsx';
 import { historyStatus } from './notices.ts';
 import { HintSurface } from './hints.tsx';
 import { ActivityView } from './lists.tsx';
@@ -281,12 +281,13 @@ export function Aside({ stack, comeBack, putAway }: { stack: Entry[]; comeBack: 
 
 // The way back, in the bar of the pop-up.
 function Back({ to, go }: { to?: Names; go: () => void }) {
-  const { phone } = useScreen();
+  const { phone, chinese, width } = useScreen();
   const word = useBackWord()(to);
   return (
     <IconButton
       act="back"
       testID="work-back"
+      alone={!!to?.list && width !== undefined && width < (chinese ? 320 : 370)}
       word={word}
       short={word}
       onPress={go}
@@ -363,7 +364,9 @@ export function PopUp({
   if (width !== undefined)
     return (
       <Sheet
-        tools={pop.kind === 'question' ? 'question' : pop.kind === 'work' ? 'work' : undefined}
+        tools={
+          pop.kind === 'question' ? 'question' : ['work', 'practice', 'talk'].includes(pop.kind) ? 'menu' : undefined
+        }
         key={entry.id}
         title={names.head}
         back={arrow}
@@ -418,7 +421,7 @@ function Sheet({
   children,
   close,
 }: {
-  tools?: 'work' | 'question';
+  tools?: 'menu' | 'question';
   title: string;
   back: ReactNode;
   children: ReactNode;
@@ -430,6 +433,7 @@ function Sheet({
   const pad = phone ? 0 : wide ? 12 : 6;
   const limit = space && Math.max(0, space.left - 2 * pad) * 0.96;
   const [head, setHead] = useState(0);
+  const [available, setAvailable] = useState(Infinity);
   const footLimit = limit === undefined ? undefined : Math.max(0, limit - head);
   const browser = useSheetFocus(panel);
   return (
@@ -500,10 +504,13 @@ function Sheet({
           }}
         >
           {back}
-          <Words bold lines={1} style={{ flexGrow: 1, flexShrink: tools === 'question' ? 0 : 1, minWidth: 0 }}>
+          <Words bold lines={1} style={{ flexShrink: 1, minWidth: 0 }}>
             {title}
           </Words>
-          {tools && <View style={{ width: wide && tools === 'question' ? 266 : 72, flexShrink: 1 }} />}
+          <View
+            style={{ flexGrow: 1, minWidth: tools ? 78 : 0 }}
+            onLayout={tools === 'question' ? e => setAvailable(e.nativeEvent.layout.width - 8) : undefined}
+          />
           <IconButton
             testID="work-close"
             act="close"
@@ -514,7 +521,9 @@ function Sheet({
             onPress={close}
           />
         </View>
-        <KeyboardRoom.Provider value={{ room, footLimit }}>{children}</KeyboardRoom.Provider>
+        <ToolRoom.Provider value={available}>
+          <KeyboardRoom.Provider value={{ room, footLimit }}>{children}</KeyboardRoom.Provider>
+        </ToolRoom.Provider>
       </View>
     </View>
   );

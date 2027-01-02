@@ -62,7 +62,7 @@ export function Took({
   );
 }
 
-// How it stands, in one line, and under it what is known of that.
+// The step, how it stands, then what the agent says.
 export function NowPart({
   stands,
   placement,
@@ -82,32 +82,39 @@ export function NowPart({
   more?: Bit[];
   children?: ReactNode;
 }) {
-  const { colors, say, wide } = useScreen();
+  const { colors, say } = useScreen();
   const { state, when } = stands;
   const [text, tone] = state && typeof state === 'object' ? [state.text, state.tone] : [state || '', undefined];
+  const title = step || placement || text;
+  const facts: Bit[] = [
+    step && placement && { text: placement, tone: 'plain' },
+    text !== title && text !== placement && state,
+    ...(blocked ? [] : stands.more),
+    when,
+  ];
   const mark = done ? <Icon name="Check" size={16} color={colors.foreground} /> : sign;
   return (
     <Section name={say('nowDoing')}>
       <View testID="work-state" style={{ flexDirection: 'row', gap: 8 }}>
         {mark && <View style={{ height: 23, justifyContent: 'center' }}>{mark}</View>}
-        <View style={{ flex: 1, flexDirection: 'row', flexWrap: blocked ? 'nowrap' : 'wrap', columnGap: 8 }}>
-          <Words tone={tone} bold>
-            {placement ?? text}
+        <View style={{ flex: 1, gap: 2 }}>
+          <Words bold tone={step ? 'plain' : tone}>
+            {title}
           </Words>
-          {placement && placement !== text && text !== step && <Words tone={tone ?? 'muted'}>{text}</Words>}
-          {step && step !== (placement ?? text) && (
-            <Words lines={wide ? undefined : 1} style={blocked ? { flexShrink: 1 } : { flexGrow: 1, flexBasis: 104 }}>
-              {step}
-            </Words>
-          )}
-          {when && (
-            <Words tone="muted" style={{ lineHeight: 21 }}>
-              {blocked ? `· ${when}` : when}
-            </Words>
-          )}
+          <Small bits={facts} wrap />
+          {blocked &&
+            stands.more.map(bit => {
+              if (!bit) return null;
+              const reason = typeof bit === 'string' ? bit : bit.text;
+              return (
+                <Words key={reason} tone={typeof bit === 'string' ? 'plain' : bit.tone}>
+                  {reason}
+                </Words>
+              );
+            })}
         </View>
       </View>
-      <Small as="body" tone="muted" bits={[...stands.more, ...more]} />
+      <Small bits={more} wrap />
       {children}
     </Section>
   );
@@ -152,13 +159,7 @@ export function WhyPart({
         </Fact>
       )}
       <Fact label={say('bet')}>
-        {bet ? (
-          nameOf(bet)
-        ) : (
-          <Words as="note" tone="muted">
-            {say(historyStatus(screen) ?? 'noBetYet')}
-          </Words>
-        )}
+        {bet ? nameOf(bet) : <Words tone="muted">{say(historyStatus(screen) ?? 'noBetYet')}</Words>}
       </Fact>
       {stages && (
         <Fact label={say('workflowLine')}>

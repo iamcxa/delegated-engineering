@@ -30,7 +30,7 @@ import {
 } from './model.ts';
 import { AskMe, NeedCount } from './need.tsx';
 import { useNeedIn, useNeeding } from './needing.tsx';
-import { Arrow, Press, Words, faded, his, isDark, useScreen, type Pop } from './parts.tsx';
+import { Arrow, Press, PageTitle, Words, faded, his, isDark, useScreen, type Pop } from './parts.tsx';
 import { usePieces } from './pieces.ts';
 import { CardBar, useWay, Drawn } from './course.tsx';
 import { useCardStyle, useGroupStyle } from './waiting-section.tsx';
@@ -677,12 +677,12 @@ function Count({ agent, order }: { agent?: string; order: Order }) {
   const comma = registered ? say('comma') : '';
   const size = agent ? 'small' : 'body';
   return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', flexShrink: 1, columnGap: registered ? 0 : 5 }}>
-      <Words as={size} tone={agent ? 'muted' : 'plain'} bold={!agent} style={registered && { marginRight: 5 }}>
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', flexShrink: 1, columnGap: 0 }}>
+      <Words as={size} tone={agent ? 'muted' : 'plain'} bold={!agent} style={{ marginRight: 5 }}>
         {say('barMoving')}
       </Words>
       <Words as={size} tone="muted">
-        {say('pieceCount', { count }) + comma}
+        {say('pieceCount', { count }) + (stuck ? say('comma') : comma)}
       </Words>
       {!!stuck && (
         <Words as="note" tone="danger">
@@ -712,9 +712,9 @@ function Heading({ agent, order }: { agent?: string; order: Order }) {
         marginBottom: 12,
       }}
     >
-      <Words bold lines={1} style={agent ? { flexShrink: 1 } : { fontSize: 18, lineHeight: 28, flexShrink: 0 }}>
+      <PageTitle level={agent ? 2 : 1} lines={1} style={{ flexShrink: agent ? 1 : 0 }}>
         {agent ?? say('progress')}
-      </Words>
+      </PageTitle>
       {(!!order.count || (!agent && !incomplete)) && <Count agent={agent} order={order} />}
     </View>
   );
@@ -723,7 +723,7 @@ export function SectionHeading({ name, count }: { name: Word; count: number }) {
   const { say } = useScreen();
   return (
     <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, marginBottom: 8 }}>
-      <Words bold>{say(name)}</Words>
+      <PageTitle level={2}>{say(name)}</PageTitle>
       <Words tone="muted">{String(count)}</Words>
     </View>
   );
@@ -944,9 +944,7 @@ export function ProgressPart() {
       }}
       style={style}
     >
-      <Words bold style={{ fontSize: 18, lineHeight: 28 }}>
-        {say('progress')}
-      </Words>
+      <PageTitle level={1}>{say('progress')}</PageTitle>
       {hasRegister(work) && (
         <Words tone="muted" as="small">
           {say('limitAll', { n: by.size - Number(by.has('')) })}

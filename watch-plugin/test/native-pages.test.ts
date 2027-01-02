@@ -389,7 +389,7 @@ function checkSteps(pop: Pop, width: number) {
   assert.ok(!text.includes('Step 32/32'));
   const now = [...lines.keys()].find(word => word.startsWith('Step 32 Water'));
   assert.ok(now);
-  assert.equal(lines.get(now), width === 580 ? undefined : 1);
+  assert.equal(lines.get(now), undefined);
   assert.ok(lines.has(water.title));
   assert.equal(lines.get(water.title), undefined);
   presses.get('work-finished')!();
@@ -500,6 +500,8 @@ function checkMenuRow(id: string, word: string, height: number) {
 for (const chinese of [false, true])
   test(`native question More sizes from the drawer in ${chinese ? 'Chinese' : 'English'}`, t => {
     const { say, draw } = menuPage(t, { kind: 'question', question: question() }, chinese);
+    const tools = output.get('WaitingView')?.props.tools as { props: { onLayout?: unknown } };
+    assert.equal(typeof tools.props.onLayout, 'function', 'measure even when the drawer opens narrow');
     const style = output.get('Menu')?.props.style as Record<string, number>;
     assert.equal(style.width, 216);
     assert.equal(style.padding, 4);
@@ -1134,7 +1136,57 @@ for (const owner of ['grower', null, undefined]) {
   });
 }
 
-function showState(state: 'done' | 'waiting' | 'stuck' | 'todo', chinese: boolean) {
+test('page names, long names and parts use two sizes at the same weight', t => {
+  const { Section } = load('./section.tsx') as typeof import('../client/work/section.tsx');
+  fields = new Map();
+  t.after(() => {
+    fields = undefined;
+    for (const cleanup of release.splice(0).reverse()) cleanup();
+    effects.length = 0;
+  });
+  const size = (id: string) => {
+    const style = fields?.get(id)?.style;
+    const { fontSize, lineHeight, fontWeight } = Object.assign({}, ...[style].flat(2));
+    return [fontSize, lineHeight, fontWeight];
+  };
+  const name = [22, 30, '600'];
+  const part = [18, 28, '600'];
+  for (const chinese of [false, true]) {
+    for (const length of [60, 61]) {
+      const title = (chinese ? '花' : 'x').repeat(length);
+      const pop: Pop = { kind: 'question', question: question({ title }) };
+      const screen = { ...screenFor(pop), chinese, say: sayIn(chinese) };
+      setup(screen, false);
+      mount(Section({ name: screen.say('waiting') }));
+      assert.deepEqual(size('work-head'), name);
+      mount(PopUp({ stack: [{ id: 1, pop, kept: {} }], scrolled: { current: 0 } }));
+      assert.deepEqual(size('work-pop-title'), length > 60 ? part : name);
+      assert.deepEqual(size('work-head'), part);
+      assert.equal(lines.get(title), undefined);
+    }
+  }
+});
+
+test('a narrow English practice leaves room for More and keeps just the back arrow', () => {
+  const pop: Pop = { kind: 'practice', id: 'P1' };
+  const screen = screenFor(pop);
+  setup({ ...screen, width: 300, chinese: false }, false);
+  mount(
+    PopUp({
+      stack: [
+        { id: 1, pop: { kind: 'practices' }, kept: {} },
+        { id: 2, pop, kept: {} },
+      ],
+      scrolled: { current: 0 },
+    }),
+  );
+  for (const cleanup of release.splice(0).reverse()) cleanup();
+  effects.length = 0;
+  assert.deepEqual(labels.get('work-back'), []);
+  assert.ok(seen.has('work-more-acts'));
+});
+
+function showState(state: 'done' | 'waiting' | 'stuck' | 'todo' | 'working', chinese: boolean) {
   const pop: Pop = { kind: 'work', id: board };
   const screen = screenFor(pop);
   const ask = question({ board, ticket: 'water', asked: at(20) });
@@ -1142,6 +1194,8 @@ function showState(state: 'done' | 'waiting' | 'stuck' | 'todo', chinese: boolea
   const step = stepOf(state, {
     id: 'water',
     title: 'Water',
+    mark: state === 'stuck' ? { by: agent, text: 'Hose missing' } : null,
+    note: state === 'working' ? 'Tray ready' : null,
     stage: 'Greenhouse',
     started: at(0),
     state_since: at(10),
@@ -1175,14 +1229,25 @@ for (const chinese of [true, false]) {
       const ask = showState(state, chinese);
       const expected = {
         done: [say('done'), say('today', { time: timeOf(at(58)) })],
-        waiting: [say('waiting'), title],
-        stuck: [say('stuck'), title, `· ${minutes(50)}`],
-        todo: [say('todo'), title],
+        waiting: [title, say('waiting')],
+        stuck: [title, say('stuck'), ' · ', minutes(50), say('reported', { what: 'Hose missing' })],
+        todo: [title, say('todo')],
       };
       assert.deepEqual(labels.get('work-state'), expected[state]);
+      if (state !== 'done') {
+        assert.equal(lines.get(title), undefined);
+        assert.equal(painted.get(title)?.bold, true);
+      }
       if (state === 'waiting') assert.ok(labels.get('work-ask-part')?.includes(ask.id));
     });
   }
+  test(`${say('nowDoing')} puts the full step before state, stage, and the agent's note`, () => {
+    showState('working', chinese);
+    const now = words.slice(words.lastIndexOf(say('nowDoing')) + 1);
+    assert.equal(now[0], title);
+    assert.ok(now.indexOf('Greenhouse') > 1 && now.indexOf('Tray ready') > now.indexOf('Greenhouse'));
+    assert.equal(painted.get('Tray ready')?.as ?? 'body', 'body');
+  });
   test(`${say('waiting')} puts the wait beside the question before the stage`, () => {
     const ask = showState('waiting', chinese);
     const bits = labels.get('work-step-water')!.filter(text => text.trim() !== '·');

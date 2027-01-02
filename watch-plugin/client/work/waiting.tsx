@@ -1,7 +1,7 @@
 import { useProjectWorkspaces } from './stopped.ts';
 import { ChatButton } from './who.tsx';
 import { LaterNote } from './later.tsx';
-import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
 import { ChangeButton, ChangeNote, Paused, QuestionTalk } from './question-talk.tsx';
 import { currentAnswer, recordedSince, type Given, type Prior } from '../../shared/answer.ts';
@@ -11,7 +11,7 @@ import { useAnswering, useReach } from './answering.tsx';
 import { Earlier } from './earlier.tsx';
 import { AnswerRow, useWays } from './counting.tsx';
 import { FilesPart } from './files-part.tsx';
-import { PopView, besideOf, useGoOnTo, useStoodOn } from './frame.tsx';
+import { PopView, ToolRoom, besideOf, useGoOnTo, useStoodOn } from './frame.tsx';
 import { Asking, Background, Holds, QuestionQuiet } from './grounds.tsx';
 import { ago, answerText, calledOf, choiceOf, dayTime, inOwnWords, sayings, sending } from './model.ts';
 import { Options } from './options.tsx';
@@ -365,18 +365,13 @@ export function Ask({
     </>
   );
   if (compact) return controls;
-  if (prior)
-    return (
-      <Section question name={say('correctAnswer')}>
-        {controls}
-      </Section>
-    );
+  if (prior) return <Section name={say('correctAnswer')}>{controls}</Section>;
   const worker = !isGone(work, question) && calledOf(work, question.by, say);
   return (
     <>
       <Background question={question} />
       <FilesPart question={question} />
-      <Section question name={say('yourAnswer')}>
+      <Section name={say('yourAnswer')}>
         {worker && (
           <Words as="note" tone="soft" style={{ marginBottom: 8 }}>
             {say('sentWorker', { name: worker })}
@@ -550,7 +545,7 @@ function Sent({ question, given, reach }: { question: Question; given: Given; re
     <>
       {!question.waits && <Unsent question={question} />}
       {loud && (
-        <Section question name={say(reach === 'before' ? 'unsent' : headOf(given))}>
+        <Section name={say(reach === 'before' ? 'unsent' : headOf(given))}>
           {after}
           {paused?.(given) && (
             <View style={{ marginTop: 12 }}>
@@ -561,7 +556,7 @@ function Sent({ question, given, reach }: { question: Question; given: Given; re
       )}
       <Background question={question} />
       <FilesPart question={question} />
-      <Section question name={say(loud ? 'couldChoose' : 'yourAnswer')}>
+      <Section name={say(loud ? 'couldChoose' : 'yourAnswer')}>
         {!loud && <View style={{ marginBottom: 8 }}>{counts ? <AnswerRow alone question={question} /> : after}</View>}
         {superseded && <Recorded question={question} />}
         <Options question={question} chosen={superseded ? (question.answer?.choice ?? null) : given.choice} />
@@ -600,7 +595,9 @@ function useQuestionTools(question: Question, read: ReturnType<ReturnType<typeof
   const standing = standingOf(question, read);
   const { resting } = useAnswering();
 
-  const menu = phone || !wide;
+  const room = useContext(ToolRoom);
+  const [needed, setNeeded] = useState(0);
+  const menu = phone || !wide || needed > room;
   const list = <ToList question={question} menu={!sent && menu} />;
   const { tool, box } = useAwayTool(
     questionThing(question),
@@ -617,7 +614,17 @@ function useQuestionTools(question: Question, read: ReturnType<ReturnType<typeof
   );
   const later = standing === 'rests' || standing === 'putOff';
   return {
-    tools: sent ? list : tool,
+    tools: (
+      <View
+        style={{ flexDirection: 'row' }}
+        // The web host starts observing at mount, even if the drawer opens narrow.
+        onLayout={e => {
+          if (!menu && !sent) setNeeded(e.nativeEvent.layout.width);
+        }}
+      >
+        {sent ? list : tool}
+      </View>
+    ),
     box: !sent && box,
     note: !sent && <LaterNote question={question} rest={later ? rest : undefined} />,
   };
@@ -644,7 +651,7 @@ export function WaitingView({ question, change }: { question: Question; change?:
       title={question.title ?? question.question ?? question.id}
       under={<Asking question={question} />}
       quiet={<QuestionQuiet question={question} when={when(sent && reach !== 'nobody' && given?.kind !== 'ask')} />}
-      tools={<View style={{ flexDirection: 'row' }}>{tools}</View>}
+      tools={tools}
       above={box}
       foot={{
         unit: 'unitQuestion',
@@ -666,7 +673,7 @@ export function WaitingView({ question, change }: { question: Question; change?:
           {given?.from && given.linked && !question.answer && <Status text={say('notRecorded')} />}
           {given?.kind === 'ask' && given.state === 'gone' && <Status loud text={say('nobody')} />}
           {given && away && !(given.from && given.linked) && (given.kind !== 'ask' || given.state !== 'sent') && (
-            <Section question name={say(given.state === 'closed' ? 'unsent' : headOf(given))}>
+            <Section name={say(given.state === 'closed' ? 'unsent' : headOf(given))}>
               <After question={question} given={given} reach={reach} />
             </Section>
           )}

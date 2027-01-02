@@ -25,6 +25,8 @@ for (const OS of ['android', 'ios', 'web']) {
   test(`text keeps its sizes and numeric weights on ${OS}`, () => {
     const { type, Words } = onPlatform('parts.tsx', OS, modules) as typeof import('../client/work/parts.tsx');
     assert.deepEqual(type, {
+      name: { ...family, fontSize: 22, lineHeight: 30 },
+      part: { ...family, fontSize: 18, lineHeight: 28 },
       title: { ...family, fontSize: 15, lineHeight: 23, fontWeight: '500' },
       body: { ...family, fontSize: 14, lineHeight: 21 },
       note: { ...family, fontSize: 13, lineHeight: 20 },

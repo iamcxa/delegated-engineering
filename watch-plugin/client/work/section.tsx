@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Platform, View, type ViewStyle } from 'react-native';
 import { Icon } from '@getpaseo/plugin/client/ui';
 import { icons } from './acts.tsx';
-import { Press, Words, softGround, useScreen } from './parts.tsx';
+import { Press, PageTitle, Words, softGround, useScreen } from './parts.tsx';
 
 type Folds = { open: boolean; turn: (open: boolean) => void; more: string };
 const line = { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 24 } as const satisfies ViewStyle;
@@ -30,7 +30,7 @@ function Folding({
       onPress={() => turn(!open)}
       onOver={setOver}
       hover="transparent"
-      style={{ ...line, minHeight: phone ? 44 : 32, marginVertical: phone ? -10 : -4 }}
+      style={{ ...line, minHeight: phone ? 44 : 32, marginVertical: phone ? -8 : -2 }}
     >
       {children}
       <View
@@ -48,21 +48,6 @@ function Folding({
   );
 }
 
-// The name of a part, and how many rows stand under it.
-function Heading({ name, count }: { name: string; count?: number | string }) {
-  const as = useScreen().popped ? 'note' : 'body';
-  return (
-    <Words testID="work-head" as={as} bold style={typeof count === 'string' ? { flexGrow: 1 } : { flex: 1 }}>
-      {name}
-      {count !== undefined && (
-        <Words as={as} tone="muted">
-          {`  ${count}`}
-        </Words>
-      )}
-    </Words>
-  );
-}
-
 // One part of a page, all with the same heading and the same distance. `count`: how many rows stand under it, those
 // folded away among them, and nothing else. `folds`: what a press on the heading does; `more`
 // is its word while something of the part does not stand there. `stays`: the heading stays in sight while a long part
@@ -73,7 +58,6 @@ export function Section({
   aside,
   folds,
   stays,
-  question,
   testID,
   children,
 }: {
@@ -82,15 +66,23 @@ export function Section({
   aside?: ReactNode;
   folds?: Folds;
   stays?: boolean;
-  question?: boolean;
   testID?: string;
   children?: ReactNode;
 }) {
-  const { colors, phone, popped } = useScreen();
-  const title = <Heading name={name} count={count} />;
+  const { colors, popped } = useScreen();
+  const title = (
+    <PageTitle
+      testID="work-head"
+      level={popped ? 2 : 1}
+      style={typeof count === 'string' ? { flexGrow: 1, flexShrink: 1 } : { flex: 1 }}
+    >
+      {name}
+      {count !== undefined && <Words tone="muted" style={{ fontWeight: '400' }}>{`  ${count}`}</Words>}
+    </PageTitle>
+  );
   const stuck = stays && Platform.OS === 'web' && { position: 'sticky' as 'relative', top: 0, zIndex: 2 };
   return (
-    <View testID={`${testID ?? 'work'}-part`} style={{ marginTop: popped ? 20 : 14 }}>
+    <View testID={`${testID ?? 'work'}-part`} style={{ marginTop: popped ? 24 : 16 }}>
       <View style={{ backgroundColor: colors.surface0, ...stuck }}>
         {folds ? (
           <Folding name={name} folds={folds} testID={testID}>
@@ -103,7 +95,7 @@ export function Section({
           </View>
         )}
       </View>
-      {children && <View style={{ marginTop: phone && (folds || question) ? 10 : 4 }}>{children}</View>}
+      {children && <View style={{ marginTop: 8 }}>{children}</View>}
     </View>
   );
 }

@@ -1,6 +1,6 @@
 import { useCallback, type ReactNode } from 'react';
 import { View } from 'react-native';
-import { faded, his, isDark, useScreen, Words } from './parts.tsx';
+import { faded, his, isDark, useScreen, PageTitle, Words } from './parts.tsx';
 
 export function useGroupStyle() {
   const { colors, wide } = useScreen();
@@ -31,9 +31,7 @@ export function WaitingGroup({ count, children }: { count: number; children: Rea
     >
       {count > 0 && (
         <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-          <Words bold style={{ fontSize: 18, lineHeight: 28 }}>
-            {say('waiting')}
-          </Words>
+          <PageTitle level={1}>{say('waiting')}</PageTitle>
           <View style={{ backgroundColor: his.fill, minWidth: 24, paddingHorizontal: 8, borderRadius: 12 }}>
             <Words bold style={{ lineHeight: 24, color: his.on, textAlign: 'center' }}>
               {count}

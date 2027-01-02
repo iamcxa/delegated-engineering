@@ -22,9 +22,7 @@ export function Way({ text, onPress, testID }: { text: string; onPress: () => vo
         ...{ marginHorizontal: -6, marginVertical: -2, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
       }}
     >
-      <Words as="note" style={{ flexShrink: 1 }}>
-        {text}
-      </Words>
+      <Words style={{ flexShrink: 1 }}>{text}</Words>
       <Arrow to="right" style={{ height: 20 }} />
     </Press>
   );
