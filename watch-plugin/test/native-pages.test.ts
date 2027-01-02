@@ -1405,6 +1405,52 @@ for (const why of ['permission', 'error'] as const) {
   });
 }
 
+for (const way of ['answer', 'ask', 'hand-over', 'ask then answer', 'ask then uncertain answer']) {
+  test(`a paused ${way} keeps the words and opens only the recipient’s chat`, () => {
+    const q = question();
+    const pop = { kind: 'question' as const, question: q };
+    const screen = screenFor(pop);
+    const to = way === 'hand-over' ? 'helper' : null;
+    const sent = { ...q, kind: way === 'ask' ? 'ask' : 'answer', state: 'sent', to, said: 'Crimson', at: at(5) };
+    const ask = { ...sent, kind: 'ask', said: 'How dark?', at: at(4) };
+    const uncertain = way === 'ask then uncertain answer';
+    const opened: string[] = [];
+    setup(screen, false);
+    provide('answering', 'AnsweringCarrier', {
+      ...answering,
+      of: () => ({ ...sent, unsure: true }),
+      historyOf: () => (way.startsWith('ask then') ? [ask, sent] : [sent]),
+      paused: (row: typeof sent) => !uncertain || row.kind === 'ask',
+      leftOf: () => 0,
+      openAgent: (id: string) => opened.push(id),
+    });
+    provide('waiting-list', 'RoundCarrier', { ...round, waits: [q] });
+    words.length = 0;
+    presses.clear();
+    const { WaitingSection, useQueue } = load('./waiting-list.tsx') as typeof import('../client/work/waiting-list.tsx');
+    const queue = useQueue();
+    assert.equal(queue.count, 1);
+    mount(WaitingSection({ queue }));
+    assert.equal(words.join(' ').match(/Held up, not read yet/g)?.length ?? 0, uncertain ? 0 : 1);
+    words.length = 0;
+    mount(PopUp({ stack: [{ id: 1, pop, kept: {} }], scrolled: { current: 0 } }));
+    const shown = words.join(' ');
+    assert.match(shown, /Crimson/);
+    assert.equal(shown.match(/hasn't read/g)?.length, 1, shown);
+    assert.doesNotMatch(shown, /agent stopped|yet to note/);
+    if (way.startsWith('ask then')) assert.match(shown, /How dark/);
+    if (uncertain) assert.match(shown, /hasn't read your question/);
+    else assert.equal(words.filter(text => text === 'Crimson').length, 1);
+    assert.equal(shown.includes('line broke'), uncertain);
+    assert.equal(presses.has('work-copy'), uncertain);
+    assert.ok(!presses.has('watch-change'));
+    presses.get('watch-paused-chat')?.();
+    assert.deepEqual(opened, [to ?? agent]);
+    for (const cleanup of release.splice(0).reverse()) cleanup();
+    effects.length = 0;
+  });
+}
+
 test('a linked countdown and receipt name the piece without predicting a restart', () => {
   const q = question({ board });
   const screen = screenFor({ kind: 'question', question: q });

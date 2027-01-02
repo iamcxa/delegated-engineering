@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import {
   boxOf as nameOf,
+  checkQueue,
   idIn,
   draftAnswer,
   giveAnswer,
@@ -32,6 +33,7 @@ type Answering = {
   resting: ReturnType<typeof useResting>;
   historyOf: (question: Asked) => Given[];
   of: (question: Question) => Given | undefined;
+  paused: (row: Given) => boolean;
   // What he wrote and the option he chose, not sent yet.
   draftOf: (question: Asked) => string;
   pickOf: (question: Asked) => string;
@@ -255,6 +257,29 @@ function useAtWork(hostId: string, given: Given[], leftOf: (due: number) => numb
     may(due) && !query.isError && (query.data?.[`${box} ${due}`] ?? (leftOf(due) > -settling && ('checking' as const)));
 }
 
+// A paused send is still on record as sent. A board record or a reply supersedes the queue.
+function usePaused(hostId: string, kept?: Kept) {
+  const { work } = useScreen();
+  const check = useRpc(checkQueue);
+  const open = new Map(work.boards.questions.filter(q => q.waits && !q.answer).map(q => [nameOf(q), q]));
+  const sent = (kept?.history ?? kept?.given ?? []).flatMap(row => {
+    if (!row.press || row.state !== 'sent' || row.linked) return [];
+    const q = open.get(nameOf(row));
+    const agent = q && (row.to ?? q.by);
+    return agent ? [{ agent, press: row.press }] : [];
+  });
+  const query = useQuery({
+    networkMode: 'always',
+    queryKey: ['work-paused', hostId, sent],
+    queryFn: () => check({ sent }),
+    enabled: sent.length > 0,
+    retry: false,
+    refetchInterval: 5000,
+  });
+  const paused = new Set(sent.length && !query.isError ? query.data?.paused : []);
+  return (row: Given) => !!row.press && paused.has(row.press);
+}
+
 export function AnsweringProvider({
   resting,
   hostId,
@@ -297,6 +322,7 @@ export function AnsweringProvider({
       state.state.data?.given.some(row => row.state === 'held' || row.state === 'sending') ? 1000 : 5000,
   });
   const kept = query.data;
+  const paused = usePaused(hostId, kept);
   const leftOf = (due: number) => leftBy(due, kept?.now, kept?.since);
   const atWork = useAtWork(hostId, kept?.given ?? [], leftOf);
   const { typed, of, type, show, restore, boxOf, forget, flush } = useTyped(
@@ -308,10 +334,13 @@ export function AnsweringProvider({
     Given,
     Timed<Kept> & { missing?: boolean; refused?: boolean }
   >(kept, ({ given }, box) => given.filter(row => nameOf(row) === box).map(row => idIn(box, row))[0]);
-  const givenTo = (question: Question) =>
-    kept?.given.find(row => row.key === question.key && row.asked === question.asked);
+  const givenTo = (question: Question) => {
+    const row = kept?.given.find(row => row.key === question.key && row.asked === question.asked);
+    return row && paused(row) ? { ...row, unsure: true as const } : row;
+  };
   const answering: Answering = {
     resting,
+    paused,
     of: givenTo,
     historyOf: q => kept?.history?.filter(row => nameOf(row) === nameOf(q)) ?? [],
     isAtWork: question => {

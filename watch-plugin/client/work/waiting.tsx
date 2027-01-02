@@ -3,7 +3,7 @@ import { ChatButton } from './who.tsx';
 import { LaterNote } from './later.tsx';
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { View } from 'react-native';
-import { ChangeButton, ChangeNote, QuestionTalk } from './question-talk.tsx';
+import { ChangeButton, ChangeNote, Paused, QuestionTalk } from './question-talk.tsx';
 import { currentAnswer, recordedSince, type Given, type Prior } from '../../shared/answer.ts';
 import type { Question } from '../../shared/work.ts';
 import { CopyButton, IconButton } from './acts.tsx';
@@ -243,6 +243,7 @@ function Again({ question, given }: { question: Question; given: Given }) {
 
 function After({ question, given, reach }: { question: Question; given: Given; reach: Reach }) {
   const { say, work, colors } = useScreen();
+  const { paused } = useAnswering();
   const name = calledOf(work, given.to ?? question.by, say) ?? say('anAgent');
   return (
     <View
@@ -259,7 +260,7 @@ function After({ question, given, reach }: { question: Question; given: Given; r
       )}
       <NotKnown reach={reach} />
       {reach === 'sent' && !given.unsure && <Status text={say('sent')} />}
-      {given.unsure && <Unsure given={given} />}
+      {given.unsure && !paused?.(given) && <Unsure given={given} />}
       {reach === 'received' && <Status text={say('received', { name })} />}
       {reach === 'nobody' && <Nobody question={question} given={given} text={say(goneWord(question, given))} />}
       {reach === 'going' && <Status text={say('going')} />}
@@ -540,6 +541,7 @@ function standOf({ waits }: Question, lost: boolean, given: Given | undefined, r
 const wrong: Reach[] = ['nobody', 'before'];
 function Sent({ question, given, reach }: { question: Question; given: Given; reach: Reach }) {
   const { say } = useScreen();
+  const { paused } = useAnswering();
   const counts = useWays().some(row => row.question.key === question.key);
   const after = <After question={question} given={given} reach={reach} />;
   const loud = wrong.includes(reach) || given.unsure;
@@ -550,6 +552,11 @@ function Sent({ question, given, reach }: { question: Question; given: Given; re
       {loud && (
         <Section question name={say(reach === 'before' ? 'unsent' : headOf(given))}>
           {after}
+          {paused?.(given) && (
+            <View style={{ marginTop: 12 }}>
+              <Paused question={question} row={given} />
+            </View>
+          )}
         </Section>
       )}
       <Background question={question} />

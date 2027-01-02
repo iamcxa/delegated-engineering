@@ -1,6 +1,7 @@
 // see docs/adr/0028-the-de-panel-may-send-answers-and-keep-words.md
 import { makeDrop, workPrompt } from './replies.ts';
 import type { PluginHandlerContext } from '@getpaseo/plugin/server';
+import type { QueuedPress } from '../shared/answer.ts';
 import { guessFor, settling, matches, recordedSince, type AnswerTarget, type Given } from '../shared/answer.ts';
 import { isAway, isThere, type Question } from '../shared/work.ts';
 import { Unsure, type Answer, type Deliver } from './answers.ts';
@@ -30,6 +31,27 @@ export const handOverText = ({ id, title, folder, workspace }: AnswerTarget, { s
   ].join('\n\n');
 
 type Agent = ReturnType<Paseo['agents']['ref']>;
+const messageId = (press: string) => 'watch-' + press.replaceAll(' ', '-');
+
+export async function pausedPresses(paseo: Paseo, sent: QueuedPress[]) {
+  const recipients = new Map<string, string[]>();
+  for (const { agent, press } of sent) {
+    const rows = recipients.get(agent) ?? [];
+    rows.push(press);
+    recipients.set(agent, rows);
+  }
+  const checks = Array.from(recipients, async ([agent, rows]) => {
+    try {
+      const { items } = await paseo.agents.ref(agent).queue.list();
+      const held = new Set(items.filter(item => item.held).map(item => item.id));
+      return rows.filter(press => held.has(messageId(press)));
+    } catch {
+      return [];
+    }
+  });
+  return (await Promise.all(checks)).flat();
+}
+
 function maySteer(agent: Agent) {
   const provider = agent.current()?.provider;
   return (provider === 'claude' || provider === 'codex') && !agent.pendingPermissions?.length;
@@ -42,7 +64,7 @@ export const teller =
     const from = author(agent);
     try {
       await from.send(text, {
-        ...(press && { messageId: 'watch-' + press.replaceAll(' ', '-') }),
+        ...(press && { messageId: messageId(press) }),
         activeTurnBehavior: stops ? 'interrupt' : maySteer(agent) ? 'steer' : 'queue',
       });
     } catch (cause) {

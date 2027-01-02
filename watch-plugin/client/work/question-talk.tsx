@@ -45,9 +45,38 @@ export function ChangeButton({ question, change }: { question: Question; change?
 }
 
 type Round = { question: Question; row: Given; compact?: boolean };
-function Explanation({ question: { by }, row: { linked, from, choice, due }, compact }: Round) {
-  const { leftOf, readAt } = useAnswering();
+export function Paused({ question, row }: Round) {
+  const { work, say } = useScreen();
+  const { openAgent } = useAnswering();
+  const by = row.to ?? question.by;
+  const name = calledOf(work, by, say) ?? say('anAgent');
+  const ask = row.kind === 'ask';
+  const open = say('openRecipient');
+  return (
+    <View style={{ gap: 8 }}>
+      <Words>{say(row.to ? 'pausedHand' : ask ? 'pausedAsk' : 'pausedAnswer', { name })}</Words>
+      <Words>{say(row.to ? 'releaseHand' : ask ? 'releaseAsk' : 'releaseAnswer')}</Words>
+      {by && openAgent && (
+        <IconButton
+          act="talk"
+          look="end"
+          testID="watch-paused-chat"
+          word={open}
+          short={open}
+          style={{ alignSelf: 'flex-start', marginTop: 4 }}
+          onPress={() => openAgent(by)}
+        />
+      )}
+    </View>
+  );
+}
+
+function Explanation({ question, row, compact }: Round) {
+  const { by } = question;
+  const { linked, from, choice, due } = row;
+  const { leftOf, readAt, paused } = useAnswering();
   const { say, conversation, work } = useScreen();
+  if (paused?.(row)) return <Paused question={question} row={row} />;
   const name = calledOf(work, by, say) ?? say('anAgent');
   if (linked)
     return (
@@ -75,7 +104,7 @@ function Explanation({ question: { by }, row: { linked, from, choice, due }, com
   );
 }
 
-function Exchange(props: Round) {
+function Exchange(props: Round & { covered?: boolean }) {
   const { row, compact } = props;
   const { say, colors, work } = useScreen();
   const { from, choice, said, words, at, kind } = row;
@@ -113,7 +142,7 @@ function Exchange(props: Round) {
       >
         <Words lines={compact ? 3 : undefined}>{[said, words].filter(Boolean).join('\n')}</Words>
       </View>
-      {((from && !props.row.to && props.row.state === 'sent') || kind === 'ask') && (
+      {!props.covered && ((from && !row.to && row.state === 'sent') || kind === 'ask') && (
         <View style={{ gap: 4, marginTop: 8 }}>
           <Explanation {...props} />
         </View>
@@ -134,12 +163,13 @@ export function QuestionTalk({
   children?: ReactNode;
 }) {
   const { say } = useScreen();
-  const { historyOf } = useAnswering();
+  const { historyOf, paused } = useAnswering();
   const [open, setOpen] = useState(false);
   const sent = historyOf(question);
   const history = gone ? [...sent, gone] : sent;
   const latest = history.at(-1);
   const final = latest?.kind === 'answer' && !latest.from ? latest : undefined;
+  const pausedAnswer = final && paused?.(final);
   const rounds = history.filter(row => row.kind === 'ask' || row.from);
   const last = rounds.at(-1);
   if (!last) return null;
@@ -158,9 +188,15 @@ export function QuestionTalk({
         />
       )}
       {(open && !compact ? rounds : [last]).map(row => (
-        <Exchange key={row.press ?? row.at} row={row} question={question} compact={compact} />
+        <Exchange
+          key={row.press ?? row.at}
+          row={row}
+          question={question}
+          compact={compact}
+          covered={pausedAnswer && paused(row)}
+        />
       ))}
-      {!compact && final && <Exchange row={final} question={question} />}
+      {!compact && final && !pausedAnswer && <Exchange row={final} question={question} />}
       {children}
     </View>
   );

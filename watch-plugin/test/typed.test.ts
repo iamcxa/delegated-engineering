@@ -10,7 +10,7 @@ import * as shapes from '../shared/answer.ts';
 import type { Given } from '../shared/answer.ts';
 import type { Question } from '../shared/work.ts';
 import * as away from '../shared/away.ts';
-import { compiled, textReader } from './compiled.ts';
+import { compiled, paneHooks, textReader } from './compiled.ts';
 import { accepted, agent, at, question, workOf, workspace } from './work-harness.ts';
 
 const { reachIn } = reaches;
@@ -325,6 +325,54 @@ async function popUpOf(
 const sentHere = (state: Given['state'], more: Partial<Given> = {}): Given => ({
   ...{ key: question().key, asked: question().asked, said: 'As dark as you can', choice: null, words: null, to: null },
   ...{ at: at(1), due: Date.parse(at(1)), state, ...more },
+});
+
+test('only an unrecorded answer paused at its actual destination counts again, without changing the saved send', () => {
+  const q = question();
+  const given = sentHere('sent', { press: 'first', kind: 'answer', to: 'helper' });
+  const { react, begin } = paneHooks();
+  let paused = ['first'];
+  let failed = false;
+  let checking: unknown;
+  const { AnsweringProvider } = compiled('answering.tsx', {
+    react,
+    'react/jsx-runtime': jsx,
+    '../../shared/answer.ts': shapes,
+    './reach.ts': reaches,
+    './parts.tsx': { useAway: () => {}, useScreen: () => ({ work: workOf({ questions: [q] }) }) },
+    '@getpaseo/plugin/client': { useRpc: () => () => {} },
+    '@tanstack/react-query': {
+      useQueryClient: () => ({}),
+      useQuery: ({ queryKey: [name, , sent], enabled }: { queryKey: unknown[]; enabled: boolean }) => {
+        if (name === 'work-answers') return { data: { given: [given], history: [given] } };
+        if (name !== 'work-paused') return {};
+        checking = enabled && sent;
+        return { data: { paused }, isError: failed };
+      },
+    },
+  }) as { AnsweringProvider: (props: object) => { props: { value: { of: (q: Question) => Given } } } };
+  const standing = () => {
+    begin();
+    const shown = AnsweringProvider({}).props.value.of(q);
+    assert.equal(shown.said, given.said);
+    assert.equal(given.unsure, undefined);
+    return reaches.standingOf(q, { given: shown, reach: reaches.reachOf(q, shown, true), rest: undefined });
+  };
+  assert.equal(standing(), 'unsure');
+  assert.deepEqual(checking, [{ agent: 'helper', press: 'first' }]);
+  given.to = null;
+  assert.equal(standing(), 'unsure');
+  assert.deepEqual(checking, [{ agent, press: 'first' }]);
+  failed = true;
+  assert.equal(standing(), 'told');
+  failed = false;
+  paused = [];
+  assert.equal(standing(), 'told');
+  paused = ['first'];
+  q.answer = { choice: null, words: given.said, by: agent, at: at(2) };
+  q.waits = false;
+  assert.equal(standing(), 'over');
+  assert.equal(checking, false);
 });
 
 test('words that never went out stand as unsent, to copy, beside the answer on record, and nothing can be sent', async () => {

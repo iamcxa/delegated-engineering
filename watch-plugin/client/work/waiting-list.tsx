@@ -227,26 +227,26 @@ function notedOf(steps: Of[], noted: Map<string, Noted>) {
 // How far his answer to a question is, for as long as the question is open.
 function useReachBit() {
   const { say } = useScreen();
+  const { paused } = useAnswering();
   const red = (word: Word): Bit => ({ text: say(word), tone: 'danger' });
-  const asking = { queued: 'agentQueued', checking: 'sent' } as const;
   const plain: Partial<Record<Reach, Word>> = {
-    ...{ taking: 'taking', unheard: 'unheard', going: 'going', asking: 'agentReads', held: 'canTakeBack' },
+    ...{ taking: 'taking', unheard: 'unheard', going: 'going', asking: 'agentQueued', held: 'canTakeBack' },
   };
   const asked = (given: Given | undefined, reach: Reach): Bit => {
     if (given?.state === 'gone') return red('nobodyGot');
     if (reach === 'nobody') return red('sentGone');
-    if (given?.unsure) return red('unsureRow');
+    if (given?.unsure) return red(paused?.(given) ? 'pausedRow' : 'unsureRow');
     if (given?.kind !== 'ask') return false;
     if (given.linked) return { text: say('agentReplied'), tone: 'his' };
     if (reach === 'asking') return say('waitingReply');
     return false;
   };
   return ({ reach, given, activity, late }: ReturnType<ReturnType<typeof useReach>>): Bit => {
-    if (late) return { text: say('agentReplied'), tone: 'his' };
+    if (late && !given?.unsure) return { text: say('agentReplied'), tone: 'his' };
     const clarification = asked(given, reach);
     if (clarification) return clarification;
     if (reach === 'back') return { text: say('stillWaits'), tone: 'his' };
-    if (reach === 'asking' && typeof activity === 'string') return say(asking[activity]);
+    if (reach === 'asking' && activity === 'checking') return say('sent');
     const word = plain[reach];
     if (word) return say(word);
     return given && wordsIn(say, given);

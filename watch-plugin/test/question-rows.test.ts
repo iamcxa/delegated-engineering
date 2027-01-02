@@ -334,7 +334,7 @@ test('a question he wrote back on stays in sight and counts when it is his again
   const words = { key: row.key, asked: row.asked, said: 'Why red?', choice: null, words: null, to: null } as const;
   const wrote: Given = { ...words, at: at(1), due: Date.parse(at(1)), state: 'sent' };
   const cases: [string, Given, boolean, typeof people | Record<string, never>, string, string, string][] = [
-    ['at work', wrote, true, people, 'waiting 0', 'noting', 'agentReads'],
+    ['at work', wrote, true, people, 'waiting 0', 'noting', 'agentQueued'],
     ['stopped', wrote, false, people, 'waiting 1', 'his', 'stillWaits'],
     ['gone', wrote, true, {}, 'waiting 1', 'his', 'stillWaits'],
     ['an option', { ...wrote, said: 'Dark red', choice: 'A' }, false, people, 'waiting 0', 'told', ''],
@@ -1072,10 +1072,9 @@ for (const provider of ['claude', 'codex']) {
     };
     await tell(paseo.agents.ref(agent), given.said);
     assert.deepEqual(sent, [{ activeTurnBehavior: 'queue' }]);
-    assert.ok(!(await status()).includes('agentReads'));
+    assert.ok(!(await status()).includes('agentQueued'));
     pendingPermissions.pop();
     const approved = await status();
-    assert.ok(!approved.includes('agentReads'));
     assert.ok(approved.includes('agentQueued'));
   });
 }
@@ -1087,9 +1086,9 @@ test('the row says the agent is at work in both languages for a turn already und
     return shown('WaitingRow', { question: row });
   };
   const queued = word('queued');
-  assert.ok(queued.includes('agentQueued') && !queued.includes('agentReads'));
-  assert.ok(word(true).includes('agentReads'));
-  assert.ok(!word('checking').includes('agentReads'));
+  assert.ok(queued.includes('agentQueued'));
+  assert.deepEqual(word(true), queued);
+  assert.ok(word('checking').includes('sent'));
   assert.deepEqual(
     [sayIn(true)('agentQueued'), sayIn(false)('agentQueued')],
     ['送出了，代理還在忙', 'Sent, the agent is at work'],

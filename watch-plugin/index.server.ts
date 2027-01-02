@@ -13,8 +13,9 @@ import { DeTool } from './server/de.ts';
 import { homedir } from 'node:os';
 import { dropFor } from './server/replies.ts';
 import { Answers } from './server/answers.ts';
-import { wroteSince, isAtWork, mayFollow, sendAnswer, type Paseo } from './server/send-answer.ts';
+import { wroteSince, isAtWork, mayFollow, pausedPresses, sendAnswer, type Paseo } from './server/send-answer.ts';
 import {
+  checkQueue,
   spokeAfter,
   currentAnswer,
   recordedSince,
@@ -141,6 +142,7 @@ export default function contribute(server: PluginServerContext) {
   };
   server.handle(spokeAfter, ({ agent, since }, { paseo }) => wroteSince(paseo.agents.ref(agent).timeline, since));
   server.handle(readAnswers, (_, context) => answers(context).read());
+  server.handle(checkQueue, async ({ sent }, { paseo }) => ({ paused: await pausedPresses(paseo, sent) }));
   server.handle(lookAtWork, async ({ sent }, { paseo }) => ({
     at: await Promise.all(sent.map(({ agent, since }) => isAtWork(paseo, agent, since).catch(() => false))),
   }));

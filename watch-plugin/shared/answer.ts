@@ -125,6 +125,13 @@ export const spokeAfter = defineRpc({
   output: z.boolean(),
 });
 export const readAnswers = defineRpc({ name: 'work.answer.read', input: z.object({}), output: kept });
+const queuedPress = z.object({ agent: z.string(), press: z.string() });
+export type QueuedPress = z.infer<typeof queuedPress>;
+export const checkQueue = defineRpc({
+  name: 'work.answer.queue',
+  input: z.object({ sent: z.array(queuedPress) }),
+  output: z.object({ paused: z.array(z.string()) }),
+});
 
 function picked({ answer, options }: Question) {
   const choice = even(answer?.choice ?? null);

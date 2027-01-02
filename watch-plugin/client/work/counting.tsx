@@ -175,17 +175,17 @@ export function AnswerRow({
   alone?: boolean;
 }) {
   const { popped, say, work } = useScreen();
-  const { leftOf, takeBack } = useAnswering();
+  const { leftOf, takeBack, paused } = useAnswering();
   const { given, ways } = useWayOf()(question);
   const told = useTold();
   const show = useShow();
   const go = () => show({ kind: 'question', question });
   const held = ways.includes('held') && given;
   const over = ways.includes('missed') || ways.includes('unsure');
-  const red = (word: 'missedRow' | 'unsureRow'): Bit => ({ text: say(word), tone: 'danger' });
+  const red = (word: 'missedRow' | 'unsureRow' | 'pausedRow'): Bit => ({ text: say(word), tone: 'danger' });
   const bits = (soon: Bit): Bit[] => [
     ways.includes('missed') && red('missedRow'),
-    ways.includes('unsure') && red('unsureRow'),
+    ways.includes('unsure') && red(given && paused?.(given) ? 'pausedRow' : 'unsureRow'),
     over && !question.waits && recordIn(say, question),
     ways.includes('taking') && say('taking'),
     ways.includes('unheard') && say('unheard'),

@@ -7,7 +7,7 @@ import { test, type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { isOpen, reachOf, takenUp, type Reach } from '../client/work/reach.ts';
 import { Answers, type Answer, type Deliver } from '../server/answers.ts';
-import { answerText, handOverText, isAtWork, mayFollow, sendAnswer } from '../server/send-answer.ts';
+import { answerText, handOverText, isAtWork, mayFollow, sendAnswer, pausedPresses } from '../server/send-answer.ts';
 import { WorkCommand, answerTo } from '../server/work.ts';
 import { boxOf, holdFor, idIn, optionOf, settling, type AnswerTarget, type Given } from '../shared/answer.ts';
 import { hasReader, isThere, type Question } from '../shared/work.ts';
@@ -365,6 +365,32 @@ const kept = (state: Given['state'], more: Partial<Given> = {}): Given => ({
 });
 const recorded = (choice: string | null, noted: string | null) =>
   question({ waits: false, answer: { at: at(5), choice, words: noted, by: agent } });
+
+test('queue reads group presses by recipient and use only the exact held message', async () => {
+  const calls: string[] = [];
+  const items = [
+    { id: 'watch-one-two', held: true },
+    { id: 'watch-next', held: false },
+    { id: 'watch-other-longer', held: true },
+    { id: 'watch-missing', held: true },
+  ];
+  const ref = (id: string) => ({
+    queue: {
+      list: async () => {
+        calls.push(id);
+        if (id !== agent) throw Error('Offline');
+        return { held: true, items };
+      },
+    },
+  });
+  const sent = ['one two', 'next', 'other'].map(press => ({ agent, press }));
+  sent.push({ agent: 'helper', press: 'missing' });
+  const read = () => pausedPresses({ agents: { ref } } as never, sent);
+  assert.deepEqual(await read(), ['one two']);
+  assert.deepEqual(calls, [agent, 'helper']);
+  items.shift();
+  assert.deepEqual(await read(), []);
+});
 
 test('"received" needs this answer on the board; an asker that is gone means nobody has it', () => {
   const open = question();
