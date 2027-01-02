@@ -141,6 +141,23 @@ class DeCli(unittest.TestCase):
             with self.assertRaises(ValueError):
                 de_version.installed_version(root, "delegated-engineering", self.project)
 
+    def test_codex_list_queries_only_the_install_marketplace(self):
+        home = self.project.parent / "codex-home"
+        root = home / "plugins/cache/test-market/delegated-engineering/0.1.4"
+        shutil.copytree(self.root, root)
+        executable = self.project / "codex"
+        executable.write_text(
+            '#!/bin/sh\n'
+            '[ "$#" = 5 ] && [ "$*" = "plugin list --marketplace test-market --json" ] || exec /bin/sleep 30\n'
+            'printf \'%s\\n\' \'{"installed":[{"pluginId":"delegated-engineering@test-market",'
+            '"version":"0.1.4","enabled":true}]}\'\n'
+        )
+        executable.chmod(0o755)
+        env = {**os.environ, "CODEX_HOME": str(home), "PATH": str(self.project)}
+        result = subprocess.run([sys.executable, "-B", str(root / "bin/de"), "check", "version"],
+                                cwd=self.project, env=env, capture_output=True, text=True, timeout=15)
+        self.assert_result(result, 0, "running 0.1.4, installed 0.1.4")
+
     def test_codex_list_failures_exit_two(self):
         home = self.project.parent / "codex-home"
         root = home / "plugins/cache/de-next/delegated-engineering/0.1.4"
