@@ -1,6 +1,6 @@
 import type { useResting } from './resting.ts';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useRpc } from '@getpaseo/plugin/client';
 import {
   boxOf as nameOf,
@@ -22,6 +22,7 @@ import {
 import type { Question, Step } from '../../shared/work.ts';
 import type { FollowUp } from '../../shared/follow-up.ts';
 import type { Round } from '../../shared/work-talks.ts';
+import { editsFor } from './draft.ts';
 import { whoOf } from './model.ts';
 import { watch } from './stopped.ts';
 import { awaitingReply, isBack, reachIn, takenUp, lateReply } from './reach.ts';
@@ -80,20 +81,18 @@ export type Box = {
   value: string;
   onChange?: (text: string) => void;
 } & Partial<Record<Moment, () => void>>;
-type Edit = { text: string; sent?: Set<string>; retryFrom?: string; timer?: ReturnType<typeof setTimeout> };
-
-function superseded(edit: Edit, saved?: string) {
-  return saved !== undefined && edit.retryFrom !== undefined && edit.retryFrom !== saved && !edit.sent?.has(saved);
-}
+type Edit = { id: string; text: string; timer?: ReturnType<typeof setTimeout> };
 
 // What he is writing, by what it is for: on the screen at once, with the host a moment later or as soon as he leaves the
 // box. An open box keeps what stood in it when it opened, also nothing while the host has not answered yet; what comes
 // from the host (`hosted`) stands in the next one that opens.
 export function useTyped(
+  client: QueryClient,
+  queryKey: string[],
+  hosted: Record<string, string> | undefined,
   save: (key: string, text: string) => Promise<unknown>,
-  hosted?: Record<string, string>,
-  current = () => hosted,
 ) {
+  const latest = editsFor(client);
   const [typed, setTyped] = useState<Record<string, { text: string; failed?: boolean }>>({});
   const host = useRef({
     save,
@@ -107,28 +106,26 @@ export function useTyped(
   const show = (key: string, text: string, failed?: boolean) =>
     setTyped(before => ({ ...before, [key]: { text, failed: failed ?? before[key]?.failed } }));
   const drop = (key: string) => setTyped(({ [key]: _, ...rest }) => rest);
+  const finish = (key: string) => {
+    const edit = edits.get(key);
+    if (edit && latest.get(edit.id) === edit) latest.delete(edit.id);
+    edits.delete(key);
+  };
   const send = (key: string, edit: Edit) => {
     clearTimeout(edit.timer);
     edit.timer = undefined;
-    const drafts = current();
-    const saved = drafts && (drafts[key] ?? '');
-    if (superseded(edit, saved)) {
+    if (latest.get(edit.id) !== edit) {
       edits.delete(key);
       if (!open.has(key)) drop(key);
       return;
     }
     const settled = (failed: boolean) => {
       if (edits.get(key) !== edit) return;
-      if (failed) {
-        edit.retryFrom ??= saved;
-        edit.timer = setTimeout(() => send(key, edit), 5000);
-      } else edits.delete(key);
+      if (failed) edit.timer = setTimeout(() => send(key, edit), 5000);
+      else finish(key);
       if (failed || open.has(key)) show(key, edit.text, failed);
       else drop(key);
     };
-    // A later read may bring back our own earlier save even if its reply never reached us.
-    edit.sent ??= new Set();
-    edit.sent.add(edit.text);
     host.save(key, edit.text).then(
       () => settled(false),
       () => settled(true),
@@ -138,9 +135,9 @@ export function useTyped(
     for (const [key, edit] of edits) if (edit.timer) send(key, edit);
   };
   const type = (key: string, text: string, typing = false) => {
-    const previous = edits.get(key);
-    const edit: Edit = { text, sent: previous?.sent };
-    clearTimeout(previous?.timer);
+    const edit: Edit = { id: JSON.stringify([queryKey, key]), text };
+    latest.set(edit.id, edit);
+    clearTimeout(edits.get(key)?.timer);
     edit.timer = setTimeout(() => send(key, edit), 400);
     edits.set(key, edit);
     if (typing) {
@@ -193,7 +190,7 @@ export function useTyped(
       flush();
       for (const key of keys) {
         clearTimeout(edits.get(key)?.timer);
-        edits.delete(key);
+        finish(key);
         drop(key);
       }
     },
@@ -426,15 +423,12 @@ export function AnsweringProvider({
   const { paused, of: givenTo, historyOf } = usePaused(hostId, kept, threads, rounds);
   const leftOf = (due: number) => leftBy(due, kept?.now, kept?.since);
   const atWork = useAtWork(hostId, kept?.given ?? [], leftOf);
-  const { typed, of, type, show, restore, boxOf, forget, flush } = useTyped(
-    async (box, text) => {
-      const data = await timed(() => draftCall({ box, text }));
-      await client.cancelQueries({ queryKey, exact: true });
-      take(data);
-    },
-    kept?.drafts,
-    () => client.getQueryData<Kept>(queryKey)?.drafts,
-  );
+  const save = async (box: string, text: string) => {
+    const data = await timed(() => draftCall({ box, text }));
+    await client.cancelQueries({ queryKey, exact: true });
+    take(data);
+  };
+  const { typed, of, type, show, restore, boxOf, forget, flush } = useTyped(client, queryKey, kept?.drafts, save);
   useAway(flush);
   const { goingOf, lostOf, changedOf, press } = usePresses<
     Given,

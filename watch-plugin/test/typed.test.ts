@@ -47,11 +47,11 @@ async function paneWith(save: Save, reading = false) {
     },
   };
   const { useTyped } = (await compiled('answering.tsx', { react, 'react/jsx-runtime': jsx })) as {
-    useTyped: (save: Save, hosted?: Record<string, string>) => Typed;
+    useTyped: (client: object, key: string[], hosted: Record<string, string> | undefined, save: Save) => Typed;
   };
   const hosted: Record<string, string> = {};
   const host = { hosted: reading ? undefined : hosted };
-  const now = () => useTyped(save, host.hosted);
+  const now = () => useTyped(host, ['garden'], host.hosted, save);
   now();
   const answered = () => {
     host.hosted = hosted;
@@ -214,10 +214,13 @@ test('a save that fails is shown and tried again, until it is saved or he sends 
   await turn();
   assert.deepEqual([saved, pane.now().typed], [['half', 'half'], {}]);
   pane.now().type('k', 'sent');
+  t.mock.timers.tick(400);
+  await turn();
   pane.now().forget('k');
   await turn();
+  assert.equal(saved.length, 4);
   t.mock.timers.tick(5000);
-  assert.deepEqual([saved, pane.now().typed], [['half', 'half', 'sent'], {}]);
+  assert.deepEqual([saved, pane.now().typed], [['half', 'half', 'sent', 'sent'], {}]);
 });
 
 test('leaving the box saves at once; while it is open it keeps its text, and the next one shows what the host has', async t => {
@@ -740,7 +743,7 @@ async function saidOf(kept: Given[], records: Question[], arrives = true, missin
       './reach.ts': reaches,
     },
     '@tanstack/react-query': {
-      useQueryClient: () => ({ getQueryData: nothing, cancelQueries: nothing, setQueryData: nothing }),
+      useQueryClient: () => ({ cancelQueries: nothing, setQueryData: nothing }),
       useQuery: () => ({ data: { given: kept, drafts: {}, now: 0 } }),
     },
     '@getpaseo/plugin/client': {

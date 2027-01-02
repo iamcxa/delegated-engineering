@@ -1,5 +1,17 @@
+import type { QueryClient } from '@tanstack/react-query';
 import { useSyncExternalStore } from 'react';
 import type { Box } from './answering.tsx';
+
+const pending = new WeakMap<QueryClient, Map<string, object>>();
+
+export function editsFor(client: QueryClient) {
+  let edits = pending.get(client);
+  if (!edits) {
+    edits = new Map();
+    pending.set(client, edits);
+  }
+  return edits;
+}
 
 const silent = () => () => {};
 

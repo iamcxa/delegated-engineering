@@ -39,13 +39,18 @@ function drafts(t: TestContext, kind: Target, saves: Save[] = [], loaded = true)
     environmentManager.setIsServer(() => server);
   });
   const key = keys[kind];
+  const target = kind === 'answer' ? q : key;
   let saved = kind === 'pick' ? 'A' : 'old';
   const record = () => ({ given: [], rows: [], drafts: { [key]: saved }, now: Date.now() });
   const first = record();
-  let release!: () => void;
+  let resume!: () => void;
   const pending = new Promise<void>(resolve => {
-    release = resolve;
+    resume = resolve;
   });
+  const release = () => {
+    resume();
+    return turn();
+  };
   let reads = 0;
   const writes: string[] = [];
   const rpc = async ({ text }: { text?: string }) => {
@@ -74,8 +79,12 @@ function drafts(t: TestContext, kind: Target, saves: Save[] = [], loaded = true)
   };
   function pane() {
     const { react, begin } = paneHooks();
+    let cleanup: (() => void) | undefined;
+    const effect = (start: () => (() => void) | undefined) => {
+      cleanup ??= start();
+    };
     const modules = {
-      react: { ...react, useCallback: (fn: unknown) => fn },
+      react: { ...react, useEffect: effect, useCallback: (fn: unknown) => fn },
       'react/jsx-runtime': jsx,
       '@tanstack/react-query': { useQuery: observe, useQueryClient: () => client },
       '@getpaseo/plugin/client': { useRpc: () => rpc },
@@ -96,21 +105,23 @@ function drafts(t: TestContext, kind: Target, saves: Save[] = [], loaded = true)
       if (kind === 'work') return rounds();
       return AnsweringProvider({}).props.value;
     };
-    const field = () => render().boxOf(kind === 'answer' ? q : key);
+    const field = () => render().boxOf(target);
     return {
       field,
-      failed: () => (kind === 'work' ? render().unsaved(key) : render().unsavedOf(kind === 'answer' ? q : key)),
+      unmount: () => cleanup?.(),
+      failed: () => (kind === 'work' ? render().unsaved(key) : render().unsavedOf(target)),
       value: () => (kind === 'pick' ? render().pickOf(q) : field().value),
       write: (text: string) => {
         if (kind === 'pick') {
           render().pick(q, text);
           t.mock.timers.tick(400);
-          return;
+        } else {
+          const draft = field();
+          draft.onOpen?.();
+          draft.onChange?.(text);
+          draft.onLeave?.();
         }
-        const draft = field();
-        draft.onOpen?.();
-        draft.onChange?.(text);
-        draft.onLeave?.();
+        return turn();
       },
     };
   }
@@ -128,48 +139,53 @@ for (const kind of ['answer', 'pick', 'follow', 'work'] as const) {
     const newer = kind === 'pick' ? 'B' : 'Clay pots';
     page.value();
     assert.equal(host.reads(), 1);
-    page.write(newer);
-    await turn();
+    await page.write(newer);
     assert.deepEqual(host.writes, [newer]);
     assert.equal(page.value(), newer);
-    host.release();
-    await turn();
+    await host.release();
     assert.equal(page.value(), newer, 'after the earlier read returns');
     t.mock.timers.tick(kind === 'follow' || kind === 'work' ? 20000 : 5000);
     await turn();
     assert.equal(host.reads(), 2);
     assert.equal(page.value(), newer);
   });
-}
 
-test('a failed box does not retry over the same draft saved by another provider', async t => {
-  const host = drafts(t, 'answer', ['failed']);
-  const first = host.pane();
-  first.value();
-  host.release();
-  await turn();
-  first.write('Old pot');
-  await turn();
-  const other = host.pane();
-  const newer = 'New pot';
-  other.write(newer);
-  await turn();
-  t.mock.timers.tick(5000);
-  await turn();
-  assert.deepEqual(host.writes, ['Old pot', newer]);
-  assert.equal(first.value(), newer);
-  assert.equal(other.value(), newer);
-});
+  const [first, next, last] = kind === 'pick' ? ['B', 'C', 'D'] : ['Old pot', 'New pot', 'Tall pot'];
+  for (const [order, writes] of [
+    ['AB', [first, next]],
+    ['AB retry', [first, next, next]],
+    ['ABA retry', [first, next, last, last]],
+    ['AB unmount', [first, next, next, next]],
+  ] as const) {
+    test(`only the latest ${kind} edit retries across providers: ${order}`, async t => {
+      const host = drafts(t, kind, Array(writes.length - 1).fill('failed'));
+      const a = host.pane();
+      const b = host.pane();
+      a.value();
+      await host.release();
+      await a.write(first);
+      await b.write(next);
+      if (order === 'ABA retry') await a.write(last);
+      if (order === 'AB unmount') b.unmount();
+      await turn();
+      t.mock.timers.tick(5000);
+      await turn();
+      const peer = order === 'AB unmount' ? host.pane() : b;
+      assert.deepEqual(host.writes, writes);
+      assert.equal(host.saved(), writes.at(-1));
+      assert.equal(a.value(), host.saved());
+      assert.equal(peer.value(), host.saved());
+    });
+  }
+}
 
 for (const kind of ['answer', 'follow'] as const) {
   test(`a failed ${kind} save before the first read retries after it arrives`, async t => {
     const host = drafts(t, kind, ['failed'], false);
     const page = host.pane();
-    page.write('New pot');
-    await turn();
+    await page.write('New pot');
     assert.ok(page.failed());
-    host.release();
-    await turn();
+    await host.release();
     t.mock.timers.tick(5000);
     await turn();
     assert.deepEqual(host.writes, ['New pot', 'New pot']);
@@ -185,8 +201,7 @@ function retryCase(kind: Target, first: Save, read: string, closed: boolean) {
     const host = drafts(t, kind, saves);
     const page = host.pane();
     const box = page.field();
-    host.release();
-    await turn();
+    await host.release();
     box.onOpen?.();
     box.onChange?.('one');
     t.mock.timers.tick(400);
@@ -201,12 +216,12 @@ function retryCase(kind: Target, first: Save, read: string, closed: boolean) {
     const attempts = host.writes.length;
     t.mock.timers.tick(5000);
     await turn();
-    const other = read === 'other';
-    assert.deepEqual(host.writes.slice(attempts), other ? [] : ['one two']);
-    assert.equal(host.saved(), other ? read : 'one two');
-    assert.equal(page.value(), other && closed ? read : 'one two');
-    assert.equal(page.failed(), other && !closed);
+    assert.deepEqual(host.writes.slice(attempts), ['one two']);
+    assert.equal(host.saved(), 'one two');
+    assert.equal(page.value(), 'one two');
+    assert.ok(!page.failed());
     if (!closed) box.onLeave?.();
+    page.field().onOpen?.();
     assert.equal(page.value(), host.saved());
   });
 }
