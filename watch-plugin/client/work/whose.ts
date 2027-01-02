@@ -67,7 +67,7 @@ function portion(unit: Unit, steps: Step[]): Unit {
 
 export function questionsFor(work: Work, id: string, stopped: Stopped[] = []) {
   const owner = ownerOf(work, id).id;
-  const team = { id: owner, workers: workersOf(work, owner, stopped) };
+  const team = { id: owner, workers: workersOf(work, owner, parentsOf(work, stopped)) };
   return (row: Question) => inConversation(team, row.by);
 }
 
@@ -181,6 +181,7 @@ export type Whose =
       id: string;
       name: string | null;
       workers?: Set<string>;
+      parents?: Map<string, string | null>;
       worker?: { name: string | null; unit?: string };
     } & Own)
   | { kind: 'none' };
@@ -200,13 +201,17 @@ export function lineOf(work: Work, open: string, live?: Maker) {
   return [...line].map(([id, agent]) => ({ id, agent }));
 }
 
-// A stop can arrive before the board read knows its worker. Traverse the known links once,
-// starting at the open conversation. A repeated ID cannot add another visit to the set.
-export function workersOf(work: Work, open: string, stopped: Stopped[]) {
+// A stop can arrive before the board read knows its worker.
+function parentsOf(work: Work, stopped: Stopped[]) {
   const parents = new Map(Object.entries(work.boards.agents).map(([id, agent]) => [id, agent.parent]));
   for (const row of stopped) if (row.parent?.id) parents.set(row.id, row.parent.id);
-  const { owners, assigned } = boundaries(work, everyUnit);
+  const { assigned } = boundaries(work, everyUnit);
   for (const [id, owner] of assigned) parents.set(id, owner);
+  return parents;
+}
+
+function workersOf(work: Work, open: string, parents: ReturnType<typeof parentsOf>) {
+  const { owners } = boundaries(work, everyUnit);
   const children = new Map<string, string[]>();
   for (const [id, parent] of parents) {
     if (!parent || owners.has(id)) continue;
@@ -219,7 +224,7 @@ export function workersOf(work: Work, open: string, stopped: Stopped[]) {
   return workers;
 }
 
-type Team = Pick<Exclude<Whose, { kind: 'none' }>, 'id' | 'workers'>;
+type Team = Pick<Exclude<Whose, { kind: 'none' }>, 'id' | 'workers' | 'parents'>;
 export const inConversation = (whose: Team, id: string | null) =>
   id !== null && (id === whose.id || !!whose.workers?.has(id));
 
@@ -230,8 +235,9 @@ export function unattachedFor(work: Work, team?: Team) {
     const owner = starter && work.boards.agents[starter] ? starter : null;
     const here = ({ by }: { by: string | null }) => {
       if (!by) return inConversation(team, owner);
-      const page = work.boards.agents_read && !work.boards.agents[by] ? pages?.[by] : undefined;
-      return inConversation(team, page ?? by);
+      if (inConversation(team, by)) return true;
+      if (!work.boards.agents_read || work.boards.agents[by] || team.parents?.has(by)) return false;
+      return inConversation(team, pages?.[by] ?? null);
     };
     return { board, activity: activity.filter(here), outputs: outputs.filter(here) };
   });
@@ -251,11 +257,12 @@ export function ownerOf(work: Work, open: string, live?: Maker) {
 }
 export function whoseOf(work: Work, open: string, live?: Maker, stopped: Stopped[] = []): Whose {
   const { id, agent } = ownerOf(work, open, live);
-  const workers = workersOf(work, id, stopped);
-  for (const worker of workersOf(work, open, stopped)) workers.add(worker);
+  const parents = parentsOf(work, stopped);
+  const workers = workersOf(work, id, parents);
+  for (const worker of workersOf(work, open, parents)) workers.add(worker);
   const own = ownOf(work, id, agent, workers, live ? { id: open, agent: live } : undefined);
   if (!own && !stopped.some(row => workers.has(row.id))) {
-    const rows = unattachedFor(work, { id, workers });
+    const rows = unattachedFor(work, { id, workers, parents });
     if (!rows.some(row => row.activity.length || row.outputs.length)) return { kind: 'none' };
   }
   const worker = id === open ? undefined : helping(work, open, live ?? work.boards.agents[open], own);
@@ -264,6 +271,7 @@ export function whoseOf(work: Work, open: string, live?: Maker, stopped: Stopped
     id,
     name: agent.name,
     workers,
+    parents,
     worker,
     ...(own ?? { units: [], over: [], steps: [], signed: false, visible: [] }),
   };

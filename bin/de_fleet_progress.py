@@ -301,22 +301,34 @@ def records(w, folders, events, now, failed, watch):
     return roster, whole, register, paths, histories
 
 
+def only_starter(told, starter, officers, linked):
+    sharing = {by for run in told.runs for by in run.signers if by in officers}
+    return sharing.union(linked) == {starter}
+
+
+def archived_page(signer, roster, agents, fallback):
+    if not roster.get(signer, {}).get("labels", {}).get("paseo.parent-agent-id"):
+        return fallback
+    return next((who for who in lineage(signer, roster) if who in agents), None)
+
+
 def pages_for_missing(boards, histories, roster, pieces):
     """Keep the signer on the row. Only the timeline needs the archived parent chain."""
     agents = boards["agents"]
     officers = set(boards["starters"]) | {p["owner"] for p in pieces if not p["legacy"]}
+    linked = {}
+    for piece in pieces:
+        if piece["link"] and piece["owner"]:
+            linked.setdefault(piece["link"]["board"], set()).add(piece["owner"])
     for group in boards.get("unattached", []):
-        starter = group["starter"]
-        told = histories.get(group["board"])
+        board, starter = group["board"], group["starter"]
+        told = histories.get(board)
         fallback = None
-        if told and starter in agents:
-            sharing = {run.starter for run in told.runs if run.starter}
-            sharing.update(officers.intersection(told.runs[-1].signers))
-            if sharing == {starter}:
-                fallback = starter
+        if told and starter in agents and only_starter(told, starter, officers, linked.get(board, ())):
+            fallback = starter
         signers = {row["by"] for row in group["activity"] + group["outputs"] if row["by"]}
         for signer in sorted(signers - agents.keys()):
-            parent = next((who for who in lineage(signer, roster) if who in agents), fallback)
+            parent = archived_page(signer, roster, agents, fallback)
             if parent:
                 group.setdefault("pages", {})[signer] = parent
 

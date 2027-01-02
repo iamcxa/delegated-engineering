@@ -275,6 +275,40 @@ class FleetProgress(unittest.TestCase):
         self.agents({"id": AGENT}, {"id": 3})
         self.assertNotIn("pages", self.boards()["unattached"][0])
 
+    def test_linked_owner_counts_even_without_a_signature(self):
+        self.board(event("run.start", 10, title="Garden"), ticket("T01", 8, "seed.md", WORKER, status="working"),
+                   ticket("T02", 7, "soil.md", WORKER), event("activity.add", id="A1", text="Rain", by=WORKER))
+        record = self.home / ".local/state/delegated-engineering/pieces.jsonl"
+        record.parent.mkdir(parents=True)
+        link = dict(board=name_of(self.root), run=ago(10), ticket="T01")
+        record.write_text(json.dumps(dict(v=1, kind="add", at=ago(5), id="P1", owner=HELPER, by=HELPER,
+                                          title="Seeds", link=link, place="doing")) + "\n")
+        record.chmod(0o600)
+        self.agents({"id": AGENT}, {"id": HELPER}, {"id": WORKER, "archivedAt": ago(1)})
+        boards = self.boards()
+        self.assertEqual(boards["tickets"][0]["piece_id"], "P1")
+        self.assertNotIn("pages", boards["unattached"][0])
+
+    def test_an_officer_signed_only_an_earlier_run(self):
+        self.board(event("run.start", 12, ws=OTHER, title="Shed", by=HELPER),
+                   event("run.start", 10, title="Path"), ticket("T01", 9, by=HELPER),
+                   event("run.start", 6, title="Garden"), event("activity.add", id="A1", text="Rain", by=WORKER))
+        for labels in ({}, {"paseo.parent-agent-id": HELPER}):
+            with self.subTest(labels=labels):
+                self.agents({"id": AGENT}, {"id": HELPER, "archivedAt": ago(2)},
+                            {"id": WORKER, "archivedAt": ago(1), "labels": labels})
+                self.assertNotIn("pages", self.boards()["unattached"][0])
+
+    def test_a_missing_parent_is_not_the_board_starter(self):
+        self.board(event("run.start", title="Garden"), event("activity.add", id="A1", text="Rain", by=WORKER))
+        worker = {"id": WORKER, "archivedAt": ago(1), "labels": {"paseo.parent-agent-id": HELPER}}
+        self.agents({"id": AGENT}, worker, {"id": HELPER})
+        self.assertEqual(self.boards()["unattached"][0]["pages"], {WORKER: HELPER})
+        for parent in ([], [{"id": HELPER, "archivedAt": ago(2)}]):
+            with self.subTest(parent=parent):
+                self.agents({"id": AGENT}, worker, *parent)
+                self.assertNotIn("pages", self.boards()["unattached"][0])
+
     def test_a_second_officer_on_this_run_rules_out_guessing_the_page(self):
         self.board(event("run.start", ws="shed", by=HELPER, title="Shed"),
                    event("run.start", title="Garden"),

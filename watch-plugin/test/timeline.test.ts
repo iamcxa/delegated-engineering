@@ -479,6 +479,39 @@ test('shared board notes and outputs without tickets follow their signer or the 
   assert.equal((await read(all)).length, 5);
 });
 
+for (const earlier of [false, true]) {
+  test(`a missing parent who signed ${earlier ? 'an earlier run' : 'nothing'} leaves rows in all agents`, async t => {
+    const parent = agent.replace('1', '2');
+    const worker = agent.replace('1', '3');
+    const { root } = await projectWithBoard(t, [
+      { type: 'run.start', title: 'Shed', ws: 'shed', by: parent },
+      ...(earlier
+        ? [
+            { type: 'run.start', title: 'Path' },
+            { type: 'activity.add', id: 'A1', text: 'Dry', by: parent },
+          ]
+        : []),
+      { type: 'run.start', title: 'Garden' },
+      { type: 'activity.add', id: 'A2', text: 'Rain', by: worker },
+      { type: 'deliverable.add', id: 'D1', title: 'Forecast', kind: 'file', path: 'rain.md', by: worker },
+    ]);
+    await fleetTools(t, [
+      { id: agent },
+      { id: parent, archivedAt: at(20) },
+      { id: worker, archivedAt: at(20), labels: { 'paseo.parent-agent-id': parent } },
+    ]);
+    const { work } = await endpoint([root])(workRead);
+    assert.ok(work?.boards.agents_read);
+    const counts = (id?: string) => {
+      const rows = view.madeIn(work, view.placeOf(id ? whoseOf(work, id) : undefined, !id));
+      return [rows.activity.length, rows.outputs.length];
+    };
+    assert.deepEqual(counts(), [1, 1]);
+    assert.deepEqual(counts(agent), [0, 0]);
+    assert.deepEqual(counts(parent), [0, 0]);
+  });
+}
+
 for (const shared of [false, true]) {
   test(`a board with ${shared ? 'two officers' : 'one officer'} keeps notes and outputs after archiving`, async t => {
     const other = agent.replace('1', '2');

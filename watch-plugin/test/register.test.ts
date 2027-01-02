@@ -4,7 +4,7 @@ import type { Work } from '../shared/work.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { work, workRead, type Registered } from '../shared/work.ts';
-import { byAgent, byLine, groupedBy, piecesOf, placeOf, belongsTo } from '../client/work/view.ts';
+import { byAgent, byLine, groupedBy, piecesOf, placeOf, belongsTo, madeIn } from '../client/work/view.ts';
 import { loadOf, recordedWords, runningOf } from '../client/work/record-words.ts';
 import { sayIn } from '../client/work/words.ts';
 import { blocksOf, stopsOf } from '../client/work/halts.ts';
@@ -53,6 +53,25 @@ test('handing over a piece leaves the signing officer’s other work and questio
     assert.deepEqual(page('owner'), ['owner', ['gate'], false]);
   }
 });
+
+for (const registered of [true, false]) {
+  test(`a ${registered ? 'registered team' : 'stop’s parent'} wins over a page suggested for an archived signer`, () => {
+    const w = read(registered ? [linked] : []);
+    if (!registered) w.boards.purposes = [];
+    delete w.boards.agents.assistant;
+    w.boards.starters = [agent, 'owner'];
+    const parent = { id: 'owner', name: null, detail: '', failed: false };
+    const stop = { id: 'assistant', name: null, workspaceId: 'w', why: 'permission' as const, since: at(5), parent };
+    const page = (id: string) => whoseOf(w, id, undefined, registered ? [] : [stop]);
+    const activity = [{ id: 'A1', at: at(6), by: 'assistant', text: 'Rain' }];
+    w.boards.unattached = [{ board: 'gate', starter: agent, pages: { assistant: agent }, activity, outputs: [] }];
+    const notes = (id?: string) => madeIn(w, placeOf(id ? page(id) : undefined, !id)).activity.map(x => x.row);
+    assert.deepEqual(notes('owner'), activity);
+    assert.deepEqual(notes(agent), []);
+    assert.equal(page(agent).kind, 'none');
+    assert.deepEqual(notes(), activity);
+  });
+}
 
 test('a registered owner takes precedence for a step, its question and the worker page', () => {
   const w = read([linked]);
